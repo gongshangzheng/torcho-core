@@ -1,0 +1,364 @@
+use super::*;
+
+pub(super) async fn templates_list(core: Ctx<'_>, _: Empty) -> Result<TemplatesResult, RpcError> {
+    Ok(TemplatesResult { templates: crate::templates::list(&core.paths) })
+}
+
+pub(super) async fn terminal_list(core: Ctx<'_>, p: ListParams) -> Result<ListResult, RpcError> {
+    // Asked from another machine: only ours. Two machines that added each
+    // other would otherwise ask each other back until the timeout.
+    let afar = from_afar(core);
+    let (mut terminals, mut hidden_finished, machines) = {
+        let mut st = core.lock();
+        core.prune(&mut st);
+        let matching: Vec<&Terminal> = st
+            .reg
+            .terminals
+            .values()
+            .filter(|t| p.labels.iter().all(|Label(k, v)| t.labels.get(k) == Some(v)))
+            .collect();
+        let hidden = if p.all { 0 } else { matching.iter().filter(|t| !t.is_live()).count() };
+        let terminals: Vec<serde_json::Value> =
+            matching.into_iter().filter(|t| p.all || t.is_live()).cloned().map(|t| json!(Public(t))).collect();
+        let machines = if afar || p.on.is_some() { Vec::new() } else { st.machines.clone() };
+        (terminals, hidden, machines)
+    };
+    // Each machine at once, each given a moment: a slow one never holds up the list.
+    let asks: Vec<_> = machines
+        .iter()
+        .map(|m| {
+            let (core, m, params) = (core.core.clone(), m.clone(), serde_json::to_value(&p).unwrap_or_default());
+            tokio::spawn(async move {
+                let ask = crate::remote::forward(&core, &m, "terminal.list", params);
+                tokio::time::timeout(Duration::from_secs(3), ask).await.ok().and_then(Result::ok)
+            })
+        })
+        .collect();
+    for ask in asks {
+        if let Ok(Some(r)) = ask.await {
+            terminals.extend(r["terminals"].as_array().cloned().unwrap_or_default());
+            hidden_finished += r["hidden_finished"].as_u64().unwrap_or(0) as usize;
+        }
+    }
+    let machines = {
+        let st = core.lock();
+        machines.iter().map(|m| crate::remote::view(&st, m)).collect()
+    };
+    core.flush_observed().await?;
+    Ok(ListResult { terminals, hidden_finished, machines })
+}
+
+pub(super) async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+    let id = resolve(core, &p.terminal)?;
+    core.saw(p.caller.as_deref(), id);
+    let result = record(core, id).map(Public);
+    core.flush_observed().await?;
+    result
+}
+
+/// The kill and rm guard (I28): a terminal bound to an active run is refused
+/// without `force`, naming the run and the command that owns the lifecycle.
+/// The guard reads orchestration state and writes none of it; a forced call
+/// proceeds on the shipped path, and the park arrives through the finish
+/// observation the daemon already performs.
+pub(super) fn guard_run_bound(core: &Core, id: u32, force: bool, action: &str) -> Result<(), RpcError> {
+    if force {
+        return Ok(());
+    }
+    let address = crate::terminals::address(id);
+    let bound = {
+        let st = core.lock();
+        crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, &address)
+    };
+    let Some((run_id, attempt)) = bound else { return Ok(()) };
+    let (verb, why) = if action == "rm" {
+        ("torcho ls", "removing it would forget a run whose lifecycle is still open")
+    } else {
+        ("torcho kill", "killing it would leave the run with an unknown exit fact")
+    };
+    Err(RpcError::new(
+        "run_bound",
+        format!("{address} is bound to active run {run_id} attempt {attempt}; {why}"),
+        format!("use `{verb} {run_id}` for the run's lifecycle, or repeat with --force to proceed anyway"),
+    ))
+}
+
+pub(super) async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Result<Public, RpcError> {
+    let id = resolve(core, &p.terminal)?;
+    guard_run_bound(core, id, p.force, "kill")?;
+    if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
+        core.lock().killing.insert(id);
+        core.kill(&[id]).await;
+    }
+    core.saw(p.caller.as_deref(), id); // covers the exit it caused
+    let result = record(core, id).map(Public);
+    core.flush_saved().await?;
+    result
+}
+
+pub(super) async fn terminal_rm(core: Ctx<'_>, p: TerminalForceParams) -> Result<RemoveResult, RpcError> {
+    let id = resolve(core, &p.terminal)?;
+    guard_run_bound(core, id, p.force, "rm")?;
+    {
+        let mut st = core.lock();
+        if st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
+            return Err(RpcError::new(
+                "live",
+                format!("{} is still running", crate::terminals::address(id)),
+                format!("kill it first: hc kill {}", crate::terminals::address(id)),
+            ));
+        }
+        core.remove(&mut st, id);
+    }
+    core.flush_saved().await?;
+    Ok(RemoveResult { removed: crate::terminals::address(id) })
+}
+
+pub(super) async fn terminal_keep(core: Ctx<'_>, p: KeepParams) -> Result<Public, RpcError> {
+    let id = resolve(core, &p.terminal)?;
+    {
+        let mut st = core.lock();
+        let t = st.reg.terminals.get_mut(&id).expect("resolved");
+        if !t.is_live() {
+            return Err(RpcError::invalid_params("only live terminals can be kept"));
+        }
+        t.keep = p.keep;
+        let lost = (!p.keep && t.holder.is_none()).then(|| t.reason.clone().unwrap_or_else(|| "holder_lost".into()));
+        core.emit(&mut st, "keep", id, json!({"keep": p.keep}));
+        if let Some(reason) = lost {
+            core.record_finish(&mut st, id, proto::Exit { code: None, signal: None }, &reason);
+            core.changed.notify_waiters();
+        }
+        core.save(&st);
+    }
+    let result = record(core, id).map(Public);
+    core.flush_saved().await?;
+    result
+}
+
+pub(super) async fn terminal_label(core: Ctx<'_>, p: LabelParams) -> Result<Public, RpcError> {
+    let id = resolve(core, &p.terminal)?;
+    {
+        let mut st = core.lock();
+        let was = st.reg.terminals.get(&id).cloned();
+        st.reg.label(id, &labels(&p.labels))?;
+        core.save(&st);
+        let labels = serde_json::to_value(&st.reg.terminals[&id].labels).unwrap_or_default();
+        core.emit_from(&mut st, "labels", id, json!({"labels": labels}), was.as_ref());
+    }
+    let result = record(core, id).map(Public);
+    core.flush_saved().await?;
+    result
+}
+
+pub(super) async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult, RpcError> {
+    let Some(conn) = core.conn else {
+        return Err(RpcError::new(
+            "needs_framed",
+            "attach needs a framed connection",
+            "send hello with framed: true first, or use `hc attach`",
+        ));
+    };
+    let id = resolve(core, &p.terminal)?;
+    if p.caller.as_deref().and_then(crate::terminals::parse_id) == Some(id) {
+        return Err(RpcError::new(
+            "refused",
+            format!(
+                "{} is the terminal you are in: attached to itself, it would show its own output forever",
+                crate::terminals::address(id)
+            ),
+            "attach from another terminal",
+        ));
+    }
+    let req = crate::viewers::AttachRequest {
+        observe: p.observe,
+        resize_notifications: p.resize_notifications,
+        size_control: p.size_control,
+        history: p.history,
+        size: (p.cols, p.rows),
+        display: p.display,
+        resumed: p.resumed,
+    };
+    let channel = core.attach(conn, id, req)?;
+    Ok(AttachResult {
+        channel,
+        terminal: Public(record(core, id)?),
+        resize_notifications: p.observe && p.resize_notifications && !p.size_control,
+        size_control: p.size_control,
+        automatic_input: true,
+    })
+}
+
+pub(super) async fn machine_exec(core: Ctx<'_>, p: ExecParams) -> Result<ExecResult, RpcError> {
+    crate::exec::run(core, p, from_afar(core)).await
+}
+
+pub(super) fn from_afar(core: Ctx<'_>) -> bool {
+    core.conn.is_some_and(|conn| conn.network || crate::remote::is_peer(core, conn))
+}
+
+pub(super) async fn file_read(core: Ctx<'_>, p: FileReadParams) -> Result<FileReadResult, RpcError> {
+    let afar = from_afar(core);
+    blocking(move || crate::files::read(p, afar)).await
+}
+
+pub(super) async fn file_write(core: Ctx<'_>, p: FileWriteParams) -> Result<FileResult, RpcError> {
+    let afar = from_afar(core);
+    blocking(move || crate::files::write(p, afar)).await
+}
+
+pub(super) async fn file_edit(core: Ctx<'_>, p: FileEditParams) -> Result<FileResult, RpcError> {
+    let afar = from_afar(core);
+    blocking(move || crate::files::edit(p, afar)).await
+}
+
+pub(super) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
+) -> Result<T, RpcError> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| RpcError::internal(e.to_string()))?
+}
+
+pub(super) async fn terminal_keys(core: Ctx<'_>, p: KeysParams) -> Result<KeysResult, RpcError> {
+    let id = resolve(core, &p.terminal)?;
+    let (status, turn) = core.keys(id, &p.keys).await?;
+    core.saw(p.caller.as_deref(), id);
+    core.flush_observed().await?;
+    Ok(KeysResult { status, turn })
+}
+
+pub(super) async fn terminal_interrupt(core: Ctx<'_>, p: InterruptParams) -> Result<InterruptResult, RpcError> {
+    use crate::input::Interrupted;
+    let timeout = seconds(p.timeout)?.unwrap_or(Duration::from_secs(10));
+    let id = resolve(core, &p.terminal)?;
+    let (outcome, key) = core.interrupt(id, timeout).await?;
+    let outcome = match outcome {
+        Interrupted::Stopped => "stopped",
+        Interrupted::Exited => "exited",
+        Interrupted::StillWorking => "still_working",
+        Interrupted::Unknown => "unknown",
+    };
+    core.flush_observed().await?;
+    Ok(InterruptResult { outcome: outcome.into(), key })
+}
+
+pub(super) async fn events_subscribe(core: Ctx<'_>, p: SubscribeParams) -> Result<SubscribeResult, RpcError> {
+    use crate::events::{Filter, Sink};
+    // A terminal on a machine is named as it is here; one here, by its id.
+    let address = |t: &str| match t.split_once('/').filter(|(m, _)| core.lock().machines.iter().any(|x| x.name == *m)) {
+        Some(_) => Ok(t.to_string()),
+        None => resolve(core, t).map(crate::terminals::address),
+    };
+    let terminal = p.terminal.as_deref().map(address).transpose()?;
+    let children_of = p.children_of.as_deref().map(address).transpose()?;
+    let filter = Filter { terminal, children_of, labels: labels(&p.labels), docs: p.docs, here_only: from_afar(core) };
+    let (sink, channel) = match (core.conn, core.plain) {
+        (Some(conn), _) => {
+            let channel = conn.new_channel();
+            conn.with(|out| out.open(channel));
+            (Sink::Framed { conn: conn.clone(), channel }, Some(channel))
+        }
+        (None, Some(slot)) => {
+            let (tx, rx) = tokio::sync::mpsc::channel(crate::events::PLAIN_QUEUE);
+            let behind = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) =
+                Some(PlainSub { rx, behind: behind.clone(), filter: filter.clone() });
+            (Sink::Plain { tx, behind }, None)
+        }
+        (None, None) => return Err(RpcError::internal("no connection to deliver events on")),
+    };
+    let (seq, terminals) = {
+        let mut st = core.lock();
+        let terminals = core.matching(&st, &filter);
+        core.subscribe(&mut st, filter, sink);
+        (st.events.seq, terminals)
+    };
+    if let (Some(channel), Some(conn)) = (channel, core.conn)
+        && !conn.network
+    {
+        crate::server::heartbeat(core.core.clone(), conn.clone(), channel);
+    }
+    Ok(SubscribeResult { seq, terminals, channel })
+}
+
+/// A machine name that is free: valid, not another machine's, not this core's own.
+pub(super) fn free_name(core: &Core, st: &crate::runtime::State, name: &str) -> Result<(), RpcError> {
+    crate::addr::check_name(name)?;
+    if name == core.info.name || name == core.info.id || st.machines.iter().any(|m| m.name == name) {
+        return Err(RpcError::new(
+            "name_taken",
+            format!("{name:?} is already a machine here"),
+            "pick another with --name",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn machine_add(core: Ctx<'_>, p: MachineAddParams) -> Result<crate::machines::Machine, RpcError> {
+    let (target, via) = match (p.target, p.via) {
+        (Some(target), None) => (crate::machines::ssh_target(target), false),
+        (None, Some(command)) => (command, true),
+        _ => return Err(RpcError::invalid_params("give either target or via")),
+    };
+    let to = crate::machines::Reach { target: &target, via };
+    crate::machines::check_target(to)?;
+    if let Some(session) = &p.session {
+        crate::addr::check_name(session)?;
+    }
+    let name = |st: &crate::runtime::State| match &p.name {
+        Some(name) => free_name(core, st, name).map(|_| name.clone()),
+        None => (!via)
+            .then(|| crate::machines::default_name(&target, |name| free_name(core, st, name).is_err()))
+            .flatten()
+            .ok_or_else(|| {
+                RpcError::invalid_params(format!("can't make a name from {target:?}")).with_hint("give one with --name")
+            }),
+    };
+    name(&core.lock())?;
+    let hello = crate::machines::hello(&core.paths, to, p.session.as_deref()).await?;
+    let text = |k: &str| hello["core"][k].as_str().unwrap_or_default().to_string();
+    let id = text("id");
+    if core.network().is_some_and(|net| net.has_core(&id)) {
+        return Err(RpcError::new("already_added", "that core already belongs to this network", "hc machine ls"));
+    }
+    let mut st = core.lock();
+    let machine = crate::machines::Machine {
+        name: name(&st)?,
+        target,
+        via,
+        temporary: p.temporary,
+        session: p.session,
+        id,
+        host: text("name"),
+        version: hello["version"].as_str().unwrap_or_default().into(),
+        keeps_running_after_logout: hello["keeps_running_after_logout"].as_bool(),
+        logout_linger_user: hello["logout_linger_user"].as_str().map(String::from),
+    };
+    if machine.id == core.info.id {
+        return Err(RpcError::invalid_params(format!("{} is this core", machine.target))
+            .with_hint("add another machine, or another --session"));
+    }
+    if let Some(m) = st.machines.iter().find(|m| m.id == machine.id) {
+        // Reached another way yet the same core: a copy of that machine's disk
+        // whose system kept its machine id (some container images).
+        if (m.target.as_str(), m.via) != (machine.target.as_str(), machine.via) {
+            return Err(RpcError::new(
+                "already_added",
+                format!("{} answers as {}'s core: it looks like a copy of {}", machine.target, m.name, m.name),
+                "on the copy, stop hc and delete its core.json in hc's state folder, then add it again",
+            ));
+        }
+        return Err(RpcError::new(
+            "already_added",
+            format!("that core is already added as {}", m.name),
+            format!("rename it: hc machine rename {} <name>", m.name),
+        ));
+    }
+    st.machines.push(machine.clone());
+    crate::machines::save(&core.paths.state, &st.machines);
+    drop(st);
+    crate::remote::keep_up(core.core, machine.id.clone());
+    if let Some(net) = core.network() {
+        net.sync_machines(core.core);
+    }
+    Ok(machine)
+}

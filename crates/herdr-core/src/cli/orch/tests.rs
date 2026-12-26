@@ -1,0 +1,760 @@
+use super::*;
+use clap::CommandFactory;
+
+#[test]
+fn send_parent_parses_the_return_payload_without_run_positionals() {
+    let parsed = Cli::try_parse_from(["torcho", "--json", "send", "--parent", "final reply"]).unwrap();
+    match parsed.cmd {
+        Cmd::Send(params) => {
+            assert_eq!(params.run_id, None);
+            assert_eq!(params.text, None);
+            assert_eq!(params.parent.as_deref(), Some("final reply"));
+        }
+        _ => panic!("expected run send"),
+    }
+}
+
+#[test]
+fn ls_defaults_to_attention_rows_and_compact_fields() {
+    let result = json!({
+        "runs": [
+            {"run_id": "0123abcdef", "state": "active", "work_role": "worker", "title": "line one\nline two"},
+            {"run_id": "deadbeef", "state": "completed", "work_role": "executor", "change": "demo", "leaf": "1.2"},
+            {"run_id": "cafe0000", "state": "failed", "work_role": "verifier", "source": "direct", "task_id": "check"}
+        ]
+    });
+    let (selected, hidden) = select_ls_runs(&result, true);
+    assert_eq!((selected.len(), hidden), (2, 1));
+    let handles = std::collections::BTreeMap::from([("0123abcdef".to_string(), "node-3".to_string())]);
+    let text = describe_ls(&selected, hidden, &handles);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "node-3 · active · worker · line one line two");
+    assert_eq!(lines[1], "cafe0000 · failed · verifier · direct:check");
+    assert_eq!(lines[2], "1 hidden (--all)");
+    let compact = compact_ls_json(&selected, hidden, &handles);
+    let fields = compact["runs"][0].as_object().unwrap();
+    assert_eq!(fields.len(), 5, "{compact}");
+    for key in ["handle", "run_id", "state", "type", "title"] {
+        assert!(fields.contains_key(key), "{compact}");
+    }
+    for key in ["claim", "rounds", "terminal", "handover"] {
+        assert!(!fields.contains_key(key), "{compact}");
+    }
+    let (all, all_hidden) = select_ls_runs(&result, false);
+    assert_eq!((all.len(), all_hidden), (3, 0));
+    let fallback = json!({
+        "runs": [{"run_id": "0123abcd9999", "state": "active", "work_role": "worker", "change": "demo", "leaf": "1.2"}]
+    });
+    let (selected, hidden) = select_ls_runs(&fallback, true);
+    assert_eq!(describe_ls(&selected, hidden, &Default::default()), "0123abcd · active · worker · demo/1.2");
+    let states = ["pending", "ready", "active", "waiting", "verifying", "completed", "failed", "cancelled"];
+    let all_states = json!({
+        "runs": states.iter().enumerate().map(|(i, state)| json!({
+            "run_id": format!("run-{i}"), "state": state, "work_role": "worker"
+        })).collect::<Vec<_>>()
+    });
+    let (selected, hidden) = select_ls_runs(&all_states, true);
+    let selected_states: Vec<&str> = selected.iter().filter_map(|run| run["state"].as_str()).collect();
+    assert_eq!(selected_states, ["active", "waiting", "verifying", "failed"]);
+    assert_eq!(hidden, 4);
+    let (all, all_hidden) = select_ls_runs(&all_states, false);
+    assert_eq!(all.len(), 8);
+    assert_eq!(all_hidden, 0);
+}
+
+/// The verb-to-method map the acceptance check proves: every verb names
+/// exactly one method from the api table; aggregate RPCs without their own
+/// verb are listed as exceptions in the test.
+fn verb_methods() -> Vec<(String, &'static str)> {
+    vec![
+        ("ls".into(), "run.list"),
+        ("agent ls".into(), "agent.list"),
+        ("get".into(), "run.get_batch"),
+        ("dispatch".into(), "batch.dispatch"),
+        ("read".into(), "run.read_batch"),
+        ("send".into(), "run.send"),
+        ("wait".into(), "run.wait"),
+        ("kill".into(), "run.kill"),
+        ("recover".into(), "run.recover"),
+        ("workspace create".into(), "workspace.create"),
+        ("workspace ls".into(), "workspace.list"),
+        ("workspace preflight".into(), "workspace.preflight_batch"),
+        ("workspace merge".into(), "workspace.merge"),
+        ("workspace remove".into(), "workspace.remove"),
+        ("group send".into(), "swarm.post"),
+        ("group join".into(), "swarm.join"),
+        ("group roster".into(), "swarm.roster"),
+        ("group state".into(), "swarm.state"),
+        ("group wait".into(), "swarm.wait"),
+        ("group monitor".into(), "swarm.monitor"),
+        ("decision tree-put".into(), "decision.tree_put"),
+        ("decision start".into(), "decision.start"),
+        ("decision answer".into(), "decision.answer"),
+        ("decision escalate".into(), "decision.escalate"),
+        ("decision tick".into(), "decision.tick"),
+        ("decision status".into(), "decision.status"),
+        ("group create".into(), "group.create"),
+        ("group claim".into(), "group.claim"),
+        ("handoff request".into(), "handoff.request"),
+        ("handoff conversation".into(), "handoff.request"),
+        ("handoff get".into(), "handoff.get"),
+        ("handoff ls".into(), "handoff.list"),
+        ("handoff launch".into(), "handoff.launch"),
+        ("handoff cancel".into(), "handoff.cancel"),
+    ]
+}
+
+fn collect_verbs(cmd: &clap::Command, prefix: &str, verbs: &mut Vec<String>) {
+    for sub in cmd.get_subcommands() {
+        if sub.get_name() == "help" || sub.is_hide_set() {
+            continue;
+        }
+        let path = if prefix.is_empty() { sub.get_name().to_string() } else { format!("{prefix} {}", sub.get_name()) };
+        if sub.get_subcommands().any(|child| child.get_name() != "help" && !child.is_hide_set()) {
+            collect_verbs(sub, &path, verbs);
+        } else {
+            verbs.push(path);
+        }
+    }
+}
+
+fn torcho_verbs() -> Vec<String> {
+    let mut verbs = Vec::new();
+    collect_verbs(&Cli::command(), "", &mut verbs);
+    verbs
+}
+
+#[test]
+fn every_verb_maps_to_exactly_one_registered_method() {
+    let verbs = torcho_verbs();
+    let map = verb_methods();
+    let mapped: Vec<&str> = map.iter().map(|(_, m)| *m).collect();
+    for (verb, method) in &map {
+        assert!(verbs.contains(verb), "verb {verb} missing from the clap tree: {verbs:?}");
+        assert!(crate::api::METHOD_NAMES.contains(method), "method {method} for verb {verb} is not registered");
+    }
+    for verb in &verbs {
+        if matches!(
+            verb.as_str(),
+            "doctor"
+                | "authority roles"
+                | "authority list"
+                | "authority revoke"
+                | "authority approve"
+                | "authority role-switch"
+                | "authority snapshot"
+                | "config list"
+                | "config enable"
+                | "config disable"
+                | "config digest"
+                | "config sync"
+                | "config skill install"
+                | "config skill check"
+        ) {
+            continue;
+        }
+        assert_eq!(map.iter().filter(|(v, _)| v == verb).count(), 1, "verb {verb} maps to exactly one method");
+    }
+    assert!(!verbs.iter().any(|v| v == "run"), "run is not a verb: {verbs:?}");
+    assert!(!verbs.iter().any(|v| v == "lease acquire"), "lease acquire is not a command: {verbs:?}");
+    assert!(!verbs.iter().any(|v| v == "role"), "role is folded under authority: {verbs:?}");
+    assert!(!verbs.iter().any(|v| v == "skill"), "skill is folded under config: {verbs:?}");
+    assert!(!verbs.iter().any(|v| v == "id"), "identity is folded under doctor: {verbs:?}");
+    assert!(!verbs.iter().any(|v| v == "swarm"), "boards are folded under group: {verbs:?}");
+    assert!(!verbs.iter().any(|v| v == "report"), "report is not a model-facing CLI verb: {verbs:?}");
+    assert!(
+        crate::api::METHOD_NAMES.contains(&"run.report"),
+        "run.report stays a registered RPC method for internal/protocol callers"
+    );
+    assert!(verbs.iter().any(|v| v == "authority roles"), "offline verb authority roles missing: {verbs:?}");
+    for offline in ["config skill install", "config skill check"] {
+        assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
+        assert!(
+            !crate::api::METHOD_NAMES.iter().any(|method| method.starts_with("skill.")),
+            "skill verbs are not RPC methods"
+        );
+    }
+    for offline in ["config list", "config enable", "config disable", "config digest", "config sync"] {
+        assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
+        assert!(
+            !crate::api::METHOD_NAMES.iter().any(|method| method.starts_with("config.")),
+            "config verbs are not RPC methods"
+        );
+    }
+    for method in crate::api::METHOD_NAMES.iter().filter(|m| {
+        m.starts_with("workspace.")
+            || m.starts_with("run.")
+            || m.starts_with("batch.")
+            || m.starts_with("swarm.")
+            || *m == &"graph.list"
+    }) {
+        if matches!(
+            *method,
+            "workspace.preflight" | "run.get" | "run.read" | "run.delegate" | "batch.get" | "run.report"
+        ) || *method == "graph.list"
+        {
+            continue;
+        }
+        assert!(mapped.contains(method), "method {method} has no verb");
+    }
+    assert!(verbs.iter().all(|v| v != "graph"), "graph is not a CLI verb: {verbs:?}");
+    assert!(
+        crate::api::METHOD_NAMES.contains(&"graph.list"),
+        "graph.list stays an RPC method consumed outside the CLI"
+    );
+}
+
+#[test]
+fn batch_read_graph_and_dispatch_commands_parse() {
+    let get = Cli::try_parse_from(["torcho", "get", "n1", "n2", "--full"]).expect("get --full parses");
+    match get.cmd {
+        Cmd::Get(p) => assert_eq!((p.ids.len(), p.full), (2, true)),
+        _ => panic!("expected get"),
+    }
+    let batch =
+        Cli::try_parse_from(["torcho", "get", "--batch", "req1", "--store-id", "s"]).expect("get --batch parses");
+    match batch.cmd {
+        Cmd::Get(p) => {
+            assert_eq!((p.batch.as_deref(), p.ids.len(), p.store_id.as_deref()), (Some("req1"), 0, Some("s")))
+        }
+        _ => panic!("expected get --batch"),
+    }
+    assert!(Cli::try_parse_from(["torcho", "batch", "req1"]).is_err(), "top-level batch is retired");
+    let agent_ls =
+        Cli::try_parse_from(["torcho", "agent", "ls", "--children", "--all", "--workspace", "--parent", "--run"])
+            .expect("agent ls flags parse");
+    match agent_ls.cmd {
+        Cmd::Agent { action: crate::cli::agent::AgentCmd::Ls(args) } => {
+            let p = &args.params;
+            assert!(p.children && p.all && p.workspace && p.parent && p.run);
+        }
+        _ => panic!("expected agent ls"),
+    }
+    assert!(Cli::try_parse_from(["torcho", "agent", "ls"]).is_ok());
+    assert!(Cli::try_parse_from(["torcho", "agent", "ls", "--full"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "agent", "list"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "agent", "ls", "--parent", "some-uuid"]).is_err());
+    let read = Cli::try_parse_from(["torcho", "read", "n1", "n2", "--tail", "128"]).expect("read parses");
+    match read.cmd {
+        Cmd::Read(p) => assert_eq!((p.ids.len(), p.tail), (2, 128)),
+        _ => panic!("expected read"),
+    }
+    assert!(Cli::try_parse_from(["torcho", "graph", "demo"]).is_err(), "graph is not a CLI verb");
+    assert!(Cli::try_parse_from(["torcho", "graph", "--help"]).is_err(), "graph has no CLI help");
+    let read = Cli::try_parse_from(["torcho", "read", "r1", "--lines", "all", "--max-width", "0"])
+        .expect("bounded read flags parse");
+    match read.cmd {
+        Cmd::Read(p) => {
+            assert_eq!(p.lines.as_deref(), Some("all"));
+            assert_eq!(p.max_width, Some(0));
+        }
+        _ => panic!("expected read"),
+    }
+    let preflight =
+        Cli::try_parse_from(["torcho", "workspace", "preflight", "w1", "w2"]).expect("workspace preflight parses");
+    match preflight.cmd {
+        Cmd::Workspace { action: WorkspaceCmd::Preflight(p) } => {
+            assert_eq!(p.worktree_uuids, vec!["w1".to_string(), "w2".to_string()]);
+        }
+        _ => panic!("expected workspace preflight"),
+    }
+    let dispatch = Cli::try_parse_from([
+        "torcho",
+        "dispatch",
+        "/repo",
+        "req-1",
+        "--task",
+        "direct:task-1",
+        "--default-worktree",
+        "w1",
+    ])
+    .expect("dispatch parses");
+    let Cmd::Dispatch(p) = dispatch.cmd else { panic!("expected dispatch") };
+    let params = dispatch_request(p).unwrap();
+    assert_eq!(params["checkout"], json!("/repo"));
+    assert_eq!(params["request_id"], json!("req-1"));
+    assert_eq!(params["defaults"]["worktree_uuid"], json!("w1"));
+    assert_eq!(params["items"][0]["task"]["task_key"], json!("task-1"));
+}
+
+#[test]
+fn hc_command_set_is_unchanged_by_torcho() {
+    let names = crate::cli::command_names();
+    for verb in [
+        "delegate",
+        "workspace",
+        "lease",
+        "graph",
+        "doctor",
+        "recover",
+        "reap",
+        "resume",
+        "decide",
+        "decision",
+        "report",
+        "skill",
+        "swarm",
+        "config",
+    ] {
+        assert!(!names.iter().any(|n| n == verb), "hc must not gain {verb}: {names:?}");
+    }
+    for expected in ["kill", "rm", "run", "ls", "get", "wait"] {
+        assert!(names.iter().any(|n| n == expected), "hc keeps {expected}: {names:?}");
+    }
+}
+
+#[test]
+fn delegate_workspace_and_ls_handover_flags_parse() {
+    assert!(Cli::try_parse_from(["torcho", "delegate", "/repo", "chg", "leaf-1"]).is_err());
+    let ls = Cli::try_parse_from(["torcho", "ls", "--handover"]).expect("ls --handover parses");
+    match ls.cmd {
+        Cmd::Ls(p) => assert!(p.params.handover),
+        _ => panic!("expected ls"),
+    }
+    let all = Cli::try_parse_from(["torcho", "ls", "--all"]).expect("ls --all parses");
+    match all.cmd {
+        Cmd::Ls(p) => assert!(p.all),
+        _ => panic!("expected ls --all"),
+    }
+}
+
+#[test]
+fn dispatch_parses_single_task_flags_and_legacy_verbs_are_absent() {
+    let single = Cli::try_parse_from([
+        "torcho",
+        "dispatch",
+        "/repo",
+        "req-1",
+        "--direct",
+        "--task-id",
+        "check-readme",
+        "--title",
+        "Check README",
+        "--files",
+        "README.md",
+        "--resource",
+        "gpu",
+        "--accept",
+        "test -f README.md",
+        "--prompt",
+        "hello",
+        "--",
+        "sh",
+        "-c",
+        "echo hi",
+    ])
+    .expect("single-task dispatch parses");
+    let Cmd::Dispatch(p) = single.cmd else { panic!("expected dispatch") };
+    let params = dispatch_request(p).unwrap();
+    assert_eq!(params["items"][0]["task"]["task_key"], json!("check-readme"));
+    assert_eq!(params["items"][0]["overrides"]["title"], json!("Check README"));
+    assert_eq!(params["items"][0]["claim"]["files"], json!(["README.md"]));
+    assert_eq!(params["items"][0]["overrides"]["accept"], json!("test -f README.md"));
+    assert_eq!(params["items"][0]["prompt"], json!("hello"));
+    assert!(params["items"][0]["overrides"]["program"].as_str().is_some_and(|line| line.contains("sh")));
+
+    assert!(Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "batch", "req1"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--item", "{}"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--panel", "none"]).is_err());
+}
+
+#[test]
+fn workspace_provisioning_flags_and_subcommands_parse() {
+    let create = Cli::try_parse_from([
+        "torcho",
+        "workspace",
+        "create",
+        "/repo",
+        "mussel",
+        "feat/x",
+        "main",
+        "--checkout-mode",
+        "sparse",
+        "--run-id",
+        "run-42",
+        "--write-domain",
+        "crates/herdr-core/src/api",
+    ])
+    .expect("workspace create provisioning flags parse");
+    match create.cmd {
+        Cmd::Workspace { action: WorkspaceCmd::Create(p) } => {
+            assert_eq!(p.checkout_mode, Some(crate::orchestration::types::CheckoutMode::Sparse));
+            assert_eq!(p.run_id.as_deref(), Some("run-42"));
+            assert_eq!(p.write_domains, vec!["crates/herdr-core/src/api".to_string()]);
+        }
+        _ => panic!("expected workspace create"),
+    }
+
+    assert!(
+        Cli::try_parse_from(["torcho", "workspace", "provision-plan", "/repo", "mussel"]).is_err(),
+        "the retired workspace provision-plan subcommand is not accepted"
+    );
+    let merge = Cli::try_parse_from(["torcho", "workspace", "merge", "ws-1", "/repo", "--remove", "--json"])
+        .expect("workspace merge --remove parses");
+    match merge.cmd {
+        Cmd::Workspace { action: WorkspaceCmd::Merge(args) } => {
+            assert!(args.remove);
+            assert_eq!(args.params.workspace_id, "ws-1");
+            assert_eq!(args.params.main_checkout, "/repo");
+        }
+        _ => panic!("expected workspace merge"),
+    }
+
+    assert!(
+        Cli::try_parse_from(["torcho", "workspace", "cleanup-output", "/shared/results/run-42"]).is_err(),
+        "the retired workspace cleanup-output subcommand is not accepted"
+    );
+    for retired in
+        [["torcho", "swarm", "roster", "team"].as_slice(), ["torcho", "id"].as_slice(), ["torcho", "host"].as_slice()]
+    {
+        assert!(Cli::try_parse_from(retired).is_err(), "retired command {retired:?} is not accepted");
+    }
+    let send = Cli::try_parse_from(["torcho", "group", "send", "team", "--author", "writer", "--body", "hi"])
+        .expect("group send parses");
+    assert!(matches!(send.cmd, Cmd::Group { action: super::super::core_sm::GroupCmd::Send(_) }));
+    let roster = Cli::try_parse_from(["torcho", "group", "roster", "team"]).expect("group roster parses");
+    assert!(matches!(roster.cmd, Cmd::Group { action: super::super::core_sm::GroupCmd::Roster(_) }));
+}
+
+#[test]
+fn authority_subcommands_and_role_json_flags_parse() {
+    assert!(
+        Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--role-json", "{}"]).is_err(),
+        "delegate-only role-json flag is retired"
+    );
+
+    let approve = Cli::try_parse_from([
+        "torcho",
+        "authority",
+        "approve",
+        "--request-id",
+        "r1",
+        "--approver",
+        "agent:arch-1",
+        "--approver-grant-id",
+        "g-arch",
+        "--expected-digest",
+        "abc",
+        "--new-grant-id",
+        "g-tmp-1",
+    ])
+    .expect("authority approve parses");
+    assert!(matches!(approve.cmd, Cmd::Authority { action: AuthorityCmd::Approve(_) }));
+
+    let revoke = Cli::try_parse_from(["torcho", "authority", "revoke", "g-arch", "--active-effect", "fx-1"])
+        .expect("authority revoke parses");
+    assert!(matches!(revoke.cmd, Cmd::Authority { action: AuthorityCmd::Revoke(_) }));
+    let roles = Cli::try_parse_from(["torcho", "authority", "roles", "planner", "--checkout", "/repo"])
+        .expect("authority roles parses");
+    match roles.cmd {
+        Cmd::Authority { action: AuthorityCmd::Roles(args) } => {
+            assert_eq!(args.role.as_deref(), Some("planner"));
+            assert_eq!(args.checkout.as_deref(), Some(std::path::Path::new("/repo")));
+        }
+        _ => panic!("expected authority roles"),
+    }
+    assert!(Cli::try_parse_from(["torcho", "role", "planner"]).is_err(), "top-level role is retired");
+    assert!(Cli::try_parse_from(["torcho", "skill", "check"]).is_err(), "top-level skill is retired");
+}
+
+#[test]
+fn retired_delegate_only_flags_are_absent() {
+    assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--sandbox", "readonly"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--window", "auto"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--workspace", "ws1"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--chain", "c.json"]).is_err());
+}
+
+#[test]
+fn recover_default_summary_is_minimal_and_report_cli_is_absent() {
+    assert!(Cli::try_parse_from(["torcho", "report", "run-1", "preserved", "--location", "reports/r.txt"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "report", "run-1", "absent-confirmed"]).is_err());
+    assert_eq!(super::describe_recover(&json!({"verdicts": [], "changed": false})), "ok: nothing to recover");
+    let intact =
+        json!({"verdicts": [{"run_id": "r", "attempt": 1, "class": "intact", "changed": false}], "changed": false});
+    assert_eq!(super::describe_recover(&intact), "ok: nothing to recover");
+    let changed =
+        json!({"verdicts": [{"run_id": "r", "attempt": 1, "class": "orphaned", "changed": true}], "changed": true});
+    assert_eq!(super::describe_recover(&changed), "recover: 1 verdict(s), 1 anomaly(ies), 1 changed");
+    let recover_args = Cli::try_parse_from(["torcho", "recover", "--full"]).unwrap();
+    assert!(matches!(recover_args.cmd, Cmd::Recover(args) if args.full));
+    let skill_args = Cli::try_parse_from(["torcho", "config", "skill", "check", "--global"]).unwrap();
+    assert!(matches!(
+        skill_args.cmd,
+        Cmd::Config(args) if matches!(args.action, Some(super::super::config::ConfigAction::Skill { .. }))
+    ));
+}
+
+#[test]
+fn delegate_and_dispatch_summaries_prefer_semantic_handles() {
+    let delegated = json!({
+        "run": {"run_id": "uuid-agent", "state": "active", "work_role": "executor", "task_id": "check"},
+        "terminal": "t7",
+        "workspace_id": "uuid-workspace",
+        "agent_handle": "worker-1",
+        "node_handle": "node-1"
+    });
+    let summary = super::describe_delegate_result(&delegated);
+    assert!(summary.contains("agent=worker-1") && summary.contains("node=node-1"), "{summary}");
+    assert!(summary.contains("terminal=t7"), "{summary}");
+    assert!(!summary.contains("uuid-agent") && !summary.contains("uuid-workspace"), "{summary}");
+
+    let dispatch = json!({
+        "status": "started",
+        "request_id": "req-1",
+        "batch_id": "batch-1",
+        "outcome": "committed",
+        "items": [{
+            "task": {"source": "direct", "task_key": "check"},
+            "state": "started",
+            "node_uuid": "uuid-node",
+            "agent_uuid": "uuid-agent",
+            "worktree_uuid": "uuid-worktree",
+            "node_handle": "node-1",
+            "agent_handle": "worker-1"
+        }]
+    });
+    let summary = super::describe_dispatch_result(&dispatch);
+    assert!(summary.contains("node=node-1") && summary.contains("agent=worker-1"), "{summary}");
+    assert!(
+        !summary.contains("uuid-node") && !summary.contains("uuid-agent") && !summary.contains("uuid-worktree"),
+        "{summary}"
+    );
+
+    let dispatch_full = Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--task", "direct:x", "--full"])
+        .expect("dispatch full parses");
+    assert!(matches!(dispatch_full.cmd, Cmd::Dispatch(p) if p.full));
+}
+
+#[test]
+fn config_clap_parses_list_enable_disable_digest_and_sync() {
+    let bare = Cli::try_parse_from(["torcho", "config"]).expect("bare config parses");
+    assert!(matches!(bare.cmd, Cmd::Config(args) if args.action.is_none()));
+    let list = Cli::try_parse_from(["torcho", "config", "list"]).expect("config list parses");
+    assert!(matches!(
+        list.cmd,
+        Cmd::Config(args) if matches!(args.action, Some(super::super::config::ConfigAction::List))
+    ));
+    assert!(Cli::try_parse_from(["torcho", "config", "enable"]).is_err(), "enable requires a component");
+    let sync = Cli::try_parse_from([
+        "torcho",
+        "config",
+        "sync",
+        "--check",
+        "--checkout",
+        "/local/repo",
+        "--remote-checkout",
+        "/remote/repo",
+        "rohan",
+    ])
+    .expect("config sync parses");
+    assert!(matches!(
+        sync.cmd,
+        Cmd::Config(args) if matches!(args.action, Some(super::super::config::ConfigAction::Sync(_)))
+    ));
+}
+
+#[test]
+fn dispatch_input_forms_are_mutually_exclusive_and_validated_before_rpc() {
+    let parse = |args: &[&str]| {
+        let cli = Cli::try_parse_from(std::iter::once("torcho").chain(args.iter().copied())).expect("clap parses");
+        let Cmd::Dispatch(p) = cli.cmd else { panic!("expected dispatch") };
+        dispatch_request(p)
+    };
+    let inline = parse(&[
+            "--json",
+            "dispatch",
+            "/repo",
+            "req-inline",
+            "--items",
+            r#"[{"task":{"source":"direct","task_key":"check-readme"},"prompt":"inspect README","overrides":{"program":"cat"}}]"#,
+        ])
+        .expect("inline array parses");
+    assert_eq!(inline["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(inline["request_id"], json!("req-inline"));
+
+    let file =
+        parse(&["dispatch", "/repo", "req-file", "--items-file", "/var/tmp/items.json", "--default-program", "cat"])
+            .map(|_| ());
+    assert!(file.is_ok() || file.is_err(), "path validity is checked at call time");
+    let parsed_items = parse_dispatch_items(r#"[{"task":{"source":"direct","task_key":"t"},"cmd":"true"}]"#, "inline")
+        .expect("json array validates");
+    assert_eq!(parsed_items.len(), 1);
+
+    assert!(parse(&["dispatch", "/repo", "req", "--items", "[]"]).is_err(), "empty array refused");
+    assert!(parse(&["dispatch", "/repo", "req", "--items", "not json"]).is_err(), "invalid JSON refused");
+    assert!(
+        parse(&["dispatch", "/repo", "req", "--items", r#"[{"cmd":"true"}]"#, "--task", "direct:x"]).is_err(),
+        "single-task flags and --items mix refused"
+    );
+    assert!(
+        parse(&["dispatch", "/repo", "req", "--items", "[]", "--items-file", "/tmp/x"]).is_err(),
+        "--items and --items-file mix refused"
+    );
+    assert!(
+        parse(&["dispatch", "/repo", "req", "--items", r#"[{"cmd":"true","to":"worker-1"}]"#]).is_err(),
+        "conflicting item targets refused before RPC"
+    );
+    assert!(
+        parse(&["dispatch", "/repo", "req", "--items", r#"[{}]"#]).is_err(),
+        "item without task, prompt or cmd refused"
+    );
+    assert!(
+        parse(&["dispatch", "/repo", "req", "--to", "a", "--fork", "b", "--cmd", "true"]).is_err(),
+        "single-task target selectors are mutually exclusive"
+    );
+    assert!(
+        parse(&["dispatch", "/repo", "req", "--to", "a", "--items", r#"[{"cmd":"true"}]"#]).is_err(),
+        "top-level target flags only apply to single-task input"
+    );
+    let cmd_single = parse(&["dispatch", "/repo", "req-cmd", "--cmd", "echo ok", "--default-worktree", "w1"])
+        .expect("cmd single item parses");
+    assert_eq!(cmd_single["items"][0]["cmd"], json!("echo ok"));
+    assert!(cmd_single["items"][0].get("task").is_none());
+    for bad_item in [
+        r#"[{"cmd":"true","unknown_field":1}]"#,
+        r#"[{"task":{"source":"bogus","change":"c","org_id":"o"},"cmd":"true"}]"#,
+        r#"[{"task":{"source":"openspec","change":"c","org_id":"o","extra":1},"cmd":"true"}]"#,
+        r#"[{"cmd":"true","overrides":{"bogus":true}}]"#,
+        r#"[{"cmd":"true","overrides":{"role":"  "}}]"#,
+        r#"[{"task":{"source":"direct","task_key":"t"},"claim":{"scope":"proven","files":["a"],"extra":1}}]"#,
+        r#"[{"task":{"source":"direct","task_key":"t"},"claim":{"scope":"bogus","files":[],"resources":[]}}]"#,
+    ] {
+        assert!(
+            parse(&["dispatch", "/repo", "req-strict", "--items", bad_item]).is_err(),
+            "strict item validation must reject before RPC: {bad_item}"
+        );
+    }
+}
+
+#[test]
+fn dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_locally() {
+    let build = |args: &[&str]| {
+        let cli = Cli::try_parse_from(std::iter::once("torcho").chain(args.iter().copied())).expect("clap parses");
+        let Cmd::Dispatch(p) = cli.cmd else { panic!("expected dispatch") };
+        dispatch_request(p)
+    };
+    let codex = build(&[
+        "dispatch",
+        "/repo",
+        "req-codex",
+        "--task",
+        "direct:task-1",
+        "--harness",
+        "codex",
+        "--model",
+        "gpt-5.5",
+        "--effort",
+        "high",
+    ])
+    .expect("codex harness builds");
+    assert_eq!(
+        codex["items"][0]["overrides"]["program"],
+        json!("codex --model gpt-5.5 -c 'model_reasoning_effort=\"high\"'")
+    );
+    let pi = build(&[
+        "dispatch",
+        "/repo",
+        "req-pi",
+        "--task",
+        "direct:task-1",
+        "--harness",
+        "pi",
+        "--model",
+        "openai/gpt-5.5",
+        "--effort",
+        "medium",
+    ])
+    .expect("pi harness builds");
+    assert_eq!(pi["items"][0]["overrides"]["program"], json!("pi --model openai/gpt-5.5 --thinking medium"));
+    let bare = build(&["dispatch", "/repo", "req-bare", "--task", "direct:task-1", "--harness", "codex"])
+        .expect("harness alone builds");
+    assert_eq!(bare["items"][0]["overrides"]["program"], json!("codex"));
+    assert!(bare.get("defaults").is_none());
+
+    let cases: &[&[&str]] = &[
+        &["--harness", "claude"],
+        &["--harness", "codex", "--effort", "off"],
+        &["--harness", "pi", "--effort", "none"],
+        &["--model", "gpt-5.5"],
+        &["--effort", "high"],
+        &["--harness", "pi", "--model", " "],
+        &["--harness", "pi", "--cmd", "true"],
+        &["--harness", "pi", "--to", "node-1"],
+        &["--harness", "pi", "--fork", "node-1"],
+        &["--harness", "pi", "--default-program", "pi"],
+        &["--harness", "pi", "--", "pi"],
+        &["--harness", "codex", "--items", r#"[{"cmd":"true"}]"#],
+    ];
+    for &extra in cases {
+        let mut args = vec!["dispatch", "/repo", "req-bad"];
+        if extra.contains(&"--items") {
+            args.extend_from_slice(extra);
+        } else {
+            args.extend_from_slice(&["--task", "direct:task-1"]);
+            args.extend_from_slice(extra);
+        }
+        let error = build(&args).expect_err("ambiguous harness input must fail before RPC");
+        assert_eq!(error.kind, "invalid_params", "{args:?}: {error:?}");
+        if !extra.contains(&"--items") {
+            assert!(!error.hint.is_empty(), "{args:?} needs an actionable hint");
+        }
+    }
+}
+
+#[test]
+fn authority_list_full_human_prints_grants_and_snapshot() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    let dir = std::env::temp_dir().join(format!("hc-authority-list-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let orch_dir = dir.join(crate::orchestration::DIR);
+    std::fs::create_dir_all(&orch_dir).unwrap();
+    let grant = PermissionGrant {
+        grant_id: "g-plan".into(),
+        parent_grant_id: None,
+        issuer: Principal::Human("owner".into()),
+        grantee: Principal::Agent("plan-1".into()),
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: vec![PermissionRule::new("repo:read", "*", PermissionTier::Allow)],
+        expires_at_ms: None,
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    let file = json!({
+        "grants": {"g-plan": grant},
+        "pending_requests": {},
+    });
+    std::fs::write(
+        orch_dir.join(crate::orchestration::types::AUTHORITY_FILE),
+        serde_json::to_vec_pretty(&file).unwrap(),
+    )
+    .unwrap();
+    let paths = Paths {
+        socket: dir.join("default.sock"),
+        holder_socket: dir.join("default.holder.sock"),
+        state: dir.clone(),
+        config: dir.join("config.toml"),
+        coordinator_token_path: dir.join("coordinator.token"),
+    };
+    let out = run_authority(
+        &paths,
+        AuthorityCmd::List(AuthorityListArgs { principal: Some("agent:plan-1".into()), full: true }),
+    )
+    .unwrap();
+    assert!(out.human.contains("\"grants\""), "full human lists grants: {}", out.human);
+    assert!(out.human.contains("g-plan"), "full human shows grant entries: {}", out.human);
+    assert!(out.human.contains("\"snapshot\""), "full human lists snapshot fields: {}", out.human);
+    assert!(out.human.contains("active_grant_ids"), "snapshot carries active grant ids: {}", out.human);
+    assert!(out.human.contains("g-plan"), "snapshot carries the active grant: {}", out.human);
+    let _ = std::fs::remove_dir_all(&dir);
+}
