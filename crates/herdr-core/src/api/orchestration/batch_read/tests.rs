@@ -41,6 +41,7 @@ fn run(id: &str) -> RunSnapshot {
             survival: "default".into(),
             reclaim_policy: "default".into(),
             terminal: None,
+            terminal_label: None,
             workspace_id: None,
             machine: None,
             change: "change".into(),
@@ -828,4 +829,64 @@ async fn terminal_read_bound_checks_original_binding_at_target() {
     drop(call);
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn all_orchestration_views_project_the_same_bound_terminal_label_and_clear_on_finish() {
+    let mut st = State::default();
+    let tid = st
+        .reg
+        .create(
+            crate::terminals::NewTerminal {
+                argv: vec!["sleep".into(), "30".into()],
+                cwd: "/".into(),
+                ..Default::default()
+            },
+            1000,
+        )
+        .unwrap();
+    let addr = crate::terminals::address(tid);
+    let label = st
+        .reg
+        .assign_terminal_label(
+            tid,
+            "ws-1",
+            Some("worker-1"),
+            crate::terminals::LabelSource::Workspace,
+            Some("owner-a"),
+        )
+        .unwrap();
+
+    let mut record = sample_record(NodeState::Active);
+    record.terminal = Some(addr.clone());
+    record.work_role = Some("executor".into());
+    st.orchestration.core.put_run(record.clone()).unwrap();
+    let node = NodeRow {
+        node_uuid: record.node_uuid.clone(),
+        handle: "node-1".into(),
+        revision: 1,
+        state: NodeState::Active,
+        attempt: record.attempt,
+        queue_reservation: None,
+        wait: None,
+        park_cause: None,
+        code_writers: Default::default(),
+        deterministic_receipt: None,
+        decision_cursor: None,
+    };
+    st.orchestration.core.insert_node(node).unwrap();
+    let run_snapshot = super::run_snapshot(&st, &record);
+    assert_eq!(run_snapshot.full.terminal_label.as_ref(), Some(&label));
+    assert_eq!(crate::api::orchestration::run_view_in_state(Some(&st), &record).terminal_label.as_ref(), Some(&label));
+    assert_eq!(st.reg.terminal_label_view(tid).as_ref(), Some(&label));
+    assert_eq!(st.reg.resolve_terminal_label_by_address(&addr).as_ref(), Some(&label));
+    assert_eq!(st.reg.terminals[&tid].terminal_label.as_ref(), Some(&label));
+
+    // Finishing the terminal clears every label projection immediately.
+    st.reg.finish(tid, Some(0), None, "exited", 2000);
+    assert_eq!(super::run_snapshot(&st, &record).full.terminal_label, None);
+    assert_eq!(crate::api::orchestration::run_view_in_state(Some(&st), &record).terminal_label, None);
+    assert_eq!(st.reg.terminal_label_view(tid), None);
+    assert_eq!(st.reg.resolve_terminal_label_by_address(&addr), None);
+    assert_eq!(st.reg.resolve_by_label("ws-1", "worker-1").unwrap_err().kind, "not_found");
 }

@@ -1,18 +1,29 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement single terminal label resolver
+* VERIFY Implement single terminal label resolver
 :PROPERTIES:
 :ID: tlc00001-0000-4000-8000-000000000001
 :HANDLE: implement-single-terminal-label-resolver
 :FILES: crates/herdr-core/src/terminals.rs,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现唯一校验、identity 解析和统一视图投影。
 *** Criteria
 重复拒绝；删除后不解析；workspace/dispatch/read/kill 标签一致。
+** Evidences
+*** [PASS] 2026-12-26T17:33:28.611Z Single terminal label resolver, unified view projection, OpenRPC schema update, and strict ~tspec~ validation pass on 777d5447
+:PROPERTIES:
+:ID: 6ec9807c-1958-4312-849f-76bfd04247b7
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: ef0c5df190fefb9d399d281c48e41e0872a56e2c3277caacab1e0baa1c57a3dd
+:RECORDED_AT: 2026-12-26T17:33:28.611Z
+:END:
+Base commit: 777d5447 (origin/master). Added ~SPACE_LABEL~, ~KIND_LABEL_TAKEN~, ~KIND_LABEL_FORBIDDEN~, ~LabelSource~, ~TerminalLabel~, pure validators ~check_label_value~ and ~check_space~, optional persisted ~Terminal::terminal_label~, and pure ~Registry~ methods ~assign_terminal_label~, ~resolve_by_label~, ~resolve_terminal_label~, ~terminal_label_view~, and ~resolve_terminal_label_by_address~ in ~crates/herdr-core/src/terminals.rs~. Duplicate labels in the same space fail with ~label_taken~ pointing at the existing terminal identity without auto-suffixing; cross-space duplicates are permitted; owner mismatches fail with ~forbidden~; generated labels use the permanent terminal address; finished or removed terminals release labels and fail closed with ~not_found~; mismatched ~terminal_id~ fails closed. Reused ~crate::terminals::SPACE_LABEL~ in ~crates/herdr-core/src/api/orchestration/window.rs~. Projected optional ~terminal_label~ from the single resolver into ~RunView~, ~ReadResult~, and ~BatchItemView~ across ~crates/herdr-core/src/api/types/orchestration.rs~, ~crates/herdr-core/src/api/types/mod.rs~, ~crates/herdr-core/src/api/terminal_io.rs~, ~crates/herdr-core/src/api/orchestration/mod.rs~, ~crates/herdr-core/src/api/orchestration/batch_read.rs~, and ~crates/herdr-core/src/api/batch.rs~. Regenerated ~schema/hc.openrpc.json~ (88 additive lines). Added unit tests ~terminal_label_enforces_uniqueness_owner_spaces_and_identity_authority~ and ~all_orchestration_views_project_the_same_bound_terminal_label_and_clear_on_finish~. Added ~VERIFY~ to ~#+TODO:~ in ~tasks.org~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~m0~ with ~HC_UPDATE_SCHEMA=1~ (13/13); ~terminals::~ (11/11); ~api::orchestration::batch_read~ (14/14); ~api::orchestration::window~ (5/5); ~api::orchestration::run~ (7/7); ~tspec change validate terminal-label-convergence --strict --no-cache~ (valid). Installed torcho-core current directory untouched.
 * TODO Verify installed labels and placement
 :PROPERTIES:
 :ID: tlc00002-0000-4000-8000-000000000002

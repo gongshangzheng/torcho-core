@@ -506,6 +506,8 @@ pub struct ReadResult {
     /// lost its place; what it read before that is there).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_label: Option<crate::terminals::TerminalLabel>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]

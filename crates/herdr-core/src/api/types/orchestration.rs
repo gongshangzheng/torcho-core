@@ -215,6 +215,8 @@ pub struct RunView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_label: Option<crate::terminals::TerminalLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,

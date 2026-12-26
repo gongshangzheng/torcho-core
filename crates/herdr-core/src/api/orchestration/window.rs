@@ -5,7 +5,7 @@ use crate::rpc::RpcError;
 use crate::runtime::Core;
 
 pub(super) const KIND_DESKTOP_SPACE: &str = "desktop_space_unavailable";
-pub(super) const SPACE_LABEL: &str = "herdr.space";
+pub(super) use crate::terminals::SPACE_LABEL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Window {
