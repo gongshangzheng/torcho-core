@@ -18,6 +18,7 @@ use std::path::Path;
 
 pub mod decision_tree;
 pub mod handoff;
+pub mod handoff_portable;
 
 pub use handoff::{
     HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,

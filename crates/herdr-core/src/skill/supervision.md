@@ -5,20 +5,17 @@ description: "Use torcho for supervised multi-agent state-machine actions: deleg
 
 # torcho: model-facing state-machine actions
 
-This is the model-facing action guide for torcho. It keeps only the
-state-machine actions a model uses to plan, dispatch, observe, and finish
-supervised work. Use `torcho <command> --help` for the complete command-line
-surface. One command sends one API request; `--json` selects machine output.
-With `--json`, a failure writes exactly one parseable JSON line on stderr,
-leaves stdout empty, and keeps its exit code; the failing layer decides the
-shape. A missing argument is a usage envelope and exits `2`:
+This guide covers the state-machine actions a model uses to plan, dispatch,
+observe, and finish supervised work. Use `torcho <command> --help` for the
+full command line. One command sends one API request; `--json` selects machine
+output. With `--json`, failures write one JSON line on stderr and keep their
+exit code. A missing argument is a usage envelope and exits `2`:
 `{"error":{"kind":"usage","message":...,"hint":...}}`. A dispatch input
 pre-check is a refusal and exits `12`:
 `{"status":"refused","error":{"kind":"invalid_params","message":...,"hint":...}}`.
 `--help` and `--version` still print to stdout and exit `0`, and arguments
 after `--` stay the program's own rather than torcho's options.
-For ordinary terminals use `hc` and `hc --skill`; use `torcho --skill` for
-this guide.
+Use `hc --skill` for ordinary terminals and `torcho --skill` for this guide.
 
 ## State machine
 
@@ -40,30 +37,22 @@ this guide.
 
 ## Task actions
 
-- `torcho dispatch <checkout> <request-id>` is the sole dispatch verb; it
-  admits one task or a batch of items through one `batch.dispatch` request and
-  never keeps the retired `delegate` name. Its three input forms are mutually
-  exclusive: single-task CLI flags (`--task <selector>`, `--direct`,
-  `--task-id <key>`, `--title <text>`, `--files <pattern>`,
-  `--whole-repo`, `--resource <token>`, `--prompt <text>`, `--role`,
-  `--accept <cmd>`, `--default-worktree <id>`, `--default-program <command>`,
-  `--to <handle>`, `--fork <handle>`, `--cmd <shell>`, `--harness <codex|pi>`,
-  `--model <id>`, `--effort <level>`, program argv after `--`), inline JSON
-  array `--items '<json>'`, or
-  `--items-file <path|->` (with `-` reading stdin). Global `--json` only
-  selects output format. Mixing input forms, invalid JSON, an empty array, an
-  item without task/prompt/cmd, or an item selecting more than one of
-  `to`/`fork`/`cmd` is refused before any RPC with exit code `12`. Single-task
+- `torcho dispatch <checkout> <request-id>` admits one task or a batch through
+  one `batch.dispatch` request; the retired `delegate` verb is gone. Its three
+  input forms are exclusive: single-task flags (task fields plus `--to`,
+  `--fork`, `--cmd <shell>`, `--harness <codex|pi>`, `--model`, `--effort`,
+  and program argv after `--`), inline `--items '<json>'`, or `--items-file
+  <path|->`. Mixing forms, invalid JSON, an empty array, an item without
+  task/prompt/cmd, or more than one of `to`/`fork`/`cmd` refuses before RPC
+  with exit `12`. Single-task
   `--harness codex|pi` builds `overrides.program`: codex emits
   `-c model_reasoning_effort=<level>` (levels
   `none|minimal|low|medium|high|xhigh|max|ultra|persistent`), pi emits
   `--thinking <level>` (`off|minimal|low|medium|high|xhigh|max`); both emit
   `--model <id>` when given. Example:
   `torcho dispatch <checkout> <req> --task direct:x --harness codex --effort high`.
-  Unknown harness/effort, `--model` or `--effort` without `--harness`, or mixing
-  with `--cmd`/`--to`/`--fork`/`--default-program`/trailing program/`--items`
-  refuses pre-RPC with exit `12`. Model ids pass through without a catalog check
-  (the harness checks model-effort fit); batch items set `overrides.program`.
+  Unknown harness/effort or mixing `--harness` with a target/program source
+  refuses pre-RPC with exit `12`. Model ids pass through unchecked.
 - Every dispatch item selects at most one target: omitted creates a new Agent
   and worktree; `to` (`--to <handle>`) reuses an existing Agent and its
   worktree without creating Agent or worktree, serializing several items for
@@ -88,22 +77,13 @@ this guide.
   --source-session <JSON>` persists the handoff; Mode A requires a target
   matching the source agent, provider, model, and account home, while Mode B
   compacts the source session privately (falling back to a bounded offline
-  summary) before the source exits. Portable mode accepts only an agy source
-  to a pi target: it reads the named agy conversation transcript, excludes
-  reasoning, raw tool records and attachments, redacts recognizable
-  credentials before snapshots or delivery, and bounds the final rendered
-  handoff to 16000 estimated tokens and 64000 bytes. It always starts a fresh
-  pi session with `--session-id`, delivers the context as the first message,
-  records source and target session references plus delivery evidence, and
-  completes only when the target reports it started work. Successors see
-  `TORCHO_HANDOFF_MODE` and, in Mode A only, `TORCHO_HANDOFF_SESSION`.
-- `torcho handoff conversation <handoff_id> --source-conversation <agy-id>
+  summary) before the source exits. Portable mode imports a filtered, redacted
+  agy conversation into a fresh pi session and confirms delivery. Successors see
+  `TORCHO_HANDOFF_MODE` and, in Mode A only, `TORCHO_HANDOFF_SESSION`. Offline
+  `torcho handoff conversation <handoff_id> --source-conversation <agy-id>
   --target-cwd <dir> --target-role <role> --next-steps <text> --reason <text>`
-  imports an explicitly named offline agy conversation into a new pi session;
-  it neither reads nor changes source workspace bindings and grants no
-  workspace write permission. Use `torcho handoff launch <handoff_id>` to
-  start the new session and `torcho handoff get <handoff_id>` to read its
-  snapshot metadata, target session reference and delivery result.
+  imports without touching source bindings or grants; `launch` starts it and
+  `get` reports its snapshot, session and delivery result.
 - `torcho ls` lists attention runs by default (`active`, `waiting`,
   `verifying`, `failed`) as compact one-line rows
   `<handle> · <state> · <work_role> · <title>`; it reports how many hidden

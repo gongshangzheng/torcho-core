@@ -2109,6 +2109,7 @@ mod tests {
             ("group create".into(), "group.create"),
             ("group claim".into(), "group.claim"),
             ("handoff request".into(), "handoff.request"),
+            ("handoff conversation".into(), "handoff.request"),
             ("handoff get".into(), "handoff.get"),
             ("handoff ls".into(), "handoff.list"),
             ("handoff launch".into(), "handoff.launch"),
