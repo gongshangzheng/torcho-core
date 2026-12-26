@@ -367,3 +367,52 @@ fn report_cli_is_absent_and_plain_errors_differ_from_json_errors() {
     assert!(!unavailable_stderr.contains("Usage:") && !unavailable_stderr.contains("stack backtrace"));
     std::fs::remove_file(state_dir.join("test")).expect("clean block file");
 }
+
+#[test]
+fn isolated_diagnostics_cover_settled_registry_and_keep_hc_and_config_list() {
+    let s = session();
+
+    let missing_batch = ["get", "--batch", "missing-cjd00002-batch"];
+    assert_plain_error(&torcho(&s, &missing_batch), 3, "unknown IDs");
+    let mut missing_batch_json = vec!["--json"];
+    missing_batch_json.extend_from_slice(&missing_batch);
+    let nf = torcho(&s, &missing_batch_json);
+    assert_json_error(&nf, 3, "not_found", "unknown IDs");
+    let nf_stderr = String::from_utf8_lossy(&nf.stderr);
+    assert!(!nf_stderr.contains("Usage:") && !nf_stderr.contains("stack backtrace"));
+
+    let barrier_denied = s
+        .program(torcho_bin())
+        .env("TORCHO_RUN_ID", "run-cjd00002")
+        .args(["barrier", "clear", "--reason", "check"])
+        .output()
+        .expect("torcho barrier clear plain");
+    assert_plain_error(&barrier_denied, 1, "coordinator credentials");
+    let barrier_denied_json = s
+        .program(torcho_bin())
+        .env("TORCHO_RUN_ID", "run-cjd00002")
+        .args(["--json", "barrier", "clear", "--reason", "check"])
+        .output()
+        .expect("torcho barrier clear json");
+    assert_json_error(&barrier_denied_json, 1, "role_denied", "coordinator credentials");
+
+    let hc_usage = s.cmd().args(["get", "t1", "--no-such-flag"]).output().expect("hc piped usage");
+    assert_eq!(hc_usage.status.code(), Some(2));
+    assert!(hc_usage.stdout.is_empty());
+    let hc_err: Value = serde_json::from_slice(&hc_usage.stderr).expect("hc keeps piped JSON errors");
+    assert_eq!(hc_err["error"]["kind"], "usage", "{hc_err}");
+
+    let mut offline = Session::new();
+    offline.env.push(("PATH".into(), "/usr/bin:/bin".into()));
+    let piped_plain = torcho(&offline, &["config", "list"]);
+    let explicit_json = torcho(&offline, &["--json", "config", "list"]);
+    let expanded = torcho(&offline, &["--json", "config", "list", "--full"]);
+    assert!(piped_plain.status.success() && explicit_json.status.success() && expanded.status.success());
+    assert!(piped_plain.stderr.is_empty() && explicit_json.stderr.is_empty());
+    let plain_val: Value = serde_json::from_slice(&piped_plain.stdout).expect("piped config list JSON");
+    let json_val: Value = serde_json::from_slice(&explicit_json.stdout).expect("explicit --json config list");
+    let full_val: Value = serde_json::from_slice(&expanded.stdout).expect("full config list JSON");
+    assert_eq!(plain_val, json_val, "piped config list stays identical to --json");
+    assert!(plain_val["summary"].is_string() && plain_val.get("policy_digest").is_none());
+    assert!(full_val["policy_digest"].is_string() && expanded.stdout.len() > explicit_json.stdout.len());
+}
