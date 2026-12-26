@@ -1,6 +1,8 @@
 /target
 /.local
 /AGENTS.local.md
+/.agents/
+/tmp/
 
 /.pi/
 /.orch/reports/
