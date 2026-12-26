@@ -141,7 +141,16 @@ pub fn close_wait_batch(
     turns: &mut [TurnDelivery],
     batch_id: &str,
     reason: WaitCloseReason,
-) -> WaitBatchPartition {
+) -> Result<WaitBatchPartition, RpcError> {
+    if reason == WaitCloseReason::AllReady
+        && turns.iter().any(|turn| turn.batch_id.as_deref() == Some(batch_id) && turn.state != DeliveryState::LockedReady)
+    {
+        return Err(RpcError::new(
+            "invalid_transition",
+            format!("batch {batch_id} cannot close as all_ready while awaiting members remain"),
+            "close on deadline or cancellation, or wait until every locked member is ready",
+        ));
+    }
     let mut completed = Vec::new();
     let mut pending = Vec::new();
     for turn in turns.iter_mut() {
@@ -153,8 +162,7 @@ pub fn close_wait_batch(
                 let next = transition_delivery(
                     turn,
                     DeliveryEvent::WaitClosed { batch_id: batch_id.to_string(), reason },
-                )
-                .expect("locked ready closes cleanly");
+                )?;
                 *turn = next.clone();
                 if matches!(reason, WaitCloseReason::AllReady | WaitCloseReason::Deadline) {
                     completed.push(next);
@@ -164,8 +172,7 @@ pub fn close_wait_batch(
                 let next = transition_delivery(
                     turn,
                     DeliveryEvent::WaitClosed { batch_id: batch_id.to_string(), reason },
-                )
-                .expect("locked awaiting releases cleanly");
+                )?;
                 *turn = next.clone();
                 if reason == WaitCloseReason::Deadline {
                     pending.push(next);
@@ -174,7 +181,7 @@ pub fn close_wait_batch(
             _ => {}
         }
     }
-    WaitBatchPartition { batch_id: batch_id.to_string(), close_reason: reason, completed, pending }
+    Ok(WaitBatchPartition { batch_id: batch_id.to_string(), close_reason: reason, completed, pending })
 }
 
 /// Only committed deliveries whose recipient is verified idempotent-by-key may

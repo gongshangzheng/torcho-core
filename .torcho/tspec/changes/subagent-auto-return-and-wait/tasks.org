@@ -44,17 +44,18 @@ Recorder: core-verify-15. Reviewed commit 06d46538 (merged at 31423fa0) against 
 :RECORDER: core-verify-15
 :END:
 Accepted by core-verify-15 after independent verification.
-* TODO Verify concurrency and late results
+* VERIFY Verify concurrency and late results
 :PROPERTIES:
 :ID: sar00002-0000-4000-8000-000000000002
 :HANDLE: verify-concurrency-and-late-results
 :DEPENDS_ON: sar00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence auto_return -- --test-threads=1
+:DRIVER: orca
 :END:
 隔离覆盖两个 wait、超时、迟到、重复事件和权限拒绝；运行 tspec 严格校验。
 *** Criteria
-同一批次内同时观察就绪项提交和未就绪项释放；记录可信接收确认或保持未确认。~tspec change validate subagent-auto-return-and-wait --strict --full~ 通过。
+同一批次内同时观察就绪项提交和未就绪项释放；记录可信接收确认或保持未确认。~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ 通过。
 对应 Scenario: Timeout reports truthfully、Concurrent waits and restart do not duplicate a delivery、An ambiguous send remains unconfirmed、Cancellation releases unfinished delivery ownership
 互换申请与等待的先后顺序，核对唤醒、锁、截止时间、迟到结果与关闭次数；检查空闲期间无额外模型调用、重启后无重复投递、权限收窄后无历史计数泄露。
 对应 Scenario: Waiting approver resumes the same batch、Approval cannot extend or reopen a wait
@@ -62,6 +63,16 @@ Accepted by core-verify-15 after independent verification.
 对应 Scenario: Harness idle cannot bypass the current node
 核对目标宿主收到的投递方式、轮次和顺序：运行中收到 ~steer~，原队头结束并释放后才交付下一项；关联审批通过 ~follow-up~ 恢复原队头。不以队列中的记录代替实际接收证据。
 对应 Scenario: Direct agents and distinct worktrees use different scopes、Counts coalesce without disclosing revoked visibility、Permission facts remain distinct from count updates
+** Evidences
+*** [PASS] 2026-12-26T18:22:19.589Z AllReady guard, concurrent wait/restart/late-result tests, isolated E2E, and strict ~tspec~ validation pass on c0c7f97b
+:PROPERTIES:
+:ID: b8743b95-084e-4c28-ab6e-55d93255bdfb
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 8016e584538e4514e3a0ba69c7ac1192c3451eb04a7a4e732a0a1948ee10aedb
+:RECORDED_AT: 2026-12-26T18:22:19.589Z
+:END:
+Base commit: c0c7f97b (origin/master). Addressed hagfish notes: changed ~close_wait_batch~ in ~crates/herdr-core/src/orchestration/auto_return.rs~ to return ~Result<WaitBatchPartition, RpcError>~ and reject ~WaitCloseReason::AllReady~ before mutating any turn when awaiting members remain (removing the prior ~.expect~ panic risk). Added ~all_ready_refuses_while_awaiting_members_remain_without_partial_mutation~ and ~concurrent_waits_and_restart_round_trip_preserve_single_winner_and_key~ (competing wait threads, JSON round-trip preserving ~delivery_key~/~batch_id~/~state~, and closed approval-wait rejecting late ~DecisionObserved~) in ~crates/herdr-core/src/orchestration/auto_return/tests.rs~. Added isolated E2E test ~auto_return_wait_timeout_late_result_and_restart_do_not_duplicate~ in ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ covering live ~torcho dispatch~, server restart without duplicate terminals/workspaces, ~AllReady~ refusal, deadline ~completed~/~pending~ partition, late-result individual commit, unverified-idempotency retry blocking, and key-checked acknowledgement. Updated ~sar00002~ Criteria from ~--strict --full~ to ~--strict --no-cache~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~ in isolated temp XDG/~HC_SESSION~: ~cargo check --locked -p herdr-core --tests~ (pass); ~orchestration::auto_return~ (8/8); ~orchestration_cli_convergence auto_return~ (1/1); ~orchestration_cli_convergence~ (19/19); ~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ (valid). Installed torcho-core current directory untouched.
 * TODO Add opt-in Pi result delivery
 :PROPERTIES:
 :ID: sar00003-0000-4000-8000-000000000003
