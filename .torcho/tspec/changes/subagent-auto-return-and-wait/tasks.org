@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement durable auto-return and wait lock
+* DONE Implement durable auto-return and wait lock
 :PROPERTIES:
 :ID: sar00001-0000-4000-8000-000000000001
 :HANDLE: implement-durable-auto-return-and-wait-lock
@@ -25,6 +25,25 @@
 :RECORDED_AT: 2026-12-26T18:16:42.334Z
 :END:
 Base commit: 2ad8d10b (origin/master). Audited existing code (~terminal_io.rs::parent_return_text~, ~core_store/outbox.rs~, ~batch_dispatch.rs~) and added ~crates/herdr-core/src/orchestration/auto_return.rs~ (exported from ~orchestration/mod.rs~) with ~auto_return/tests.rs~. Implemented ~DeliveryState~, ~WaitCloseReason~, ~DeliveryEvent~, ~TurnDelivery~, closed ~transition_delivery~ matching ~fsms/subagent-auto-return.mmd~, ~close_wait_batch~ (mutually exclusive ~completed~/~pending~ partitions on deadline; individual commit + release on cancellation), ~can_retry_delivery~ (requires verified recipient idempotency), ~wrap_turn_result~ (~<torcho id="...">~ with optional verified machine attribute, XML escaping, and ~None~ on missing address so no placeholder tag is emitted), ~WaitApprovalState~/~WaitApprovalEvent~/~transition_wait_approval~ matching ~fsms/authority-wait-resume.mmd~, and ~CountFact~/~coalesce_count_facts~ (merges first-old/last-new, drops net-zero and stale visibility epochs). Added ~VERIFY~ to ~#+TODO:~ in ~tasks.org~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~orchestration::auto_return~ (6/6); ~api::orchestration::terminal_io~ (1/1); ~orchestration::core_store~ (30/30); ~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ (valid). Left ~sar00002~ (E2E concurrency/late-result verification) and ~sar00003~ (opt-in ~pi-result~) separate as subsequent leaves. Installed torcho-core current directory untouched.
+*** [PASS] 2026-12-26T18:18:55.768Z Independent verification PASS on 31423fa0 (06d46538): auto-return FSM, wait-batch partition, XML wrapper, wait-resume FSM, and fact coalescing
+:PROPERTIES:
+:ID: 3fedbf20-7593-4625-a30b-4fcc792d454a
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 5f2e0ef809f2654ac9fa11f7962489dc60d7046c8db8f2971a69d030b709bbe7
+:RECORDED_AT: 2026-12-26T18:18:55.768Z
+:END:
+Recorder: core-verify-15. Reviewed commit 06d46538 (merged at 31423fa0) against ~sar00001~ Criteria and ~fsms/subagent-auto-return.mmd~ + ~fsms/authority-wait-resume.mmd~: ~transition_delivery~ matches every state/event transition in ~subagent-auto-return.mmd~ (rejecting blank ~batch_id~, mismatched ~batch_id~/~delivery_key~, and unlisted pairs); ~close_wait_batch~ partitions ~completed~ and ~pending~ mutually exclusively on ~Deadline~ and commits ready members individually without batch response on ~Cancelled~; ~can_retry_delivery~ permits retry only for committed deliveries with verified recipient idempotency; ~wrap_turn_result~ escapes XML (~&~, ~<~, ~>~, ~"~), includes optional verified ~machine~, and returns ~None~ when ~verified_terminal~ is missing/blank or ~binding_unknown~ is true; ~transition_wait_approval~ matches ~authority-wait-resume.mmd~; ~coalesce_count_facts~ drops stale visibility epochs, keeps first old and last new count per ~(recipient, kind)~, and drops net-zero updates. Non-blocking observations for ~sar00002~: (1) ~auto_return.rs~ functions are pure library primitives pending runtime/queue/persistence wiring and E2E concurrency/restart verification; (2) ~close_wait_batch~ leaves non-~LockedReady~ members untouched if called with ~AllReady~. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~orchestration::auto_return~ (6/6); ~api::orchestration::terminal_io~ (1/1); ~orchestration::core_store~ (30/30); ~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T18:18:55.935Z Accepted by core-verify-15
+:PROPERTIES:
+:ID: bf441ee8-db2c-4ce7-9f7c-ccfef8a3370e
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 5f2e0ef809f2654ac9fa11f7962489dc60d7046c8db8f2971a69d030b709bbe7
+:RECORDED_AT: 2026-12-26T18:18:55.935Z
+:RECORDER: core-verify-15
+:END:
+Accepted by core-verify-15 after independent verification.
 * TODO Verify concurrency and late results
 :PROPERTIES:
 :ID: sar00002-0000-4000-8000-000000000002
