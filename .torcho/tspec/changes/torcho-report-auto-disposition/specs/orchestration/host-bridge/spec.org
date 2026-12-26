@@ -1,0 +1,22 @@
+#+TITLE: orchestration/host-bridge Spec Delta
+
+* ADDED Requirements
+
+** Requirement: torcho report leaves the model CLI while run.report RPC and schema stay
+~torcho~ SHALL NOT provide a ~report~ subcommand, alias, or report flags such as ~--capability-token~ or ~--location~. Help and skill texts SHALL omit it. The ~run.report~ RPC, ~RunReportParams~, OpenRPC entry, and ~run.report (own attempt)~ permission SHALL remain registered and unchanged.
+
+*** Scenario: report invocations fail as unknown subcommands without RPC
+- *WHEN* a caller runs ~torcho report r1 preserved --location reports/x.txt~ or ~torcho report --help~ with no core running
+- *THEN* clap exits with code 2 on stderr and starts no core or RPC
+
+*** Scenario: root help and skill texts omit report command
+- *WHEN* a caller reads ~torcho --help~, ~torcho --skill~ and the installed ~skills/torcho/SKILL.md~
+- *THEN* none presents a report command and the manual describes Core's automatic settle capture
+
+*** Scenario: capability and generation flags are no longer model CLI flags
+- *WHEN* the clap tree of ~torcho~ is inspected
+- *THEN* no model-facing verb exposes ~--capability-token~ or ~--generation~ flags
+
+*** Scenario: run.report RPC and role permission remain registered
+- *WHEN* ~METHOD_NAMES~, ~schema/hc.openrpc.json~ and role operation views are inspected
+- *THEN* ~run.report~ is present in all three, and tests list it as API-only without a CLI verb mapping

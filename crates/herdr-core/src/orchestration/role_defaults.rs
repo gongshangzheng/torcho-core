@@ -6,16 +6,7 @@
 
 use crate::orchestration::roles::WorkRole;
 
-pub const REPORT_CONTRACT: &str = "\
-## Report contract
-
-End the final reply with these three labeled lines in order, each label on its own line:
-
-Conclusion: <one-sentence conclusion>
-Evidence: <commands actually run and their observed results, or an absolute report path>
-Uncovered: <what was not covered; write none when complete>
-
-Evidence must state commands that were actually run and their observed results. When blocked, record the problem under Uncovered and report observed facts. The runtime captures the final trailing output as the run report; no reporting command is required, and this contract does not change acceptance or verification.";
+pub use crate::guidance::REPORT_CONTRACT;
 
 const ARCHITECT: &str = "\
 ## Role contract: architect

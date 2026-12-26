@@ -1,0 +1,60 @@
+#+TITLE: orchestration/roles-and-reports Spec Delta
+
+* MODIFIED Requirements
+
+** Requirement: The report is the worker's trailing output captured at settle
+Core SHALL capture the report from the settling worker terminal without a reporting command. Non-empty trailing text SHALL be stored under ~reports/<run_id>-<attempt>.txt~ (within the byte cap) and recorded as ~preserved~. Only a successful read of whitespace-only text SHALL be recorded as ~absent-confirmed~ with Core's reason and basis. Read failures or ambiguous ownership SHALL stay ~unknown~.
+
+*** Scenario: Report is captured without a reporting command
+- *WHEN* a worker finishes with non-empty final output and calls no reporting command
+- *THEN* Core stores the trailing body beside the record and ~report_disposed~ sees it as preserved
+
+*** Scenario: Tail is taken at settle time
+- *WHEN* the run settles
+- *THEN* the captured tail is read from the terminal at settle time, not an earlier read
+
+*** Scenario: Silence after the last turn is an absent report
+- *WHEN* Core's settle-time screen read succeeds and the screen contains only whitespace, with no reporting call by the worker
+- *THEN* no body file is written and Core records ~absent-confirmed~ with ~EMPTY_REASON~ and a confirmation basis naming the screen source and terminal address
+
+*** Scenario: Unreadable screen or missing snapshot stays unknown
+- *WHEN* the live screen is absent and the snapshot is missing or undecodable, or the terminal address has no local id
+- *THEN* Core writes no body file or basis and leaves report status ~unknown~ so ~report_disposed~ is false
+
+*** Scenario: Ambiguous terminal attribution writes no disposition
+- *WHEN* multiple non-terminal runs share the settling terminal address
+- *THEN* Core records a diagnostic and disposes none of their reports
+
+** Requirement: Report disposition is a fact, never an inference
+A report SHALL be ~preserved~ only with a stored non-empty body location, or ~absent-confirmed~ only with non-empty reason and Core basis. A phase transition or bare ~location~ string SHALL NOT imply disposition; incomplete absent facts SHALL count as unknown at the gate. Recorded dispositions SHALL NOT be overwritten by later settle sightings or late jobs.
+
+*** Scenario: Settled is not preserved
+- *WHEN* a run settles and Core has not yet recorded a disposition (or the read failed), leaving status ~unknown~
+- *THEN* its report state is unknown and reclamation reports ~report_not_disposed~
+
+*** Scenario: Absent report needs both reasons
+- *WHEN* an ~absent-confirmed~ disposition carries a reason reference but no confirmation basis
+- *THEN* the disposition is treated as unknown and blocks reclamation
+
+*** Scenario: Orphan stale location is not promoted to preserved
+- *WHEN* an orphaned record has ~status = unknown~ with a non-null ~location~ and capture is unavailable
+- *THEN* orphan convergence still handles handover and cancellation but leaves report ~unknown~
+
+*** Scenario: Repeated settle is idempotent
+- *WHEN* ~preserved~ or ~absent-confirmed~ is already recorded and a duplicate settle or queued job arrives
+- *THEN* the record and any stored body file remain unchanged
+
+** Requirement: Reporting changes no state
+Recording a report disposition SHALL change no run state, SHALL NOT move a run to ~Verified~, and SHALL satisfy the gate only for its own attempt. Core SHALL settle dispositions automatically without a ~torcho report~ CLI command. The ~run.report~ RPC, schema, and ~run.report (own attempt)~ permission SHALL remain with existing auth and attempt checks.
+
+*** Scenario: Reporting cannot verify a settled run
+- *WHEN* a disposition is recorded for a settled run whose acceptance commands have not passed
+- *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
+
+*** Scenario: Automatic disposition satisfies only the report gate
+- *WHEN* Core records ~preserved~ or ~absent-confirmed~ at settle
+- *THEN* ~report_not_disposed~ no longer blocks reclamation while exit proof, workspace settlement and independent acceptance gates are still required
+
+*** Scenario: run.report RPC auth and attempt binding are unchanged
+- *WHEN* ~run.report~ RPC is called with a missing or foreign token, wrong generation, mismatched attempt, or out-of-window state
+- *THEN* the RPC refuses with its existing typed error and leaves the report unchanged

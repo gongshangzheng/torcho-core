@@ -1,0 +1,56 @@
+#+TITLE: orchestration/cli-error-and-guidance Spec Delta
+
+* ADDED Requirements
+
+** Requirement: Plain torcho errors render short text while --json keeps one structured object
+~torcho~ error output SHALL depend only on explicit ~--json~. Without it, stderr SHALL print short ~error:~ and optional ~hint:~ text with unchanged exit codes and empty stdout. With ~--json~, stderr SHALL carry one JSON error or refusal line. Success channel selection and ~hc~ error behavior SHALL remain unchanged.
+
+*** Scenario: dispatch pre-validation refusal is short text without --json
+- *WHEN* ~torcho dispatch --items '[]'~ runs with piped streams and no ~--json~
+- *THEN* it exits 12 with empty stdout and 1-2 text lines starting with ~error: ~ naming the non-empty-array reason
+
+*** Scenario: dispatch pre-validation refusal with --json is one JSON line
+- *WHEN* ~torcho --json dispatch --items '[]'~ runs
+- *THEN* it exits 12 with one stderr line parsing as JSON with ~status = "refused"~ and ~error.kind = "invalid_params"~
+
+*** Scenario: invalid group mode follows --json and keeps exit code 6
+- *WHEN* ~torcho group create --group g1 --mode bogus --owner me~ runs without and with ~--json~
+- *THEN* plain mode exits 6 with short text containing ~unknown group mode~ and JSON mode exits 6 with one JSON line carrying ~invalid_params~
+
+*** Scenario: core unavailable is short text without --json and JSON with --json
+- *WHEN* ~torcho ls~ and ~torcho --json ls~ run in an isolated session whose state dir path is a regular file
+- *THEN* both exit 5 with empty stdout; plain prints ~error:~ text and ~--json~ prints one JSON object with ~error.kind = "unavailable"~
+
+*** Scenario: hc error formatting is unchanged
+- *WHEN* ~hc~ exits with an RPC or usage error
+- *THEN* its stderr format and exit code match its pre-change behavior
+
+** Requirement: config list default JSON and piped behavior stay explicit contracts
+~torcho config list~ SHALL keep compact summary JSON (~summary~ and anomalous ~components~) while ~--full~ SHALL expand components, ~peers~ and ~policy_digest~. Piped or ~--json~ stdout SHALL emit ~Out.json~ as for other commands. Piped plain JSON behavior SHALL be documented with callers and evidence, not silently changed.
+
+*** Scenario: compact config list is smaller than --full and piped plain matches --json
+- *WHEN* ~torcho config list~, ~torcho config list --json~ and ~torcho config list --full~ run offline with piped stdout
+- *THEN* the first two emit identical compact JSON and ~--full~ emits all components plus ~peers~ and ~policy_digest~
+
+** Requirement: Core build warns on over-budget default guidance measured as a whole
+On all OS targets, ~build.rs~ SHALL measure each registered default guidance entry whole (words and bytes, never per line) from shared real sources against candidate budget 30 words. Over-budget entries SHALL emit ~cargo:warning~ with key, ~path:line~, words, bytes and budget without truncating or failing the build. Initial keys SHALL cover ~role.report_contract~ and ~skill.torcho_stub~.
+
+*** Scenario: multi-line over-budget sample warns once with full fields
+- *WHEN* a sample has 31 lines of one word each and budget 30
+- *THEN* measurement reports 31 words and formats a warning with key, ~path:line~, ~31 words~, byte count and ~budget 30 words~
+
+*** Scenario: budget boundary does not warn
+- *WHEN* a sample has exactly 30 words
+- *THEN* measurement reports 30 words and no length warning
+
+*** Scenario: build emits non-fatal cargo warnings from real sources on all platforms
+- *WHEN* Core builds on macOS, Linux or Windows with an over-budget registered entry
+- *THEN* the check runs before the macOS plist branch, prints ~cargo:warning~ with all required fields and tracks source inputs via ~rerun-if-changed~, without failing the build
+
+*** Scenario: default sources share the runtime source of truth
+- *WHEN* tests compare ~guidance::REPORT_CONTRACT~ with ~role_defaults::REPORT_CONTRACT~ and stub text with ~skills/torcho/SKILL.md~
+- *THEN* both pairs are byte-identical and the stub contains no report command instruction
+
+*** Scenario: excluded and uncovered paths are explicit
+- *WHEN* the guidance budget contract is read
+- *THEN* on-demand ~--skill~ manuals, ~--help~, user prompts and run data are excluded by scope, and uncovered built-in paths (other role duty/boundary bodies, dynamic ~pending_hint~, collab hints and error hints) are explicitly reported

@@ -1,5 +1,16 @@
+#[path = "src/guidance.rs"]
+mod guidance;
+
 fn main() {
     embed_design_principles();
+    for source in guidance::default_guidance_sources() {
+        println!("cargo:rerun-if-changed={}", source.cargo_input);
+    }
+    for measurement in guidance::default_guidance_measurements(guidance::DEFAULT_GUIDANCE_WORD_BUDGET) {
+        if measurement.exceeds_budget() {
+            println!("cargo:warning={}", measurement.warning_message());
+        }
+    }
     println!("cargo:rerun-if-changed=../../distribution/macos-Info.plist");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;

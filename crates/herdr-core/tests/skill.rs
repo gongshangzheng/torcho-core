@@ -72,7 +72,6 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho send",
         "torcho wait",
         "torcho kill",
-        "torcho report",
         "graph.list",
         "torcho agent ls --children",
         "torcho dispatch",
@@ -93,6 +92,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho swarm",
         "torcho role",
         "torcho decide",
+        "torcho report",
         "torcho board",
         "torcho skill",
         "herdr-sidebar",
@@ -181,7 +181,6 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "torcho send <run_id> <text>",
         "torcho wait <run_id>",
         "torcho kill <run_id>",
-        "torcho report <run_id> preserved",
         "torcho doctor",
         "torcho authority list",
         "torcho config list",
@@ -208,7 +207,7 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
     ] {
         assert!(SKILL.contains(needle), "model-facing manual misses {needle:?}");
     }
-    for forbidden in ["torcho recover", "torcho agent list", "torcho swarm", "torcho role"] {
+    for forbidden in ["torcho recover", "torcho agent list", "torcho swarm", "torcho role", "torcho report"] {
         assert!(!SKILL.contains(forbidden), "model-facing manual leaks {forbidden:?}");
     }
     for needle in ["--all", "--lines all", "--max-width 0", "--full"] {

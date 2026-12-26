@@ -42,31 +42,47 @@ pub fn cap_body(body: &str) -> (String, bool) {
     (String::from_utf8_lossy(&bytes[start..]).into_owned(), true)
 }
 
-/// What the settle path hands the capture: the trailing text, read from the
-/// held state. `trailing` is the plain screen text at settle time, which is
-/// after the worker's last turn ended — the settle edge requires the exit
-/// fact, and a process cannot print after it ended.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Captured {
-    pub trailing: Option<String>,
+/// What Core observed when it read the trailing screen at settle. Reliable
+/// emptiness (`Empty`) is distinct from an unreadable or unowned screen
+/// (`Unavailable`), which must never be confirmed as absence.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Captured {
+    Body(String),
+    Empty { basis: String },
+    Unavailable { reason: String },
+}
+
+impl Default for Captured {
+    fn default() -> Self {
+        Captured::Unavailable { reason: "no screen capture was performed".to_string() }
+    }
 }
 
 /// Read the same text `terminal.read` serves, from the source it serves it
 /// from: the live screen, or the written snapshot for a finished terminal.
 /// The one read path: against the state the caller already holds, so the
-/// production settle path and tests read trailing text the same way. A
-/// whitespace-only tail is filtered here, so empty output means absent.
+/// production settle path and tests read trailing text the same way. Only a
+/// successful read of whitespace-only text yields `Empty`.
 pub fn trailing_in_state(core: &crate::runtime::Core, st: &crate::runtime::State, terminal: &Terminal) -> Captured {
     let Some(id) = terminal_id_of(terminal) else {
-        eprintln!(
-            "core: terminal address {:?} carries no id; capture cannot read {}",
-            terminal.address,
-            core.paths.state.display()
-        );
-        return Captured { trailing: None };
+        return Captured::Unavailable {
+            reason: format!("terminal address {:?} carries no local id", terminal.address),
+        };
     };
-    let trailing = core.screen_text(st, id);
-    Captured { trailing: trailing.filter(|text| !text.trim_end().is_empty()) }
+    match core.screen_text_checked(st, id) {
+        Ok(text) if text.trim_end().is_empty() => {
+            let source =
+                if st.screens.contains_key(&id) { "live terminal screen" } else { "saved terminal screen snapshot" };
+            Captured::Empty {
+                basis: format!(
+                    "Core read the {source} for {} at settle and confirmed it contained only whitespace",
+                    terminal.address
+                ),
+            }
+        }
+        Ok(text) => Captured::Body(text),
+        Err(reason) => Captured::Unavailable { reason },
+    }
 }
 
 /// The production settle capture: read the trailing text from the held
@@ -138,42 +154,85 @@ pub fn record_preserved_report(
 
 /// Capture at settle, idempotent across a second sighting of the same finish.
 /// A non-empty trailing output is stored beside the record and recorded as
-/// `preserved`; an empty one records nothing and leaves the disposition
-/// unknown until `absent-confirmed` is stated. Runs whose report is already
-/// disposed are left untouched.
+/// `preserved`; a reliably empty read records `absent-confirmed` with Core's
+/// reason and basis; an unavailable or ambiguous read leaves the report
+/// unknown and diagnosable. Runs already disposed are left untouched.
 pub fn capture_at_settle(
     core: &crate::runtime::Core,
     runs: &mut CoreStore,
     terminal: &Terminal,
     captured: &Captured,
 ) -> Result<CaptureOutcome, RpcError> {
-    let Some(record) =
-        runs.runs().values().find(|record| record.terminal.as_deref() == Some(terminal.address.as_str())).cloned()
-    else {
+    let mut bound = runs.runs().values().filter(|record| {
+        record.terminal.as_deref() == Some(terminal.address.as_str()) && !runs.run_state(record).is_terminal()
+    });
+    let Some(first) = bound.next() else {
         return Ok(CaptureOutcome::NoRun);
     };
-    if record.report.status == ReportStatus::Preserved || record.report.status == ReportStatus::AbsentConfirmed {
-        return Ok(CaptureOutcome::Already(record.attempt));
+    if bound.next().is_some() {
+        return Ok(CaptureOutcome::Ambiguous);
     }
-    let Some(body) = captured.trailing.as_deref() else {
-        return Ok(CaptureOutcome::Empty(record.attempt));
-    };
-    let Some((name, truncated)) = write_report_body_blocking(&core.paths.state, &record.run_id, record.attempt, body)?
-    else {
-        return Ok(CaptureOutcome::Empty(record.attempt));
-    };
-    record_preserved_report(runs, &record.run_id, record.attempt, name, truncated)
+    let (run_id, attempt) = (first.run_id.clone(), first.attempt);
+    if runs.get(&run_id, attempt).is_some_and(|record| {
+        record.report.status == ReportStatus::Preserved || record.report.status == ReportStatus::AbsentConfirmed
+    }) {
+        return Ok(CaptureOutcome::Already(attempt));
+    }
+    match captured {
+        Captured::Body(body) => {
+            let Some((name, truncated)) = write_report_body_blocking(&core.paths.state, &run_id, attempt, body)? else {
+                return Ok(CaptureOutcome::Unavailable {
+                    attempt,
+                    reason: format!("captured trailing text for {run_id} attempt {attempt} contained only whitespace"),
+                });
+            };
+            record_preserved_report(runs, &run_id, attempt, name, truncated)
+        }
+        Captured::Empty { basis } => record_absent_in_store(runs, &run_id, attempt, basis),
+        Captured::Unavailable { reason } => Ok(CaptureOutcome::Unavailable { attempt, reason: reason.clone() }),
+    }
 }
 
-/// Record the absent disposition for a settled run whose trailing output was
-/// empty. This is the legitimate silence path: a reason reference with the
-/// fixed wording and a confirmation basis naming what was read, recorded
-/// through child 2's `record_report` under the caller's role check.
+fn record_absent_in_store(
+    runs: &mut CoreStore,
+    run_id: &str,
+    attempt: u32,
+    basis: &str,
+) -> Result<CaptureOutcome, RpcError> {
+    let Some(mut next) = runs.get(run_id, attempt).cloned() else {
+        return Ok(CaptureOutcome::NoRun);
+    };
+    if next.report.status == ReportStatus::Preserved || next.report.status == ReportStatus::AbsentConfirmed {
+        return Ok(CaptureOutcome::Already(attempt));
+    }
+    record_absent_from_capture(&mut next, &Captured::Empty { basis: basis.to_string() }, basis)?;
+    runs.put(next)?;
+    Ok(CaptureOutcome::AbsentConfirmed { run_id: run_id.to_string(), attempt })
+}
+
+/// Record the absent disposition for a settled run whose trailing output
+/// Core reliably read as empty. The fixed reason and Core's read basis pass
+/// through `verdict::record_report`, so a captured body, an unavailable read,
+/// or an already disposed report is refused.
 pub fn record_absent_from_capture(record: &mut Run, captured: &Captured, basis: &str) -> Result<(), RpcError> {
-    if captured.trailing.as_deref().is_some_and(|body| !body.trim_end().is_empty()) {
+    match captured {
+        Captured::Body(_) => {
+            return Err(RpcError::invalid_params(
+                "an absent-confirmed disposition contradicts a captured body; record it as preserved",
+            ));
+        }
+        Captured::Unavailable { reason } => {
+            return Err(RpcError::invalid_params(format!("an unavailable capture cannot confirm absence: {reason}")));
+        }
+        Captured::Empty { .. } => {}
+    }
+    if basis.trim().is_empty() {
         return Err(RpcError::invalid_params(
-            "an absent-confirmed disposition contradicts a captured body; record it as preserved",
+            "an absent-confirmed disposition needs a non-empty confirmation basis from Core",
         ));
+    }
+    if verdict::report_disposed(record) {
+        return Err(RpcError::invalid_params("the report disposition is already recorded for this attempt"));
     }
     verdict::record_report(
         record,
@@ -185,19 +244,139 @@ pub fn record_absent_from_capture(record: &mut Run, captured: &Captured, basis: 
     )
 }
 
+/// Persist Core's settle observation outside `Core.state` for the body write,
+/// then briefly lock state to record and flush. Unavailable reads only log a
+/// diagnostic and leave the report unknown; repeated settles never rewrite a
+/// recorded disposition.
+pub async fn persist_captured(
+    core: &Arc<crate::runtime::Core>,
+    run_id: &str,
+    attempt: u32,
+    captured: &Captured,
+) -> CaptureOutcome {
+    {
+        let st = core.lock();
+        match st.orchestration.core.get(run_id, attempt) {
+            None => return CaptureOutcome::NoRun,
+            Some(record)
+                if record.report.status == ReportStatus::Preserved
+                    || record.report.status == ReportStatus::AbsentConfirmed =>
+            {
+                return CaptureOutcome::Already(attempt);
+            }
+            Some(_) => {}
+        }
+    }
+    match captured {
+        Captured::Body(body) => {
+            let state_dir = core.paths.state.clone();
+            let run_id_fs = run_id.to_string();
+            let body_fs = body.clone();
+            let written = tokio::task::spawn_blocking(move || {
+                write_report_body_blocking(&state_dir, &run_id_fs, attempt, &body_fs)
+            })
+            .await;
+            let (name, truncated) = match written {
+                Ok(Ok(Some(written))) => written,
+                Ok(Ok(None)) => {
+                    let reason = "captured body write produced no non-empty body".to_string();
+                    eprintln!("core: {reason} for {run_id} attempt {attempt}");
+                    return CaptureOutcome::Unavailable { attempt, reason };
+                }
+                Ok(Err(error)) => {
+                    eprintln!("core: cannot store report body for {run_id} attempt {attempt}: {}", error.message);
+                    return CaptureOutcome::Unavailable { attempt, reason: error.message };
+                }
+                Err(error) => {
+                    let reason = format!("report persistence task failed: {error}");
+                    eprintln!("core: {reason} for {run_id} attempt {attempt}");
+                    return CaptureOutcome::Unavailable { attempt, reason };
+                }
+            };
+            let (outcome, stored) = {
+                let mut st = core.lock();
+                match record_preserved_report(&mut st.orchestration.core, run_id, attempt, name, truncated) {
+                    Ok(outcome @ CaptureOutcome::Stored { .. }) => {
+                        crate::orchestration::docs::publish(core, &mut st);
+                        core.save(&st);
+                        (outcome, true)
+                    }
+                    Ok(outcome) => (outcome, false),
+                    Err(error) => {
+                        eprintln!(
+                            "core: cannot record preserved report for {run_id} attempt {attempt}: {}",
+                            error.message
+                        );
+                        (CaptureOutcome::Unavailable { attempt, reason: error.message }, false)
+                    }
+                }
+            };
+            if stored {
+                let _ = core.flush_saved().await;
+            }
+            outcome
+        }
+        Captured::Empty { basis } => {
+            let result = {
+                let mut st = core.lock();
+                match record_absent_in_store(&mut st.orchestration.core, run_id, attempt, basis) {
+                    Ok(outcome @ CaptureOutcome::AbsentConfirmed { .. }) => {
+                        crate::orchestration::docs::publish(core, &mut st);
+                        core.save(&st);
+                        Ok(outcome)
+                    }
+                    Ok(outcome) => Ok(outcome),
+                    Err(error) => Err(error),
+                }
+            };
+            match result {
+                Ok(outcome) => {
+                    if matches!(outcome, CaptureOutcome::AbsentConfirmed { .. }) {
+                        let _ = core.flush_saved().await;
+                    }
+                    outcome
+                }
+                Err(error) => {
+                    eprintln!(
+                        "core: cannot record absent-confirmed report for {run_id} attempt {attempt}: {}",
+                        error.message
+                    );
+                    CaptureOutcome::Unavailable { attempt, reason: error.message }
+                }
+            }
+        }
+        Captured::Unavailable { reason } => {
+            eprintln!(
+                "core: report capture for {run_id} attempt {attempt} unavailable; disposition stays unknown: {reason}"
+            );
+            CaptureOutcome::Unavailable { attempt, reason: reason.clone() }
+        }
+    }
+}
+
 pub fn bodies_dir(state: &Path) -> PathBuf {
     state.join(crate::orchestration::DIR).join("reports")
 }
 
-/// What a capture did, for the caller's one-line log.
+/// What a capture did, for diagnostics and tests.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CaptureOutcome {
     /// No run is bound to this terminal: nothing to capture for.
     NoRun,
     /// The disposition already stands; a second sighting changes nothing.
     Already(u32),
-    /// No trailing output; the disposition stays unknown until stated.
-    Empty(u32),
+    /// More than one non-terminal run is bound to the terminal: nothing is written.
+    Ambiguous,
+    /// Core confirmed empty trailing output and recorded absent-confirmed.
+    AbsentConfirmed {
+        run_id: String,
+        attempt: u32,
+    },
+    /// The screen could not be read or attributed; the disposition stays unknown.
+    Unavailable {
+        attempt: u32,
+        reason: String,
+    },
     Stored {
         run_id: String,
         attempt: u32,
@@ -205,8 +384,7 @@ pub enum CaptureOutcome {
     },
 }
 
-/// The state a settled record is in, read by the tests and by the caller that
-/// reports a disposition by hand.
+/// The state a settled record is in, read by the tests.
 pub fn disposition_of(runs: &CoreStore, run_id: &str, attempt: u32) -> Option<(ReportStatus, Report)> {
     runs.get(run_id, attempt).map(|record| (record.report.status, record.report.clone()))
 }

@@ -1,0 +1,37 @@
+#+TITLE: torcho-report-auto-disposition 设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+基线为 Core ~origin/master~（~adb14aa5497044d4b73e6a51c4034ce2686a27dc~）。报告门禁 ~report_disposed~（~crates/herdr-core/src/orchestration/run/verdict.rs~）要求：~Preserved~ 必须有非空 ~location~，~AbsentConfirmed~ 必须同时有非空 ~reason~ 与 ~confirmation_basis~，且 ~report.attempt == record.attempt~。模型此前可通过 ~torcho report~ 手填 ~--location~ 和 ~--capability-token~。捕获层 ~Captured { trailing: Option<String> }~ 无法区分“读到空屏”与“读屏失败”；~orphan::converge~ 还有一段把 ~Unknown~ 且已有 ~location~ 的记录直接改成 ~Preserved~ 的旧逻辑。
+
+另查 ~config list~ 不一致来源：~cli/config.rs~ 的 ~list(full)~ 已按 slimming 约定返回精简摘要（默认只有异常组件、~ok~、~summary~ 等 7 个顶层键）与 ~--full~ 完整组件（含 ~peers~、~policy_digest~）；安装版无 ~--json~ 探针输出 481 字节 JSON（~--full~ 为 1141 字节）是因为 ~orch.rs~ 对 ~stdout~ 非终端使用 ~output_json = cli.json || piped~，所有命令在管道下都打印 ~Out.json~。调用方包括 ~tests/config_cli.rs~（全部经 ~Command::output()~ 管道读取）与 ~tests/cli_output_slimming.rs~ 的精简断言，因此不改变其成功输出语义。
+
+* Decisions
+
+** 捕获三态与自动处置
+~Captured~ 改为 ~Body(String)~、~Empty { basis: String }~、~Unavailable { reason: String }~（~Default~ 为 ~Unavailable~，fail-closed）。~runtime::screen_text_checked~ 返回 ~Result<String, String>~：优先读 ~st.screens~ 内存屏幕；缺失时读快照文件并 ~Screen::restore~，任一步失败返回带路径的 ~Err~，只有 ~Ok~ 且 ~trim_end().is_empty()~ 才产生 ~Empty~，basis 写明是 live screen 还是 snapshot 及终端地址。原 ~screen_text~ 包装为 ~.ok()~，其他调用方不变。
+
+~persist_captured~（共享 async 入口，供 ~Job::PersistReport~、~notes.rs~ 与 ~orphan::converge~ 复用）在写正文前先检查 ~runs.get(run_id, attempt)~ 是否已处置；已处置直接返回 ~Already~，不写文件。~Body~ 经 ~spawn_blocking~ 写 ~reports/<run_id>-<attempt>.txt~ 后调用既有 ~record_preserved_report~；~Empty~ 经 ~record_absent_in_store~ 与 ~record_absent_from_capture~ 走 ~verdict::record_report~ 写入 ~AbsentConfirmed~、~EMPTY_REASON~ 和 Core basis；~Unavailable~ 只输出 stderr 诊断并返回 ~CaptureOutcome::Unavailable~，不触碰状态、不调用拒绝 ~Unknown~ 的写接口。~record_absent_from_capture~ 额外拒绝 ~Body~、~Unavailable~、空白 basis 和已处置记录。
+
+同步测试入口 ~capture_at_settle~ 与 ~observe_run_finish~ 的候选筛选只选绑定该终端地址的 ~!run_state.is_terminal()~ 运行：零个返回/记录无目标，多于一个返回/记录 ~Ambiguous~ 并输出诊断、不写任何报告；~observe_run_finish~ 只在唯一未处置候选时发送 ~PersistReport { run_id, attempt, captured }~（含 ~Empty~），孤儿路径始终发送 ~ConvergeOrphan { run_id, attempt, captured }~。~orphan::converge~ 删除旧 ~Unknown + location -> Preserved~ 赋值，先处置报告再执行原有 workspace 存在性、handover、~Cancel~ 与 flush 流程。
+
+** CLI 边界与错误渲染
+删除 ~Cmd::Report~、~ReportArgs~、执行分支与 ~verb_methods~ 映射；~every_verb_maps_to_exactly_one_registered_method~ 把 ~run.report~ 加入 API-only 例外并断言 ~report~ 不在 clap 动词树而 ~run.report~ 仍在 ~METHOD_NAMES~。审计所有 CLI flatten 参数结构后确认：~RunReportParams~ 是唯一带 ~#[arg(long)] capability_token / generation~ 的结构，删除该子命令后模型 CLI 不再暴露这两个参数；其他命令的 ~with_caller~ 凭据注入保持不变。
+
+~main~ 分离 ~output_json = cli.json || piped~（传给 ~run~ 和 ~print~，保持成功输出与 ~--json~ 契约）与 ~error_json = cli.json~（传给 ~fail~ 和 ~report_dispatch_refusal~，以及 clap ~--json~ 解析错误分支原逻辑不变）。普通错误文本由 ~fail~ 的 ~error: <message>~ 与非空时 ~hint: <hint>~ 产生；~fail~ 在 ~cli.rs~ 中也被 ~hc~ 使用，但只改 ~torcho~ 传入的标志，故 ~hc~ 不受影响。
+
+** 构建期默认指引长度告警
+纯 ~std~ 模块 ~src/guidance.rs~ 同时被 ~lib.rs~（~pub mod guidance;~）与 ~build.rs~（~#[path = "src/guidance.rs"] mod guidance;~）编译，因此 ~build.rs~ 与运行库共享同一份代码和同一字符串常量 ~REPORT_CONTRACT~（~role_defaults.rs~ 改为 ~pub use~ 重导出，已有测试路径不变），并通过 ~include_str!("../../../skills/torcho/SKILL.md")~ 读取与 skill 安装源相同的文件字节。每个注册项记录稳定键（~role.report_contract~、~skill.torcho_stub~）、展示路径与行号（~line!()~ 常量偏移计算真实声明行）、以及供 Cargo 相对包根目录跟踪的 ~cargo_input~（输出 ~cargo:rerun-if-changed~）。
+
+计量以 ~text.split_whitespace().count()~ 与 ~text.len()~ 对整条默认文本整体计算，不按行计数，因此 31 行各 1 个词与 1 行 31 个词都得到 31 词并触发预算 30 告警。~build.rs~ 在 macOS 早退判断之前执行检查和 ~println!("cargo:warning=...")~，全平台常规构建生效；告警包含键、~path:line~、实测词数、实测字节数、预算词数和移入按需详情的建议，不 panic、不截断、不修改输出文本。预算常量 ~DEFAULT_GUIDANCE_WORD_BUDGET = 30~ 明确为 ~cli-instruction-registry~ 提案未冻结候选阈值。
+
+覆盖与未覆盖范围：本检查覆盖默认注入角色正文的报告契约与默认加载的 torcho skill 桩（也是本轮触及的指引源）。未覆盖项及原因：
+- ~role_defaults.rs~ 的八个角色 duty/boundary/prohibition 正文：依赖 ~WorkRole~ 枚举解析与完整角色契约组装，超出 ~30~ 词的契约正文本应由角色契约注册表与详情拆分规则处理（~cli-instruction-registry~ 开放问题），本轮不强拆权限/边界红线。
+- ~torcho --skill~（~supervision.md~）、~hc --skill~（~terminal.md~）、~boundaries.org~ 及 ~references/*.md~：属于 ~cli-instruction-registry~ 明确排除的按需详情，不计入默认指引预算。
+- 各 CLI ~--help~ 文本：提案明确排除。
+- ~decision_tree::pending_hint~、运行时错误 ~hint~、collab hint：~pending_hint~ 动态拼接用户问题 prompt 与运行游标（混入用户内容与运行数据），其他动态 ~hint~ 未在本轮注册表范围内，作为未覆盖路径报告，后续由统一注册表补登记。
+
+* Boundaries and Non-Goals
+
+不触碰 #216 的 ~ls~ / ~run ls~ / ~agent ls~ 路由与实现，不触碰 #222/#201 的 terminal launch/runtime、automation 与 launchd 自启动代码（~doctor --json~ 的 launchd 杂讯和 #222 自启动缺陷不在本 Change 修复）。~ls~、~get~、~read~、~doctor~、~authority~、~config~ 的 ~--full~ 与 ~--all~ 语义保持 ~torcho-cli-output-slimming~ 已定义契约；~get <id> --full~ 是按 run id 的定向详情查询，保留；~recover --full~ 仅影响 TTY 人读展开（~Out.json~ 不变）；~dispatch --full~ 同理且 ~Out.json~ 保留完整 ~batch.dispatch~ 字段供机器测试与调用方消费。若与 ~torcho-cli-output-slimming~ 同批合入，整合时确认其 ~host-bridge~ ~The flat and grouped verb surface~ 的“current flat verbs”列表不包含 ~report~ 即可，本 Change 通过 ~cli/orch.rs~ 与 ~tests/cli_docs.rs~ 直接断言其不存在。

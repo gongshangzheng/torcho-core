@@ -16,10 +16,10 @@ pub enum Job {
     Orphaned(u32),
     /// News for a parent on a core that dialed in (`desktop/t3`).
     NotesAfar(String),
-    /// Persist a settled run's captured report body outside `Core.state`.
-    PersistReport { run_id: String, attempt: u32, body: String },
+    /// Persist Core's settle capture and record its report disposition outside `Core.state`.
+    PersistReport { run_id: String, attempt: u32, captured: crate::orchestration::report::Captured },
     /// Converge an orphaned child run after proven exit outside `Core.state`.
-    ConvergeOrphan { run_id: String, attempt: u32, trailing: Option<String> },
+    ConvergeOrphan { run_id: String, attempt: u32, captured: crate::orchestration::report::Captured },
     /// Verify a finished batch runtime Node's acceptance commands and settle it.
     VerifyBatchNode { scope: crate::orchestration::batch::BatchScopeKey, node_uuid: String, workspace_path: String },
     /// Launch the next queued Node on an Agent after its predecessor settled.
@@ -404,14 +404,16 @@ impl Core {
                         core.kill(&kids).await;
                     });
                 }
-                Job::PersistReport { run_id, attempt, body } => {
-                    let core = self.clone();
-                    tokio::spawn(async move { Self::persist_report(core, run_id, attempt, body).await });
-                }
-                Job::ConvergeOrphan { run_id, attempt, trailing } => {
+                Job::PersistReport { run_id, attempt, captured } => {
                     let core = self.clone();
                     tokio::spawn(async move {
-                        crate::orchestration::run::orphan::converge(core, run_id, attempt, trailing).await;
+                        crate::orchestration::report::persist_captured(&core, &run_id, attempt, &captured).await;
+                    });
+                }
+                Job::ConvergeOrphan { run_id, attempt, captured } => {
+                    let core = self.clone();
+                    tokio::spawn(async move {
+                        crate::orchestration::run::orphan::converge(core, run_id, attempt, captured).await;
                     });
                 }
                 Job::VerifyBatchNode { scope, node_uuid, workspace_path } => {
@@ -431,40 +433,6 @@ impl Core {
                     });
                 }
             }
-        }
-    }
-
-    /// Persist a run's trailing report body in `spawn_blocking` outside `Core.state`,
-    /// then briefly lock `Core.state` to record `ReportStatus::Preserved` and flush.
-    pub(crate) async fn persist_report(core: Arc<Core>, run_id: String, attempt: u32, body: String) {
-        let state_dir = core.paths.state.clone();
-        let run_id_for_fs = run_id.clone();
-        let written = tokio::task::spawn_blocking(move || {
-            crate::orchestration::report::write_report_body_blocking(&state_dir, &run_id_for_fs, attempt, &body)
-        })
-        .await;
-        match written {
-            Ok(Ok(Some((name, truncated)))) => {
-                {
-                    let mut st = core.lock();
-                    if let Err(e) = crate::orchestration::report::record_preserved_report(
-                        &mut st.orchestration.core,
-                        &run_id,
-                        attempt,
-                        name,
-                        truncated,
-                    ) {
-                        eprintln!("core: cannot record preserved report for {run_id}: {}", e.message);
-                        return;
-                    }
-                    crate::orchestration::docs::publish(&core, &mut st);
-                    core.save(&st);
-                }
-                let _ = core.flush_saved().await;
-            }
-            Ok(Ok(None)) => {}
-            Ok(Err(e)) => eprintln!("core: cannot persist report body for {run_id}: {}", e.message),
-            Err(e) => eprintln!("core: report persistence task failed for {run_id}: {e}"),
         }
     }
 

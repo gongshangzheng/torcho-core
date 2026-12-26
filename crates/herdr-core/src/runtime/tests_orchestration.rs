@@ -115,6 +115,117 @@ async fn a_settle_captures_the_report_body_beside_the_record() {
     remove_root(&root);
 }
 
+#[tokio::test]
+async fn a_silent_settle_disposes_absent_confirmed_without_any_report_command() {
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::report::bodies_dir;
+    use crate::orchestration::run::{ReportStatus, sample_record};
+    let (core, root) = test_core();
+    let jobs_rx = core.jobs_rx.lock().unwrap().take().expect("jobs_rx");
+    let jobs_task = tokio::spawn(core.clone().run_jobs(jobs_rx));
+    let run_id = {
+        let mut st = core.lock();
+        let id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+            .expect("terminal");
+        {
+            let terminal = st.reg.terminals.get_mut(&id).expect("record");
+            terminal.pid = Some(42);
+            terminal.program_started_ms = Some(1500);
+        }
+        let settings = crate::config::load(&core.paths.config).expect("settings");
+        st.screens.insert(id, ghostty_vt::Terminal::new(80, 24, settings.history_bytes()));
+        let mut run = sample_record(NodeState::Active);
+        run.terminal = Some(st.reg.terminals[&id].address.clone());
+        let run_id = run.run_id.clone();
+        crate::orchestration::run::test_add_run(&mut st.orchestration.core, run, NodeState::Active);
+        core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
+        assert_eq!(
+            st.orchestration.core.get(&run_id, 1).unwrap().report.status,
+            ReportStatus::Unknown,
+            "disposition is persisted by the async job, not fabricated inline"
+        );
+        run_id
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let done = {
+            let st = core.lock();
+            let current = st.orchestration.core.get(&run_id, 1).expect("record").clone();
+            current.report.status == ReportStatus::AbsentConfirmed
+        };
+        if done {
+            let st = core.lock();
+            let current = st.orchestration.core.get(&run_id, 1).expect("record");
+            assert_eq!(current.report.reason.as_deref(), Some(crate::orchestration::report::EMPTY_REASON));
+            assert!(current.report.location.is_none());
+            assert!(crate::orchestration::run::verdict::report_disposed(current));
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "absent-confirmed job did not complete");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!bodies_dir(&core.paths.state).join(format!("{run_id}-1.txt")).exists());
+    jobs_task.abort();
+    let _ = jobs_task.await;
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn an_unreadable_settle_screen_leaves_report_unknown_and_unreclaimed() {
+    use crate::orchestration::core_sm::NodeState;
+    use crate::orchestration::report::{self, CaptureOutcome, bodies_dir};
+    use crate::orchestration::run::{ReportStatus, sample_record};
+    let (core, root) = test_core();
+    let mut jobs_rx = core.jobs_rx.lock().unwrap().take().expect("jobs_rx");
+    let run_id = {
+        let mut st = core.lock();
+        let id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+            .expect("terminal");
+        {
+            let terminal = st.reg.terminals.get_mut(&id).expect("record");
+            terminal.pid = Some(43);
+            terminal.program_started_ms = Some(1500);
+        }
+        assert!(!core.snapshot_path(id).exists(), "no screen and no snapshot on disk");
+        let mut run = sample_record(NodeState::Active);
+        run.terminal = Some(st.reg.terminals[&id].address.clone());
+        let run_id = run.run_id.clone();
+        crate::orchestration::run::test_add_run(&mut st.orchestration.core, run, NodeState::Active);
+        core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
+        run_id
+    };
+    let captured_job = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(job) = jobs_rx.recv().await
+                && matches!(job, crate::notes::Job::PersistReport { .. })
+            {
+                break job;
+            }
+        }
+    })
+    .await
+    .expect("settle enqueues capture job even when capture is unavailable");
+    let crate::notes::Job::PersistReport { run_id: job_run_id, attempt, captured } = captured_job else {
+        unreachable!()
+    };
+    assert_eq!(job_run_id, run_id);
+    let outcome = report::persist_captured(&core, &job_run_id, attempt, &captured).await;
+    assert!(matches!(outcome, CaptureOutcome::Unavailable { .. }), "{outcome:?}");
+    let st = core.lock();
+    let record = st.orchestration.core.get(&run_id, 1).expect("record");
+    assert_eq!(record.report.status, ReportStatus::Unknown);
+    assert!(!crate::orchestration::run::verdict::report_disposed(record));
+    assert!(!bodies_dir(&core.paths.state).exists());
+    drop(st);
+    drop(core);
+    remove_root(&root);
+}
+
 /// R1: finishing a plain terminal with no bound run short-circuits immediately
 /// on `Finish::Ignored` without reading screens, persisting reports, or
 /// publishing orchestration docs.

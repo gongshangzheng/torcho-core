@@ -1,0 +1,40 @@
+#+TITLE: 报告自动处置与模型 CLI 精简收敛 — 删除 torcho report、普通错误短文本与默认指引构建期告警（torcho-report-auto-disposition）
+#+LANGUAGE: zh-CN
+
+* Why
+
+~torcho report~ 把报告处置写入口、~--capability-token~、~--generation~、~--location~ 等参数直接暴露给模型。~location~ 在处置里只是一个非空路径字符串，并非报告正文；模型手填路径或理由会绕过真实尾部捕获，让回收门禁 ~report_disposed~ 读到看似已处置、实则由模型编造的记录。与此同时，Core 捕获层把“读到可靠空白尾部”和“屏幕或快照读取失败”都折叠为 ~None~：前者遗留 ~unknown~ 需要人工补写，后者可能在孤儿收敛中被旧逻辑（~Unknown~ 且 ~location~ 非空）直接提升为 ~preserved~，伪造处置证据。
+
+安装版 0.1.23 的有界合成环境复测（私有 HOME/XDG、隔离会话名、5 秒超时）确认：不带 ~--json~ 的 ~torcho dispatch~ 输入预检拒绝（退出码 12，stderr 151 字节原始 JSON）与非法 ~group --mode~（退出码 6，stderr 102 字节原始 JSON）仍把原始 JSON 打到 stderr；core 不可用（退出码 5）同理，原因是 ~cli/orch.rs~ 把成功输出的 ~output_json = cli.json || piped~ 同时用于错误输出和 ~report_dispatch_refusal~。
+
+此外，产品内置默认指引（角色报告契约与默认安装的 ~skills/torcho/SKILL.md~ 桩）长度随改动增长而无人感知。~cli-instruction-registry~ 提案提出默认指引英文空白词候选阈值 ~30~（未冻结）：构建期应按整条默认指引完整计量并发出非阻断 ~cargo:warning~，不按行拆分逃避，不截断文本，也不让构建失败。
+
+* What Changes
+
+- 删除模型侧顶层 ~torcho report~ 子命令、~ReportArgs~、帮助条目、~describe_report~ 渲染与命令映射，不保留别名或替代的手填入口；同步删除 ~skills/torcho/SKILL.md~、~supervision.md~、~boundaries.org~ 中的报告命令用法并更新活跃测试断言。~run.report~ RPC、~RunReportParams~、~schema/hc.openrpc.json~、角色权限 ~run.report (own attempt)~、~Operation::ReportOwnAttempt~ 与 ~report_disposed~ 门禁全部保留。
+- Core 在现有 settle/完成采集与孤儿收敛路径按 ~run_id~ + ~attempt~ 自动持久化报告处置：读到非空尾部时写正文文件（256 KiB 尾截断上限不变）并记录 ~preserved~；只有读取成功且正文全为空白时才记录 ~absent-confirmed~（~reason~ 与 ~confirmation_basis~ 来自 Core）；屏幕或快照读取失败、地址无本地 id、多运行绑定歧义时保持 ~unknown~ 且可诊断，不生成正文或伪造依据。重复 settle 与迟到任务不覆盖已记录的处置；孤儿收敛移除 ~Unknown + location~ 自动升为 ~preserved~ 的旧逻辑，保留 workspace、handover、cancel 与 flush 语义；~when_done~ 回传与独立验收、退出证明不变。
+- ~torcho~ 的错误输出与成功输出开关分离：无 ~--json~ 的普通应用错误（含 dispatch 预检拒绝、非法 group mode、core 不可用及 RPC 错误）输出简短文本（~error:~ 与必要的 ~hint:~）到 stderr，stdout 为空；显式 ~--json~ 仍输出单一可解析 JSON 错误对象；退出码、拒绝原因与权限门禁不变。~hc~ 共用 ~fail~ 的语义不变。
+- 新增纯 ~std~ 默认指引注册与计量模块 ~src/guidance.rs~（复用同一 ~REPORT_CONTRACT~ 常量并直接读取同一 ~skills/torcho/SKILL.md~ 源），~build.rs~ 在所有平台常规构建中按整条默认输出词数与字节数计量，超过候选预算 30 词时发出含稳定键、源码位置（文件与行号）、实测词数/字节数和预算的 ~cargo:warning~；超预算不截断、不使构建失败。
+- ~config list~ 默认输出与管道 JSON 行为保持不变并记录证据与调用方；~doctor --json~ 的 launchd 杂讯与自启动问题归 #222；顶层 ~ls~/~run ls~/~agent ls~ 路由归 #216，本变更不重复实现。
+
+* Non-Goals
+
+- 不删除或修改底层 ~run.report~ RPC、OpenRPC schema、角色权限表或 ~report_disposed~ 判定条件，也不放宽独立验收、退出证明、鉴权或 ~when_done~ 自动回传。
+- 不修改 ~config list~ 的默认 JSON/管道行为，不改动 ~authority roles <role>~ 的 ~profile.body~ 契约，不删 ~get~、~dispatch~、~recover~、~doctor~、~authority~ 的 ~--full~ 开关（除随 ~report~ 整命令删除的 ~report --full~）。
+- 不处理 #216（~ls~ 路由）、#222/#201（terminal launch/runtime、automation、launchd 自启动与 ~doctor --json~ 杂讯）的写域。
+- 本工作树内不运行任何 Cargo 编译、构建或测试命令，不提交、不合并、不推送、不安装、不重启生产；编译与实跑验收留到实际 master 且持全机 Cargo 锁的环境执行。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/cli-error-and-guidance~：~torcho~ 普通错误短文本与显式 ~--json~ 单一结构化错误的边界，~config list~ 默认行为保持契约，以及构建期完整默认指引长度告警与未覆盖路径声明。
+
+** Modified Capabilities
+
+- ~orchestration/roles-and-reports~：报告正文/空输出由 Core 在 settle 自动记录 ~preserved~ 或 ~absent-confirmed~，读取失败或归属不明保持 ~unknown~，报告处置仍不改变运行状态。
+- ~orchestration/host-bridge~：新增需求约束模型侧 ~torcho report~ CLI 退出命令面且 ~run.report~ RPC 保留。
+
+* Impact
+
+候选改动集中在 ~crates/herdr-core/src/orchestration/report.rs~、~report/tests.rs~、~run/orphan.rs~、~runtime.rs~、~notes.rs~、~runtime/tests_orchestration.rs~、~cli/orch.rs~、~build.rs~、~src/lib.rs~、~src/guidance.rs~、~role_defaults.rs~、~src/skill/supervision.md~、~src/skill/boundaries.org~、~skills/torcho/SKILL.md~ 与 ~tests/skill.rs~、~tests/cli_docs.rs~、~tests/cli_output_slimming.rs~。无 RPC 方法增删或 schema 结构变化，无需 ~HC_UPDATE_SCHEMA=1~。外部契约或未决项：~run.report~ RPC 仍允许具备角色权限的内部/协议调用方写入处置（模型无公开 CLI 入口）；~config list~ 无 ~--json~ 在管道下仍输出精简摘要 JSON；~dispatch~ 默认 JSON 仍是完整 ~batch.dispatch~ 结果（机器调用方依赖 ~items~、~outcome~ 等字段）。

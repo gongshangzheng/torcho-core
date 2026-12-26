@@ -7,8 +7,7 @@ use super::role::RoleArgs;
 use super::{Out, call, fail, print, to, usage_message};
 use crate::api::{
     HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams, RunListParams,
-    RunRecoverParams, RunReportParams, RunSendParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams,
-    WorkspaceRemoveParams,
+    RunRecoverParams, RunSendParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams, WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -48,8 +47,6 @@ enum Cmd {
     Wait(RunWaitParams),
     /// Kill the terminal bound to a run.
     Kill(RunIdParams),
-    /// Record a report disposition for one attempt. Never verifies.
-    Report(ReportArgs),
     /// Reconcile the whole layer: prints a plan by default, --apply acts.
     Recover(RecoverArgs),
     /// Repository workspaces.
@@ -345,15 +342,6 @@ struct WorkspaceMergeArgs {
 }
 
 #[derive(clap::Args)]
-struct ReportArgs {
-    #[command(flatten)]
-    params: RunReportParams,
-    /// Print the full run view instead of the one-line summary.
-    #[arg(long)]
-    full: bool,
-}
-
-#[derive(clap::Args)]
 struct RecoverArgs {
     #[command(flatten)]
     params: RunRecoverParams,
@@ -522,14 +510,15 @@ pub fn main() -> i32 {
         Err(e) if !e.use_stderr() || !asked => e.exit(),
         Err(e) => return fail(&RpcError::new("usage", usage_message(&e), "see `torcho --help`"), true),
     };
-    let json = cli.json || piped;
-    match run(cli.cmd, json) {
+    let output_json = cli.json || piped;
+    let error_json = cli.json;
+    match run(cli.cmd, output_json, error_json) {
         Ok((Some(out), code)) => {
-            print(&out, json);
+            print(&out, output_json);
             code
         }
         Ok((None, code)) => code,
-        Err(err) => fail(&err, json),
+        Err(err) => fail(&err, error_json),
     }
 }
 
@@ -599,7 +588,7 @@ fn env_token() -> Option<String> {
     std::env::var("TORCHO_LEASE_TOKEN").ok().filter(|v| !v.is_empty())
 }
 
-fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
+fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let cmd = match cmd {
         Cmd::Authority { action: AuthorityCmd::Roles(args) } => return super::role::run(args, json),
         Cmd::Config(args) => return super::config::run(args, json),
@@ -657,7 +646,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             let params = match dispatch_request(p) {
                 Ok(params) => params,
                 Err(error) => {
-                    report_dispatch_refusal(&error, None, json);
+                    report_dispatch_refusal(&error, None, error_json);
                     return Ok((None, 12));
                 }
             };
@@ -665,7 +654,7 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
             let result = match call(&paths, "batch.dispatch", with_caller(&paths, add_auth_keys(params))) {
                 Ok(result) => result,
                 Err(error) => {
-                    report_dispatch_refusal(&error, request_id.as_deref(), json);
+                    report_dispatch_refusal(&error, request_id.as_deref(), error_json);
                     return Ok((None, 12));
                 }
             };
@@ -680,11 +669,6 @@ fn run(cmd: Cmd, json: bool) -> Result<(Option<Out>, i32), RpcError> {
         }
         Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,
         Cmd::Kill(p) => one(&paths, "run.kill", to(&p))?,
-        Cmd::Report(args) => {
-            let r = call(&paths, "run.report", with_caller(&paths, to(&args.params)))?;
-            let human = if args.full { pretty_json(&r) } else { describe_report(&r) };
-            Out { human, json: r }
-        }
         Cmd::Recover(args) => {
             let r = call(&paths, "run.recover", with_caller(&paths, to(&args.params)))?;
             let human = if args.full { pretty_json(&r) } else { describe_recover(&r) };
@@ -778,18 +762,6 @@ fn current_git_branch(main_checkout: &str) -> Result<String, RpcError> {
         ));
     }
     Ok(branch)
-}
-
-fn describe_report(result: &Value) -> String {
-    let run_id = result["run_id"].as_str().unwrap_or("?");
-    let attempt = result["attempt"].as_u64().unwrap_or(1);
-    let status = result["report_status"].as_str().unwrap_or("unknown");
-    let location = result["report_location"]
-        .as_str()
-        .filter(|location| !location.is_empty())
-        .map(|location| format!(" at {location}"))
-        .unwrap_or_default();
-    format!("report {run_id} attempt {attempt}: {status}{location}")
 }
 
 fn describe_recover(result: &Value) -> String {
@@ -1993,7 +1965,6 @@ mod tests {
             ("send".into(), "run.send"),
             ("wait".into(), "run.wait"),
             ("kill".into(), "run.kill"),
-            ("report".into(), "run.report"),
             ("recover".into(), "run.recover"),
             ("workspace create".into(), "workspace.create"),
             ("workspace ls".into(), "workspace.list"),
@@ -2080,6 +2051,11 @@ mod tests {
         assert!(!verbs.iter().any(|v| v == "skill"), "skill is folded under config: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "id"), "identity is folded under doctor: {verbs:?}");
         assert!(!verbs.iter().any(|v| v == "swarm"), "boards are folded under group: {verbs:?}");
+        assert!(!verbs.iter().any(|v| v == "report"), "report is not a model-facing CLI verb: {verbs:?}");
+        assert!(
+            crate::api::METHOD_NAMES.contains(&"run.report"),
+            "run.report stays a registered RPC method for internal/protocol callers"
+        );
         assert!(verbs.iter().any(|v| v == "authority roles"), "offline verb authority roles missing: {verbs:?}");
         for offline in ["config skill install", "config skill check"] {
             assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
@@ -2102,8 +2078,10 @@ mod tests {
                 || m.starts_with("swarm.")
                 || *m == &"graph.list"
         }) {
-            if matches!(*method, "workspace.preflight" | "run.get" | "run.read" | "run.delegate" | "batch.get")
-                || *method == "graph.list"
+            if matches!(
+                *method,
+                "workspace.preflight" | "run.get" | "run.read" | "run.delegate" | "batch.get" | "run.report"
+            ) || *method == "graph.list"
             {
                 continue;
             }
@@ -2382,12 +2360,11 @@ mod tests {
     }
 
     #[test]
-    fn report_and_recover_default_summaries_are_minimal_and_full_keeps_structure() {
-        let report =
-            json!({"run_id": "run-1", "attempt": 2, "report_status": "preserved", "report_location": "reports/r.txt"});
-        assert_eq!(super::describe_report(&report), "report run-1 attempt 2: preserved at reports/r.txt");
-        let absent = json!({"run_id": "run-1", "attempt": 1, "report_status": "absent-confirmed"});
-        assert_eq!(super::describe_report(&absent), "report run-1 attempt 1: absent-confirmed");
+    fn recover_default_summary_is_minimal_and_report_cli_is_absent() {
+        assert!(
+            Cli::try_parse_from(["torcho", "report", "run-1", "preserved", "--location", "reports/r.txt"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["torcho", "report", "run-1", "absent-confirmed"]).is_err());
         assert_eq!(super::describe_recover(&json!({"verdicts": [], "changed": false})), "ok: nothing to recover");
         let intact =
             json!({"verdicts": [{"run_id": "r", "attempt": 1, "class": "intact", "changed": false}], "changed": false});
@@ -2395,8 +2372,6 @@ mod tests {
         let changed =
             json!({"verdicts": [{"run_id": "r", "attempt": 1, "class": "orphaned", "changed": true}], "changed": true});
         assert_eq!(super::describe_recover(&changed), "recover: 1 verdict(s), 1 anomaly(ies), 1 changed");
-        let report_args = Cli::try_parse_from(["torcho", "report", "run-1", "preserved", "--full"]).unwrap();
-        assert!(matches!(report_args.cmd, Cmd::Report(args) if args.full && args.params.run_id == "run-1"));
         let recover_args = Cli::try_parse_from(["torcho", "recover", "--full"]).unwrap();
         assert!(matches!(recover_args.cmd, Cmd::Recover(args) if args.full));
         let skill_args = Cli::try_parse_from(["torcho", "config", "skill", "check", "--global"]).unwrap();

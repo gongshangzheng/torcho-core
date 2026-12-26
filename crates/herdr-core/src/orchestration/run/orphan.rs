@@ -5,7 +5,7 @@ use crate::orchestration::core_sm::{NodeEvent, NodeState};
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::report;
 use crate::orchestration::run::transition::{self, Observed};
-use crate::orchestration::run::{Outcome, ParkCause, ReportStatus, is_pending_handover, make_handover};
+use crate::orchestration::run::{Outcome, ParkCause, is_pending_handover, make_handover};
 use crate::orchestration::workspace;
 use crate::runtime::{Core, now_ms};
 use std::path::Path;
@@ -103,33 +103,8 @@ fn supersede_where(
     changed
 }
 
-pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: Option<String>) {
-    if let Some(body) = trailing
-        && !body.trim_end().is_empty()
-    {
-        let state_dir = core.paths.state.clone();
-        let run_id_fs = run_id.clone();
-        match tokio::task::spawn_blocking(move || {
-            report::write_report_body_blocking(&state_dir, &run_id_fs, attempt, &body)
-        })
-        .await
-        {
-            Ok(Ok(Some((name, truncated)))) => {
-                let mut st = core.lock();
-                if let Err(e) =
-                    report::record_preserved_report(&mut st.orchestration.core, &run_id, attempt, name, truncated)
-                {
-                    eprintln!("core: cannot record preserved orphan report for {run_id}: {}", e.message);
-                } else {
-                    crate::orchestration::docs::publish(&core, &mut st);
-                    core.save(&st);
-                }
-            }
-            Ok(Ok(None)) => {}
-            Ok(Err(e)) => eprintln!("core: cannot persist orphan report body for {run_id}: {}", e.message),
-            Err(e) => eprintln!("core: orphan report persistence task failed for {run_id}: {e}"),
-        }
-    }
+pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, captured: report::Captured) {
+    report::persist_captured(&core, &run_id, attempt, &captured).await;
 
     let abandoned = {
         let mut st = core.lock();
@@ -153,9 +128,6 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
         let now = now_ms();
         if record.handover.is_none() {
             record.handover = Some(make_handover(&record, &st.orchestration.workspaces, "orphaned", now));
-        }
-        if record.report.status == ReportStatus::Unknown && record.report.location.is_some() {
-            record.report.status = ReportStatus::Preserved;
         }
         if let Err(e) = st.orchestration.core.put(record).map(|_| ()) {
             eprintln!("core: cannot store orphan handover metadata for {run_id}: {}", e.message);
@@ -185,6 +157,7 @@ pub async fn converge(core: Arc<Core>, run_id: String, attempt: u32, trailing: O
 mod tests {
     use super::*;
     use crate::api::CoreInfo;
+    use crate::orchestration::run::ReportStatus;
     use crate::orchestration::run::sample_record;
     use crate::orchestration::types::WorkspaceRecord;
     use crate::paths::Paths;
@@ -276,7 +249,8 @@ mod tests {
             );
         }
 
-        converge(core.clone(), run_id.clone(), 1, Some("final orphan trailing output\n".into())).await;
+        converge(core.clone(), run_id.clone(), 1, report::Captured::Body("final orphan trailing output\n".into()))
+            .await;
 
         let st = core.lock();
         let closed = st.orchestration.core.get(&run_id, 1).expect("closed run");
@@ -284,6 +258,94 @@ mod tests {
         assert_eq!(closed.outcome, Some(Outcome::Orphaned));
         assert!(closed.last_edge_was_a_skip());
         assert_eq!(closed.report.status, ReportStatus::Preserved);
+        assert!(is_pending_handover(closed, st.orchestration.core.run_state(closed), &st.orchestration.workspaces));
+        drop(st);
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn seed_orphan_wait(core: &Core, root: &Path, tag: &str) -> String {
+        let worktree = root.join(tag);
+        std::fs::create_dir_all(&worktree).expect("ws dir");
+        let ws_id = format!("ws-{tag}");
+        let run_id = format!("run-{tag}");
+        let mut st = core.lock();
+        st.orchestration.workspaces.workspaces.insert(
+            ws_id.clone(),
+            WorkspaceRecord {
+                workspace_id: ws_id.clone(),
+                generation: 1,
+                repo_id: "repo1".into(),
+                path: worktree.to_string_lossy().into_owned(),
+                branch: "torcho/orphan-test".into(),
+                created_ms: 1000,
+                common_dir: "/repo/.git".into(),
+                name: tag.into(),
+            },
+        );
+        let mut rec = sample_record(NodeState::Waiting);
+        rec.run_id = run_id.clone();
+        rec.node_uuid = format!("node-{tag}");
+        rec.agent_uuid = format!("agent-{tag}");
+        rec.workspace_id = Some(ws_id);
+        crate::orchestration::run::test_add_run(&mut st.orchestration.core, rec, NodeState::Waiting);
+        let node_uuid = format!("node-{tag}");
+        let node = st.orchestration.core.state_mut().nodes.get_mut(&node_uuid).expect("node");
+        node.park_cause = Some(ParkCause::OrphanedObserved);
+        run_id
+    }
+
+    #[tokio::test]
+    async fn converge_records_absent_confirmed_for_reliably_empty_capture() {
+        let (core, root) = core_for("orphan-empty");
+        let run_id = seed_orphan_wait(&core, &root, "empty");
+        converge(
+            core.clone(),
+            run_id.clone(),
+            1,
+            report::Captured::Empty { basis: "Core read empty orphan settle screen".into() },
+        )
+        .await;
+        let st = core.lock();
+        let closed = st.orchestration.core.get(&run_id, 1).expect("run");
+        assert_eq!(st.orchestration.core.run_state(closed), NodeState::Cancelled);
+        assert_eq!(closed.report.status, ReportStatus::AbsentConfirmed);
+        assert!(crate::orchestration::run::verdict::report_disposed(closed));
+        assert_eq!(closed.report.location, None);
+        drop(st);
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn converge_never_promotes_stale_location_or_unavailable_capture_to_preserved() {
+        let (core, root) = core_for("orphan-stale-location");
+        let run_id = seed_orphan_wait(&core, &root, "stale");
+        {
+            let mut st = core.lock();
+            let mut record = st.orchestration.core.get(&run_id, 1).expect("run").clone();
+            record.report.location = Some("reports/stale.txt".into());
+            st.orchestration.core.put(record).expect("store stale location");
+        }
+        converge(
+            core.clone(),
+            run_id.clone(),
+            1,
+            report::Captured::Unavailable { reason: "snapshot read failed".into() },
+        )
+        .await;
+        converge(
+            core.clone(),
+            run_id.clone(),
+            1,
+            report::Captured::Unavailable { reason: "snapshot read failed".into() },
+        )
+        .await;
+        let st = core.lock();
+        let closed = st.orchestration.core.get(&run_id, 1).expect("run");
+        assert_eq!(st.orchestration.core.run_state(closed), NodeState::Cancelled);
+        assert_eq!(closed.report.status, ReportStatus::Unknown, "stale location must not fabricate a preserved report");
+        assert!(!crate::orchestration::run::verdict::report_disposed(closed));
         assert!(is_pending_handover(closed, st.orchestration.core.run_state(closed), &st.orchestration.workspaces));
         drop(st);
         drop(core);

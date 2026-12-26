@@ -671,25 +671,41 @@ impl Core {
             | Ok(crate::orchestration::run::hooks::Finish::AlreadyObserved) => return,
             Ok(crate::orchestration::run::hooks::Finish::Verifying)
             | Ok(crate::orchestration::run::hooks::Finish::Recorded) => {
-                if let Some(record) = st.orchestration.core.runs().values().find(|r| {
-                    r.terminal.as_deref() == Some(terminal.address.as_str())
-                        && r.report.status != crate::orchestration::run::ReportStatus::Preserved
-                        && r.report.status != crate::orchestration::run::ReportStatus::AbsentConfirmed
-                }) {
-                    let captured = crate::orchestration::report::trailing_in_state(self, st, &terminal);
-                    if let Some(body) = captured.trailing {
+                let candidates: Vec<(String, u32)> = st
+                    .orchestration
+                    .core
+                    .runs()
+                    .values()
+                    .filter(|r| {
+                        r.terminal.as_deref() == Some(terminal.address.as_str())
+                            && !st.orchestration.core.run_state(r).is_terminal()
+                            && r.report.status != crate::orchestration::run::ReportStatus::Preserved
+                            && r.report.status != crate::orchestration::run::ReportStatus::AbsentConfirmed
+                    })
+                    .map(|r| (r.run_id.clone(), r.attempt))
+                    .collect();
+                match candidates.as_slice() {
+                    [] => {}
+                    [(run_id, attempt)] => {
+                        let captured = crate::orchestration::report::trailing_in_state(self, st, &terminal);
                         let _ = self.jobs.send(crate::notes::Job::PersistReport {
-                            run_id: record.run_id.clone(),
-                            attempt: record.attempt,
-                            body,
+                            run_id: run_id.clone(),
+                            attempt: *attempt,
+                            captured,
                         });
+                    }
+                    _ => {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "core: multiple non-terminal runs share terminal {}; report disposition stays unknown",
+                            terminal.address
+                        );
                     }
                 }
             }
             Ok(crate::orchestration::run::hooks::Finish::OrphanedConverging { run_id, attempt }) => {
                 let captured = crate::orchestration::report::trailing_in_state(self, st, &terminal);
-                let _ =
-                    self.jobs.send(crate::notes::Job::ConvergeOrphan { run_id, attempt, trailing: captured.trailing });
+                let _ = self.jobs.send(crate::notes::Job::ConvergeOrphan { run_id, attempt, captured });
             }
             Ok(crate::orchestration::run::hooks::Finish::Waiting(_)) => {}
             Err(e) => {
@@ -927,12 +943,20 @@ impl Core {
 
     /// The screen text of a live or finished terminal.
     pub fn screen_text(&self, st: &State, id: u32) -> Option<String> {
+        self.screen_text_checked(st, id).ok()
+    }
+
+    pub(crate) fn screen_text_checked(&self, st: &State, id: u32) -> Result<String, String> {
         match st.screens.get(&id) {
-            Some(screen) => Some(screen.plain_text()),
-            None => std::fs::read(self.snapshot_path(id))
-                .ok()
-                .and_then(|bytes| Screen::restore(&bytes, self.history_bytes()))
-                .map(|s| s.plain_text()),
+            Some(screen) => Ok(screen.plain_text()),
+            None => {
+                let path = self.snapshot_path(id);
+                let bytes =
+                    std::fs::read(&path).map_err(|e| format!("cannot read screen snapshot {}: {e}", path.display()))?;
+                Screen::restore(&bytes, self.history_bytes())
+                    .map(|s| s.plain_text())
+                    .ok_or_else(|| format!("cannot decode screen snapshot {}", path.display()))
+            }
         }
     }
 

@@ -291,3 +291,58 @@ fn doctor_authority_and_config_default_to_anomalies_or_one_summary() {
     let digest_full = torcho_json(&offline, &["--json", "config", "digest", "--full"]);
     assert!(digest_full["slot_digests"].is_object(), "{digest_full}");
 }
+
+fn assert_plain_error(out: &Output, code: i32, needle: &str) {
+    assert_eq!(out.status.code(), Some(code), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stdout.is_empty(), "errors never write stdout: {:?}", out.stdout);
+    let stderr = std::str::from_utf8(&out.stderr).expect("utf8 stderr");
+    assert!(stderr.starts_with("error: ") && stderr.contains(needle), "expected short text error, got {stderr:?}");
+    assert!(stderr.lines().count() <= 2, "plain error stays within error + hint lines: {stderr:?}");
+    assert!(serde_json::from_str::<Value>(stderr).is_err(), "plain error is not raw JSON: {stderr:?}");
+}
+
+fn assert_json_error(out: &Output, code: i32, kind: &str, needle: &str) {
+    assert_eq!(out.status.code(), Some(code), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stdout.is_empty(), "errors never write stdout");
+    let text = std::str::from_utf8(&out.stderr).expect("utf8 stderr");
+    assert_eq!(text.lines().count(), 1, "JSON error is exactly one stderr line: {text:?}");
+    let value: Value = serde_json::from_str(text).expect("single JSON error object");
+    assert_eq!(value["error"]["kind"], kind, "{value}");
+    assert!(value["error"]["message"].as_str().is_some_and(|m| m.contains(needle)), "{value}");
+}
+
+#[test]
+fn report_cli_is_absent_and_plain_errors_differ_from_json_errors() {
+    let s = session_stopped();
+    for args in [
+        vec!["report", "r1", "preserved", "--location", "reports/r.txt"],
+        vec!["report", "r1", "absent-confirmed", "--reason", "silence"],
+        vec!["report", "--help"],
+    ] {
+        let out = torcho(&s, &args);
+        assert_eq!(out.status.code(), Some(2), "report must not parse as a torcho verb: {args:?}");
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("unrecognized subcommand") || stderr.contains("unexpected argument"), "{stderr}");
+    }
+
+    assert_plain_error(&torcho(&s, &["dispatch", "--items", "[]"]), 12, "non-empty");
+    let dispatch_json = torcho(&s, &["--json", "dispatch", "--items", "[]"]);
+    assert_eq!(dispatch_json.status.code(), Some(12));
+    let dispatch_value: Value = serde_json::from_slice(&dispatch_json.stderr).expect("dispatch --json single envelope");
+    assert_eq!(dispatch_value["status"], "refused");
+    assert_eq!(dispatch_value["error"]["kind"], "invalid_params");
+
+    let group_args = ["group", "create", "--group", "g1", "--mode", "bogus", "--owner", "me"];
+    assert_plain_error(&torcho(&s, &group_args), 6, "unknown group mode");
+    let mut group_json_args = vec!["--json"];
+    group_json_args.extend_from_slice(&group_args);
+    assert_json_error(&torcho(&s, &group_json_args), 6, "invalid_params", "unknown group mode");
+
+    let state_dir = s.root.join("state/herdr-core");
+    std::fs::create_dir_all(&state_dir).expect("state parent");
+    std::fs::write(state_dir.join("test"), b"not a directory").expect("block state dir");
+    assert_plain_error(&torcho(&s, &["ls"]), 5, "cannot start core");
+    assert_json_error(&torcho(&s, &["--json", "ls"]), 5, "unavailable", "cannot start core");
+    std::fs::remove_file(state_dir.join("test")).expect("clean block file");
+}

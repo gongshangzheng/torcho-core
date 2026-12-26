@@ -65,7 +65,7 @@ mod acceptance_tests {
         let terminal = terminal_with_output(&core, "build ok\ntests 4 passed\nevidence: abc123\n");
         let mut runs = runs_with_terminal(&terminal);
         let captured = trailing_in_state(&core, &core.lock(), &terminal);
-        let body = captured.trailing.clone().expect("a body");
+        let Captured::Body(body) = &captured else { panic!("a body, got {captured:?}") };
         assert!(body.contains("build ok") && body.contains("tests 4 passed") && body.contains("evidence: abc123"));
         let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
         let CaptureOutcome::Stored { run_id, attempt, location } = outcome else { panic!("stored, got {outcome:?}") };
@@ -73,7 +73,7 @@ mod acceptance_tests {
         assert_eq!(location, format!("reports/{run_id}-1.txt"));
         let stored =
             std::fs::read(bodies_dir(&core.paths.state).join(format!("{run_id}-1.txt"))).expect("body on disk");
-        assert_eq!(stored, body.as_bytes());
+        assert_eq!(stored.as_slice(), body.as_bytes());
         let (status, report) = disposition_of(&runs, &run_id, 1).expect("record");
         assert_eq!(status, ReportStatus::Preserved);
         assert_eq!(report.location.as_deref(), Some(location.as_str()));
@@ -87,24 +87,151 @@ mod acceptance_tests {
         let (core, _root) = core_for("silence");
         let terminal = terminal_with_output(&core, "");
         let captured = trailing_in_state(&core, &core.lock(), &terminal);
-        assert_eq!(captured.trailing, None, "silence is not a body");
+        assert!(matches!(captured, Captured::Empty { .. }), "silence is reliably empty: {captured:?}");
         let mut runs = runs_with_terminal(&terminal);
         let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("capture");
-        assert_eq!(outcome, CaptureOutcome::Empty(1));
-        let (status, _) = disposition_of(&runs, &sample_record(NodeState::Verifying).run_id, 1).expect("record");
-        assert_eq!(status, ReportStatus::Unknown);
-        assert!(!crate::orchestration::run::verdict::report_disposed(
-            runs.get(&sample_record(NodeState::Verifying).run_id, 1).expect("record")
-        ));
-        let mut record = runs.get(&sample_record(NodeState::Verifying).run_id, 1).expect("record").clone();
-        record_absent_from_capture(&mut record, &captured, "the settle-time screen read returned empty")
-            .expect("absent records");
+        let CaptureOutcome::AbsentConfirmed { run_id, attempt } = outcome else {
+            panic!("silence is disposed automatically: {outcome:?}")
+        };
+        assert_eq!(attempt, 1);
+        let record = runs.get(&run_id, 1).expect("record");
         assert_eq!(record.report.status, ReportStatus::AbsentConfirmed);
+        assert_eq!(record.report.location, None, "absence never invents a body location");
         assert_eq!(record.report.reason.as_deref(), Some(EMPTY_REASON));
-        assert_eq!(record.report.confirmation_basis.as_deref(), Some("the settle-time screen read returned empty"));
-        assert!(crate::orchestration::run::verdict::report_disposed(&record));
+        assert!(
+            record.report.confirmation_basis.as_deref().is_some_and(|basis| basis.contains(&terminal.address)),
+            "Core basis names the read terminal: {:?}",
+            record.report.confirmation_basis
+        );
+        assert!(crate::orchestration::run::verdict::report_disposed(record));
+        assert!(!bodies_dir(&core.paths.state).join(format!("{run_id}-1.txt")).exists());
+        let before = serde_json::to_vec(record).unwrap();
+        let repeat = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &captured)).expect("repeat");
+        assert_eq!(repeat, CaptureOutcome::Already(1));
+        assert_eq!(serde_json::to_vec(runs.get(&run_id, 1).unwrap()).unwrap(), before);
+
+        let mut fresh = runs.get(&run_id, 1).unwrap().clone();
+        fresh.report = Report::default();
+        assert!(record_absent_from_capture(&mut fresh, &Captured::Body("body".into()), "basis").is_err());
+        assert!(
+            record_absent_from_capture(&mut fresh, &Captured::Unavailable { reason: "read failed".into() }, "basis")
+                .is_err()
+        );
+        assert!(record_absent_from_capture(&mut fresh, &Captured::Empty { basis: "b".into() }, "  ").is_err());
+        assert_eq!(fresh.report.status, ReportStatus::Unknown);
+        let mut already_disposed = runs.get(&run_id, 1).unwrap().clone();
+        assert!(record_absent_from_capture(&mut already_disposed, &captured, "basis").is_err());
         drop(core);
         let _ = std::fs::remove_dir_all(_root);
+    }
+
+    #[test]
+    fn unreadable_or_ambiguous_capture_stays_unknown_without_fabricating_evidence() {
+        let (core, _root) = core_for("unreadable");
+        let mut bad_address = terminal_with_output(&core, "");
+        bad_address.address = "not-a-terminal-id".into();
+        let mut runs = runs_with_terminal(&bad_address);
+        let run_id = runs.runs().keys().next().unwrap().clone();
+        let captured = trailing_in_state(&core, &core.lock(), &bad_address);
+        assert!(matches!(captured, Captured::Unavailable { .. }), "{captured:?}");
+        let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &bad_address, &captured)).expect("capture");
+        assert!(matches!(outcome, CaptureOutcome::Unavailable { attempt: 1, .. }), "{outcome:?}");
+        let record = runs.get(&run_id, 1).unwrap();
+        assert_eq!(record.report.status, ReportStatus::Unknown);
+        assert!(!crate::orchestration::run::verdict::report_disposed(record));
+
+        let terminal_no_screen = {
+            let mut st = core.lock();
+            let id = st
+                .reg
+                .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+                .expect("terminal");
+            assert!(!core.snapshot_path(id).exists());
+            st.reg.terminals[&id].clone()
+        };
+        let mut runs_missing = runs_with_terminal(&terminal_no_screen);
+        let missing_id = runs_missing.runs().keys().next().unwrap().clone();
+        let captured_missing = trailing_in_state(&core, &core.lock(), &terminal_no_screen);
+        assert!(matches!(captured_missing, Captured::Unavailable { .. }), "{captured_missing:?}");
+        let outcome = with_lock(|| capture_at_settle(&core, &mut runs_missing, &terminal_no_screen, &captured_missing))
+            .expect("capture");
+        assert!(matches!(outcome, CaptureOutcome::Unavailable { attempt: 1, .. }));
+        assert!(!crate::orchestration::run::verdict::report_disposed(runs_missing.get(&missing_id, 1).unwrap()));
+        assert!(!bodies_dir(&core.paths.state).exists(), "unreadable capture writes no body file");
+
+        let terminal_shared = terminal_with_output(&core, "shared\n");
+        let mut ambiguous_runs = runs_with_terminal(&terminal_shared);
+        let first_id = ambiguous_runs.runs().keys().next().unwrap().clone();
+        let mut second = sample_record(NodeState::Verifying);
+        second.run_id = "second-run-sharing-terminal".into();
+        second.node_uuid = "node-second".into();
+        second.agent_uuid = "agent-second".into();
+        second.terminal = Some(terminal_shared.address.clone());
+        crate::orchestration::run::test_seed_run_unchecked(&mut ambiguous_runs, second, NodeState::Verifying);
+        let outcome = with_lock(|| {
+            let captured = trailing_in_state(&core, &core.lock(), &terminal_shared);
+            capture_at_settle(&core, &mut ambiguous_runs, &terminal_shared, &captured)
+        })
+        .expect("capture");
+        assert_eq!(outcome, CaptureOutcome::Ambiguous);
+        assert!(!crate::orchestration::run::verdict::report_disposed(ambiguous_runs.get(&first_id, 1).unwrap()));
+        assert!(!crate::orchestration::run::verdict::report_disposed(
+            ambiguous_runs.get("second-run-sharing-terminal", 1).unwrap()
+        ));
+        drop(core);
+        let _ = std::fs::remove_dir_all(_root);
+    }
+
+    #[tokio::test]
+    async fn persist_captured_is_idempotent_isolated_and_keeps_failed_reads_unknown() {
+        let (core, root) = core_for("persist-captured");
+        let run_id = {
+            let mut st = core.lock();
+            let id = st
+                .reg
+                .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+                .expect("terminal");
+            let terminal = st.reg.terminals[&id].clone();
+            let mut record = sample_record(NodeState::Verifying);
+            record.terminal = Some(terminal.address.clone());
+            let run_id = record.run_id.clone();
+            crate::orchestration::run::test_add_run(&mut st.orchestration.core, record, NodeState::Verifying);
+            run_id
+        };
+        let absent =
+            persist_captured(&core, &run_id, 1, &Captured::Empty { basis: "Core read empty settle screen".into() })
+                .await;
+        assert!(matches!(absent, CaptureOutcome::AbsentConfirmed { .. }), "{absent:?}");
+        let late = persist_captured(&core, &run_id, 1, &Captured::Body("late output".into())).await;
+        assert_eq!(late, CaptureOutcome::Already(1), "a later job cannot overwrite a recorded disposition");
+        {
+            let st = core.lock();
+            let record = st.orchestration.core.get(&run_id, 1).expect("record");
+            assert_eq!(record.report.status, ReportStatus::AbsentConfirmed);
+            assert!(record.report.location.is_none());
+            assert!(crate::orchestration::run::verdict::report_disposed(record));
+        }
+        assert!(!bodies_dir(&core.paths.state).join(format!("{run_id}-1.txt")).exists());
+
+        {
+            let mut st = core.lock();
+            let mut next = st.orchestration.core.get(&run_id, 1).expect("record").clone();
+            next.attempt = 2;
+            next.report = Report::default();
+            crate::orchestration::run::test_seed_run_unchecked(&mut st.orchestration.core, next, NodeState::Verifying);
+        }
+        let stale = persist_captured(&core, &run_id, 1, &Captured::Body("attempt 1 text".into())).await;
+        assert_eq!(stale, CaptureOutcome::NoRun, "attempt 1 capture cannot satisfy attempt 2");
+        let failed =
+            persist_captured(&core, &run_id, 2, &Captured::Unavailable { reason: "snapshot unreadable".into() }).await;
+        assert!(matches!(failed, CaptureOutcome::Unavailable { attempt: 2, .. }));
+        let st = core.lock();
+        let current = st.orchestration.core.get(&run_id, 2).expect("attempt 2 record");
+        assert_eq!(current.report.status, ReportStatus::Unknown);
+        assert!(!crate::orchestration::run::verdict::report_disposed(current));
+        drop(st);
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -139,7 +266,7 @@ mod acceptance_tests {
         let (core, _root) = core_for("tail");
         let terminal = terminal_with_output(&core, "progress 1\nprogress 2\nFINAL: all done, leftovers in out/\n");
         let captured = trailing_in_state(&core, &core.lock(), &terminal);
-        let body = captured.trailing.expect("a body exists");
+        let Captured::Body(body) = captured else { panic!("a body exists, got {captured:?}") };
         assert!(body.contains("FINAL: all done, leftovers in out/"), "the settle-time tail, whole: {body:?}");
         assert!(body.contains("progress 1"), "the screen holds the run's output history");
         drop(core);
@@ -211,9 +338,8 @@ mod acceptance_tests {
         let observation = TerminalObservation::from_terminal(&terminal);
         assert!(observation.exit_proven && observation.exit_code == Some(0));
         let mut runs = runs_with_terminal(&terminal);
-        let outcome =
-            with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &Captured { trailing: Some("done\n".into()) }))
-                .expect("capture");
+        let outcome = with_lock(|| capture_at_settle(&core, &mut runs, &terminal, &Captured::Body("done\n".into())))
+            .expect("capture");
         assert!(matches!(outcome, CaptureOutcome::Stored { .. }));
         drop(core);
         let _ = std::fs::remove_dir_all(_root);

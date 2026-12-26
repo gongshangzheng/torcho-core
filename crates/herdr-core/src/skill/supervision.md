@@ -1,6 +1,6 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent state-machine actions: delegate tasks into isolated worktrees, track runs with ls/get/read/send/wait/kill/report, walk static decision trees, and manage groups and group messages."
+description: "Use torcho for supervised multi-agent state-machine actions: delegate tasks into isolated worktrees, track runs with ls/get/read/send/wait/kill, walk static decision trees, and manage groups and group messages."
 ---
 
 # torcho: model-facing state-machine actions
@@ -137,9 +137,11 @@ this guide.
   `torcho send <run_id> <text>` steers an active run. `torcho wait <run_id>` waits for
   `completed`, `failed`, `cancelled`, or `waiting`; `torcho kill <run_id>`
   ends the run terminal.
-- `torcho report <run_id> preserved --location <path>` or
-  `torcho report <run_id> absent-confirmed --reason <text>` records the report
-  disposition without verifying the run.
+- Report disposition is automatic at settle: Core saves non-empty trailing
+  output as preserved and records reliably empty output as absent-confirmed;
+  unreadable screens stay unknown for operator diagnosis. Workers never run a
+  reporting command, and `Conclusion:` / `Evidence:` / `Uncovered:` in the final
+  reply stay the report contract.
 
 ## Decision and group actions
 
