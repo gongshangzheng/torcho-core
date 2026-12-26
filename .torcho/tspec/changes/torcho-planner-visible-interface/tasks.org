@@ -28,7 +28,7 @@ The window and label behavior is implemented in ~crates/herdr-core/src/api/orche
 :CRITERIA_SHA256: dcd77be462b12667fe7ebb4b499c268a1d5046fcdaf44213bac66bc8ef883393
 :RECORDED_AT: 2026-12-16T13:14:36.163Z
 :END:
-Implemented the approved window option, caller herdr.space label copy, long-lived role defaults, missing-space refusal, legacy Panel removal, CLI/unit/integration tests, and skill manual updates. Static verification observed: openspec validate torcho-planner-visible-interface --strict printed Change is valid; rustfmt --edition 2024 --config-path rustfmt.toml --check over all modified and untracked Rust files exited 0; git diff --check exited 0. No Cargo, rustc, schema regeneration, Desktop GUI, installation, or production core command was run in this phase.
+Implemented the approved window option, caller herdr.space label copy, long-lived role defaults, missing-space refusal, legacy Panel removal, CLI/unit/integration tests, and skill manual updates. Static verification observed: ~openspec validate torcho-planner-visible-interface --strict~ printed Change is valid; rustfmt --edition 2024 --config-path rustfmt.toml --check over all modified and untracked Rust files exited 0; git diff --check exited 0. No Cargo, rustc, schema regeneration, Desktop GUI, installation, or production core command was run in this phase.
 ** DONE Regenerate OpenRPC schema and run the herdr-core Cargo suite
 :PROPERTIES:
 :ID: 127f269e-ce4b-4fca-9f5d-6021ee10d45e

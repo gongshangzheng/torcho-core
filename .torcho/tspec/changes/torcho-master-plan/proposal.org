@@ -107,7 +107,7 @@
 
 本主变更仅覆盖 ~torcho-core~ 仓库内的规划、执行、权限、沙箱与运维工具链，与 ~openspec~ 仓库（~/Volumes/LEGION_PSSD/code/openspec~）的总体计划 ~openspec-master-plan~ 通过只读 CLI 契约协同。~torcho-core~ 只消费 ~openspec~ 的任务图与校验输出，不自行维护第二套 OpenSpec 解析器或固定上游版本号。跨仓联动事项（如最小原子任务粒度检查、状态机 IR 投影与模型校验）由两个主变更各自登记本仓职责并相互引用。
 
-此外，主检出中现存的未跟踪目录 ~openspec/changes/torcho-openspec-org/~（叶子 ~4e9a48fc-3b67-4573-9b64-7fec61d8a479~）已核查完毕：根因在于旧版 ~openspec~ fork 的内置默认 schema，现已由 ~openspec~ 主干 ~fac47499~（含在 ~36fc73be~ 与 ~c30199c1~）修复并经隔离实测确认，~torcho-core~ 自身 ~config.yaml~ 与全部 12 个 ~.openspec.yaml~ 均已为 ~spec-driven-org~。该未跟踪目录已无独立修复工作，建议在确认历史报告 ~/Users/zhengxinyu/.config/romacs/torcho-openspec.md~ 保留后予以归档或清理。
+此外，主检出中现存的未跟踪目录 ~openspec/changes/torcho-openspec-org/~（叶子 ~4e9a48fc-3b67-4573-9b64-7fec61d8a479~）已核查完毕：根因在于旧版 ~openspec~ fork 的内置默认 schema，现已由 ~openspec~ 主干 ~fac47499~（含在 ~36fc73be~ 与 ~c30199c1~）修复并经隔离实测确认，~torcho-core~ 自身 ~config.yaml~ 与全部 12 个 ~.openspec.yaml~ 均已为 ~spec-driven-org~。该未跟踪目录已无独立修复工作，建议在确认历史报告 ~$HOME/.config/romacs/torcho-openspec.md~ 保留后予以归档或清理。
 
 * 风险与后续推进顺序
 

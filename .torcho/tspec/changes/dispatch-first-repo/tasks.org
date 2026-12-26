@@ -49,8 +49,7 @@ directory 并复用 ~register_repository_with_common_dir~。移除新建工作�
 严格校验。
 
 *** Criteria
-隔离测试不读取生产 core、不生成工作树内 target；~tspec change validate
-dispatch-first-repo --strict --full~ 退出 0；bare 拒绝路径的 workspace、batch、
+隔离测试不读取生产 core、不生成工作树内 target；~tspec change validate dispatch-first-repo --strict --full~ 退出 0；bare 拒绝路径的 workspace、batch、
 terminal、仓库记录与 ~worktrees/~ 目录均零新增；~git diff --check~ 退出 0。
 ** Evidences
 *** [PASS] 2026-12-24T12:18:56.138Z 主线交付回填

@@ -10,7 +10,7 @@
 - Core 以 ~docs/design-principles.org~ 为唯一源，构建期嵌入发布二进制；不新增 sidecar，不读取任意本地文件，不在运行态复制或缓存正文。
 - Core 通过 ~hc design-principles --json~ 提供离线只读输出，返回 ~schemaVersion~、~content~、~coreVersion~ 和完整 64 位小写十六进制 ~contentSha256~。
 - 输出不执行文档内 HTML、脚本或外部资源；旧版或输出无效时返回闭集不可用原因，不回退手写副本。
-- Core 不托管 tspec graph 页面、不拥有 App 页面路由，也不提供 Wiki 编辑、评论、搜索或历史版本。
+- Core 不托管 ~tspec graph~ 页面、不拥有 App 页面路由，也不提供 Wiki 编辑、评论、搜索或历史版本。
 
 * Capabilities
 
@@ -24,7 +24,7 @@
 
 * Impact
 
-Core 实施涉及构建嵌入、离线输出、契约校验、版本/摘要和发布产物验收；tspec graph 页面归 torcho-spec，App active core 绑定归 App 作者。
+Core 实施涉及构建嵌入、离线输出、契约校验、版本/摘要和发布产物验收；~tspec graph~ 页面归 torcho-spec，App active core 绑定归 App 作者。
 
 * Open Questions
 

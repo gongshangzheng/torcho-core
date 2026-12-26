@@ -17,7 +17,7 @@
 :END:
 逐项核对 decisions.rs（第 36-42、45-57 行）、core_sm_api.rs（第 48-56 行）、core_sm/mod.rs（第 136、423、595 行）、core_store/mod.rs（第 27、77-94、281-293 行）、delegate.rs（第 501、891-918 行）、platform/mod.rs（第 552 行 random_hex 为 32 位小写十六进制）与 item 126 tasks.org 的共享写域清单，并确认 FORMAT_VERSION 仍为 1。
 *** Criteria
-TSPEC_DIR=.torcho/tspec tspec validate torcho-semantic-handles --strict 通过且 0 errors 0 warnings；所有锚点行号与 item 126 边界核验无偏差。
+=TSPEC_DIR=.torcho/tspec= ~tspec validate torcho-semantic-handles --strict~ 通过且 0 errors 0 warnings；所有锚点行号与 item 126 边界核验无偏差。
 *** Evidences
 **** [PASS] 2026-12-20T21:04:14.999Z Wave 0 锚点行号、ID 格式、FORMAT_VERSION=1 与 item 126 边界核验通过
 :PROPERTIES:
@@ -27,7 +27,7 @@ TSPEC_DIR=.torcho/tspec tspec validate torcho-semantic-handles --strict 通过�
 :CRITERIA_SHA256: ad6473a9d64e30d71e54bcabb97b31d65dad2558620b9995a38cac66974e112e
 :RECORDED_AT: 2026-12-20T21:04:14.999Z
 :END:
-只读核对 decisions.rs(32-34,36-42,45-58)、core_sm_api.rs(48-56,71,84)、core_sm/mod.rs(136,423,595)、core_store/mod.rs(27,77-94,281-291,293)、platform/mod.rs(552 random_hex 32-hex)、delegate.rs(501,891-918)、collab/mod.rs(262-275)、api/types/orchestration.rs(1262,1277,1312,1370)、parking.rs(18) 与 batch-parallel-task-dispatch/tasks.org(b1260301,b1260401,b1260402)；修正 proposal.org 中 storage_key 行号(32-34)与 insert_node 结束行(291)，确认 FORMAT_VERSION=1，tspec validate --strict 0 errors 0 warnings。
+只读核对 decisions.rs(32-34,36-42,45-58)、core_sm_api.rs(48-56,71,84)、core_sm/mod.rs(136,423,595)、core_store/mod.rs(27,77-94,281-291,293)、platform/mod.rs(552 random_hex 32-hex)、delegate.rs(501,891-918)、collab/mod.rs(262-275)、api/types/orchestration.rs(1262,1277,1312,1370)、parking.rs(18) 与 batch-parallel-task-dispatch/tasks.org(b1260301,b1260401,b1260402)；修正 proposal.org 中 storage_key 行号(32-34)与 insert_node 结束行(291)，确认 FORMAT_VERSION=1，~tspec validate --strict~ 0 errors 0 warnings。
 * DONE Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b7067eb1-b3b3-4d02-ab2e-2c08dc48bd28

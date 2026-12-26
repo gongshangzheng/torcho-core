@@ -46,9 +46,9 @@ cargo test -p herdr-core --test orchestration_swarm and swarm unit tests pass wi
 :HANDLE: document-group-send-mention-cli-examples-and-validate-change
 :DEPENDS_ON: 6e9adf20-4f90-4293-a1ec-7b3c3954f5ef
 :END:
-Update crates/herdr-core/src/skill/swarm.md with CLI examples for multiple mentions, @all, quoted text ignored, and --no-wake, and keep skill docs tests aligned. Validate the change with tspec change validate group-send-mentions --strict.
+Update crates/herdr-core/src/skill/swarm.md with CLI examples for multiple mentions, @all, quoted text ignored, and --no-wake, and keep skill docs tests aligned. Validate the change with ~tspec change validate group-send-mentions --strict~.
 ** Criteria
-cargo test -p herdr-core --test skill --test cli_docs passes; TSPEC_DIR=.torcho/tspec tspec change validate group-send-mentions --strict reports no errors; CLI examples in swarm.md match implemented behavior.
+cargo test -p herdr-core --test skill --test cli_docs passes; =TSPEC_DIR=.torcho/tspec= ~tspec change validate group-send-mentions --strict~ reports no errors; CLI examples in swarm.md match implemented behavior.
 ** Evidences
 *** [PASS] 2026-12-24T12:18:56.490Z 主线交付回填
 :PROPERTIES:

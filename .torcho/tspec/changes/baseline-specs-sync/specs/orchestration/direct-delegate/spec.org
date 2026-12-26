@@ -6,7 +6,7 @@
 ~torcho dispatch~ SHALL 通过 direct 任务选择器或显式 direct 项接受直传任务，取代已删除的 ~torcho delegate~ 命令；~run.delegate~ RPC 保持等义 direct 字段。直传项 SHALL 要求非空程序 argv（仅 ~prompt~ 或 ~cmd~ 的运行期项除外），允许可选 ~--title~、重复 ~--resource~ 与既有 ~--role~、~--accept~ 和生命周期选项；直传 SHALL 拒绝 ~change~ 或 ~leaf_id~ 的图模式字段，图模式 SHALL 拒绝直传专用字段，直传 SHALL NOT 调用规格 CLI。~checkout~ SHALL 解析到已登记仓库的非裸 Git 工作区，该工作区可不含 ~openspec/~。
 
 *** Scenario: Registered checkout works without OpenSpec
-- *WHEN* 调用方对已登记且不含 ~openspec/~ 的 Git 工作区通过 ~torcho dispatch~ 提交直传项，core 的 ~PATH= 中也无 OpenSpec，且准入条件满足
+- *WHEN* 调用方对已登记且不含 ~openspec/~ 的 Git 工作区通过 ~torcho dispatch~ 提交直传项，core 的 ~PATH=~ 中也无 OpenSpec，且准入条件满足
 - *THEN* 程序按所给 argv 在独立工作区启动，返回新运行、终端、工作区与写域绑定，记录保留可选标题
 
 *** Scenario: Invalid request mode or checkout refuses before provisioning

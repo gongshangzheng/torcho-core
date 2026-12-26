@@ -60,4 +60,4 @@ Evidence (backfilled from master): synced in ~2827e5f~ and ~4e21ce7~ (merge ~5ca
 执行允许的静态检查并记录完整验证命令，不在本轮启动 Cargo/rustc、模型、生产 core 或安装。共享 Cargo 窗口获批后串行运行格式检查、定向单元测试、真实 core/PTY 集成测试、schema 重新生成与文档/skill 契约测试，并检查工作项 97/99 rebase 后的操作计数与合并顺序。
 Evidence (backfilled from master): verified and merged in ~4e21ce7~ / ~5ca53fa~.
 *** Criteria
-openspec validate torcho-planner-dispatch --strict、rustfmt --check、git diff --check 与文本检查通过；汇报提交、修改文件、未执行 Cargo 门禁与重跑命令；后续共享窗口验证全部定向与集成测试通过。
+~openspec validate torcho-planner-dispatch --strict~、rustfmt --check、git diff --check 与文本检查通过；汇报提交、修改文件、未执行 Cargo 门禁与重跑命令；后续共享窗口验证全部定向与集成测试通过。

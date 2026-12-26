@@ -24,7 +24,7 @@
 ** 构建期默认指引长度告警
 纯 ~std~ 模块 ~src/guidance.rs~ 同时被 ~lib.rs~（~pub mod guidance;~）与 ~build.rs~（~#[path = "src/guidance.rs"] mod guidance;~）编译，因此 ~build.rs~ 与运行库共享同一份代码和同一字符串常量 ~REPORT_CONTRACT~（~role_defaults.rs~ 改为 ~pub use~ 重导出，已有测试路径不变），并通过 ~include_str!("../../../skills/torcho/SKILL.md")~ 读取与 skill 安装源相同的文件字节。每个注册项记录稳定键（~role.report_contract~、~skill.torcho_stub~）、展示路径与行号（~line!()~ 常量偏移计算真实声明行）、以及供 Cargo 相对包根目录跟踪的 ~cargo_input~（输出 ~cargo:rerun-if-changed~）。
 
-计量以 ~text.split_whitespace().count()~ 与 ~text.len()~ 对整条默认文本整体计算，不按行计数，因此 31 行各 1 个词与 1 行 31 个词都得到 31 词并触发预算 30 告警。~build.rs~ 在 macOS 早退判断之前执行检查和 ~println!("cargo:warning=...")~，全平台常规构建生效；告警包含键、~path:line~、实测词数、实测字节数、预算词数和移入按需详情的建议，不 panic、不截断、不修改输出文本。预算常量 ~DEFAULT_GUIDANCE_WORD_BUDGET = 30~ 明确为 ~cli-instruction-registry~ 提案未冻结候选阈值。
+计量以 ~text.split_whitespace().count()~ 与 ~text.len()~ 对整条默认文本整体计算，不按行计数，因此 31 行各 1 个词与 1 行 31 个词都得到 31 词并触发预算 30 告警。~build.rs~ 在 macOS 早退判断之前执行检查和 =println!("cargo:warning=...")=，全平台常规构建生效；告警包含键、~path:line~、实测词数、实测字节数、预算词数和移入按需详情的建议，不 panic、不截断、不修改输出文本。预算常量 ~DEFAULT_GUIDANCE_WORD_BUDGET = 30~ 明确为 ~cli-instruction-registry~ 提案未冻结候选阈值。
 
 覆盖与未覆盖范围：本检查覆盖默认注入角色正文的报告契约与默认加载的 torcho skill 桩（也是本轮触及的指引源）。未覆盖项及原因：
 - ~role_defaults.rs~ 的八个角色 duty/boundary/prohibition 正文：依赖 ~WorkRole~ 枚举解析与完整角色契约组装，超出 ~30~ 词的契约正文本应由角色契约注册表与详情拆分规则处理（~cli-instruction-registry~ 开放问题），本轮不强拆权限/边界红线。

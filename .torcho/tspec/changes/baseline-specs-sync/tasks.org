@@ -13,7 +13,7 @@
 :END:
 在 ~.torcho/tspec/changes/baseline-specs-sync/~ 写出 ~.openspec.yaml~、~proposal.org~、~design.org~ 与 15 个 delta specs，精确声明退役表述的 MODIFIED/REMOVED 条目与新增能力的 ADDED 条目；不改动 ~.torcho/tspec/specs/~ 基线、业务源码或 schema，不运行 Cargo。
 ** Criteria
-~PATH="/opt/homebrew/bin:$PATH" TSPEC_DIR=.torcho/tspec tspec change validate baseline-specs-sync --strict~ 通过；每个 MODIFIED/REMOVED 需求的标题与基线逐字一致；新增能力各有独立 delta 目录与完整场景；文件只包含文档内容。
+=PATH="/opt/homebrew/bin:$PATH" TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict~ 通过；每个 MODIFIED/REMOVED 需求的标题与基线逐字一致；新增能力各有独立 delta 目录与完整场景；文件只包含文档内容。
 
 * TODO Record retired wording and coordinate-role cleanup in delta specs
 :PROPERTIES:

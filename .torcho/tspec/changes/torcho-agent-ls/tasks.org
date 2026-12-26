@@ -97,7 +97,7 @@ agent_ls 集成测试与 m0、cli_docs、skill、brand_surface 全部通过（�
 :END:
 按独立复核意见把 agent.list 的 ROLE 改为优先读取 Core 授权表中 Principal::Agent(agent_uuid) 的活跃角色授权：仅内建 source=builtin 的 Architect/Planner/Executor/Researcher 映射为对应小写工作角色，Verifier/自定义模板/缺 preset/多预设冲突/仅剩非活跃角色授权历史均返回 null 且不回退旧 Run、批次或 label；无角色授权时才回退 Run.work_role、批次 effective.role、终端 torcho.role 标签，移除 Run.role 权限层级回退。同步 spec、design、proposal、手册与 OpenRPC errors（recovery_required）。
 ** Criteria
-新增集成与单元测试在 bbdb131 上以旧行为失败（旧 Run work_role=reviewer 在新 Executor 授权后仍显示 reviewer），修复后 --test agent_ls、--lib agent_list、cli_docs、skill、brand_surface、m0（含 HC_UPDATE_SCHEMA=1 与不带更新变量）全部通过；authorities.json 在 agent.list 前后字节不变；Failed 按 master 现行 AgentState::is_terminal（Quarantined 已由 master 移除）默认可见且不计 hidden；TSPEC_DIR=.torcho/tspec tspec change validate torcho-agent-ls --strict --full 零错误零警告；git diff --check 通过并提交报告 SHA，设计尚未冻结。
+新增集成与单元测试在 bbdb131 上以旧行为失败（旧 Run work_role=reviewer 在新 Executor 授权后仍显示 reviewer），修复后 --test agent_ls、--lib agent_list、cli_docs、skill、brand_surface、m0（含 HC_UPDATE_SCHEMA=1 与不带更新变量）全部通过；authorities.json 在 agent.list 前后字节不变；Failed 按 master 现行 AgentState::is_terminal（Quarantined 已由 master 移除）默认可见且不计 hidden；~TSPEC_DIR=.torcho/tspec tspec change validate torcho-agent-ls --strict --full~ 零错误零警告；git diff --check 通过并提交报告 SHA，设计尚未冻结。
 ** Evidences
 *** [PASS] 2026-12-24T12:23:31.964Z 主线交付回填
 :PROPERTIES:

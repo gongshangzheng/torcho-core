@@ -76,7 +76,7 @@ pub struct SandboxRuntimePaths {
 
 重要不变量：
 1. *只读单向*：~SandboxPlan::project(&ReadOnlyPermissionSnapshot, &SandboxOptions, &SandboxRuntimePaths)~ 无任何可变借用回 ~AuthorityStore~。
-2. *如实报告强制状态*：终端启动记录须显式区分 ~disabled~（未请求）、~enforced(backend="macos-seatbelt", epoch=...)~（已强制启动）、~failed_closed(reason=...)~（请求了沙箱但未能强制实施，终端未启动）。禁止将未沙箱运行伪报为已隔离。
+2. *如实报告强制状态*：终端启动记录须显式区分 ~disabled~ （未请求）、=enforced(backend="macos-seatbelt", epoch=...)=（已强制启动）、=failed_closed(reason=...)=（请求了沙箱但未能强制实施，终端未启动）。禁止将未沙箱运行伪报为已隔离。
 3. *运行期撤销边界*：OS 沙箱在子进程 ~exec~ 时固化策略，无法原地热撤销已启动进程的内层规则；当上游 ~max_revocation_epoch~ 前进或租约/授权被撤销时，由核心层按既有安全边界终止或隔离受影响运行（不伪造热收回）。
 
 ** 2. 自研最小 SBPL 生成器 vs 引入 ~nono~ crate（D5 对比）

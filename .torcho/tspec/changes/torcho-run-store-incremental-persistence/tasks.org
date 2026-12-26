@@ -31,7 +31,7 @@ record marks nothing dirty; truncation, digest mismatch, format mismatch, old
 shape, and index/body disagreement produce typed unreadable errors that preserve
 the file; migration notes state the rebuild procedure and no fallback; notices
 and schema generation decisions are recorded in the change specs and docs;
-rustfmt check on changed Rust files, openspec validate --strict, and git diff
+rustfmt check on changed Rust files, ~openspec validate --strict~, and git diff
 --check pass.
 *** Evidences
 **** [PASS] 2026-12-20T04:48:00.000Z Non-build implementation and static checks pass
@@ -46,7 +46,7 @@ and whole-table hydration, raw-body reuse, the unchanged-file writer skip,
 fail-closed integrity errors, fixture updates, the migration note, and the
 records for the approved notices/schema generation decisions. Static
 verification observed: rustfmt check over the modified and untracked Rust files
-exited 0; openspec validate torcho-run-store-incremental-persistence --strict
+exited 0; ~openspec validate torcho-run-store-incremental-persistence --strict~
 printed Change is valid; git diff --check exited 0. A free shared window ran
 cargo check --locked -p herdr-core --all-targets to exit 0. No installation,
 production core, push, or merge was performed.
