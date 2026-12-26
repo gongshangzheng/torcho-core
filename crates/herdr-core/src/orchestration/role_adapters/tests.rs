@@ -268,3 +268,36 @@ fn fork_args_leaves_protocol_agents_without_argv_and_refuses_unknown_agents() {
     let blank = ForkLaunch { source: session_ref("  ", "s-1"), through: None };
     assert_eq!(fork_args("claude", &blank).unwrap_err().kind, "invalid_params");
 }
+
+#[test]
+fn launch_argv_builds_native_codex_and_pi_flags_and_validates_effort_vocabulary() {
+    assert_eq!(
+        launch_argv("codex", Some("gpt-5.5"), Some("high")).unwrap(),
+        argv(&["codex", "--model", "gpt-5.5", "-c", "model_reasoning_effort=\"high\""])
+    );
+    assert_eq!(
+        launch_argv("pi", Some("openai/gpt-5.5"), Some("medium")).unwrap(),
+        argv(&["pi", "--model", "openai/gpt-5.5", "--thinking", "medium"])
+    );
+    assert_eq!(launch_argv("codex", None, None).unwrap(), argv(&["codex"]));
+    assert_eq!(launch_argv("pi", None, Some("low")).unwrap(), argv(&["pi", "--thinking", "low"]));
+    assert_eq!(
+        launch_argv("pi", Some("custom-provider/model-rev-42"), None).unwrap(),
+        argv(&["pi", "--model", "custom-provider/model-rev-42"])
+    );
+    for level in ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] {
+        assert!(launch_argv("codex", None, Some(level)).is_ok(), "codex accepts {level}");
+    }
+    for level in ["off", "minimal", "low", "medium", "high", "xhigh", "max"] {
+        assert!(launch_argv("pi", None, Some(level)).is_ok(), "pi accepts {level}");
+    }
+    for (harness, level) in [("codex", "off"), ("pi", "none"), ("pi", "turbo"), ("codex", "")] {
+        let err = launch_argv(harness, None, Some(level)).unwrap_err();
+        assert_eq!(err.kind, "invalid_params");
+        assert!(!err.hint.is_empty());
+    }
+    for bad_harness in ["claude", "", "Codex"] {
+        assert_eq!(launch_argv(bad_harness, None, None).unwrap_err().kind, "invalid_params");
+    }
+    assert_eq!(launch_argv("pi", Some("  "), None).unwrap_err().kind, "invalid_params");
+}

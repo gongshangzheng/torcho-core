@@ -47,12 +47,23 @@ this guide.
   `--task-id <key>`, `--title <text>`, `--files <pattern>`,
   `--whole-repo`, `--resource <token>`, `--prompt <text>`, `--role`,
   `--accept <cmd>`, `--default-worktree <id>`, `--default-program <command>`,
-  `--to <handle>`, `--fork <handle>`, `--cmd <shell>`, program argv after
-  `--`), inline JSON array `--items '<json>'`, or
+  `--to <handle>`, `--fork <handle>`, `--cmd <shell>`, `--harness <codex|pi>`,
+  `--model <id>`, `--effort <level>`, program argv after `--`), inline JSON
+  array `--items '<json>'`, or
   `--items-file <path|->` (with `-` reading stdin). Global `--json` only
   selects output format. Mixing input forms, invalid JSON, an empty array, an
   item without task/prompt/cmd, or an item selecting more than one of
-  `to`/`fork`/`cmd` is refused before any RPC with exit code `12`.
+  `to`/`fork`/`cmd` is refused before any RPC with exit code `12`. Single-task
+  `--harness codex|pi` builds `overrides.program`: codex emits
+  `-c model_reasoning_effort=<level>` (levels
+  `none|minimal|low|medium|high|xhigh|max|ultra|persistent`), pi emits
+  `--thinking <level>` (`off|minimal|low|medium|high|xhigh|max`); both emit
+  `--model <id>` when given. Example:
+  `torcho dispatch <checkout> <req> --task direct:x --harness codex --effort high`.
+  Unknown harness/effort, `--model` or `--effort` without `--harness`, or mixing
+  with `--cmd`/`--to`/`--fork`/`--default-program`/trailing program/`--items`
+  refuses pre-RPC with exit `12`. Model ids pass through without a catalog check
+  (the harness checks model-effort fit); batch items set `overrides.program`.
 - Every dispatch item selects at most one target: omitted creates a new Agent
   and worktree; `to` (`--to <handle>`) reuses an existing Agent and its
   worktree without creating Agent or worktree, serializing several items for

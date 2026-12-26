@@ -73,6 +73,41 @@ pub fn adapt(invocation: Invocation<'_>, input: &AdapterInput<'_>) -> AdaptedPro
     }
 }
 
+pub fn launch_argv(harness: &str, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>, RpcError> {
+    const CODEX_EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+    const PI_EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+    let (program, effort_levels) = match harness {
+        "codex" => ("codex", CODEX_EFFORTS),
+        "pi" => ("pi", PI_EFFORTS),
+        other => {
+            return Err(RpcError::invalid_params(format!("unsupported harness {other:?}"))
+                .with_hint("pass --harness codex or --harness pi"));
+        }
+    };
+    let mut argv = vec![program.to_string()];
+    if let Some(model) = model {
+        if model.trim().is_empty() {
+            return Err(RpcError::invalid_params("--model must not be blank").with_hint("pass a non-blank model id"));
+        }
+        argv.push("--model".to_string());
+        argv.push(model.to_string());
+    }
+    if let Some(level) = effort {
+        if !effort_levels.contains(&level) {
+            return Err(RpcError::invalid_params(format!("unsupported --effort {level:?} for harness {program}"))
+                .with_hint(format!("supported effort levels for {program}: {}", effort_levels.join(", "))));
+        }
+        if program == "codex" {
+            argv.push("-c".to_string());
+            argv.push(format!("model_reasoning_effort=\"{level}\""));
+        } else {
+            argv.push("--thinking".to_string());
+            argv.push(level.to_string());
+        }
+    }
+    Ok(argv)
+}
+
 /// One-way short prompt rendered strictly from `EffectivePermissionSnapshot`.
 /// The rendered text and any optional `identity_prompt` framing never act as
 /// an authorization source.

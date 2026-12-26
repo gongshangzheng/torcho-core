@@ -439,6 +439,15 @@ struct DispatchArgs {
     default_role: Option<String>,
     #[arg(long = "default-program")]
     default_program: Option<String>,
+    /// New-agent harness: codex or pi (example: --harness codex --model gpt-5.5 --effort high). Single-task only: conflicts with --cmd, --to, --fork, --default-program and trailing program; batch items set overrides.program. Codex effort uses -c model_reasoning_effort, Pi uses --thinking.
+    #[arg(long = "harness", value_name = "NAME")]
+    harness: Option<String>,
+    /// Non-blank model id passed through to the harness --model (requires --harness; no model catalog check).
+    #[arg(long = "model", value_name = "ID")]
+    model: Option<String>,
+    /// Effort level native to --harness: codex none|minimal|low|medium|high|xhigh|max|ultra|persistent, pi off|minimal|low|medium|high|xhigh|max.
+    #[arg(long = "effort", value_name = "LEVEL")]
+    effort: Option<String>,
     #[arg(long = "default-accept")]
     default_accept: Option<String>,
     #[arg(long = "default-worktree")]
@@ -958,6 +967,9 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         changes,
         default_role,
         default_program,
+        harness,
+        model,
+        effort,
         default_accept,
         default_worktree,
         default_prompt,
@@ -990,6 +1002,9 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         || !resources.is_empty()
         || role.is_some()
         || !accept.is_empty()
+        || harness.is_some()
+        || model.is_some()
+        || effort.is_some()
         || !program.is_empty();
     if inline_items.is_some() && items_file.is_some() {
         return Err(RpcError::invalid_params("dispatch accepts either --items or --items-file, not both"));
@@ -1033,7 +1048,21 @@ fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
             Value::Null
         };
         let prompt = default_prompt.clone();
-        let program_line = if !program.is_empty() {
+        let program_line = if harness.is_some() || model.is_some() || effort.is_some() {
+            let Some(harness_name) = harness.as_deref() else {
+                return Err(RpcError::invalid_params("--model and --effort require --harness")
+                    .with_hint("pass --harness codex or --harness pi with --model/--effort"));
+            };
+            if cmd.is_some() || to.is_some() || fork.is_some() || default_program.is_some() || !program.is_empty() {
+                return Err(RpcError::invalid_params(
+                    "--harness/--model/--effort cannot combine with --cmd, --to, --fork, --default-program or program after --",
+                )
+                .with_hint("use either --harness for a new-agent launch or one explicit program/target source"));
+            }
+            let argv =
+                crate::orchestration::role_adapters::launch_argv(harness_name, model.as_deref(), effort.as_deref())?;
+            Some(argv.iter().map(|arg| shell_quote_word(arg)).collect::<Vec<_>>().join(" "))
+        } else if !program.is_empty() {
             Some(program.iter().map(|arg| shell_quote_word(arg)).collect::<Vec<_>>().join(" "))
         } else {
             default_program.clone()
@@ -2524,6 +2553,81 @@ mod tests {
                 parse(&["dispatch", "/repo", "req-strict", "--items", bad_item]).is_err(),
                 "strict item validation must reject before RPC: {bad_item}"
             );
+        }
+    }
+
+    #[test]
+    fn dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_locally() {
+        let build = |args: &[&str]| {
+            let cli = Cli::try_parse_from(std::iter::once("torcho").chain(args.iter().copied())).expect("clap parses");
+            let Cmd::Dispatch(p) = cli.cmd else { panic!("expected dispatch") };
+            dispatch_request(p)
+        };
+        let codex = build(&[
+            "dispatch",
+            "/repo",
+            "req-codex",
+            "--task",
+            "direct:task-1",
+            "--harness",
+            "codex",
+            "--model",
+            "gpt-5.5",
+            "--effort",
+            "high",
+        ])
+        .expect("codex harness builds");
+        assert_eq!(
+            codex["items"][0]["overrides"]["program"],
+            json!("codex --model gpt-5.5 -c 'model_reasoning_effort=\"high\"'")
+        );
+        let pi = build(&[
+            "dispatch",
+            "/repo",
+            "req-pi",
+            "--task",
+            "direct:task-1",
+            "--harness",
+            "pi",
+            "--model",
+            "openai/gpt-5.5",
+            "--effort",
+            "medium",
+        ])
+        .expect("pi harness builds");
+        assert_eq!(pi["items"][0]["overrides"]["program"], json!("pi --model openai/gpt-5.5 --thinking medium"));
+        let bare = build(&["dispatch", "/repo", "req-bare", "--task", "direct:task-1", "--harness", "codex"])
+            .expect("harness alone builds");
+        assert_eq!(bare["items"][0]["overrides"]["program"], json!("codex"));
+        assert!(bare.get("defaults").is_none());
+
+        let cases: &[&[&str]] = &[
+            &["--harness", "claude"],
+            &["--harness", "codex", "--effort", "off"],
+            &["--harness", "pi", "--effort", "none"],
+            &["--model", "gpt-5.5"],
+            &["--effort", "high"],
+            &["--harness", "pi", "--model", " "],
+            &["--harness", "pi", "--cmd", "true"],
+            &["--harness", "pi", "--to", "node-1"],
+            &["--harness", "pi", "--fork", "node-1"],
+            &["--harness", "pi", "--default-program", "pi"],
+            &["--harness", "pi", "--", "pi"],
+            &["--harness", "codex", "--items", r#"[{"cmd":"true"}]"#],
+        ];
+        for &extra in cases {
+            let mut args = vec!["dispatch", "/repo", "req-bad"];
+            if extra.contains(&"--items") {
+                args.extend_from_slice(extra);
+            } else {
+                args.extend_from_slice(&["--task", "direct:task-1"]);
+                args.extend_from_slice(extra);
+            }
+            let error = build(&args).expect_err("ambiguous harness input must fail before RPC");
+            assert_eq!(error.kind, "invalid_params", "{args:?}: {error:?}");
+            if !extra.contains(&"--items") {
+                assert!(!error.hint.is_empty(), "{args:?} needs an actionable hint");
+            }
         }
     }
 

@@ -110,13 +110,16 @@ fn validate_static(
             continue;
         }
         if item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
-            return Err(RpcError::invalid_params(format!(
-                "batch item {} requires a non-blank program",
-                item.display_key(index)
-            )));
+            return Err(missing_program_error(&item.display_key(index)));
         }
     }
     Ok(())
+}
+
+fn missing_program_error(label: &str) -> RpcError {
+    RpcError::invalid_params(format!("batch item {label} requires a non-blank program")).with_hint(
+        "single task: pass --harness codex or --harness pi, or -- <command...>; batch: pass --default-program or set overrides.program per item",
+    )
 }
 
 fn validate_roles(
@@ -673,7 +676,7 @@ fn validate_batch_configs(st: &crate::runtime::State, prepared: &PreparedBatch) 
             }
         }
         if !is_cmd && item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
-            return Err(RpcError::invalid_params(format!("batch item {label} requires a non-blank program")));
+            return Err(missing_program_error(&label));
         }
     }
     Ok(())

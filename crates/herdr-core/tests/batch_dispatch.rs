@@ -206,6 +206,56 @@ fn batch_refusal_has_zero_new_record_side_effects() {
 }
 
 #[test]
+fn missing_program_and_harness_conflicts_refuse_with_hint_and_zero_side_effects() {
+    let _serial = serial();
+    let (s, repo, workspaces) = setup(1);
+    let w1 = workspace_id(&workspaces[0]);
+    let missing_program = items_file(&s, "missing-program", &["leaf-a"], &[w1.clone()]);
+    let repo_s = repo.display().to_string();
+    let items_s = missing_program.display().to_string();
+    let state_before = (core_state(&s), state_json(&s, "workspaces.json"), terminals_value(&s), live_terminals(&s));
+
+    let out = torcho_run(&s, &["--json", "dispatch", &repo_s, "req-no-program", "--items-file", &items_s]);
+    assert_eq!(out.status.code(), Some(12), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stdout.is_empty(), "refusal writes JSON to stderr");
+    let error = parse_output(&out);
+    assert_eq!(error["status"], "refused", "{error}");
+    assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
+    let hint = error["error"]["hint"].as_str().expect("hint is a string");
+    assert!(!hint.is_empty() && !hint.contains('\n'), "one-line actionable hint: {hint:?}");
+    assert!(hint.contains("--harness") && hint.contains("overrides.program"), "{hint}");
+
+    let conflict = torcho_run(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &repo_s,
+            "req-harness-conflict",
+            "--task",
+            "direct:x",
+            "--harness",
+            "codex",
+            "--cmd",
+            "true",
+        ],
+    );
+    assert_eq!(conflict.status.code(), Some(12), "stderr={}", String::from_utf8_lossy(&conflict.stderr));
+    assert!(conflict.stdout.is_empty());
+    let conflict_json = parse_output(&conflict);
+    assert_eq!(conflict_json["status"], "refused", "{conflict_json}");
+    assert_eq!(conflict_json["error"]["kind"], "invalid_params", "{conflict_json}");
+    assert!(conflict_json["error"]["hint"].as_str().is_some_and(|h| !h.is_empty()));
+
+    let state_after = (core_state(&s), state_json(&s, "workspaces.json"), terminals_value(&s), live_terminals(&s));
+    assert_eq!(state_after, state_before, "refusals create no nodes, agents, batches, bindings, or terminals");
+    for request_id in ["req-no-program", "req-harness-conflict"] {
+        let not_found = torcho_run(&s, &["--json", "get", "--batch", request_id]);
+        assert_eq!(not_found.status.code(), Some(3), "refusal leaves no batch record for {request_id}");
+    }
+}
+
+#[test]
 fn batch_replay_is_idempotent_and_restart_does_not_redispatch() {
     let _serial = serial();
     let (s, repo, workspaces) = setup(2);
