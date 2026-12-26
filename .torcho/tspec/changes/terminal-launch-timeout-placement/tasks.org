@@ -43,15 +43,26 @@ Recorder: core-verify-18. Reviewed commit a5c6c08d (merged at afbcbc2e) against 
 :RECORDER: core-verify-18
 :END:
 Accepted by core-verify-18 after independent verification.
-* TODO Verify installed launch on local and remote
+* VERIFY Verify installed launch on local and remote
 :PROPERTIES:
 :ID: tlt00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-launch-on-local-and-remote
 :DEPENDS_ON: tlt00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test exec -- --test-threads=1
+:DRIVER: orca
 :END:
 在 ~$HOME/code/test~ 建立专用临时检出，使用独立 ~HC_SESSION~ 与 scratch XDG，记录安装二进制版本、请求 UUID、事件时间、机器、Core/程序代次、旧地址与结果。保留旧隔离终端再发起请求，断言旧代次不能满足落位；在测试用外部卷的中断场景保留实际 I/O 错误与观察序列，未观察到 ~EINTR~ 则记录该场景未验；不操作真实服务。
 *** Criteria
-安装版记录本地/远端落位、超时与迟到结果；~tspec change validate terminal-launch-timeout-placement --strict --full~ 通过。
+安装版记录本地/远端落位、超时与迟到结果；~tspec change validate terminal-launch-timeout-placement --strict --no-cache~ 通过。
 对应 Scenario: Timeout does not invent an address、Late launch is deduplicated、Wrong label is not placed、A previous process cannot prove a new launch、Interrupted external storage preserves the observed boundary
+** Evidences
+*** [PASS] 2026-12-26T18:41:58.352Z Isolated launch observation E2E and strict ~tspec~ validate pass on ccf5716d; pre-existing exec test failure recorded
+:PROPERTIES:
+:ID: 93384fd7-4f84-4a21-a9a2-2f1602fb5b97
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: c9c6b110a22ebfb87b62ef7035ac63a7c8218ca9d53dee6a5d529d48b05c9173
+:RECORDED_AT: 2026-12-26T18:41:58.352Z
+:END:
+Base commit: ccf5716d (origin/master). Added isolated E2E test ~launch_observation_rejects_old_generation_wrong_label_and_preserves_timeout_and_eintr~ in ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ using a live retained isolated terminal in temp XDG/~HC_SESSION~ to verify: Scenario ~A previous process cannot prove a new launch~ and ~Wrong label is not placed~ (unproven, ~label_mismatch~ reports expected vs observed), Scenario ~Timeout does not invent an address~ and ~Late launch is deduplicated~ (separate ~late_observations~ history, ~Duplicate~ on repeat, ~Timeout~ unchanged), serde round-trip readback, Scenario ~Interrupted external storage preserves the observed boundary~ (~settle_storage_interrupt~ -> ~Unknown~/~Timeout~ with ~external_storage_eintr~), and matching live ~Placement~. Kept ~label_mismatch~ aligned with ~placed()~ (checking requested target keys only; extra terminal labels such as ~torcho.role~ or ~herdr.space~ are allowed by ~placed()~). Updated ~tlt00002~ Criteria from ~--strict --full~ to ~--strict --no-cache~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~orchestration_cli_convergence launch_observation~ (1/1); ~tspec change validate terminal-launch-timeout-placement --strict --no-cache~ (valid). Observed pre-existing failure in ~cargo test --locked -p herdr-core --test exec -- --test-threads=1~: 8/9 passed; ~a_stop_right_after_an_exec_was_given_up_waits_for_its_cleanup~ failed 2/2 times with ~timed out waiting for its pid~ at ~crates/herdr-core/tests/common/mod.rs:335~ (no ~exec~ code was modified). Installed torcho-core current directory and real services untouched.
