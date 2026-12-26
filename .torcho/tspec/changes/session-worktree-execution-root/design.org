@@ -91,6 +91,6 @@ Core 以相对于 Worktree 根的路径定位文件，在目标机器校验主�
 
 禁止无策略降级会阻止未配置平台上的执行；这是安全边界的代价。迁移以一次性关联映射表达，不保留双实体。
 
-* Open Questions
+* Resolved Decisions
 
-远端 Git 身份缓存的寿命未定；无法重新确认机器及 Worktree 身份时拒绝文件操作。
+远端 Git 身份不缓存（~RemoteGitIdentityPolicy::NoCache~）：无法重新确认机器及 Worktree 身份时直接 fail closed 并拒绝文件或变更操作。Slice 1 先落盘 ~crates/herdr-core/src/orchestration/session_root.rs~ 与 ~crates/herdr-core/src/orchestration/write_scope.rs~ 纯领域/FSM 模块，保持现有 ~core-state.json~ v4 与 ~workspaces.json~ 兼容性至后续接线分片。

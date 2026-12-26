@@ -35,6 +35,6 @@
 
 实施影响 CoreStore 实体表、dispatch 前置识别、HC 远端能力接线、租约恢复和沙箱继承。所有实现保持 TODO。
 
-* Open Questions
+* Resolved Decisions
 
-远端 Git 身份缓存的生命周期待所有者裁决。
+远端 Git 身份不缓存（~RemoteGitIdentityPolicy::NoCache~）：每次操作重新核验机器与 Worktree 身份，不可达时 fail closed。~swe00001~ 按非破坏性分片推进，Slice 1 先落盘纯无 IO 的 ~session_root~ 与 ~write_scope~ 领域/FSM 模块（不改动 ~core-state.json~ v4 与 ~workspaces.json~）。

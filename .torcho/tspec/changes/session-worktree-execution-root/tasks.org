@@ -3,12 +3,13 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement session and worktree ownership
+* DOING Implement session and worktree ownership
 :PROPERTIES:
 :ID: swe00001-0000-4000-8000-000000000001
 :HANDLE: implement-session-and-worktree-ownership
 :FILES: crates/herdr-core/src/orchestration,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现 Session 根、Worktree class、Git 首派识别、远端租约和迁移关联；不引入独立 Workspace。
 实现直属 Child 向下授权、绑定派生的向上权限和写域门禁；文件操作复用 HC API，命令发现由 235 Core 接入。
@@ -16,6 +17,16 @@
 *** Criteria
 拒绝零写入；重放不重复登记；主检出保护；旧 Workspace 迁移保留身份且无双轨。
 隔离核验有无写域声明的执行派发、省略或显式目标、~to~ 与 ~fork~：缺失声明分配独占树，显式重试允许换独立树，冲突拒绝不自动迁移。对照冲突清单的双方、Worktree、路径或资源，确认拒绝整批零副作用；强制派发首条消息含说明，原运行方与扩域、解除通知经正确通道且仅一次，权限不足和重放不泄露或重复。验证场景：~Scenario: Execution scope missing gets an exclusive Worktree~、~Scenario: Conflict retry can use a distinct exclusive Worktree~、~Scenario: Overlapping batch and existing claims fail before admission~、~Scenario: Every conflicting pair must qualify before a batch commits~、~Scenario: Both participants receive overlap and release facts once~。
+** Evidences
+*** [PARTIAL] 2026-12-26T19:02:01.054Z Slice 1 complete: pure IO-free session_root and write_scope FSM/domain modules verified 74/74
+:PROPERTIES:
+:ID: 38d1201e-655c-4b0e-ad65-4e5aac323b3a
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: fa182102cc1616fba04421e83880ffce1f543eb72e1f8a6f613bb5d0cae3732e
+:RECORDED_AT: 2026-12-26T19:02:01.054Z
+:END:
+Added ~crates/herdr-core/src/orchestration/session_root.rs~ (matching ~fsms/session-root.mmd~, closed main-parent vs association edge tree validator, ~RemoteGitIdentityPolicy::NoCache~, protected-checkout guard, per-Change personal directory isolation) and ~crates/herdr-core/src/orchestration/write_scope.rs~ (matching ~fsms/write-scope-request.mmd~, segment-aware path normalization and intersection math, exclusive vs shared placement engine, explicit ~--force~ conflict-pair evaluator with once-only overlap/release notifications, strict permission subset and sandbox-policy guards). Updated ~proposal.org~ and ~design.org~ with the coordinator decision to disable remote Git identity caching (~NoCache~). Left ~core-state.json~ v4 and ~workspaces.json~ unchanged. Serial tests: ~cargo test --locked -p herdr-core --lib orchestration::session_root::tests -- --test-threads=1~ (3/3), ~orchestration::write_scope::tests~ (4/4), ~orchestration::core_store::tests~ (28/28), ~orchestration::workspace::tests~ (39/39). Remaining slices for ~swe00001~: wire ~CoreStore~ v4-to-v5 and ~Worktree~ cutover migration, shared-checkout admission and ~--force~ notifications, ~WriteScopeRequest~ queuing, personal work dir runtime wiring, and local/remote HC Worktree file grants.
 * TODO Verify roots, remote leases and sandbox inheritance
 :PROPERTIES:
 :ID: swe00002-0000-4000-8000-000000000002
