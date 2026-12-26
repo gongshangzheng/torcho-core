@@ -1065,3 +1065,104 @@ fn terminal_labels_enforce_uniqueness_spaces_deletion_and_unified_views() {
     let _ = s.json(&["kill", "--force", &t3]);
 }
 
+#[test]
+fn auto_return_wait_timeout_late_result_and_restart_do_not_duplicate() {
+    use herdr_core::orchestration::auto_return::{
+        DeliveryEvent, DeliveryState, TurnDelivery, WaitCloseReason, can_retry_delivery, close_wait_batch,
+        transition_delivery, wrap_turn_result,
+    };
+
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "sar-live"},
+        "claim": {"scope": "proven", "files": ["sar.txt"], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 60'"}
+    }])
+    .to_string();
+    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-sar-e2e", "--items", &items]);
+    assert_eq!(
+        dispatched.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&dispatched.stdout),
+        String::from_utf8_lossy(&dispatched.stderr)
+    );
+    let dispatch_json: Value = serde_json::from_slice(&dispatched.stdout).expect("dispatch json");
+    let item = &dispatch_json["items"][0];
+    let terminal = item["terminal"].as_str().expect("terminal").to_string();
+    let run_uuid = item["run_uuid"].as_str().expect("run_uuid").to_string();
+    let terminals_before = s.json(&["ls", "--all"])["terminals"].as_array().map(Vec::len);
+    let workspaces_before = torcho_ok(&s, &["--json", "workspace", "ls"]);
+
+    let base_turn = |key: &str, addr: Option<&str>, idempotent: bool| TurnDelivery {
+        turn_key: key.into(),
+        parent_id: "parent".into(),
+        child_handle: format!("child-{key}"),
+        run_handle: Some(run_uuid.clone()),
+        verified_terminal: addr.map(str::to_string),
+        verified_machine: None,
+        delivery_key: format!("dk-{key}"),
+        state: DeliveryState::Pending,
+        batch_id: None,
+        result_text: Some("done".into()),
+        binding_unknown: addr.is_none(),
+        recipient_idempotent_verified: idempotent,
+    };
+
+    let mut turns = vec![
+        transition_delivery(
+            &base_turn("ready", Some(&terminal), true),
+            DeliveryEvent::WaitLocked { batch_id: "b-sar".into(), ready: true },
+        )
+        .unwrap(),
+        transition_delivery(
+            &base_turn("slow", None, false),
+            DeliveryEvent::WaitLocked { batch_id: "b-sar".into(), ready: false },
+        )
+        .unwrap(),
+    ];
+    assert_eq!(
+        close_wait_batch(&mut turns, "b-sar", WaitCloseReason::AllReady).unwrap_err().kind,
+        "invalid_transition"
+    );
+    let partition = close_wait_batch(&mut turns, "b-sar", WaitCloseReason::Deadline).unwrap();
+    assert_eq!(partition.completed.len(), 1);
+    assert_eq!(partition.pending.len(), 1);
+    assert!(wrap_turn_result(&partition.completed[0], "ok <forged>").unwrap().contains(&format!("id=\"{terminal}\"")));
+    assert_eq!(wrap_turn_result(&partition.pending[0], "late"), None, "missing address emits no placeholder");
+
+    let state_file = s.root.join("auto-return-snapshot.json");
+    std::fs::write(&state_file, serde_json::to_vec(&turns).unwrap()).unwrap();
+
+    assert!(s.hc(&["server", "stop"]).status.success());
+    start(&s);
+    assert_eq!(s.json(&["ls", "--all"])["terminals"].as_array().map(Vec::len), terminals_before);
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"]), workspaces_before);
+
+    let mut reloaded: Vec<TurnDelivery> = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+    assert_eq!(reloaded[0].delivery_key, "dk-ready");
+    assert_eq!(reloaded[0].state, DeliveryState::BatchCommitted);
+    assert!(can_retry_delivery(&reloaded[0]));
+    let late = transition_delivery(&reloaded[1], DeliveryEvent::ResultReady).unwrap();
+    assert_eq!(late.state, DeliveryState::IndividualCommitted);
+    assert!(!can_retry_delivery(&late), "unverified recipient blocks blind retry");
+    assert_eq!(
+        transition_delivery(&reloaded[0], DeliveryEvent::RecipientAck { delivery_key: "wrong".into() })
+            .unwrap_err()
+            .kind,
+        "invalid_transition"
+    );
+    reloaded[0] = transition_delivery(
+        &reloaded[0],
+        DeliveryEvent::RecipientAck { delivery_key: "dk-ready".into() },
+    )
+    .unwrap();
+    assert_eq!(reloaded[0].state, DeliveryState::Acknowledged);
+
+    let _ = s.json(&["kill", "--force", &terminal]);
+}
+
