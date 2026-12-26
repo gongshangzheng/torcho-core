@@ -137,6 +137,11 @@ this guide.
   `torcho send <run_id> <text>` steers an active run. `torcho wait <run_id>` waits for
   `completed`, `failed`, `cancelled`, or `waiting`; `torcho kill <run_id>`
   ends the run terminal.
+  Inside a dispatched terminal, `torcho send --parent <text>` returns one final
+  message to its recorded direct parent; Core verifies the Run capability,
+  caller terminal, and live parent binding before wrapping and delivering the
+  text. `torcho config enable pi-result` installs the opt-in Pi result
+  extension for the same return path.
 - Report disposition is automatic at settle: Core saves non-empty trailing
   output as preserved and records reliably empty output as absent-confirmed;
   unreadable screens stay unknown for operator diagnosis. Workers never run a

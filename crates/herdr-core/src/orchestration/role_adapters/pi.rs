@@ -71,7 +71,7 @@ fn auto_args(tokens: &[&str], role_file: Option<&Path>, skills: &[PathBuf]) -> V
     args
 }
 
-fn is_pi(program: &str) -> bool {
+pub(super) fn is_pi(program: &str) -> bool {
     Path::new(program).file_name().is_some_and(|name| name == "pi")
 }
 
@@ -188,6 +188,32 @@ fn shell_words(input: &str) -> Option<Vec<Word>> {
         words.push(Word { text, end });
     }
     Some(words)
+}
+
+pub(super) fn has_extension(command: &str, extension: &Path) -> Option<bool> {
+    let words = shell_words(command)?;
+    let program_index = words.iter().position(|word| !is_assignment(&word.text))?;
+    if !is_pi(&words[program_index].text) {
+        return None;
+    }
+    let mut tokens = words[program_index + 1..].iter();
+    while let Some(word) = tokens.next() {
+        if word.text == "--" {
+            break;
+        }
+        if let Some(value) = word.text.strip_prefix("--extension=") {
+            if Path::new(value) == extension {
+                return Some(true);
+            }
+        } else if word.text == "--extension" || word.text == "-e" {
+            if let Some(value) = tokens.next() {
+                if Path::new(&value.text) == extension {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    Some(false)
 }
 
 fn is_assignment(text: &str) -> bool {

@@ -8,7 +8,7 @@
 mod common;
 
 use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin};
-use common::{Conn, Session, get, text, wait_until};
+use common::{Conn, Session, get, text, wait_until, wait_until_for};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -78,6 +78,38 @@ fn register_repo(s: &Session, repo: &Path) {
     assert!(reply.get("result").is_some(), "workspace.create failed: {reply}");
 }
 
+fn workspace_id(s: &Session, name: &str) -> String {
+    let mut conn = s.connect();
+    let reply = rpc(&mut conn, 1, "workspace.list", json!({}));
+    reply["result"]["workspaces"]
+        .as_array()
+        .expect("workspaces")
+        .iter()
+        .find(|workspace| workspace["name"] == name)
+        .expect("registered workspace")["workspace_id"]
+        .as_str()
+        .expect("workspace id")
+        .to_string()
+}
+
+fn batch_ok(s: &Session, params: Value) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(240);
+    loop {
+        let mut conn = long_conn(s);
+        let reply = rpc(&mut conn, 1, "batch.dispatch", params.clone());
+        if let Some(result) = reply.get("result").cloned() {
+            return result;
+        }
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        let resource_held =
+            message.contains("resource_pressure") || message.contains("window") || message.contains("floor");
+        if !resource_held || Instant::now() >= deadline {
+            panic!("batch dispatch failed: {reply}");
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 fn run_json(s: &Session, run_id: &str) -> Value {
     let mut conn = s.connect();
     let reply = rpc(&mut conn, 1, "run.get", json!({"run_id": run_id}));
@@ -101,6 +133,7 @@ fn stored_row(s: &Session, run_id: &str) -> Value {
 }
 
 const CHILD: &str = r#"r() { printf '\033]7501;%s\033\\' "$1"; }; stty -echo; r state=idle; while read -r line; do r state=working; echo "FINAL-$line"; r state=done; r state=idle; done"#;
+const STATE_CHILD: &str = r#"r() { printf '\033]7501;%s\033\\' "$1"; }; stty -echo; r state=idle; while read -r line; do case "$line" in blocked) r state=working; echo WAITING; r state=blocked; r state=idle;; interrupted) r state=working; echo INTERRUPTED; r state=idle;; done) r state=working; echo FINAL-done; r state=done; r state=idle;; esac; done"#;
 
 #[test]
 fn planner_rounds_stay_live_backpropagate_and_exit_by_kill() {
@@ -301,6 +334,89 @@ fn when_done_worker_round_end_backpropagates_final_text_to_parent() {
     common::wait_until_for("when_done round marked delivered", Duration::from_secs(30), || {
         stored_row(&s, &run_id)["rounds"][0]["delivered_ms"].is_number()
     });
+}
+
+#[test]
+fn batch_dispatch_child_done_reaches_parent_and_untrusted_turns_do_not() {
+    let mut s = session_stopped();
+    s.env.push(("HC_QUIET_MS".into(), "300".into()));
+    start(&s);
+    let repo = init_repo(&s.root.join("repo"));
+    register_repo(&s, &repo);
+    let workspace = workspace_id(&s, "seed");
+
+    let make_parent = || {
+        s.json(&[
+            "run",
+            "--bg",
+            "sh",
+            "-c",
+            &common::script(&s, "stty -echo; r state=idle; while read -r l; do echo \"parent-got:$l\"; done"),
+        ])["address"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let parent = make_parent();
+    let unrelated = make_parent();
+    wait_until("parent ready", || get(&s, &parent)["reported"] == true);
+    wait_until("unrelated parent ready", || get(&s, &unrelated)["reported"] == true);
+
+    let batch = batch_ok(
+        &s,
+        json!({
+            "checkout": repo.display().to_string(),
+            "request_id": "batch-child-result",
+            "batch_id": "child-result-batch",
+            "items": [{
+                "overrides": {
+                    "program": format!("sh -c {}", shell_quote(&STATE_CHILD)),
+                    "worktree_uuid": workspace,
+                }
+            }],
+            "caller": parent,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let item = batch["items"][0].clone();
+    let run_id = item["run_uuid"].as_str().expect("batch run id").to_string();
+    let child = item["terminal"].as_str().expect("batch terminal").to_string();
+    assert_eq!(item["state"], "started", "{item}");
+    let view = run_json(&s, &run_id);
+    assert_eq!(view["terminal"], child, "{view}");
+    assert_eq!(view["parent_terminal"], parent, "{view}");
+
+    s.json(&["send", &child, "blocked"]);
+    wait_until_for("waiting turn is not recorded", Duration::from_secs(2), || {
+        get(&s, &child)["status"]["state"] == "idle"
+            && run_json(&s, &run_id)["rounds"].as_array().is_none_or(|rounds| rounds.is_empty())
+    });
+    s.json(&["send", &child, "interrupted"]);
+    wait_until_for("interrupted turn is not recorded", Duration::from_secs(2), || {
+        get(&s, &child)["status"]["state"] == "idle"
+            && run_json(&s, &run_id)["rounds"].as_array().is_none_or(|rounds| rounds.is_empty())
+    });
+
+    s.json(&["send", &child, "done"]);
+    wait_until_for("trusted batch round recorded", Duration::from_secs(30), || {
+        run_json(&s, &run_id)["rounds"].as_array().is_some_and(|rounds| {
+            rounds.len() == 1
+                && rounds[0]["state"] == "done"
+                && rounds[0]["final_text"].as_str().is_some_and(|value| value.contains("FINAL-done"))
+        })
+    });
+    wait_until_for("trusted batch round reaches assigned parent", Duration::from_secs(30), || {
+        text(&s, &parent).contains("FINAL-done")
+    });
+    wait_until_for("trusted batch round marked delivered", Duration::from_secs(30), || {
+        stored_row(&s, &run_id)["rounds"][0]["delivered_ms"].is_number()
+    });
+    assert_eq!(text(&s, &parent).matches("FINAL-done").count(), 1);
+    assert!(!text(&s, &unrelated).contains("FINAL-done"), "an unrelated parent received the child result");
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 #[test]

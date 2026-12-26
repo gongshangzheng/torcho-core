@@ -30,3 +30,15 @@
 对应 Scenario: Harness idle cannot bypass the current node
 核对目标宿主收到的投递方式、轮次和顺序：运行中收到 ~steer~，原队头结束并释放后才交付下一项；关联审批通过 ~follow-up~ 恢复原队头。不以队列中的记录代替实际接收证据。
 对应 Scenario: Direct agents and distinct worktrees use different scopes、Counts coalesce without disclosing revoked visibility、Permission facts remain distinct from count updates
+* TODO Add opt-in Pi result delivery
+:PROPERTIES:
+:ID: sar00003-0000-4000-8000-000000000003
+:DEPENDS_ON: sar00001-0000-4000-8000-000000000001
+:FILES: crates/herdr-core/src/cli/config.rs,crates/herdr-core/src/cli/components,crates/herdr-core/src/api/orchestration/terminal_io.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs
+:RESOURCES: shared-cargo
+:END:
+实现 parent-only 回传、~pi-result~ 安装契约与 managed Pi launch 选择。
+*** Acceptance Criteria
+配置启用、重复启用、禁用与所有权核查在 fake HOME 中只管理两个托管文件；无关文件和修改文件保留。
+启用且兼容时 managed Pi launch 带 explicit ~--extension~ 且 prompt 无 hint；缺失或禁用时只附一次 hint；普通 ~run.send~ 和无关 Pi 启动不变。
+扩展只在成功 ~agent_settled~ 后交付最终 assistant 文本一次；等待、中断、重放和前一轮不交付，失败不重试。parent-only 回传接受正确父绑定，拒绝未绑定、过期或不匹配父绑定。

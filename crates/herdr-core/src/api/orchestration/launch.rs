@@ -46,16 +46,30 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
     let spawned = terminal_run_preallocated(core, item.run_params, item.role, reserved_id).await;
     let mut st = core.lock();
     let (outcome, reason) = match spawned {
-        Ok(result) => match result.first_message.as_ref().filter(|message| !message.sent) {
-            Some(failed) => (
-                BatchItemState::Failed,
-                Some(format!(
-                    "first message was not sent: {}",
-                    failed.reason.as_deref().unwrap_or("unknown reason")
-                )),
-            ),
-            None => (BatchItemState::Started, None),
-        },
+        Ok(result) => {
+            let (outcome, reason) = match result.first_message.as_ref().filter(|message| !message.sent) {
+                Some(failed) => (
+                    BatchItemState::Failed,
+                    Some(format!(
+                        "first message was not sent: {}",
+                        failed.reason.as_deref().unwrap_or("unknown reason")
+                    )),
+                ),
+                None => (BatchItemState::Started, None),
+            };
+            if outcome == BatchItemState::Started {
+                let parent_terminal = st.reg.terminals.get(&reserved_id).and_then(|terminal| terminal.parent.clone());
+                st.orchestration.core.tx_batch_launch_started(
+                    &item.scope,
+                    &item.node_uuid,
+                    item.attempt,
+                    &address,
+                    parent_terminal.as_deref(),
+                    item.now_ms,
+                )?;
+            }
+            (outcome, reason)
+        }
         Err(error) => {
             let terminal = st.reg.terminals.get(&reserved_id);
             let holder_registry_known = terminal.is_none()

@@ -15,8 +15,10 @@ use crate::orchestration::config::{
     validate_peer_name,
 };
 use crate::rpc::RpcError;
+use crate::skill::ManagedFile;
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
@@ -92,6 +94,7 @@ enum Kind {
     Skill,
     Tspec,
     Hooks,
+    PiResult,
 }
 
 #[derive(Clone, Copy)]
@@ -125,9 +128,20 @@ const SPECS: &[Spec] = &[
         recommended: false,
         kind: Kind::Hooks,
     },
+    Spec {
+        id: "pi-result",
+        title: "Pi result extension",
+        summary: "Install the opt-in Pi result extension under $HOME/.local/share/torcho-core/components/pi-result.",
+        recommended: false,
+        kind: Kind::PiResult,
+    },
 ];
 
 const BACKUP_DIR: &str = "backups/config";
+const PI_RESULT_EXTENSION: &str = include_str!("components/pi-result-extension.mjs");
+const PI_RESULT_COMMAND: &str = "torcho config enable pi-result";
+const PI_RESULT_INDEX: &str = "index.mjs";
+const PI_RESULT_MANIFEST: &str = ".verbatim-manifest.json";
 
 struct Row {
     spec: &'static Spec,
@@ -400,6 +414,7 @@ fn status(spec: &'static Spec) -> Row {
         Kind::Skill => skill_row(spec),
         Kind::Tspec => tspec_row(spec),
         Kind::Hooks => hooks_row(spec),
+        Kind::PiResult => pi_result_row(spec),
     }
 }
 
@@ -598,6 +613,107 @@ fn tspec_row(spec: &'static Spec) -> Row {
     }
 }
 
+fn pi_result_target() -> Result<PathBuf, RpcError> {
+    let base = share_base().ok_or_else(|| {
+        RpcError::new("usage", "HOME is unset or empty; cannot resolve the Torcho component directory", "set HOME")
+    })?;
+    Ok(base.join("components/pi-result"))
+}
+
+fn pi_result_manifest_bytes(index_hash: String) -> Vec<u8> {
+    let mut files = BTreeMap::new();
+    files.insert(PI_RESULT_INDEX, index_hash);
+    let mut bytes = serde_json::to_vec_pretty(&json!({
+        "command": PI_RESULT_COMMAND,
+        "version": env!("CARGO_PKG_VERSION"),
+        "files": files,
+    }))
+    .expect("pi-result manifest serializes");
+    bytes.push(b'\n');
+    bytes
+}
+
+fn managed_pi_result_files() -> Vec<ManagedFile> {
+    let index = PI_RESULT_EXTENSION.as_bytes().to_vec();
+    let index_hash = Sha256::digest(&index).iter().map(|byte| format!("{byte:02x}")).collect();
+    vec![
+        ManagedFile { path: PI_RESULT_INDEX, bytes: index },
+        ManagedFile { path: PI_RESULT_MANIFEST, bytes: pi_result_manifest_bytes(index_hash) },
+    ]
+}
+
+fn managed_file_state(target: &Path, path: &str) -> &'static str {
+    match fs::symlink_metadata(target.join(path)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => "missing",
+        Err(_) => "unreadable",
+        Ok(meta) if meta.file_type().is_symlink() => "symlink",
+        Ok(meta) if !meta.is_file() => "differing",
+        Ok(_) => match fs::read(target.join(path)) {
+            Ok(bytes) => {
+                let expected = managed_pi_result_files().into_iter().find(|file| file.path == path);
+                match expected {
+                    Some(file) if bytes == file.bytes => "matching",
+                    Some(_) => "differing",
+                    None => "unreadable",
+                }
+            }
+            Err(_) => "unreadable",
+        },
+    }
+}
+
+fn pi_result_installed_at(target: &Path) -> bool {
+    managed_pi_result_files().iter().all(|file| managed_file_state(target, file.path) == "matching")
+}
+
+pub(crate) fn pi_result_extension_path() -> Option<PathBuf> {
+    let target = pi_result_target().ok()?;
+    pi_result_installed_at(&target).then(|| target.join(PI_RESULT_INDEX))
+}
+
+fn pi_result_row(spec: &'static Spec) -> Row {
+    let target = match pi_result_target() {
+        Ok(target) => target,
+        Err(error) => return Row { spec, state: "unavailable", target: None, detail: error.message },
+    };
+    if fs::symlink_metadata(&target).map(|meta| meta.file_type().is_symlink() || !meta.is_dir()).unwrap_or(false) {
+        return Row {
+            spec,
+            state: "drift",
+            target: Some(target.display().to_string()),
+            detail: "component path is not a plain directory".into(),
+        };
+    }
+    let states: Vec<&'static str> =
+        managed_pi_result_files().iter().map(|file| managed_file_state(&target, file.path)).collect();
+    let matching = states.iter().filter(|state| **state == "matching").count();
+    let missing = states.iter().filter(|state| **state == "missing").count();
+    let bad = states.len() - matching - missing;
+    let unmanaged = if target.is_dir() {
+        fs::read_dir(&target).map_or(0, |entries| {
+            entries
+                .flatten()
+                .filter(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    name != PI_RESULT_INDEX && name != PI_RESULT_MANIFEST
+                })
+                .count()
+        })
+    } else {
+        0
+    };
+    let (state, detail) = if !target.is_dir() && matching == 0 {
+        ("absent", "no managed Pi extension files are installed".into())
+    } else if matching == states.len() && unmanaged == 0 {
+        ("installed", format!("{matching} managed files match Torcho {}", env!("CARGO_PKG_VERSION")))
+    } else if bad == 0 {
+        ("drift", format!("{matching} managed files match, {unmanaged} unmanaged file(s) present"))
+    } else {
+        ("drift", format!("{matching} matching, {missing} missing, {bad} differing, symlinked, or unreadable"))
+    };
+    Row { spec, state, target: Some(target.display().to_string()), detail }
+}
+
 fn share_base() -> Option<PathBuf> {
     home_dir().map(|home| home.join(".local/share/torcho-core"))
 }
@@ -699,6 +815,8 @@ fn apply_one(spec: &'static Spec, enable: bool) -> Outcome {
         (Kind::Tspec, true) => enable_tspec(),
         (Kind::Tspec, false) => disable_tspec(),
         (Kind::Hooks, _) => Err("not managed by torcho-core; observed agent configuration is read-only".to_string()),
+        (Kind::PiResult, true) => enable_pi_result(),
+        (Kind::PiResult, false) => disable_pi_result(),
     };
     let row = status(spec);
     let action = if enable { "enable" } else { "disable" };
@@ -846,6 +964,103 @@ fn disable_tspec() -> Result<(String, Option<String>), String> {
         );
     }
     Ok(("already absent".into(), None))
+}
+
+fn enable_pi_result() -> Result<(String, Option<String>), String> {
+    let target = pi_result_target().map_err(|error| error.message)?;
+    if let Ok(meta) = fs::symlink_metadata(&target)
+        && (meta.file_type().is_symlink() || !meta.is_dir())
+    {
+        return Err(format!("{} is not a plain directory; refusing to overwrite it", target.display()));
+    }
+    for file in managed_pi_result_files() {
+        let path = target.join(file.path);
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && (meta.file_type().is_symlink() || !meta.is_file())
+        {
+            return Err(format!("{} is not a regular managed file; refusing to overwrite it", path.display()));
+        }
+    }
+    if pi_result_installed_at(&target)
+        && managed_pi_result_files().iter().all(|file| managed_file_state(&target, file.path) == "matching")
+    {
+        return Ok((format!("already installed at {}", target.display()), None));
+    }
+    let mut backup = None;
+    if fs::symlink_metadata(&target).is_ok() {
+        let dir = fresh_backup_dir()?.join("pi-result");
+        copy_tree(&target, &dir).map_err(|error| format!("cannot back up {}: {error}", target.display()))?;
+        backup = Some(dir.display().to_string());
+    }
+    for file in managed_pi_result_files() {
+        let path = target.join(file.path);
+        fs::create_dir_all(&target).map_err(|error| format!("cannot create {}: {error}", target.display()))?;
+        fs::write(&path, &file.bytes).map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    }
+    let detail = match &backup {
+        Some(path) => format!("installed Pi result extension at {} (backup: {path})", target.display()),
+        None => format!("installed Pi result extension at {}", target.display()),
+    };
+    Ok((detail, backup))
+}
+
+fn disable_pi_result() -> Result<(String, Option<String>), String> {
+    let target = pi_result_target().map_err(|error| error.message)?;
+    if fs::symlink_metadata(&target).is_err() {
+        return Ok(("already absent".into(), None));
+    }
+    if let Ok(meta) = fs::symlink_metadata(&target)
+        && (meta.file_type().is_symlink() || !meta.is_dir())
+    {
+        return Err(format!("{} is not a plain directory; refusing to modify it", target.display()));
+    }
+    let mut removable = Vec::new();
+    let mut skipped = Vec::new();
+    for file in managed_pi_result_files() {
+        let path = target.join(file.path);
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => skipped.push(format!("{}: {error}", file.path)),
+            Ok(meta) if meta.file_type().is_file() => match fs::read(&path) {
+                Ok(bytes) if bytes == file.bytes => removable.push(path),
+                Ok(_) => skipped.push(format!("{}: modified, left in place", file.path)),
+                Err(error) => skipped.push(format!("{}: {error}", file.path)),
+            },
+            Ok(meta) if meta.file_type().is_symlink() => skipped.push(format!("{}: symlink, left in place", file.path)),
+            Ok(_) => skipped.push(format!("{}: not a regular file, left in place", file.path)),
+        }
+    }
+    if removable.is_empty() {
+        let detail = if skipped.is_empty() {
+            "already absent".to_string()
+        } else {
+            format!("no matching managed files to remove; left {} paths ({})", skipped.len(), skipped.join(", "))
+        };
+        return Ok((detail, None));
+    }
+    let backup = fresh_backup_dir()?.join("pi-result");
+    copy_tree(&target, &backup).map_err(|error| format!("cannot back up {}: {error}", target.display()))?;
+    let mut removed = 0;
+    for path in removable {
+        match fs::remove_file(&path) {
+            Ok(()) => removed += 1,
+            Err(error) => skipped.push(format!("{}: {error}", path.display())),
+        }
+    }
+    if fs::read_dir(&target).map(|entries| entries.count()).unwrap_or(0) == 0 {
+        fs::remove_dir(&target).map_err(|error| format!("cannot remove {}: {error}", target.display()))?;
+    }
+    let backup_text = backup.display().to_string();
+    let detail = if skipped.is_empty() {
+        format!("removed {removed} managed files (backup: {backup_text})")
+    } else {
+        format!(
+            "removed {removed} managed files; left {} unmanaged or modified paths ({}) (backup: {backup_text})",
+            skipped.len(),
+            skipped.join(", ")
+        )
+    };
+    Ok((detail, Some(backup_text)))
 }
 
 fn run_digest(args: PolicyScopeArgs, full: bool) -> Result<(Option<Out>, i32), RpcError> {

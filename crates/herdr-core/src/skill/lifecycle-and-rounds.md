@@ -33,10 +33,10 @@ interactive `pi` without `-p`. A one-shot program (`pi -p`, a script, a test
 command) exits when its turn ends whatever the policy says, and the run then
 follows the ordinary settle, acceptance, and reap chain. A round is one turn
 of the long-lived program, begun by upstream input and ended when the
-program's OSC 7501 status leaves `working` for `done` or `idle`. A non-chain
+program's OSC 7501 status leaves `working` for `done`. A non-chain
 `when_done` worker whose program stays live across a turn also records that
-round and back-propagates it to `parent_terminal`; the run still settles only
-at exit.
+round and back-propagates it to `parent_terminal`; an interrupted turn that
+returns to `idle` is not a round. The run still settles only at exit.
 
 At a round end the daemon captures the turn's terminal tail onto the run
 record: the last 20 non-empty lines, each cut to 300 characters with control

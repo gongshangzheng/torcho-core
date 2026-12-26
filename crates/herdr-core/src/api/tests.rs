@@ -56,3 +56,179 @@ fn kill_guard_reads_and_never_writes() {
     drop(core);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn parent_send_accepts_only_the_bound_live_child_parent_pair() {
+    let root = crate::test_tmp().join(format!("hc-parent-send-{}", crate::platform::random_hex()));
+    let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().expect("dirs");
+    let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: false };
+    let (parent, child, unrelated, stale, stale_token, token, waiting_address, waiting_token) = {
+        let mut st = core.lock();
+        let parent = st
+            .reg
+            .create(NewTerminal { argv: vec!["sh".into()], cwd: "/".into(), ..Default::default() }, 2000)
+            .expect("parent terminal");
+        let parent_address = st.reg.terminals[&parent].address.clone();
+        let child = st
+            .reg
+            .create(
+                NewTerminal {
+                    argv: vec!["sh".into()],
+                    cwd: "/".into(),
+                    parent: Some(parent_address.clone()),
+                    ..Default::default()
+                },
+                2001,
+            )
+            .expect("child terminal");
+        st.reg.terminals.get_mut(&child).unwrap().pid = Some(4242);
+        st.reg.terminals.get_mut(&child).unwrap().program_started_ms = Some(2000);
+        let child_address = st.reg.terminals[&child].address.clone();
+        let child_created_ms = st.reg.terminals[&child].created_ms;
+        let unrelated = st
+            .reg
+            .create(
+                NewTerminal {
+                    argv: vec!["sh".into()],
+                    cwd: "/".into(),
+                    parent: Some(parent_address.clone()),
+                    ..Default::default()
+                },
+                2002,
+            )
+            .expect("unrelated terminal");
+        let unrelated_address = st.reg.terminals[&unrelated].address.clone();
+        let stale = st
+            .reg
+            .create(
+                NewTerminal {
+                    argv: vec!["sh".into()],
+                    cwd: "/".into(),
+                    parent: Some(parent_address.clone()),
+                    ..Default::default()
+                },
+                2003,
+            )
+            .expect("stale terminal");
+        let stale_address = st.reg.terminals[&stale].address.clone();
+        let stale_created_ms = st.reg.terminals[&stale].created_ms;
+        st.reg.terminals.get_mut(&stale).unwrap().pid = Some(4243);
+        st.reg.terminals.get_mut(&stale).unwrap().program_started_ms = Some(2000);
+        let waiting = st
+            .reg
+            .create(
+                NewTerminal {
+                    argv: vec!["sh".into()],
+                    cwd: "/".into(),
+                    parent: Some(parent_address.clone()),
+                    ..Default::default()
+                },
+                2004,
+            )
+            .expect("waiting terminal");
+        let waiting_address = st.reg.terminals[&waiting].address.clone();
+        let waiting_created_ms = st.reg.terminals[&waiting].created_ms;
+        st.reg.terminals.get_mut(&waiting).unwrap().pid = Some(4244);
+        st.reg.terminals.get_mut(&waiting).unwrap().program_started_ms = Some(2000);
+        let waiting_token = "ef".repeat(32);
+        let mut record = crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Active);
+        record.run_id = "bound-run".into();
+        record.node_uuid = "node-bound-run".into();
+        record.agent_uuid = "agent-bound-run".into();
+        record.terminal = Some(child_address.clone());
+        record.parent_terminal = Some(parent_address.clone());
+        record.bound_pid = Some(4242);
+        record.bound_started_ms = Some(child_created_ms);
+        record.capability_generation = Some(7);
+        let token = "ab".repeat(32);
+        record.capability_digest = Some(crate::orchestration::identity::digest(&token).unwrap());
+        crate::orchestration::run::test_add_run(
+            &mut st.orchestration.core,
+            record,
+            crate::orchestration::core_sm::NodeState::Active,
+        );
+        let mut stale_record =
+            crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Active);
+        stale_record.run_id = "stale-run".into();
+        stale_record.node_uuid = "node-stale-run".into();
+        stale_record.agent_uuid = "agent-stale-run".into();
+        stale_record.terminal = Some(stale_address.clone());
+        stale_record.parent_terminal = Some("t999".into());
+        stale_record.bound_pid = Some(4243);
+        stale_record.bound_started_ms = Some(stale_created_ms);
+        stale_record.capability_generation = Some(7);
+        let stale_token = "cd".repeat(32);
+        stale_record.capability_digest = Some(crate::orchestration::identity::digest(&stale_token).unwrap());
+        crate::orchestration::run::test_add_run(
+            &mut st.orchestration.core,
+            stale_record,
+            crate::orchestration::core_sm::NodeState::Active,
+        );
+        let mut waiting_record =
+            crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Active);
+        waiting_record.run_id = "waiting-run".into();
+        waiting_record.node_uuid = "node-waiting-run".into();
+        waiting_record.agent_uuid = "agent-waiting-run".into();
+        waiting_record.terminal = Some(waiting_address.clone());
+        waiting_record.parent_terminal = Some(parent_address.clone());
+        waiting_record.bound_pid = Some(4244);
+        waiting_record.bound_started_ms = Some(waiting_created_ms);
+        waiting_record.capability_generation = Some(7);
+        waiting_record.capability_digest = Some(crate::orchestration::identity::digest(&waiting_token).unwrap());
+        crate::orchestration::run::test_add_run(
+            &mut st.orchestration.core,
+            waiting_record,
+            crate::orchestration::core_sm::NodeState::Waiting,
+        );
+        (
+            parent_address,
+            child_address,
+            unrelated_address,
+            stale_address,
+            stale_token,
+            token,
+            waiting_address,
+            waiting_token,
+        )
+    };
+    let params = |caller: &str, token: &str| crate::api::types::RunSendParams {
+        run_id: None,
+        text: None,
+        parent: Some("final".into()),
+        attempt: 1,
+        force: false,
+        only_if: None,
+        wait: false,
+        timeout: None,
+        caller: Some(caller.into()),
+        coordinator_token: None,
+        run_capability: Some(token.into()),
+        run_generation: Some(7),
+    };
+    let (target, _check) = super::orchestration::parent_target(&call, &params(&child, &token))
+        .expect("bound child delivers to its recorded parent");
+    assert_eq!(target, crate::terminals::parse_id(&parent).unwrap());
+    let unrelated = super::orchestration::parent_target(&call, &params(&unrelated, &token))
+        .map(|_| ())
+        .expect_err("an unrelated child is refused");
+    assert_eq!(unrelated.kind, "binding_lost", "{unrelated:?}");
+    let stale = super::orchestration::parent_target(&call, &params(&stale, &stale_token))
+        .map(|_| ())
+        .expect_err("a stale parent binding is refused");
+    assert_eq!(stale.kind, "binding_lost", "{stale:?}");
+    let waiting = super::orchestration::parent_target(&call, &params(&waiting_address, &waiting_token))
+        .map(|_| ())
+        .expect_err("a waiting run is not success");
+    assert_eq!(waiting.kind, "run_not_executing", "{waiting:?}");
+    drop(call);
+    drop(core);
+    let _ = std::fs::remove_dir_all(&root);
+}

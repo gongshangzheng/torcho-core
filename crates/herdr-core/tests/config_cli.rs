@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const COMPONENTS: [&str; 3] = ["torcho-skill", "tspec", "agent-hooks"];
+const COMPONENTS: [&str; 4] = ["torcho-skill", "tspec", "agent-hooks", "pi-result"];
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -263,10 +263,7 @@ fn config_enable_default_json_is_one_summary_line_and_full_keeps_results() {
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["action"], "enable");
     assert_eq!(value["ok"], true);
-    assert!(
-        value["summary"].as_str().is_some_and(|line| line.contains("enabled torcho-skill")),
-        "{value}"
-    );
+    assert!(value["summary"].as_str().is_some_and(|line| line.contains("enabled torcho-skill")), "{value}");
     assert!(value.get("results").is_none(), "default JSON hides the full result array: {value}");
 
     let full = stdout_json(&scratch.run(&["config", "enable", "torcho-skill", "--full", "--json"]));
@@ -281,10 +278,7 @@ fn config_enable_default_json_is_one_summary_line_and_full_keeps_results() {
     let disable: Value = serde_json::from_str(&disable_text).unwrap();
     assert_eq!(disable["action"], "disable");
     assert_eq!(disable["ok"], true);
-    assert!(
-        disable["summary"].as_str().is_some_and(|line| line.contains("disabled torcho-skill")),
-        "{disable}"
-    );
+    assert!(disable["summary"].as_str().is_some_and(|line| line.contains("disabled torcho-skill")), "{disable}");
     assert!(disable.get("results").is_none(), "disable default JSON hides results: {disable}");
 
     let disable_full = stdout_json(&scratch.run(&["config", "disable", "torcho-skill", "--full", "--json"]));
@@ -310,6 +304,73 @@ fn config_enable_skill_refuses_a_non_torcho_tree_without_overwriting_or_backing_
     assert_eq!(fs::read(target.join("SKILL.md")).unwrap(), b"my own skill\n");
     assert_eq!(fs::read(target.join("notes.md")).unwrap(), b"keep me\n");
     assert!(scratch.backup_dirs().is_empty(), "refusal happens before any backup or write");
+}
+
+#[test]
+fn config_enable_disable_pi_result_is_idempotent_and_preserves_ownership() {
+    let scratch = Scratch::new("pi-result");
+    let enabled = stdout_json(&scratch.run(&["config", "enable", "pi-result", "--full", "--json"]));
+    assert_eq!(enabled["ok"], true, "{enabled}");
+    let row = result(&enabled, "pi-result");
+    assert_eq!(row["ok"], true);
+    assert_eq!(row["state"], "installed");
+    let target = scratch.home().join(".local/share/torcho-core/components/pi-result");
+    assert!(target.join("index.mjs").is_file());
+    assert!(target.join(".verbatim-manifest.json").is_file());
+    let manifest: Value = serde_json::from_slice(&fs::read(target.join(".verbatim-manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["command"], "torcho config enable pi-result");
+    assert!(manifest["version"].as_str().is_some_and(|version| !version.is_empty()), "{manifest}");
+    assert!(scratch.backup_dirs().is_empty(), "a first install creates no backup directory");
+    assert!(!scratch.project().join(".pi").exists(), "config installs the Torcho component path only");
+    let manifest = stdout_json(&scratch.run(&["config", "list", "--full", "--json"]));
+    let row = component(&manifest, "pi-result");
+    assert_eq!(row["state"], "installed", "{manifest}");
+    assert_eq!(row["target"], target.display().to_string());
+
+    let again = stdout_json(&scratch.run(&["config", "enable", "pi-result", "--full", "--json"]));
+    assert_eq!(result(&again, "pi-result")["ok"], true);
+    assert!(result(&again, "pi-result")["detail"].as_str().unwrap().contains("already installed"), "{again}");
+    assert!(scratch.backup_dirs().is_empty(), "a repeated enable writes no backup");
+
+    fs::write(target.join("index.mjs"), "export default () => {};\n").unwrap();
+    fs::write(target.join("user-note.txt"), "keep\n").unwrap();
+    let disabled = stdout_json(&scratch.run(&["config", "disable", "pi-result", "--full", "--json"]));
+    let row = result(&disabled, "pi-result");
+    assert_eq!(row["ok"], true, "{disabled}");
+    assert!(row["detail"].as_str().unwrap().contains("modified, left in place"), "{disabled}");
+    assert!(target.join("index.mjs").is_file(), "a modified managed file stays under its owner");
+    assert_eq!(fs::read_to_string(target.join("index.mjs")).unwrap(), "export default () => {};\n");
+    assert!(target.join("user-note.txt").is_file(), "disable must not remove unmanaged files");
+    assert_eq!(scratch.backup_dirs().len(), 1, "disable backs up the tree before removing managed files");
+    assert!(!target.join(".verbatim-manifest.json").exists(), "only the matching manifest is removed");
+}
+
+#[test]
+fn config_pi_result_refuses_symlinked_component_targets() {
+    let scratch = Scratch::new("pi-result-symlink");
+    let external = scratch.root.join("external/pi-result");
+    fs::create_dir_all(&external).unwrap();
+    fs::write(external.join("index.mjs"), "export default () => {};\n").unwrap();
+    let target = scratch.home().join(".local/share/torcho-core/components/pi-result");
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&external, &target).unwrap();
+
+    let out = scratch.run(&["config", "enable", "pi-result", "--full", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let row = result(&value, "pi-result");
+    assert_eq!(row["ok"], false, "{row}");
+    assert!(row["detail"].as_str().unwrap().contains("not a plain directory"), "{row}");
+    assert_eq!(fs::read_to_string(external.join("index.mjs")).unwrap(), "export default () => {};\n");
+    assert!(scratch.backup_dirs().is_empty(), "refusal happens before any backup or write");
+
+    let out = scratch.run(&["config", "disable", "pi-result", "--full", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let row = result(&value, "pi-result");
+    assert_eq!(row["ok"], false, "{row}");
+    assert!(row["detail"].as_str().unwrap().contains("not a plain directory"), "{row}");
+    assert!(std::fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
 }
 
 #[test]

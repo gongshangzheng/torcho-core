@@ -822,9 +822,14 @@ pub struct RunReadParams {
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunSendParams {
     #[serde(alias = "run_uuid")]
-    pub run_id: String,
+    #[arg(value_name = "RUN_ID")]
+    pub run_id: Option<String>,
     /// Pasted, then submitted with the program's submit key.
-    pub text: String,
+    #[arg(value_name = "TEXT")]
+    pub text: Option<String>,
+    /// Return text to this process's currently bound Run's direct parent.
+    #[arg(long = "parent", value_name = "TEXT")]
+    pub parent: Option<String>,
     #[arg(long, default_value_t = 1)]
     #[serde(default = "one_attempt")]
     pub attempt: u32,

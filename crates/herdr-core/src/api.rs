@@ -261,7 +261,7 @@ methods! { Ctx<'_>;
         "Read terminal tails for multiple run IDs in input order with an independent byte limit and truncation flag for each item.",
         errors ["not_found", "invalid_params", "internal"];
     "run.send" => orchestration::run_send, RunSendParams => SendResult,
-        "As coordinator, send text to the original live local terminal bound to a run attempt.",
+        "As coordinator, send text to the original live local terminal bound to a run attempt; with parent, send a current run's text to its direct parent.",
         errors ["denied", "role_denied", "not_found", "run_unbound", "run_not_executing", "binding_lost", "blocked", "status_mismatch", "cancelled", "unavailable", "invalid_params", "config", "internal"];
     "run.wait" => orchestration::run_wait, RunWaitParams => RunWaitResult,
         "Wait until a run reaches a terminal or parked state; a timeout is a check-in, not an error.",

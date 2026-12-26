@@ -192,6 +192,22 @@ mod tests {
     }
 
     #[test]
+    fn idle_transitions_do_not_distinguish_normal_completion_from_interruption() {
+        let normal = |t: &mut Terminal| {
+            apply(t, &report("working", ""));
+            apply(t, &report("idle", ""))
+        };
+        let mut t = terminal();
+        let completed = normal(&mut t);
+        assert!(completed.turn_ended);
+        assert_eq!(t.status.as_ref().map(|s| s.state.as_str()), Some("idle"));
+        let interrupted = normal(&mut t);
+        assert!(interrupted.turn_ended);
+        assert_eq!(t.status.as_ref().map(|s| s.state.as_str()), Some("idle"));
+        assert_eq!(completed, interrupted, "OSC 7501 exposes no interruption fact");
+    }
+
+    #[test]
     fn the_status_time_moves_only_when_the_word_changes() {
         let mut t = terminal();
         assert_eq!(t.status_ms, None, "never said anything");

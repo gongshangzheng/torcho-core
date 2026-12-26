@@ -226,8 +226,9 @@ async fn compact_control(
             let sent = super::run_send(
                 core,
                 crate::api::types::RunSendParams {
-                    run_id: latest_run_id,
-                    text: command.into(),
+                    run_id: Some(latest_run_id),
+                    text: Some(command.into()),
+                    parent: None,
                     attempt,
                     force: false,
                     only_if: Some(crate::api::types::IdleOrWorking::Idle),

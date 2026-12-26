@@ -875,10 +875,12 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
     };
     use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
     use crate::orchestration::core_store::{AdmissionTx, DispatchStartTx};
+    use crate::orchestration::run::sample_record;
     use crate::orchestration::sandbox::EnforcementState;
     let (core, root) = test_core();
     let scope = BatchScopeKey::new("core", "store", "req-recover");
     let live_id;
+    let live_unbound_id;
     let unknown_id;
     {
         let mut st = core.lock();
@@ -887,16 +889,23 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
             .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
             .unwrap();
         st.reg.terminals.get_mut(&live_id).unwrap().pid = Some(4242);
+        live_unbound_id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+            .unwrap();
+        st.reg.terminals.get_mut(&live_unbound_id).unwrap().pid = Some(4243);
         unknown_id = st
             .reg
             .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
             .unwrap();
     }
     let live_address = crate::terminals::address(live_id);
+    let live_unbound_address = crate::terminals::address(live_unbound_id);
     let unknown_address = crate::terminals::address(unknown_id);
     let absent_address = crate::terminals::address(900);
     let items = [
         ("task-live", "n-live", "a-live", "wt-live", "adm-live"),
+        ("task-live-unbound", "n-live-unbound", "a-live-unbound", "wt-live-unbound", "adm-live-unbound"),
         ("task-absent", "n-absent", "a-absent", "wt-absent", "adm-absent"),
         ("task-unknown", "n-unknown", "a-unknown", "wt-unknown", "adm-unknown"),
     ];
@@ -997,13 +1006,22 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
                 .unwrap();
             let address = match i {
                 0 => live_address.as_str(),
-                1 => absent_address.as_str(),
+                1 => live_unbound_address.as_str(),
+                2 => absent_address.as_str(),
                 _ => unknown_address.as_str(),
             };
             st.orchestration
                 .core
                 .tx_batch_launch_intent(&scope, node_uuid, Some(agent_uuid), start.attempt, address, 1001)
                 .unwrap();
+            if *node_uuid == "n-live" {
+                let mut run = sample_record(NodeState::Active);
+                run.node_uuid = (*node_uuid).into();
+                run.agent_uuid = (*agent_uuid).into();
+                run.workspace_id = None;
+                run.terminal = None;
+                crate::orchestration::run::test_add_run(&mut st.orchestration.core, run, NodeState::Active);
+            }
         }
     }
     core.reconcile_batch_launches_at_startup();
@@ -1019,6 +1037,16 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
         };
         assert_eq!(item("task-live").state, BatchItemState::Started);
         assert_eq!(item("task-live").reserved_terminal_id.as_deref(), Some(live_address.as_str()));
+        assert_eq!(item("task-live-unbound").state, BatchItemState::Unknown);
+        assert_eq!(item("task-live-unbound").reserved_terminal_id.as_deref(), Some(live_unbound_address.as_str()));
+        assert!(
+            item("task-live-unbound")
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("terminal launch binding failed")),
+            "{:?}",
+            item("task-live-unbound").reason
+        );
         assert_eq!(item("task-absent").state, BatchItemState::Failed);
         assert_eq!(item("task-absent").reserved_terminal_id.as_deref(), Some(absent_address.as_str()));
         assert_eq!(item("task-unknown").state, BatchItemState::Unknown);
@@ -1029,6 +1057,9 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
         assert_eq!(state.agents["a-live"].terminal_address.as_deref(), Some(live_address.as_str()));
         assert_eq!(state.nodes["n-live"].state, NodeState::Active);
         assert_eq!(state.worktree_bindings.get("wt-live").map(String::as_str), Some("a-live"));
+        assert!(state.agents["a-live-unbound"].terminal_address.is_none());
+        assert_eq!(state.nodes["n-live-unbound"].state, NodeState::Active);
+        assert!(state.nodes["n-live-unbound"].queue_reservation.is_some());
 
         assert_eq!(state.nodes["n-absent"].state, NodeState::Ready);
         assert!(state.nodes["n-absent"].queue_reservation.is_none());
@@ -1055,6 +1086,7 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
             .state
     };
     assert_eq!(persisted_state("task-live"), BatchItemState::Started);
+    assert_eq!(persisted_state("task-live-unbound"), BatchItemState::Unknown);
     assert_eq!(persisted_state("task-absent"), BatchItemState::Failed);
     assert_eq!(persisted_state("task-unknown"), BatchItemState::Unknown);
     drop(core);

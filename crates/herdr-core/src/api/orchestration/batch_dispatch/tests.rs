@@ -10,7 +10,7 @@ use crate::orchestration::sandbox::EnforcementState;
 use crate::orchestration::types::WorkspaceRecord;
 use crate::paths::Paths;
 use crate::runtime::Core;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 fn fixture() -> (
@@ -353,7 +353,7 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
         auto_register: false,
         caller: Role::Planner,
         caller_work_role: Some(crate::orchestration::roles::WorkRole::Planner),
-        caller_terminal: None,
+        caller_terminal: Some("t1".into()),
         claims: BTreeMap::new(),
         forks: BTreeMap::new(),
     };
@@ -395,6 +395,13 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
     let agent_ids: BTreeSet<String> = record.items.iter().filter_map(|item| item.agent_uuid.clone()).collect();
     assert_eq!(node_ids.len(), 2);
     assert_eq!(agent_ids.len(), 2);
+    {
+        let st = core.lock();
+        assert!(
+            st.orchestration.core.state().runs.values().all(|run| run.parent_terminal.as_deref() == Some("t1")),
+            "batch dispatch must retain the authenticated caller across attempt promotion"
+        );
+    }
     let next_terminal = core.lock().reg.next_id;
     let live_before = {
         let st = core.lock();
@@ -430,6 +437,66 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
     drop(call);
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn managed_pi_launch_uses_the_result_extension_without_a_fallback_hint() {
+    let extension = Path::new("/tmp/torcho-pi-result");
+    let (argv, line, prompt, auto) =
+        result_launch_with(Some("pi --model test"), Some("do the work"), false, Some(extension));
+    assert!(argv.is_empty(), "ordinary managed launches remain shell lines");
+    assert_eq!(line.as_deref(), Some("pi --model test --extension '/tmp/torcho-pi-result'"), "{line:?}");
+    assert_eq!(prompt.as_deref(), Some("do the work"));
+    assert!(!prompt.as_deref().unwrap().contains("torcho send --parent"));
+    assert!(auto, "the managed extension is the selected auto path");
+}
+
+#[test]
+fn missing_pi_result_extension_adds_one_parent_return_hint() {
+    let (argv, line, prompt, auto) = result_launch_with(Some("pi --model test"), Some("do the work"), false, None);
+    assert!(argv.is_empty());
+    assert_eq!(line.as_deref(), Some("pi --model test"), "a missing extension does not alter the program");
+    assert!(!auto);
+    assert_eq!(prompt.as_deref().unwrap().matches("torcho send --parent").count(), 1);
+}
+
+#[test]
+fn non_pi_and_fork_launches_keep_the_exact_single_fallback_hint() {
+    let hint = "When this dispatched task is successfully finished, send your complete final assistant reply to the direct parent once by running: torcho send --parent '<final assistant message>'.";
+    let (argv, line, prompt, auto) = result_launch_with(Some("bash -c true"), Some("do the work"), false, None);
+    assert_eq!(argv, Vec::<String>::new());
+    assert_eq!(line.as_deref(), Some("bash -c true"), "ordinary managed programs are unchanged");
+    assert!(!auto);
+    assert_eq!(prompt.as_deref().unwrap().matches("torcho send --parent").count(), 1);
+    assert!(prompt.as_deref().unwrap().ends_with(hint));
+
+    let (argv, line, prompt, auto) =
+        result_launch_with(Some("pi --model test"), Some("do the work"), true, Some(Path::new("/tmp/ext")));
+    assert_eq!(argv, vec!["pi".to_string(), "--model".to_string(), "test".to_string()]);
+    assert!(line.is_none());
+    assert!(!auto);
+    assert_eq!(prompt.as_deref().unwrap().matches("torcho send --parent").count(), 1);
+}
+
+#[test]
+fn pi_result_command_appends_to_a_different_extension_and_keeps_the_managed_selection() {
+    assert_eq!(
+        crate::orchestration::role_adapters::pi_result_command(
+            "pi --extension '/tmp/user-ext' --model test",
+            Path::new("/tmp/torcho-pi-result")
+        )
+        .as_deref(),
+        Some("pi --extension '/tmp/user-ext' --model test --extension '/tmp/torcho-pi-result'")
+    );
+    let command = "pi --extension '/tmp/torcho-pi-result' --model test";
+    assert_eq!(
+        crate::orchestration::role_adapters::pi_result_command(
+            "pi --extension '/tmp/torcho-pi-result' --model test",
+            Path::new("/tmp/torcho-pi-result")
+        )
+        .as_deref(),
+        Some(command)
+    );
 }
 
 #[test]

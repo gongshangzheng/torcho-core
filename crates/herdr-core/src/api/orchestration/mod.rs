@@ -253,7 +253,11 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
     }
 }
 
-fn invoking_run<'a>(st: &'a crate::runtime::State, token: Option<&str>, generation: Option<u64>) -> Option<&'a Run> {
+pub(in crate::api) fn invoking_run<'a>(
+    st: &'a crate::runtime::State,
+    token: Option<&str>,
+    generation: Option<u64>,
+) -> Option<&'a Run> {
     let token = token?;
     st.orchestration.core.runs().values().find(|record| {
         !st.orchestration.core.run_state(record).is_terminal()

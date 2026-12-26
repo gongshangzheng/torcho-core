@@ -358,7 +358,6 @@ impl CoreStore {
         run.bound_started_ms = None;
         run.capability_digest = None;
         run.capability_generation = None;
-        run.parent_terminal = None;
         run.parent_exited_ms = None;
         run.handover = None;
         run.handover_claim_change = None;
@@ -971,6 +970,51 @@ impl CoreStore {
         record.recompute_status(now_ms);
         record.status = BatchStatus::InProgress;
         Ok(record.clone())
+    }
+
+    pub fn tx_batch_launch_started(
+        &mut self,
+        scope: &BatchScopeKey,
+        node_uuid: &str,
+        attempt: u32,
+        terminal: &str,
+        parent_terminal: Option<&str>,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        let current = self.state.batches.get(scope)?;
+        let item = current
+            .items
+            .iter()
+            .find(|item| item.node_uuid.as_deref() == Some(node_uuid))
+            .ok_or_else(|| not_found("batch item", node_uuid))?;
+        if item.state != BatchItemState::Unknown || item.attempt != Some(attempt) {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("batch item {node_uuid} does not have an outstanding launch for attempt {attempt}"),
+                "persist the launch intent before binding its terminal",
+            ));
+        }
+        let Some(run) = self.state.runs.values_mut().find(|run| run.node_uuid == node_uuid && run.attempt == attempt)
+        else {
+            return Err(not_found("run", &format!("{node_uuid}:{attempt}")));
+        };
+        if let Some(existing) = run.terminal.as_deref()
+            && existing != terminal
+        {
+            return Err(RpcError::new(
+                KIND_RESERVATION_CONFLICT,
+                format!(
+                    "run for node {node_uuid} attempt {attempt} is already bound to terminal {existing}, not {terminal}"
+                ),
+                "inspect the launch record before retrying",
+            ));
+        }
+        run.terminal = Some(terminal.to_string());
+        if parent_terminal.is_some() {
+            run.parent_terminal = parent_terminal.map(str::to_string);
+        }
+        run.updated_ms = now_ms;
+        Ok(())
     }
 
     pub fn tx_batch_launch_finish(

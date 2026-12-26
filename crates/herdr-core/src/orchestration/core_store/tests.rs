@@ -1500,6 +1500,15 @@ fn batch_launch_transactions_persist_intent_and_apply_outcomes() {
         store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t8", 1002).unwrap_err().kind,
         KIND_RESERVATION_CONFLICT
     );
+    store.tx_batch_launch_started(&scope, "n1", 1, "t7", Some("t1"), 1002).unwrap();
+    let run = store
+        .state()
+        .runs
+        .values()
+        .find(|run| run.node_uuid == "n1" && run.attempt == 1)
+        .expect("dispatch attempt created a run");
+    assert_eq!(run.terminal.as_deref(), Some("t7"));
+    assert_eq!(run.parent_terminal.as_deref(), Some("t1"));
     let started = store.tx_batch_launch_finish(&scope, "n1", BatchItemState::Started, Some(1), None, 1003).unwrap();
     assert_eq!(started.items[0].state, BatchItemState::Started);
     assert_eq!(started.items[0].reserved_terminal_id.as_deref(), Some("t7"));

@@ -108,6 +108,18 @@ pub fn launch_argv(harness: &str, model: Option<&str>, effort: Option<&str>) -> 
     Ok(argv)
 }
 
+pub fn pi_result_command(command: &str, extension: &Path) -> Option<String> {
+    let program = command.split_whitespace().next()?;
+    if !pi::is_pi(program) {
+        return None;
+    }
+    if pi::has_extension(command, extension) == Some(true) {
+        return Some(command.to_string());
+    }
+    let quoted = format!("'{}'", extension.display().to_string().replace('\'', "'\\''"));
+    Some(format!("{command} --extension {quoted}"))
+}
+
 /// One-way short prompt rendered strictly from `EffectivePermissionSnapshot`.
 /// The rendered text and any optional `identity_prompt` framing never act as
 /// an authorization source.

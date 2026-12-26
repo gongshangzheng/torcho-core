@@ -617,12 +617,12 @@ impl Core {
         }
         let mut changed = false;
         for (scope, node_uuid, attempt, address) in pending {
-            let outcome = match handoff_launch_observation(&st, &address) {
+            let mut outcome = match handoff_launch_observation(&st, &address) {
                 HandoffLaunchObservation::Live => BatchItemState::Started,
                 HandoffLaunchObservation::Absent => BatchItemState::Failed,
                 HandoffLaunchObservation::Unknown => BatchItemState::Unknown,
             };
-            let reason = match outcome {
+            let mut reason = match outcome {
                 BatchItemState::Started => None,
                 BatchItemState::Failed => {
                     Some("reserved terminal confirmed absent during startup reconciliation".to_string())
@@ -632,6 +632,24 @@ impl Core {
                 }
                 BatchItemState::Pending => unreachable!("startup observation never yields pending"),
             };
+            if outcome == BatchItemState::Started
+                && let Some(attempt) = attempt
+            {
+                let parent_terminal = crate::terminals::parse_id(&address)
+                    .and_then(|id| st.reg.terminals.get(&id).and_then(|terminal| terminal.parent.clone()));
+                if let Err(error) = st.orchestration.core.tx_batch_launch_started(
+                    &scope,
+                    &node_uuid,
+                    attempt,
+                    &address,
+                    parent_terminal.as_deref(),
+                    now_ms(),
+                ) {
+                    eprintln!("core: cannot bind reconciled batch launch: {}", error.message);
+                    outcome = BatchItemState::Unknown;
+                    reason = Some(format!("terminal launch binding failed: {}", error.message));
+                }
+            }
             match st.orchestration.core.tx_batch_launch_finish(&scope, &node_uuid, outcome, attempt, reason, now_ms()) {
                 Ok(_) => changed = true,
                 Err(error) => {

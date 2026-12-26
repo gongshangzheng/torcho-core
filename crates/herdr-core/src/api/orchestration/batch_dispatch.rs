@@ -815,6 +815,7 @@ fn stage_dispatch_run(
     worktree_uuid: Option<&str>,
     work_role: WorkRole,
     attempt: u32,
+    caller_terminal: Option<&str>,
 ) -> Result<String, RpcError> {
     let run_uuid = crate::platform::random_hex();
     let (task_ref, claim) = match task {
@@ -877,7 +878,7 @@ fn stage_dispatch_run(
         capability_generation: None,
         bound_pid: None,
         bound_started_ms: None,
-        parent_terminal: None,
+        parent_terminal: caller_terminal.map(str::to_string),
         parent_exited_ms: None,
         handover: None,
         evidence: Default::default(),
@@ -900,6 +901,7 @@ fn stage_entities(
     prepared: &mut PreparedBatch,
     claims: &BTreeMap<TaskKey, ClaimSnapshot>,
     forks: &BTreeMap<usize, ForkPrepared>,
+    caller_terminal: Option<&str>,
 ) -> Result<(Vec<admission::BatchItem>, Vec<AdmissionTx>), RpcError> {
     let normalized = batch::compute_content_fingerprint(&prepared.input.fingerprint_input())?;
     let graphs = &prepared.graphs;
@@ -967,6 +969,7 @@ fn stage_entities(
                     Some(&worktree_uuid),
                     WorkRole::Executor,
                     0,
+                    caller_terminal,
                 )?;
                 binding.node_uuid = Some(node_uuid);
                 binding.agent_uuid = Some(agent_uuid);
@@ -1024,6 +1027,7 @@ fn stage_entities(
                     Some(&worktree_uuid),
                     work_role,
                     0,
+                    caller_terminal,
                 )?;
                 binding.node_uuid = Some(node_uuid.clone());
                 binding.agent_uuid = Some(agent_uuid.clone());
@@ -1093,6 +1097,7 @@ fn stage_entities(
                     worktree_uuid.as_deref(),
                     work_role,
                     0,
+                    caller_terminal,
                 )?;
                 binding.node_uuid = Some(node_uuid.clone());
                 binding.agent_uuid = Some(agent_uuid.clone());
@@ -1164,6 +1169,7 @@ fn stage_entities(
                     Some(&worktree_uuid),
                     work_role,
                     0,
+                    caller_terminal,
                 )?;
                 binding.node_uuid = Some(node_uuid.clone());
                 binding.agent_uuid = Some(agent_uuid.clone());
@@ -1335,22 +1341,12 @@ fn launch_for_item(
             .as_deref()
             .and_then(|program| program.split_whitespace().next())
             .is_some_and(|first| matches!(first, "claude" | "pi" | "codex" | "opencode" | "acp"));
-    let (argv, line) = if fork_agent_program {
-        (
-            effective
-                .program
-                .as_deref()
-                .map(|program| program.split_whitespace().map(str::to_string).collect())
-                .unwrap_or_default(),
-            None,
-        )
-    } else {
-        (Vec::new(), effective.program.clone())
-    };
+    let (argv, line, prompt, _auto_result) =
+        result_launch(effective.program.as_deref(), effective.prompt.as_deref(), fork_agent_program);
     let run_params = RunParams {
         argv,
         line,
-        prompt: effective.prompt.clone(),
+        prompt,
         size: None,
         display: None,
         name: Some(super::role_mount::terminal_name(work_role, &agent_uuid)),
@@ -1377,6 +1373,48 @@ fn launch_for_item(
         fork,
     };
     Ok((run_params, role, guard))
+}
+
+fn result_launch(
+    program: Option<&str>,
+    prompt: Option<&str>,
+    fork_agent_program: bool,
+) -> (Vec<String>, Option<String>, Option<String>, bool) {
+    let result_extension = crate::cli::pi_result_extension_path();
+    result_launch_with(program, prompt, fork_agent_program, result_extension.as_deref())
+}
+
+fn result_launch_with(
+    program: Option<&str>,
+    prompt: Option<&str>,
+    fork_agent_program: bool,
+    result_extension: Option<&Path>,
+) -> (Vec<String>, Option<String>, Option<String>, bool) {
+    let argv = if fork_agent_program {
+        program.map(|program| program.split_whitespace().map(str::to_string).collect()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let line = if fork_agent_program {
+        None
+    } else {
+        result_extension
+            .as_ref()
+            .and_then(|path| crate::orchestration::role_adapters::pi_result_command(program?, path))
+            .or_else(|| program.map(str::to_string))
+    };
+    let auto_result = !fork_agent_program
+        && line.is_some()
+        && result_extension.as_ref().is_some_and(|path| {
+            crate::orchestration::role_adapters::pi_result_command(program.unwrap_or_default(), path).is_some()
+        });
+    let hint = "When this dispatched task is successfully finished, send your complete final assistant reply to the direct parent once by running: torcho send --parent '<final assistant message>'.";
+    let prompt = if auto_result {
+        prompt.map(str::to_string)
+    } else {
+        Some(prompt.map_or(hint.to_string(), |prompt| format!("{prompt}\n\n{hint}")))
+    };
+    (argv, line, prompt, auto_result)
 }
 
 pub(super) async fn start_item(
@@ -1603,7 +1641,13 @@ async fn dispatch_prepared_with_sample(
         let mut st = core.lock();
         let previous = st.orchestration.core.clone();
         let mut snapshot = DispatchSnapshot { core: st.orchestration.core.clone() };
-        let (items, transactions) = stage_entities(&mut snapshot, prepared, &request.claims, &request.forks)?;
+        let (items, transactions) = stage_entities(
+            &mut snapshot,
+            prepared,
+            &request.claims,
+            &request.forks,
+            request.caller_terminal.as_deref(),
+        )?;
         let context = AdmissionContext {
             targets: &targets,
             facts: &facts,

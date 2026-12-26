@@ -361,6 +361,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("dispatch", "--accept", Some(true)),
         ("dispatch", "--full", Some(false)),
         ("send", "--attempt", Some(true)),
+        ("send", "--parent", Some(true)),
         ("send", "--if", Some(true)),
         ("send", "--wait", Some(false)),
         ("send", "--force", Some(false)),

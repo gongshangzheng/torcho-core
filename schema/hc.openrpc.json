@@ -10366,6 +10366,15 @@
           }
         },
         {
+          "description": "Return text to this process's currently bound Run's direct parent.",
+          "name": "parent",
+          "required": false,
+          "schema": {
+            "description": "Return text to this process's currently bound Run's direct parent.",
+            "type": "string"
+          }
+        },
+        {
           "name": "run_capability",
           "required": false,
           "schema": {
@@ -12133,7 +12142,7 @@
       }
     },
     {
-      "description": "As coordinator, send text to the original live local terminal bound to a run attempt.",
+      "description": "As coordinator, send text to the original live local terminal bound to a run attempt; with parent, send a current run's text to its direct parent.",
       "errors": [
         {
           "code": -32000,
@@ -12310,18 +12319,24 @@
         },
         {
           "name": "run_id",
-          "required": true,
+          "required": false,
           "schema": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
           "description": "Pasted, then submitted with the program's submit key.",
           "name": "text",
-          "required": true,
+          "required": false,
           "schema": {
             "description": "Pasted, then submitted with the program's submit key.",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {

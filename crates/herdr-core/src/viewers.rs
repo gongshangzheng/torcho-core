@@ -337,7 +337,7 @@ impl Core {
     }
 
     /// A never-reclaim or non-chain when_done worker whose program ended a
-    /// turn with `done` or `idle` while staying live: capture the turn's
+    /// turn with `done` while staying live: capture the turn's
     /// terminal tail onto its record and wake `torcho wait` readers. The run
     /// stays `Executing`; acceptance still runs only at settle, so a round end
     /// is never evidence and never green. Back-propagation to the parent
@@ -346,9 +346,7 @@ impl Core {
     /// on the record via `torcho get`/`wait`.
     fn record_round_end(&self, st: &mut State, id: u32, turn: u64) {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
-        let Some(state) =
-            terminal.status.as_ref().map(|s| s.state.clone()).filter(|s| matches!(s.as_str(), "done" | "idle"))
-        else {
+        let Some(state) = terminal.status.as_ref().map(|s| s.state.clone()).filter(|s| s.as_str() == "done") else {
             return;
         };
         if !terminal.is_live() {

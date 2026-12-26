@@ -38,7 +38,7 @@ enum Cmd {
     Read(ReadBatchArgs),
     /// Dispatch one task or a batch of items with idempotency, per-item targets and results.
     Dispatch(DispatchArgs),
-    /// As coordinator, send text to an active local run's original terminal.
+    /// As coordinator, send text to an active local run's original terminal; with --parent, send a current run's text to its direct parent.
     Send(RunSendParams),
     /// Wait for Completed, Failed, Cancelled, or Waiting.
     ///
@@ -1903,6 +1903,19 @@ fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn send_parent_parses_the_return_payload_without_run_positionals() {
+        let parsed = Cli::try_parse_from(["torcho", "--json", "send", "--parent", "final reply"]).unwrap();
+        match parsed.cmd {
+            Cmd::Send(params) => {
+                assert_eq!(params.run_id, None);
+                assert_eq!(params.text, None);
+                assert_eq!(params.parent.as_deref(), Some("final reply"));
+            }
+            _ => panic!("expected run send"),
+        }
+    }
 
     #[test]
     fn ls_defaults_to_attention_rows_and_compact_fields() {
