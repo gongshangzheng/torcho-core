@@ -313,11 +313,23 @@
               "null"
             ]
           },
+          "permission": {
+            "type": "string"
+          },
           "revoked_grants": {
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "self_check_command": {
+            "type": "string"
+          },
+          "work_role": {
+            "type": "string"
           },
           "worktree_uuid_preserved": {
             "type": [
@@ -327,11 +339,175 @@
           }
         },
         "required": [
+          "role_name",
+          "work_role",
+          "permission",
           "revoked_grants",
           "new_grant_id",
           "derived_prompt",
+          "self_check_command",
           "notification_delivered",
           "message"
+        ],
+        "type": "object"
+      },
+      "AuthorityRoleTemplateView": {
+        "properties": {
+          "content_digest": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "permission": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preset": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "rules": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PermissionTier"
+            },
+            "type": "object"
+          },
+          "source": {
+            "type": "string"
+          },
+          "work_role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "role_name",
+          "source",
+          "content_digest",
+          "rules"
+        ],
+        "type": "object"
+      },
+      "AuthorityRolesListResult": {
+        "properties": {
+          "checkout": {
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/AuthorityRoleTemplateView"
+            },
+            "type": "array"
+          },
+          "self_check_command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkout",
+          "self_check_command",
+          "roles"
+        ],
+        "type": "object"
+      },
+      "AuthoritySelfDelegationView": {
+        "properties": {
+          "can_delegate": {
+            "type": "boolean"
+          },
+          "can_grant_delegation": {
+            "type": "boolean"
+          },
+          "delegation_targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "can_delegate",
+          "can_grant_delegation",
+          "targets",
+          "delegation_targets"
+        ],
+        "type": "object"
+      },
+      "AuthoritySelfResult": {
+        "properties": {
+          "agent_uuid": {
+            "type": "string"
+          },
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "checkout": {
+            "type": "string"
+          },
+          "delegation": {
+            "$ref": "#/components/schemas/AuthoritySelfDelegationView"
+          },
+          "derived_prompt": {
+            "type": "string"
+          },
+          "permission": {
+            "type": "string"
+          },
+          "role_contract": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "run_state": {
+            "type": "string"
+          },
+          "self_check_command": {
+            "type": "string"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/EffectivePermissionSnapshot"
+          },
+          "work_role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_uuid",
+          "run_id",
+          "attempt",
+          "role_name",
+          "work_role",
+          "permission",
+          "run_state",
+          "checkout",
+          "self_check_command",
+          "derived_prompt",
+          "role_contract",
+          "delegation",
+          "snapshot"
         ],
         "type": "object"
       },
@@ -14751,6 +14927,13 @@
         {
           "code": -32000,
           "data": {
+            "kind": "ambiguous_target_grant"
+          },
+          "message": "ambiguous_target_grant"
+        },
+        {
+          "code": -32000,
+          "data": {
             "kind": "permission_denied"
           },
           "message": "permission_denied"
@@ -15008,6 +15191,141 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/AuthoritySnapshotResult"
+        }
+      }
+    },
+    {
+      "description": "Read the resolved role catalog for a checkout: builtin, user roles.json, and repo roles.json. Read-only; prompts are omitted.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_role_profile"
+          },
+          "message": "invalid_role_profile"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.roles_list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "checkout",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthorityRolesListResult"
+        }
+      }
+    },
+    {
+      "description": "Resolve the caller's run from its capability token and return its effective snapshot and grant-bound role. Read-only; never falls back to another principal.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "ambiguous_target_grant"
+          },
+          "message": "ambiguous_target_grant"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.self",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "checkout",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AuthoritySelfResult"
         }
       }
     },

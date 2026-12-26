@@ -171,6 +171,17 @@ pub struct AuthorityFile {
     pub pending_requests: BTreeMap<String, OneTimeGrantRequest>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub node_writers: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_grants: BTreeMap<String, RoleGrant>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct RoleGrant {
+    pub role_name: String,
+    pub work_role: String,
+    pub permission: crate::orchestration::roles::Role,
+    pub scope: String,
+    pub role_contract: String,
 }
 
 /// Read-only permission projection for downstream consumers such as

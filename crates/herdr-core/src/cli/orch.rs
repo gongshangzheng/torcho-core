@@ -61,6 +61,11 @@ enum Cmd {
         #[command(subcommand)]
         action: AuthorityCmd,
     },
+    /// Role catalog and the caller's own effective permissions.
+    Role {
+        #[command(subcommand)]
+        action: RoleCmd,
+    },
     /// Static decision trees: register, start a cursor on a node, answer, escalate, tick timeouts, status.
     Decision {
         #[command(subcommand)]
@@ -703,11 +708,13 @@ fn env_token() -> Option<String> {
 fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let cmd = match cmd {
         Cmd::Authority { action: AuthorityCmd::Roles(args) } => return super::role::run(args, json),
+        Cmd::Role { action } => return run_role(action),
         Cmd::Config(args) => return super::config::run(args, json),
         other => other,
     };
     let paths = Paths::from_env()?;
     let out = match cmd {
+        Cmd::Role { .. } => unreachable!("role returns before resolving paths"),
         Cmd::Ls(args) => {
             if args.all && (args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover) {
                 return Err(RpcError::invalid_params("--all cannot be combined with --state, --run-id, or --handover"));
@@ -1081,6 +1088,7 @@ mod authority;
 mod dispatch;
 mod doctor;
 mod format;
+mod role_cmd;
 #[cfg(test)]
 mod tests;
 
@@ -1088,3 +1096,4 @@ use authority::*;
 use dispatch::*;
 use doctor::*;
 use format::*;
+use role_cmd::*;

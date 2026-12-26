@@ -266,5 +266,23 @@ pub fn render_description(profile: &RoleProfile, title: &str, run_id: &str) -> S
     text
 }
 
+pub fn self_check_command(checkout: &Path) -> String {
+    format!("torcho role self --checkout {}", single_quote(&checkout.display().to_string()))
+}
+
+pub fn absolute_checkout(path: &Path) -> Result<PathBuf, RpcError> {
+    std::path::absolute(path).map_err(|error| {
+        RpcError::new(
+            "unavailable",
+            format!("cannot resolve checkout {}: {error}", path.display()),
+            "pass --checkout <path>",
+        )
+    })
+}
+
+fn single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 #[cfg(test)]
 mod tests;

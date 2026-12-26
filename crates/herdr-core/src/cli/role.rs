@@ -68,7 +68,21 @@ pub fn run(args: RoleArgs, _json: bool) -> Result<(Option<Out>, i32), RpcError> 
     }
 }
 
-fn checkout(given: Option<PathBuf>) -> Result<PathBuf, RpcError> {
+pub(super) fn resolve_checkout(given: Option<PathBuf>) -> Result<Option<PathBuf>, RpcError> {
+    given
+        .map(|path| {
+            std::path::absolute(&path).map_err(|error| {
+                RpcError::new(
+                    "unavailable",
+                    format!("cannot resolve checkout {}: {error}", path.display()),
+                    "pass an absolute --checkout <path>",
+                )
+            })
+        })
+        .transpose()
+}
+
+pub(super) fn checkout(given: Option<PathBuf>) -> Result<PathBuf, RpcError> {
     let path = match given {
         Some(path) => path,
         None => std::env::current_dir().map_err(|error| {

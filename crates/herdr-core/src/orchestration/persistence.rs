@@ -173,6 +173,7 @@ mod tests {
             grants: BTreeMap::from([(grant.grant_id.clone(), grant)]),
             pending_requests: BTreeMap::new(),
             node_writers: BTreeMap::from([("node-1".into(), vec!["exec-1".into()])]),
+            ..AuthorityFile::default()
         };
 
         let persistence = AuthorityPersistence::new(&dir).expect("writer");

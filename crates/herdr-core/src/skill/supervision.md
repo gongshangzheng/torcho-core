@@ -135,6 +135,10 @@ Use `hc --skill` for ordinary terminals and `torcho --skill` for this guide.
   `--full` and the alias `agent list` do not exist here, and `hc` has no
   `agent` command. Top-level `torcho ls` keeps its Run-level meaning
   (`run.list` runs and reuse candidates, including its own `--full`).
+- `torcho role self` inside a run terminal reports the caller's effective
+  grants, work role, role contract, and the exact checkout command for
+  re-checking; it resolves only from the run capability, and labels/prompts are
+  display data.
 - `torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]`
   reads run terminal tails: it keeps the last 40 lines and clips lines at 200
   characters by default, naming the active limit and expand flag when clipped;

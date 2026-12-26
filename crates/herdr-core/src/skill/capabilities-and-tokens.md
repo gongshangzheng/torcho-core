@@ -41,6 +41,11 @@ that context it keeps environment-first then file precedence. The same process
 user can still open a 0600 token file directly; this CLI boundary is not an OS
 sandbox.
 
+`torcho role self` resolves its identity only from that run capability. It
+prints the effective grants and the role bound to an active role grant without
+printing the token or its digest. A missing capability or role grant returns
+`permission_denied`; multiple active role grants return `ambiguous_target_grant`.
+
 ```sh
 torcho doctor
 torcho doctor --clear-barrier 'checked recovery state'

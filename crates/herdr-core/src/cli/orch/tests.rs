@@ -101,6 +101,8 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("handoff ls".into(), "handoff.list"),
         ("handoff launch".into(), "handoff.launch"),
         ("handoff cancel".into(), "handoff.cancel"),
+        ("role catalog".into(), "authority.roles_list"),
+        ("role self".into(), "authority.self"),
     ]
 }
 
@@ -157,7 +159,6 @@ fn every_verb_maps_to_exactly_one_registered_method() {
     }
     assert!(!verbs.iter().any(|v| v == "run"), "run is not a verb: {verbs:?}");
     assert!(!verbs.iter().any(|v| v == "lease acquire"), "lease acquire is not a command: {verbs:?}");
-    assert!(!verbs.iter().any(|v| v == "role"), "role is folded under authority: {verbs:?}");
     assert!(!verbs.iter().any(|v| v == "skill"), "skill is folded under config: {verbs:?}");
     assert!(!verbs.iter().any(|v| v == "id"), "identity is folded under doctor: {verbs:?}");
     assert!(!verbs.iter().any(|v| v == "swarm"), "boards are folded under group: {verbs:?}");
@@ -454,7 +455,22 @@ fn authority_subcommands_and_role_json_flags_parse() {
         }
         _ => panic!("expected authority roles"),
     }
-    assert!(Cli::try_parse_from(["torcho", "role", "planner"]).is_err(), "top-level role is retired");
+    let catalog =
+        Cli::try_parse_from(["torcho", "role", "catalog", "--checkout", "/repo"]).expect("role catalog parses");
+    match catalog.cmd {
+        Cmd::Role { action: RoleCmd::Catalog(args) } => {
+            assert_eq!(args.checkout.as_deref(), Some(std::path::Path::new("/repo")));
+        }
+        _ => panic!("expected role catalog"),
+    }
+    let self_check = Cli::try_parse_from(["torcho", "role", "self", "--checkout", "/repo"]).expect("role self parses");
+    match self_check.cmd {
+        Cmd::Role { action: RoleCmd::SelfCheck(args) } => {
+            assert_eq!(args.checkout.as_deref(), Some(std::path::Path::new("/repo")));
+        }
+        _ => panic!("expected role self"),
+    }
+    assert!(Cli::try_parse_from(["torcho", "role", "planner"]).is_err(), "role takes only catalog and self");
     assert!(Cli::try_parse_from(["torcho", "skill", "check"]).is_err(), "top-level skill is retired");
 }
 

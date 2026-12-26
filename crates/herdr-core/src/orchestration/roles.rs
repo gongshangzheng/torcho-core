@@ -211,6 +211,30 @@ impl Operation {
         }
     }
 
+    pub const fn grant_action(self) -> &'static str {
+        match self {
+            Operation::Delegate => "operation:delegate",
+            Operation::WorkspaceCreate => "operation:workspace_create",
+            Operation::WorkspacePreflight => "operation:workspace_preflight",
+            Operation::WorkspaceMerge => "operation:workspace_merge",
+            Operation::WorkspaceRemove => "operation:workspace_remove",
+            Operation::ReportOwnAttempt => "operation:report_own_attempt",
+            Operation::RunRecover => "operation:run_recover",
+            Operation::RunKill => "operation:run_kill",
+            Operation::SwarmJoin => "operation:swarm_join",
+            Operation::SwarmState => "operation:swarm_state",
+            Operation::SwarmPost => "operation:swarm_post",
+            Operation::SwarmWait => "operation:swarm_wait",
+            Operation::SwarmMonitorWake => "operation:swarm_monitor_wake",
+            Operation::RunSend => "operation:run_send",
+            Operation::AuthorityIssue => "operation:authority_issue",
+            Operation::AuthorityRevoke => "operation:authority_revoke",
+            Operation::AuthorityEvaluate => "operation:authority_evaluate",
+            Operation::AuthorityApprove => "operation:authority_approve",
+            Operation::AuthorityRoleSwitch => "operation:authority_role_switch",
+        }
+    }
+
     /// Lowest work role that holds the operation, or `None` when verified
     /// `coordinator.token` credentials (or matching grant) are required.
     fn holding_role(&self) -> Option<Role> {

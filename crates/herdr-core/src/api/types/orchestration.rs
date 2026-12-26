@@ -717,9 +717,13 @@ pub struct AuthorityRoleSwitchParams {
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct AuthorityRoleSwitchResult {
+    pub role_name: String,
+    pub work_role: String,
+    pub permission: String,
     pub revoked_grants: Vec<String>,
     pub new_grant_id: String,
     pub derived_prompt: String,
+    pub self_check_command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_uuid_preserved: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1241,8 +1245,10 @@ pub struct BatchDispatchResult {
     pub batch: BatchView,
 }
 
+mod authority_role;
 mod handoff_decision;
 mod swarm;
 
+pub use authority_role::*;
 pub use handoff_decision::*;
 pub use swarm::*;

@@ -127,7 +127,12 @@ fn write_store(dir: &Path, store: &AuthorityStore, ids: &[&str], req_ids: &[&str
         }
     }
     let persistence = AuthorityPersistence::new(dir).expect("writer");
-    persistence.save_deferred(AuthorityFile { grants, pending_requests, node_writers: BTreeMap::new() });
+    persistence.save_deferred(AuthorityFile {
+        grants,
+        pending_requests,
+        node_writers: BTreeMap::new(),
+        ..AuthorityFile::default()
+    });
     persistence.flush_blocking().expect("flush");
 }
 

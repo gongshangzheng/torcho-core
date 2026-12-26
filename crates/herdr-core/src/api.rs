@@ -316,10 +316,16 @@ methods! { Ctx<'_>;
         errors ["role_denied", "permission_denied", "invalid_params", "internal"];
     "authority.role_switch" => orchestration::authority_role_switch, AuthorityRoleSwitchParams => AuthorityRoleSwitchResult,
         "Atomically revoke old role grants and issue a new role grant from the four-source template resolver. Requires coordinator credentials.",
-        errors ["role_denied", "attenuation_violation", "permission_denied", "invalid_params", "internal"];
+        errors ["role_denied", "attenuation_violation", "ambiguous_target_grant", "permission_denied", "invalid_params", "internal"];
     "authority.snapshot" => orchestration::authority_snapshot, AuthoritySnapshotParams => AuthoritySnapshotResult,
         "Compute a read-only EffectivePermissionSnapshot for a principal.",
         errors ["invalid_params", "internal"];
+    "authority.roles_list" => orchestration::authority_roles_list, AuthorityRolesListParams => AuthorityRolesListResult,
+        "Read the resolved role catalog for a checkout: builtin, user roles.json, and repo roles.json. Read-only; prompts are omitted.",
+        errors ["invalid_role_profile", "invalid_params", "unavailable", "internal"];
+    "authority.self" => orchestration::authority_self, AuthoritySelfParams => AuthoritySelfResult,
+        "Resolve the caller's run from its capability token and return its effective snapshot and grant-bound role. Read-only; never falls back to another principal.",
+        errors ["ambiguous_target_grant", "permission_denied", "invalid_params", "unavailable", "internal"];
     "decision.tree_put" => orchestration::decision_tree_put, DecisionTreePutParams => DecisionTreePutResult,
         "Register a static DecisionTree after the four validation rules (acyclic, max_depth <= 3, no dangling references, leaf action whitelist). Requires coordinator credentials.",
         errors ["role_denied", "decision_tree_cycle", "decision_tree_depth_exceeded", "decision_tree_dangling_ref", "decision_tree_invalid_definition", "decision_tree_invalid_action", "invalid_params", "internal"];
