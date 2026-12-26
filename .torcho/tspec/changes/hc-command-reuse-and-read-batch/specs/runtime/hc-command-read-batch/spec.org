@@ -19,7 +19,7 @@
 
 ** Requirement: Local-only batch reads do not invent remote results
 
-~run.machine~ 非空、terminal 缺失、地址不可解析或注册地址不一致的项 SHALL NOT 返回成功文本。候选 MAY 省略无成功快照的项；后续逐项拒绝契约必须由所有者裁决后另行实现。
+~run.machine~ 非空、terminal 缺失、地址不可解析或注册地址不一致的项 SHALL NOT 返回成功文本；禁止回退到本地地址。每项 SHALL 返回可判别的 ~{ id, ok: false, error }~ 结果。
 
 *** Scenario: Remote run is not read through the local path
 
@@ -37,7 +37,7 @@
 
 ** Requirement: Scoped batch reads authorize every target before observing it
 
-后继批量读取 SHALL 把 Run、attempt、目标机器、终端原程序绑定及请求操作解析为同一 ~ResolvedTarget~，在观察前按已认证主体和每项目标校验权限，在返回前复查仍有效。远端 SHALL 由 HC 路由到已认证目标机器并执行相同绑定检查；不允许本地地址回退。每个被拒绝的项 SHALL 有可判别的结果或批次拒绝，MUST NOT 把静默缺项当成成功。具体拒绝投影及上限获批前，本后继能力不得启用。
+后继批量读取 SHALL 把 Run、attempt、目标机器、终端原程序绑定及请求操作解析为同一 ~ResolvedTarget~，在观察前按已认证主体和每项目标校验权限（~operation:run_read~），在返回前复查绑定和授权仍有效。单次批次上限为 64 项、响应体上限为 1 MiB；超限 SHALL fail closed 并返回结构化错误，MUST NOT 静默截断。远端 SHALL 由 HC 路由到已认证目标机器并执行相同绑定检查；不允许本地地址回退。响应按请求顺序返回每项 ~{ id, ok: true, text, complete, truncated }~ 或 ~{ id, ok: false, error }~，MUST NOT 把静默缺项当成成功，也 MUST NOT 泄露未授权内容。
 
 *** Scenario: Mixed-authority batch never returns unauthorized text
 

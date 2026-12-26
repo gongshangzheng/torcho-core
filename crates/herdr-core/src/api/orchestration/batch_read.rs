@@ -8,7 +8,7 @@ use crate::orchestration::run::Run;
 use crate::rpc::RpcError;
 use crate::runtime::State;
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -277,6 +277,10 @@ pub fn workspace_preflight_batch(
     Ok(Items { items: select(worktrees, ids)?.into_iter().cloned().collect() })
 }
 
+pub const MAX_READ_BATCH_ITEMS: usize = 64;
+pub const MAX_READ_BATCH_BYTES: usize = 1024 * 1024;
+pub const READ_BATCH_OPERATION: &str = "run.read_batch";
+
 #[derive(Clone, Debug)]
 pub struct TerminalSnapshot {
     pub text: String,
@@ -289,38 +293,136 @@ pub struct ReadRequest {
     pub max_bytes: usize,
 }
 
-#[derive(Serialize, JsonSchema, Clone, Debug)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct TerminalReadError {
+    pub kind: String,
+    pub message: String,
+    pub hint: String,
+}
+
+impl From<RpcError> for TerminalReadError {
+    fn from(error: RpcError) -> Self {
+        Self { kind: error.kind, message: error.message, hint: error.hint }
+    }
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct TerminalItem {
     pub id: String,
-    pub text: String,
-    pub complete: bool,
-    pub truncated: bool,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub complete: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<TerminalReadError>,
+}
+
+impl TerminalItem {
+    fn ok(id: String, text: String, complete: bool, truncated: bool) -> Self {
+        Self { id, ok: true, text: Some(text), complete: Some(complete), truncated: Some(truncated), error: None }
+    }
+
+    fn err(id: String, error: RpcError) -> Self {
+        Self { id, ok: false, text: None, complete: None, truncated: None, error: Some(error.into()) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TargetLocation {
+    Local {
+        terminal_id: u32,
+        terminal_address: String,
+        bound_pid: Option<u32>,
+        bound_started_ms: Option<u64>,
+    },
+    Remote {
+        machine_id: String,
+        terminal_address: String,
+        bound_pid: Option<u32>,
+        bound_started_ms: Option<u64>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedTarget {
+    pub run_id: String,
+    pub attempt: u32,
+    pub worktree_uuid: Option<String>,
+    pub location: TargetLocation,
+    pub operation: &'static str,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ReadCallerAuth {
+    pub bound_run: Option<(String, crate::orchestration::roles::Role)>,
+    pub coordinator_authorized: bool,
+}
+
+pub(in crate::api) fn truncate_utf8_tail(text: &str, max_bytes: usize) -> (&str, bool) {
+    let mut start = text.len().saturating_sub(max_bytes);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    (&text[start..], start != 0)
+}
+
+fn validate_read_batch_requests(requests: &[ReadRequest]) -> Result<(), RpcError> {
+    if requests.len() > MAX_READ_BATCH_ITEMS {
+        return Err(RpcError::invalid_params(format!(
+            "run.read_batch accepts at most {MAX_READ_BATCH_ITEMS} items, got {}",
+            requests.len()
+        )));
+    }
+    for request in requests {
+        if request.max_bytes > MAX_READ_BATCH_BYTES {
+            return Err(RpcError::invalid_params(format!(
+                "run.read_batch request {:?} max_bytes {} exceeds {MAX_READ_BATCH_BYTES} bytes",
+                request.id, request.max_bytes
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn enforce_response_limit(result: &Items<TerminalItem>) -> Result<(), RpcError> {
+    let encoded_len = serde_json::to_vec(result)
+        .map_err(|error| RpcError::new("internal", format!("cannot encode run.read_batch result: {error}"), ""))?
+        .len();
+    if encoded_len > MAX_READ_BATCH_BYTES {
+        return Err(RpcError::new(
+            "response_too_large",
+            format!("run.read_batch response exceeds {MAX_READ_BATCH_BYTES} bytes ({encoded_len} bytes)"),
+            "request fewer items or smaller max_bytes",
+        ));
+    }
+    Ok(())
 }
 
 pub fn run_read_batch(
-    terminals: &BTreeMap<String, TerminalSnapshot>,
+    results: &BTreeMap<String, Result<TerminalSnapshot, RpcError>>,
     requests: &[ReadRequest],
 ) -> Result<Items<TerminalItem>, RpcError> {
-    let ids: Vec<_> = requests.iter().map(|r| r.id.clone()).collect();
-    let selected = select(terminals, &ids)?;
-    Ok(Items {
-        items: requests
-            .iter()
-            .zip(selected)
-            .map(|(request, terminal)| {
-                let mut start = terminal.text.len().saturating_sub(request.max_bytes);
-                while !terminal.text.is_char_boundary(start) {
-                    start += 1;
-                }
-                TerminalItem {
-                    id: request.id.clone(),
-                    text: terminal.text[start..].into(),
-                    complete: terminal.complete && start == 0,
-                    truncated: start != 0,
-                }
-            })
-            .collect(),
-    })
+    validate_read_batch_requests(requests)?;
+    let items = requests
+        .iter()
+        .map(|request| match results.get(&request.id) {
+            Some(Ok(terminal)) => {
+                let (text, truncated) = truncate_utf8_tail(&terminal.text, request.max_bytes);
+                TerminalItem::ok(request.id.clone(), text.into(), terminal.complete && !truncated, truncated)
+            }
+            Some(Err(error)) => TerminalItem::err(request.id.clone(), error.clone()),
+            None => TerminalItem::err(
+                request.id.clone(),
+                RpcError::new("not_found", format!("unknown ID: {}", request.id), "check all requested IDs"),
+            ),
+        })
+        .collect();
+    let batch = Items { items };
+    enforce_response_limit(&batch)?;
+    Ok(batch)
 }
 
 fn agent_for_run<'a>(st: &'a State, record: &Run) -> Option<&'a AgentRow> {
@@ -686,42 +788,259 @@ fn readable_terminal(st: &State, run: &Run) -> Option<u32> {
     super::terminal_io::is_original_program(terminal, bound_pid, bound_started_ms).then_some(id)
 }
 
-fn run_read_target(st: &State, run_id: &str) -> Option<(u32, Arc<crate::runtime::TerminalCheck>)> {
-    let id = readable_terminal(st, latest_run(st, run_id)?)?;
-    let run_id = run_id.to_string();
-    let check = move |st: &State| {
-        if latest_run(st, &run_id).is_some_and(|run| readable_terminal(st, run) == Some(id)) {
-            return Ok(());
-        }
-        Err(RpcError::new(
+/// Resolve a run's latest attempt and its local or remote terminal binding
+/// into a single `ResolvedTarget` without falling back across machines.
+fn resolve_read_target(st: &State, run_id: &str) -> Result<ResolvedTarget, RpcError> {
+    let run = latest_run(st, run_id).ok_or_else(|| {
+        RpcError::new(
             "not_found",
-            format!("run {run_id} is no longer bound to a readable local terminal"),
+            format!("run {run_id} was not found"),
             "check all requested IDs",
-        ))
+        )
+    })?;
+    let address = run.terminal.as_deref().ok_or_else(|| {
+        RpcError::new(
+            "not_found",
+            format!("run {run_id} is not bound to a readable terminal"),
+            "check all requested IDs",
+        )
+    })?;
+    if let Some(machine_ref) = run.machine.as_deref() {
+        let matches: Vec<&crate::machines::Machine> =
+            st.machines.iter().filter(|m| m.id == machine_ref || m.name == machine_ref).collect();
+        let machine = match matches.as_slice() {
+            [machine] => *machine,
+            [] => {
+                return Err(RpcError::new(
+                    "machine_unknown",
+                    format!("run {run_id} references unknown machine {machine_ref:?}"),
+                    "check added machines with `hc machine ls`",
+                ));
+            }
+            _ => {
+                return Err(RpcError::invalid_params(format!(
+                    "run {run_id} references ambiguous machine {machine_ref:?}"
+                )));
+            }
+        };
+        let local_address = match address.split_once('/') {
+            Some((prefix, rest)) if prefix == machine.id || prefix == machine.name => rest,
+            Some((prefix, _)) => {
+                return Err(RpcError::new(
+                    "binding_lost",
+                    format!("run {run_id} terminal {address:?} does not belong to machine {prefix:?}"),
+                    "verify the run's remote terminal binding",
+                ));
+            }
+            None => address,
+        };
+        crate::terminals::parse_id(local_address)
+            .filter(|id| crate::terminals::address(*id) == local_address)
+            .ok_or_else(|| {
+                RpcError::new(
+                    "binding_lost",
+                    format!("run {run_id} remote terminal address {address:?} is invalid"),
+                    "verify the run's remote terminal binding",
+                )
+            })?;
+        return Ok(ResolvedTarget {
+            run_id: run.run_id.clone(),
+            attempt: run.attempt,
+            worktree_uuid: run.workspace_id.clone(),
+            location: TargetLocation::Remote {
+                machine_id: machine.id.clone(),
+                terminal_address: local_address.to_string(),
+                bound_pid: run.bound_pid,
+                bound_started_ms: run.bound_started_ms,
+            },
+            operation: READ_BATCH_OPERATION,
+        });
+    }
+    let id = readable_terminal(st, run).ok_or_else(|| {
+        RpcError::new(
+            "not_found",
+            format!("run {run_id} is not bound to a readable local terminal"),
+            "check all requested IDs",
+        )
+    })?;
+    Ok(ResolvedTarget {
+        run_id: run.run_id.clone(),
+        attempt: run.attempt,
+        worktree_uuid: run.workspace_id.clone(),
+        location: TargetLocation::Local {
+            terminal_id: id,
+            terminal_address: address.to_string(),
+            bound_pid: run.bound_pid,
+            bound_started_ms: run.bound_started_ms,
+        },
+        operation: READ_BATCH_OPERATION,
+    })
+}
+
+fn target_scope(target: &ResolvedTarget) -> String {
+    match &target.location {
+        TargetLocation::Local { .. } => format!("run/{}", target.run_id),
+        TargetLocation::Remote { machine_id, .. } => format!("machine/{machine_id}/run/{}", target.run_id),
+    }
+}
+
+fn authorize_target(core: Ctx<'_>, auth: &ReadCallerAuth, target: &ResolvedTarget) -> Result<(), RpcError> {
+    use crate::orchestration::authority::{
+        AuthorityDomain, GateDecision, KIND_NEEDS_AUTHORITY, Principal, permission_denied_error,
     };
-    Some((id, Arc::new(check)))
+    use crate::orchestration::roles::Operation;
+
+    if let Some((agent_uuid, _role)) = &auth.bound_run {
+        {
+            let st = core.lock();
+            if st.orchestration.core.has_incomplete_role_switch(agent_uuid) {
+                return Err(RpcError::new(
+                    crate::orchestration::core_store::KIND_RECOVERY_REQUIRED,
+                    format!("agent {agent_uuid} has an incomplete role-switch intent; operations are paused"),
+                    "recover or reconcile the failed role switch before retrying",
+                ));
+            }
+        }
+        let dir = super::orch_dir(core.core);
+        let file = crate::orchestration::persistence::load_authority(&dir)?;
+        let store = super::authority_store_from_file(&file)?;
+        let principal = Principal::Agent(agent_uuid.clone());
+        let scope = target_scope(target);
+        let now = crate::runtime::now_ms();
+        return match store.evaluate(
+            &principal,
+            Operation::RunRead.grant_action(),
+            &scope,
+            AuthorityDomain::ScopedGrant,
+            None,
+            now,
+        ) {
+            GateDecision::Allow { .. } => Ok(()),
+            GateDecision::Ask { wait_owner, .. } => Err(RpcError::new(
+                KIND_NEEDS_AUTHORITY,
+                format!("{} on {scope} requires approval (wait_owner={wait_owner:?})", target.operation),
+                "obtain approval from a matching principal",
+            )),
+            GateDecision::Deny { reason, .. } => Err(permission_denied_error(reason)),
+        };
+    }
+    if auth.coordinator_authorized {
+        return Ok(());
+    }
+    Err(permission_denied_error("run.read_batch requires coordinator_token or an authorized run capability"))
 }
 
 pub async fn run_read_batch_from_core(
     core: Ctx<'_>,
     requests: &[ReadRequest],
+    auth: ReadCallerAuth,
 ) -> Result<Items<TerminalItem>, RpcError> {
-    let mut targets = BTreeMap::new();
+    validate_read_batch_requests(requests)?;
+    let mut max_bytes_by_id: BTreeMap<String, usize> = BTreeMap::new();
     for request in requests {
-        if targets.contains_key(&request.id) {
+        max_bytes_by_id
+            .entry(request.id.clone())
+            .and_modify(|current| *current = (*current).max(request.max_bytes))
+            .or_insert(request.max_bytes);
+    }
+    let resolved: BTreeMap<String, Result<ResolvedTarget, RpcError>> = {
+        let st = core.lock();
+        max_bytes_by_id.keys().map(|id| (id.clone(), resolve_read_target(&st, id))).collect()
+    };
+    let mut results = BTreeMap::new();
+    for (run_id, target_result) in resolved {
+        let target = match target_result {
+            Ok(target) => target,
+            Err(error) => {
+                results.insert(run_id, Err(error));
+                continue;
+            }
+        };
+        if let Err(error) = authorize_target(core, &auth, &target) {
+            results.insert(run_id, Err(error));
             continue;
         }
-        if let Some(target) = run_read_target(&core.lock(), &request.id) {
-            targets.insert(request.id.clone(), target);
+        match target.location.clone() {
+            TargetLocation::Local { terminal_id, .. } => {
+                let expected = target.clone();
+                let check_run_id = run_id.clone();
+                let check: Arc<crate::runtime::TerminalCheck> = Arc::new(move |st: &State| {
+                    if resolve_read_target(st, &check_run_id).is_ok_and(|current| current == expected) {
+                        return Ok(());
+                    }
+                    Err(RpcError::new(
+                        "not_found",
+                        format!("run {check_run_id} is no longer bound to a readable local terminal"),
+                        "check all requested IDs",
+                    ))
+                });
+                let read = crate::api::terminal_io::read(core, terminal_id, usize::MAX, None, Some(check)).await?;
+                if let Err(error) = authorize_target(core, &auth, &target) {
+                    results.insert(run_id, Err(error));
+                    continue;
+                }
+                results.insert(run_id, Ok(TerminalSnapshot { text: read.text, complete: read.complete }));
+            }
+            TargetLocation::Remote { machine_id, terminal_address, bound_pid, bound_started_ms } => {
+                let machine = core.lock().machines.iter().find(|m| m.id == machine_id).cloned();
+                let Some(machine) = machine else {
+                    results.insert(
+                        run_id,
+                        Err(RpcError::new(
+                            "machine_unknown",
+                            format!("machine {machine_id:?} is no longer registered"),
+                            "check added machines with `hc machine ls`",
+                        )),
+                    );
+                    continue;
+                };
+                let max_bytes = max_bytes_by_id.get(&run_id).copied().unwrap_or(0);
+                let params = serde_json::json!({
+                    "terminal": terminal_address,
+                    "bound_pid": bound_pid,
+                    "bound_started_ms": bound_started_ms,
+                    "max_bytes": max_bytes,
+                });
+                let remote_result = crate::remote::forward(core.core, &machine, "terminal.read_bound", params).await;
+                let still_bound = resolve_read_target(&core.lock(), &run_id).is_ok_and(|current| current == target);
+                if !still_bound {
+                    return Err(RpcError::new(
+                        "not_found",
+                        format!("run {run_id} is no longer bound to the original remote terminal"),
+                        "check all requested IDs",
+                    ));
+                }
+                if let Err(error) = authorize_target(core, &auth, &target) {
+                    results.insert(run_id, Err(error));
+                    continue;
+                }
+                match remote_result {
+                    Ok(value) => match serde_json::from_value::<crate::api::TerminalReadBoundResult>(value) {
+                        Ok(read) => {
+                            results.insert(
+                                run_id,
+                                Ok(TerminalSnapshot { text: read.text, complete: read.complete && !read.truncated }),
+                            );
+                        }
+                        Err(error) => {
+                            results.insert(
+                                run_id,
+                                Err(RpcError::new(
+                                    "internal",
+                                    format!("invalid remote terminal.read_bound response: {error}"),
+                                    "upgrade the remote herdr-core",
+                                )),
+                            );
+                        }
+                    },
+                    Err(error) => {
+                        results.insert(run_id, Err(error));
+                    }
+                }
+            }
         }
     }
-    let mut snapshots = BTreeMap::new();
-    for (run_id, (terminal_id, check)) in targets {
-        // Each item's byte tail bounds the read; the terminal read keeps its own history limits.
-        let result = crate::api::terminal_io::read(core, terminal_id, usize::MAX, None, Some(check)).await?;
-        snapshots.insert(run_id, TerminalSnapshot { text: result.text, complete: result.complete });
-    }
-    run_read_batch(&snapshots, requests)
+    run_read_batch(&results, requests)
 }
 
 fn worktree_snapshot(st: &State, worktree_uuid: &str) -> Option<WorktreeSnapshot> {

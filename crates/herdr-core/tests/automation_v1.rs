@@ -550,3 +550,82 @@ fn orphan_trigger_recovers_as_failed_without_replaying() {
     assert!(runs[0]["ended_ms"].is_number(), "{shown}");
     assert!(runs[0]["stderr_summary"].as_str().is_some_and(|text| text.contains("orphan trigger")), "{shown}");
 }
+
+#[test]
+fn unsupported_manual_and_file_triggers_cannot_fire() {
+    let mut s = session_stopped();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    start(&s);
+    let repo = repo_with_automations(
+        &s,
+        "repo-unsupported-triggers",
+        &[
+            (
+                "manual-job",
+                "manual",
+                "** Run\n:PROPERTIES:\n:ID: manual-cmd\n:KIND: command\n:CMD: printf bad > manual.txt\n:END:\n",
+            ),
+            (
+                "file-job",
+                "file watch src/",
+                "** Run\n:PROPERTIES:\n:ID: file-cmd\n:KIND: command\n:CMD: printf bad > file.txt\n:END:\n",
+            ),
+        ],
+    );
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    let repo_s = std::fs::canonicalize(&repo).expect("canonical repo").display().to_string();
+
+    let listed = torcho_json(&s, &["--json", "automation", "list", "--checkout", &repo_s]);
+    assert!(listed["automations"].as_array().is_none_or(Vec::is_empty), "{listed}");
+    assert_eq!(listed["issues"].as_array().map(Vec::len), Some(2), "{listed}");
+
+    let ticked = torcho_json(&s, &["--json", "automation", "tick", "--checkout", &repo_s]);
+    assert!(ticked["runs"].as_array().is_none_or(Vec::is_empty), "{ticked}");
+    let emitted = torcho_json(&s, &["--json", "automation", "emit", "--checkout", &repo_s, "manual"]);
+    assert_eq!(emitted["matched"], false, "{emitted}");
+    assert!(emitted["runs"].as_array().is_none_or(Vec::is_empty), "{emitted}");
+    assert!(!repo.join("tspec/automations/manual-job/manual.txt").exists());
+    assert!(!repo.join("tspec/automations/file-job/file.txt").exists());
+}
+
+#[test]
+fn restart_does_not_duplicate_event_firing() {
+    let mut s = session_stopped();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    start(&s);
+    let repo = repo_with_automations(
+        &s,
+        "repo-restart-dedup",
+        &[(
+            "once-job",
+            "event change.archived",
+            "** Count\n:PROPERTIES:\n:ID: count-cmd\n:KIND: command\n:CMD: printf x >> count.txt\n:END:\n",
+        )],
+    );
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    let repo_s = std::fs::canonicalize(&repo).expect("canonical repo").display().to_string();
+
+    let first = torcho_json(
+        &s,
+        &["--json", "automation", "emit", "--checkout", &repo_s, "change.archived", "--payload", "restart-p1"],
+    );
+    assert_eq!(first["duplicate"], false, "{first}");
+    assert_eq!(first["runs"].as_array().map(Vec::len), Some(1), "{first}");
+
+    s.json(&["server", "stop"]);
+    start(&s);
+
+    let after = torcho_json(
+        &s,
+        &["--json", "automation", "emit", "--checkout", &repo_s, "change.archived", "--payload", "restart-p1"],
+    );
+    assert_eq!(after["duplicate"], true, "{after}");
+    assert!(after["runs"].as_array().is_none_or(Vec::is_empty), "{after}");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("tspec/automations/once-job/count.txt")).expect("count.txt"),
+        "x",
+        "restart must not run the event automation a second time"
+    );
+}

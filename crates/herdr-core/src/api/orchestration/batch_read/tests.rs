@@ -150,22 +150,32 @@ fn graph_workspace_and_terminal_reads_preserve_order_and_limits() {
     )]);
     assert_eq!(workspace_preflight_batch(&worktrees, &["w".into()]).unwrap().items[0].active_agents, ["agent"]);
     assert_eq!(workspace_preflight_batch(&worktrees, &["missing".into()]).unwrap_err().kind, "not_found");
-    let outputs = BTreeMap::from([("a".into(), TerminalSnapshot { text: "aé🙂".into(), complete: true })]);
+    let outputs = BTreeMap::from([("a".into(), Ok(TerminalSnapshot { text: "aé🙂".into(), complete: true }))]);
     let reads = run_read_batch(
         &outputs,
         &[ReadRequest { id: "a".into(), max_bytes: 5 }, ReadRequest { id: "a".into(), max_bytes: 20 }],
     )
     .unwrap();
-    assert_eq!(reads.items[0].text, "🙂");
-    assert!(reads.items[0].truncated);
-    assert_eq!(reads.items[1].text, "aé🙂");
-    assert!(!reads.items[1].truncated);
+    assert!(reads.items[0].ok);
+    assert_eq!(reads.items[0].text.as_deref(), Some("🙂"));
+    assert_eq!(reads.items[0].truncated, Some(true));
+    assert_eq!(reads.items[0].complete, Some(false));
+    assert!(reads.items[1].ok);
+    assert_eq!(reads.items[1].text.as_deref(), Some("aé🙂"));
+    assert_eq!(reads.items[1].truncated, Some(false));
+    assert_eq!(reads.items[1].complete, Some(true));
     let missing = run_read_batch(
         &outputs,
         &[ReadRequest { id: "x".into(), max_bytes: 1 }, ReadRequest { id: "y".into(), max_bytes: 1 }],
     )
-    .unwrap_err();
-    assert!(missing.message.contains("x") && missing.message.contains("y"));
+    .unwrap();
+    assert_eq!(missing.items.len(), 2);
+    assert!(!missing.items[0].ok && missing.items[0].text.is_none());
+    assert_eq!(missing.items[0].error.as_ref().map(|e| e.kind.as_str()), Some("not_found"));
+    assert!(missing.items[0].error.as_ref().unwrap().message.contains("x"));
+    assert!(!missing.items[1].ok && missing.items[1].text.is_none());
+    assert_eq!(missing.items[1].error.as_ref().map(|e| e.kind.as_str()), Some("not_found"));
+    assert!(missing.items[1].error.as_ref().unwrap().message.contains("y"));
 }
 
 fn agent(uuid: &str, state: AgentState, worktree: Option<&str>) -> AgentRow {
@@ -391,6 +401,10 @@ fn bound_run(id: &str, terminal: &str, pid: Option<u32>, started_ms: Option<u64>
     record
 }
 
+fn coordinator_auth() -> ReadCallerAuth {
+    ReadCallerAuth { bound_run: None, coordinator_authorized: true }
+}
+
 #[tokio::test]
 async fn batch_read_reuses_terminal_read_bounds_and_full_screen_semantics() {
     let (core, root) = read_core();
@@ -419,16 +433,17 @@ async fn batch_read_reuses_terminal_read_bounds_and_full_screen_semantics() {
             ReadRequest { id: "finished".into(), max_bytes: 1 << 20 },
             ReadRequest { id: "full-screen".into(), max_bytes: 1 << 20 },
         ],
+        coordinator_auth(),
     )
     .await
     .unwrap();
 
     assert_eq!(read.items.len(), 2);
-    assert!(read.items[0].text.contains("history-1499"), "{read:?}");
-    assert!(!read.items[0].text.contains("history-1\n"), "history beyond the terminal read bound: {read:?}");
-    assert!(!read.items[0].complete, "dropped history must be reported: {read:?}");
-    assert!(read.items[1].text.contains("full-screen-marker"), "{read:?}");
-    assert!(!read.items[1].complete, "an unstitched full-screen read is incomplete: {read:?}");
+    assert!(read.items[0].ok && read.items[0].text.as_deref().unwrap().contains("history-1499"), "{read:?}");
+    assert!(!read.items[0].text.as_deref().unwrap().contains("history-1\n"), "history beyond the terminal read bound: {read:?}");
+    assert_eq!(read.items[0].complete, Some(false), "dropped history must be reported: {read:?}");
+    assert!(read.items[1].ok && read.items[1].text.as_deref().unwrap().contains("full-screen-marker"), "{read:?}");
+    assert_eq!(read.items[1].complete, Some(false), "an unstitched full-screen read is incomplete: {read:?}");
 
     drop(call);
     drop(core);
@@ -465,7 +480,7 @@ async fn batch_read_skips_runs_bound_to_another_program_or_machine() {
         st.orchestration.core.put_run(bound_run("gone", "t99", Some(1), Some(1))).unwrap();
     }
 
-    let error = run_read_batch_from_core(
+    let read = run_read_batch_from_core(
         &call,
         &[
             ReadRequest { id: "replaced".into(), max_bytes: 4096 },
@@ -473,15 +488,24 @@ async fn batch_read_skips_runs_bound_to_another_program_or_machine() {
             ReadRequest { id: "remote".into(), max_bytes: 4096 },
             ReadRequest { id: "gone".into(), max_bytes: 4096 },
         ],
+        coordinator_auth(),
     )
     .await
-    .unwrap_err();
+    .unwrap();
 
-    assert_eq!(error.kind, "not_found");
-    for id in ["replaced", "recovered", "remote", "gone"] {
-        assert!(error.message.contains(id), "{id} missing from {error:?}");
+    assert_eq!(read.items.len(), 4);
+    for (item, expected_id, expected_kind) in [
+        (&read.items[0], "replaced", "not_found"),
+        (&read.items[1], "recovered", "not_found"),
+        (&read.items[2], "remote", "machine_unknown"),
+        (&read.items[3], "gone", "not_found"),
+    ] {
+        assert_eq!(item.id, expected_id, "{item:?}");
+        assert!(!item.ok, "{item:?}");
+        assert!(item.text.is_none(), "an unreadable run leaked terminal text: {item:?}");
+        assert_eq!(item.error.as_ref().map(|e| e.kind.as_str()), Some(expected_kind), "{item:?}");
     }
-    assert!(!format!("{error:?}").contains("secret"), "an unreadable run leaked terminal text: {error:?}");
+    assert!(!format!("{read:?}").contains("secret"), "an unreadable run leaked terminal text: {read:?}");
 
     drop(call);
     drop(core);
@@ -517,13 +541,14 @@ async fn batch_read_returns_bound_terminals_in_request_order() {
             ReadRequest { id: "live".into(), max_bytes: 4096 },
             ReadRequest { id: "live".into(), max_bytes: 4096 },
         ],
+        coordinator_auth(),
     )
     .await
     .unwrap();
 
     assert_eq!(read.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["finished", "live", "live"]);
-    assert!(read.items[0].text.contains("final-screen") && read.items[0].complete, "{read:?}");
-    assert!(read.items[1].text.contains("live-39") && read.items[1].complete, "{read:?}");
+    assert!(read.items[0].ok && read.items[0].text.as_deref().unwrap().contains("final-screen") && read.items[0].complete == Some(true), "{read:?}");
+    assert!(read.items[1].ok && read.items[1].text.as_deref().unwrap().contains("live-39") && read.items[1].complete == Some(true), "{read:?}");
     assert_eq!(
         (read.items[1].text.clone(), read.items[1].complete, read.items[1].truncated),
         (read.items[2].text.clone(), read.items[2].complete, read.items[2].truncated)
@@ -573,7 +598,7 @@ async fn batch_read_fails_closed_when_run_disappears_or_rebinds_during_read() {
     {
         let guard = queue.clone().lock_owned().await;
         let rebind_requests = [ReadRequest { id: "rebind".into(), max_bytes: 4096 }];
-        let mut rebind_fut = std::pin::pin!(run_read_batch_from_core(&call, &rebind_requests));
+        let mut rebind_fut = std::pin::pin!(run_read_batch_from_core(&call, &rebind_requests, coordinator_auth()));
         assert!(poll_once(rebind_fut.as_mut()).is_pending(), "read must suspend inside stitch_guarded");
         core.lock().orchestration.core.put_run(bound_run("rebind", "t9", Some(5555), Some(2000))).unwrap();
         drop(guard);
@@ -586,7 +611,7 @@ async fn batch_read_fails_closed_when_run_disappears_or_rebinds_during_read() {
     {
         let guard = queue.lock_owned().await;
         let gone_requests = [ReadRequest { id: "gone".into(), max_bytes: 4096 }];
-        let mut gone_fut = std::pin::pin!(run_read_batch_from_core(&call, &gone_requests));
+        let mut gone_fut = std::pin::pin!(run_read_batch_from_core(&call, &gone_requests, coordinator_auth()));
         assert!(poll_once(gone_fut.as_mut()).is_pending(), "read must suspend inside stitch_guarded");
         core.lock().orchestration.core.state_mut().runs.retain(|_, run| run.run_id != "gone");
         drop(guard);
@@ -595,6 +620,210 @@ async fn batch_read_fails_closed_when_run_disappears_or_rebinds_during_read() {
         assert!(gone_err.message.contains("gone"), "{gone_err:?}");
         assert!(!format!("{gone_err:?}").contains("secret"), "removed run leaked terminal text: {gone_err:?}");
     }
+
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn batch_read_enforces_item_count_and_response_byte_limits() {
+    let too_many: Vec<ReadRequest> =
+        (0..=MAX_READ_BATCH_ITEMS).map(|i| ReadRequest { id: format!("r-{i}"), max_bytes: 16 }).collect();
+    let count_err = run_read_batch(&BTreeMap::new(), &too_many).unwrap_err();
+    assert_eq!(count_err.kind, "invalid_params");
+    assert!(count_err.message.contains("64"), "{count_err:?}");
+
+    let item_err =
+        run_read_batch(&BTreeMap::new(), &[ReadRequest { id: "r1".into(), max_bytes: MAX_READ_BATCH_BYTES + 1 }])
+            .unwrap_err();
+    assert_eq!(item_err.kind, "invalid_params");
+
+    let large = "x".repeat(600 * 1024);
+    let outputs = BTreeMap::from([
+        ("a".into(), Ok(TerminalSnapshot { text: large.clone(), complete: true })),
+        ("b".into(), Ok(TerminalSnapshot { text: large, complete: true })),
+    ]);
+    let size_err = run_read_batch(
+        &outputs,
+        &[
+            ReadRequest { id: "a".into(), max_bytes: MAX_READ_BATCH_BYTES },
+            ReadRequest { id: "b".into(), max_bytes: MAX_READ_BATCH_BYTES },
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(size_err.kind, "response_too_large");
+}
+
+#[tokio::test]
+async fn batch_read_mixed_authority_never_returns_unauthorized_text() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::roles::{Operation, Role};
+
+    let (core, root) = read_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        for (tid, run_id, text) in [(10, "allowed", "allowed-marker"), (11, "denied", "denied-secret")] {
+            let t = terminal(&mut st, tid, 1000);
+            t.pid = Some(1000 + tid);
+            t.program_started_ms = Some(1000);
+            screen(&mut st, tid, &format!("{text}\r\n"));
+            st.orchestration
+                .core
+                .put_run(bound_run(run_id, &format!("t{tid}"), Some(1000 + tid), Some(1000)))
+                .unwrap();
+        }
+        let local_same_addr = terminal(&mut st, 12, 1000);
+        local_same_addr.pid = Some(1012);
+        local_same_addr.program_started_ms = Some(1000);
+        screen(&mut st, 12, "local-fallback-secret\r\n");
+        let mut remote = bound_run("remote", "t12", Some(1012), Some(1000));
+        remote.machine = Some("rohan".into());
+        st.orchestration.core.put_run(remote).unwrap();
+        st.machines.push(crate::machines::Machine {
+            name: "rohan".into(),
+            target: "rohan.invalid".into(),
+            via: false,
+            temporary: false,
+            session: None,
+            id: "m-rohan".into(),
+            host: "rohan".into(),
+            version: "test".into(),
+            keeps_running_after_logout: None,
+            logout_linger_user: None,
+        });
+    }
+    let dir = core.paths.state.join(crate::orchestration::DIR);
+    let mut authority = crate::orchestration::persistence::load_authority(&dir).unwrap();
+    authority.grants.insert(
+        "grant-reader".into(),
+        PermissionGrant {
+            grant_id: "grant-reader".into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("coordinator".into()),
+            grantee: Principal::Agent("reader-agent".into()),
+            domain: AuthorityDomain::ScopedGrant,
+            rules: vec![PermissionRule::new(Operation::RunRead.grant_action(), "run/allowed", PermissionTier::Allow)],
+            expires_at_ms: None,
+            budget_limit: None,
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: None,
+            source: Some("test".into()),
+            content_digest: None,
+        },
+    );
+    let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir).unwrap();
+    persistence.save_deferred(authority);
+    persistence.flush_blocking().unwrap();
+
+    let requests = [
+        ReadRequest { id: "allowed".into(), max_bytes: 4096 },
+        ReadRequest { id: "denied".into(), max_bytes: 4096 },
+        ReadRequest { id: "remote".into(), max_bytes: 4096 },
+    ];
+    let mixed = run_read_batch_from_core(
+        &call,
+        &requests,
+        ReadCallerAuth { bound_run: Some(("reader-agent".into(), Role::Reviewer)), coordinator_authorized: false },
+    )
+    .await
+    .unwrap();
+    assert_eq!(mixed.items.len(), 3);
+    assert!(mixed.items[0].ok && mixed.items[0].text.as_deref().unwrap().contains("allowed-marker"), "{mixed:?}");
+    assert!(!mixed.items[1].ok && mixed.items[1].text.is_none(), "{mixed:?}");
+    assert_eq!(mixed.items[1].error.as_ref().map(|e| e.kind.as_str()), Some("permission_denied"));
+    assert!(!mixed.items[2].ok && mixed.items[2].text.is_none(), "{mixed:?}");
+    assert_eq!(mixed.items[2].error.as_ref().map(|e| e.kind.as_str()), Some("permission_denied"));
+    assert!(!format!("{mixed:?}").contains("secret"), "unauthorized text leaked: {mixed:?}");
+
+    let unauth = run_read_batch_from_core(&call, &requests, ReadCallerAuth::default()).await.unwrap();
+    for item in &unauth.items {
+        assert!(!item.ok && item.text.is_none(), "{item:?}");
+        assert_eq!(item.error.as_ref().map(|e| e.kind.as_str()), Some("permission_denied"));
+    }
+    assert!(!format!("{unauth:?}").contains("marker") && !format!("{unauth:?}").contains("secret"));
+
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn terminal_read_bound_checks_original_binding_at_target() {
+    let (core, root) = read_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        let live = terminal(&mut st, 13, 2000);
+        live.pid = Some(7777);
+        live.program_started_ms = Some(2000);
+        screen(&mut st, 13, "remote-bound-ok\r\n");
+
+        let recovered = terminal(&mut st, 14, 2000);
+        recovered.pid = Some(8888);
+        recovered.program_started_ms = Some(2001);
+        recovered.restart_delay_ms = 500;
+        screen(&mut st, 14, "remote-recovered-secret\r\n");
+    }
+
+    let ok = crate::api::terminal_io::terminal_read_bound(
+        &call,
+        crate::api::TerminalReadBoundParams {
+            terminal: "t13".into(),
+            bound_pid: Some(7777),
+            bound_started_ms: Some(2000),
+            max_bytes: 4096,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(ok.text.contains("remote-bound-ok"), "{ok:?}");
+
+    let wrong_pid = crate::api::terminal_io::terminal_read_bound(
+        &call,
+        crate::api::TerminalReadBoundParams {
+            terminal: "t13".into(),
+            bound_pid: Some(9999),
+            bound_started_ms: Some(2000),
+            max_bytes: 4096,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(wrong_pid.kind, "binding_lost");
+
+    let recovered = crate::api::terminal_io::terminal_read_bound(
+        &call,
+        crate::api::TerminalReadBoundParams {
+            terminal: "t14".into(),
+            bound_pid: Some(8888),
+            bound_started_ms: Some(2000),
+            max_bytes: 4096,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(recovered.kind, "binding_lost");
+
+    let hop = crate::api::terminal_io::terminal_read_bound(
+        &call,
+        crate::api::TerminalReadBoundParams {
+            terminal: "other/t13".into(),
+            bound_pid: Some(7777),
+            bound_started_ms: Some(2000),
+            max_bytes: 4096,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(hop.kind, "binding_lost");
 
     drop(call);
     drop(core);

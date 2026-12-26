@@ -155,6 +155,7 @@ pub enum Operation {
     SwarmPost,
     SwarmWait,
     SwarmMonitorWake,
+    RunRead,
     RunSend,
     AuthorityIssue,
     AuthorityRevoke,
@@ -165,7 +166,7 @@ pub enum Operation {
 
 impl Operation {
     /// Every row of the master's table, in declaration order.
-    pub const ALL: [Operation; 19] = [
+    pub const ALL: [Operation; 20] = [
         Operation::Delegate,
         Operation::WorkspaceCreate,
         Operation::WorkspacePreflight,
@@ -179,6 +180,7 @@ impl Operation {
         Operation::SwarmPost,
         Operation::SwarmWait,
         Operation::SwarmMonitorWake,
+        Operation::RunRead,
         Operation::RunSend,
         Operation::AuthorityIssue,
         Operation::AuthorityRevoke,
@@ -202,6 +204,7 @@ impl Operation {
             Operation::SwarmPost => "swarm.post",
             Operation::SwarmWait => "swarm.wait",
             Operation::SwarmMonitorWake => "swarm.monitor --wake",
+            Operation::RunRead => "run.read",
             Operation::RunSend => "run.send",
             Operation::AuthorityIssue => "authority.issue",
             Operation::AuthorityRevoke => "authority.revoke",
@@ -226,6 +229,7 @@ impl Operation {
             Operation::SwarmPost => "operation:swarm_post",
             Operation::SwarmWait => "operation:swarm_wait",
             Operation::SwarmMonitorWake => "operation:swarm_monitor_wake",
+            Operation::RunRead => "operation:run_read",
             Operation::RunSend => "operation:run_send",
             Operation::AuthorityIssue => "operation:authority_issue",
             Operation::AuthorityRevoke => "operation:authority_revoke",
@@ -240,7 +244,7 @@ impl Operation {
     fn holding_role(&self) -> Option<Role> {
         match self {
             Operation::Delegate | Operation::WorkspaceCreate => Some(Role::Planner),
-            Operation::WorkspacePreflight => Some(Role::Reviewer),
+            Operation::WorkspacePreflight | Operation::RunRead => Some(Role::Reviewer),
             Operation::ReportOwnAttempt => Some(Role::Worker),
             Operation::SwarmPost | Operation::SwarmWait => Some(Role::Worker),
             _ => None,

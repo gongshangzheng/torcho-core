@@ -9,7 +9,7 @@ fn local(core: Ctx<'_>) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub(super) fn is_original_program(
+pub(in crate::api) fn is_original_program(
     terminal: &crate::terminals::Terminal,
     bound_pid: u32,
     bound_started_ms: u64,

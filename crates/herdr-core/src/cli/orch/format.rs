@@ -35,10 +35,17 @@ pub(super) fn describe_read_batch(payload: &Value, single: bool) -> String {
         if single { vec![payload] } else { payload.as_array().map(|items| items.iter().collect()).unwrap_or_default() };
     let mut blocks = Vec::new();
     for item in items {
-        let mut text = super::super::output::describe_read(item);
-        if item["truncated"] == true {
-            text.push_str("\n[hc] truncated at the requested byte limit");
-        }
+        let text = if item["ok"] == false {
+            let kind = item["error"]["kind"].as_str().unwrap_or("error");
+            let message = item["error"]["message"].as_str().unwrap_or("read failed");
+            format!("[hc] error ({kind}): {message}")
+        } else {
+            let mut text = super::super::output::describe_read(item);
+            if item["truncated"] == true {
+                text.push_str("\n[hc] truncated at the requested byte limit");
+            }
+            text
+        };
         if single {
             blocks.push(text);
         } else {

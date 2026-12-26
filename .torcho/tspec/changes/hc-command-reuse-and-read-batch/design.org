@@ -23,7 +23,12 @@ Item 224 的未提交候选已把批量读从直接读屏幕改为复用 ~termin
 
 更广义的 ~ResolvedTarget~ 会把地址解析、owner、machine scope、动作和逐项授权统一到多条命令。该边界需要所有者确认响应形状和远端授权；本设计不把它伪装成 224 候选已实现的事实。
 
-统一目标边界由 ~Scoped batch reads authorize every target before observing it~ 承接。本地候选与后继能力分别验收。逐项拒绝的外部形状、批量上限及远端授权接线是后继实施前置，由所有者裁决。
+统一目标边界由 ~Scoped batch reads authorize every target before observing it~ 承接。所有者已于 2026-12-27 批准以下契约：
+
+- 批量上限：~MAX_READ_BATCH_ITEMS = 64~、~MAX_READ_BATCH_BYTES = 1024 * 1024~（1 MiB）；超过上限或单请求 ~max_bytes > 1 MiB~ 时在读取前 fail closed 返回 ~invalid_params~，响应序列化超过 1 MiB 时返回 ~response_too_large~，不做静默截断。
+- ~ResolvedTarget~ 与逐项授权：将 ~run_id~、~attempt~、~worktree_uuid~、目标位置（本地 ~terminal_id~ 或远端 ~machine~ + ~terminal_address~）、~bound_pid~ / ~bound_started_ms~ 与操作名解析为 ~ResolvedTarget~。授权主体为有效 ~coordinator_token~（且未被活动 Run 终端压制）或持有 ~operation:run_read~ 有效 grant 且覆盖目标作用域（本地 ~run/<run_id>~、远端 ~machine/<machine_id>/run/<run_id>~）的活动 Run capability。
+- 逐项响应投影：保持输入顺序，每项输出 ~{ id, ok: true, text, complete, truncated }~ 或 ~{ id, ok: false, error: { kind, message, hint } }~。授权拒绝、未知机器、远端不可用或绑定不匹配只产生该项错误，不泄露未授权文本；异步读取期间 Run 消失或改绑仍以 ~not_found~ 整批 fail closed。
+- 远端路由：本地通过既有 ~remote::forward~ 调用目标机器的 ~terminal.read_bound~，目标端在读取前后复查 ~is_original_program~；本地在返回前再次复查 Run 绑定和调用方授权，无本地地址回退。
 
 * Risks / Trade-offs
 

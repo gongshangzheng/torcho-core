@@ -473,6 +473,25 @@ pub struct ReadParams {
     pub lines: usize,
 }
 
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct TerminalReadBoundParams {
+    /// Local terminal ID on the target machine (`t7`).
+    pub terminal: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_started_ms: Option<u64>,
+    #[arg(skip)]
+    pub max_bytes: usize,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct TerminalReadBoundResult {
+    pub text: String,
+    pub complete: bool,
+    pub truncated: bool,
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct ReadResult {
     pub text: String,

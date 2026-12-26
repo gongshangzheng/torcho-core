@@ -124,7 +124,7 @@ fn role_detail_shows_lowered_permission_project_profile_skills_and_lifecycle() {
     assert_eq!(value["profile"]["skills"], json!([skill.display().to_string()]));
     assert_eq!(
         value["operations"]["permitted"],
-        json!(["workspace.preflight", "run.report (own attempt)", "swarm.post", "swarm.wait"])
+        json!(["workspace.preflight", "run.report (own attempt)", "swarm.post", "swarm.wait", "run.read"])
     );
     assert_eq!(value["operations"]["denied"].as_array().expect("denied").len(), 15);
     assert!(!root.join("state").exists(), "detail wrote state");
@@ -148,7 +148,8 @@ fn role_default_planner_and_architect_permit_delegate() {
                 "workspace.preflight",
                 "run.report (own attempt)",
                 "swarm.post",
-                "swarm.wait"
+                "swarm.wait",
+                "run.read"
             ]),
             "{role}: {value}"
         );

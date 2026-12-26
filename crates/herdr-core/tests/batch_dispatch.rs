@@ -554,17 +554,22 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     let read_missing = torcho_run(&s, &["--json", "read", &run_id, "missing-read-a", "missing-read-b"]);
     assert_eq!(
         read_missing.status.code(),
-        Some(3),
+        Some(0),
         "stdout={} stderr={}",
         String::from_utf8_lossy(&read_missing.stdout),
         String::from_utf8_lossy(&read_missing.stderr)
     );
-    let read_missing_err = parse_output(&read_missing);
-    let read_missing_text = read_missing_err.to_string();
-    assert!(
-        read_missing_text.contains("missing-read-a") && read_missing_text.contains("missing-read-b"),
-        "{read_missing_err}"
-    );
+    let read_items = parse_output(&read_missing);
+    let read_items = read_items.as_array().expect("batch read array");
+    assert_eq!(read_items.len(), 3, "{read_items:?}");
+    assert_eq!(read_items[0]["id"], run_id);
+    assert_eq!(read_items[0]["ok"], true);
+    for (item, expected_id) in [(&read_items[1], "missing-read-a"), (&read_items[2], "missing-read-b")] {
+        assert_eq!(item["id"], expected_id, "{item}");
+        assert_eq!(item["ok"], false, "{item}");
+        assert!(item.get("text").is_none(), "{item}");
+        assert_eq!(item["error"]["kind"], "not_found", "{item}");
+    }
 
     let batch_one = torcho_ok(&s, &["--json", "get", "--batch", "req-read"]);
     assert_eq!(batch_one["request_id"], "req-read", "{batch_one}");
@@ -668,7 +673,6 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
         vec!["--json", "get", "--batch", "req-read"],
         vec!["--json", "workspace", "preflight", &w1],
         vec!["--json", "get", &run_id],
-        vec!["--json", "read", &run_id, "--tail", "64"],
     ] {
         let out = torcho_run(&other, &args);
         assert_eq!(
@@ -686,6 +690,24 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
             "isolated error leaked foreign state: {text}"
         );
     }
+    let read_out = torcho_run(&other, &["--json", "read", &run_id, "--tail", "64"]);
+    assert_eq!(
+        read_out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&read_out.stdout),
+        String::from_utf8_lossy(&read_out.stderr)
+    );
+    let read_item = parse_output(&read_out);
+    assert_eq!(read_item["id"], run_id, "{read_item}");
+    assert_eq!(read_item["ok"], false, "{read_item}");
+    assert!(read_item.get("text").is_none(), "{read_item}");
+    assert_eq!(read_item["error"]["kind"], "not_found", "{read_item}");
+    let read_text = read_item.to_string();
+    assert!(
+        !read_text.contains(&batch_id) && !read_text.contains(&batch_agent),
+        "isolated error leaked foreign state: {read_text}"
+    );
 }
 
 #[test]
