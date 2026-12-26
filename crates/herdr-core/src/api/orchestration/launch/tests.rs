@@ -63,3 +63,34 @@ fn capability_digest_well_formed_accepts_none_or_64_hex() {
     assert!(!capability_digest_well_formed(Some("not-a-digest")));
     assert!(!capability_digest_well_formed(Some(&"z".repeat(64))));
 }
+
+#[test]
+fn observe_launch_placement_requires_matching_facts_and_leaves_unproven_unsettled() {
+    let labels = [("space".to_string(), "ws-1".to_string()), ("label".to_string(), "l-1".to_string())]
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let target = crate::terminals::LaunchTarget {
+        request_id: "req-1".into(),
+        address: "t7".into(),
+        labels: labels.clone(),
+        parent: Some("t1".into()),
+        holder: "h-1".into(),
+    };
+    let good = crate::terminals::LaunchObservation {
+        observation_id: "obs-1".into(),
+        address: "t7".into(),
+        labels: labels.clone(),
+        parent: Some("t1".into()),
+        snapshot: true,
+        holder: "h-1".into(),
+        pid: Some(1234),
+    };
+    let launched = observe_launch_placement(target.clone(), good.clone());
+    assert_eq!(launched.outcome, Some(crate::terminals::LaunchOutcome::Launched));
+
+    let mut wrong_label = good;
+    wrong_label.labels.insert("label".into(), "other".into());
+    let unproven = observe_launch_placement(target, wrong_label);
+    assert_eq!(unproven.outcome, None);
+    assert_eq!(unproven.observations.len(), 1);
+}

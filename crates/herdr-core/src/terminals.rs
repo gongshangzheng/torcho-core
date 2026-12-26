@@ -181,7 +181,8 @@ impl Terminal {
 
 /// How a launch request ended. `Launched` needs placement evidence; the other
 /// three keep the request and everything observed about it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum LaunchOutcome {
     Launched,
     Timeout,
@@ -191,7 +192,7 @@ pub enum LaunchOutcome {
 
 /// What a launch request fixed before it waited: the address, labels, parent
 /// and program generation that alone can prove its placement.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct LaunchTarget {
     pub request_id: String,
     pub address: String,
@@ -202,7 +203,7 @@ pub struct LaunchTarget {
 
 /// What a holder reported about that address, under the event identity that
 /// deduplicates a repeat of the same observation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct LaunchObservation {
     pub observation_id: String,
     pub address: String,
@@ -214,7 +215,8 @@ pub struct LaunchObservation {
 }
 
 /// What an observation did to the request that kept it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum Observed {
     /// It proved placement: the request is launched.
     Placement,
@@ -227,18 +229,38 @@ pub enum Observed {
     Duplicate,
 }
 
-/// A launch request: its target, its one settlement, and the observations kept.
-#[derive(Debug)]
+/// A launch request: its target, its one settlement, and separate pre/post-settlement observations.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct LaunchRecord {
     pub target: LaunchTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_instance: Option<String>,
     pub outcome: Option<LaunchOutcome>,
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
     pub observations: Vec<LaunchObservation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub late_observations: Vec<LaunchObservation>,
 }
 
 impl LaunchRecord {
     pub fn new(target: LaunchTarget) -> Self {
-        Self { target, outcome: None, reason: None, observations: Vec::new() }
+        Self {
+            target,
+            machine: None,
+            core_instance: None,
+            outcome: None,
+            reason: None,
+            error_source: None,
+            elapsed_ms: None,
+            observations: Vec::new(),
+            late_observations: Vec::new(),
+        }
     }
 
     /// Settles a request that no observation placed: timeout at the deadline,
@@ -246,24 +268,63 @@ impl LaunchRecord {
     /// the ability to confirm. It never overwrites a settlement and never
     /// proves placement; neither is decided from a clock this code does not own.
     pub fn settle(&mut self, outcome: LaunchOutcome, reason: Option<String>) -> bool {
+        self.settle_with_evidence(outcome, reason, None, None)
+    }
+
+    pub fn settle_with_evidence(
+        &mut self,
+        outcome: LaunchOutcome,
+        reason: Option<String>,
+        error_source: Option<String>,
+        elapsed_ms: Option<u64>,
+    ) -> bool {
         if self.outcome.is_some() || outcome == LaunchOutcome::Launched {
             return false;
         }
         self.outcome = Some(outcome);
         self.reason = reason;
+        self.error_source = error_source;
+        self.elapsed_ms = elapsed_ms;
         true
     }
 
+    /// Preserves an `EINTR` boundary on external storage without claiming
+    /// launch, exit, or safe re-dispatch.
+    pub fn settle_storage_interrupt(&mut self, stage: &str, timed_out: bool, elapsed_ms: u64) -> bool {
+        let outcome = if timed_out { LaunchOutcome::Timeout } else { LaunchOutcome::Unknown };
+        self.settle_with_evidence(
+            outcome,
+            Some(format!("external storage interrupted by EINTR during {stage}")),
+            Some("external_storage_eintr".into()),
+            Some(elapsed_ms),
+        )
+    }
+
+    /// Returns `(key, expected, observed)` for every requested label that did not match.
+    pub fn label_mismatch(&self, observation: &LaunchObservation) -> Vec<(String, String, Option<String>)> {
+        self.target
+            .labels
+            .iter()
+            .filter_map(|(key, expected)| {
+                let observed = observation.labels.get(key);
+                (observed != Some(expected)).then(|| (key.clone(), expected.clone(), observed.cloned()))
+            })
+            .collect()
+    }
+
     pub fn observe(&mut self, observation: LaunchObservation) -> Observed {
-        if self.observations.iter().any(|kept| kept.observation_id == observation.observation_id) {
+        let duplicate = self.observations.iter().any(|kept| kept.observation_id == observation.observation_id)
+            || self.late_observations.iter().any(|kept| kept.observation_id == observation.observation_id);
+        if duplicate {
             return Observed::Duplicate;
         }
-        let settled = self.outcome.is_some();
-        let placed_now = !settled && placed(&self.target, &observation);
+        if self.outcome.is_some() {
+            self.late_observations.push(observation);
+            return Observed::Late;
+        }
+        let placed_now = placed(&self.target, &observation);
         self.observations.push(observation);
-        if settled {
-            Observed::Late
-        } else if placed_now {
+        if placed_now {
             self.outcome = Some(LaunchOutcome::Launched);
             Observed::Placement
         } else {
@@ -275,7 +336,8 @@ impl LaunchRecord {
 /// Only the facts the request asked for, all observed for this generation of
 /// the program, prove placement.
 fn placed(target: &LaunchTarget, observation: &LaunchObservation) -> bool {
-    observation.address == target.address
+    !target.address.trim().is_empty()
+        && observation.address == target.address
         && observation.pid.is_some()
         && observation.snapshot
         && observation.holder == target.holder
@@ -977,20 +1039,57 @@ mod tests {
             assert!(record.settle(outcome, Some("observed outcome".into())));
             assert_eq!(record.outcome, Some(outcome));
             assert!(record.observations.is_empty(), "a settlement invents no address evidence");
+            assert!(record.late_observations.is_empty());
             assert_eq!(record.observe(placement(&target)), Observed::Late);
             assert_eq!(record.outcome, Some(outcome));
-            assert_eq!(record.observations.len(), 1);
+            assert!(record.observations.is_empty(), "late evidence stays in separate history");
+            assert_eq!(record.late_observations.len(), 1);
             assert_eq!(record.observe(placement(&target)), Observed::Duplicate);
-            assert_eq!(record.observations.len(), 1);
+            assert_eq!(record.late_observations.len(), 1);
             let mut second = placement(&target);
             second.observation_id = "event-2".into();
             assert_eq!(record.observe(second), Observed::Late);
-            assert_eq!(record.observations.len(), 2);
+            assert_eq!(record.late_observations.len(), 2);
             assert!(!record.settle(LaunchOutcome::Launched, None));
             assert!(!record.settle(LaunchOutcome::Timeout, None));
             assert_eq!(record.outcome, Some(outcome), "settlement is final");
             assert_eq!(record.target, target);
         }
+    }
+
+    #[test]
+    fn launch_record_round_trips_records_label_mismatch_and_handles_eintr_interrupt() {
+        let target = launch_target();
+        let mut record = LaunchRecord::new(target.clone());
+        record.machine = Some("box-1".into());
+        record.core_instance = Some("core-abc".into());
+
+        let mut wrong = placement(&target);
+        wrong.labels.insert("label".into(), "999".into());
+        wrong.labels.remove("space");
+        assert_eq!(
+            record.label_mismatch(&wrong),
+            vec![
+                ("label".into(), "233".into(), Some("999".into())),
+                ("space".into(), "ws-1".into(), None),
+            ]
+        );
+        assert_eq!(record.observe(wrong), Observed::Unproven);
+        assert!(record.settle_storage_interrupt("snapshot_write", false, 450));
+        assert_eq!(record.outcome, Some(LaunchOutcome::Unknown));
+        assert_eq!(record.error_source.as_deref(), Some("external_storage_eintr"));
+        assert_eq!(record.elapsed_ms, Some(450));
+        assert!(record.reason.as_deref().is_some_and(|r| r.contains("EINTR") && r.contains("snapshot_write")));
+
+        let bytes = serde_json::to_vec(&record).unwrap();
+        let reloaded: LaunchRecord = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reloaded, record);
+
+        let mut timed_out = LaunchRecord::new(target);
+        assert!(timed_out.settle_storage_interrupt("snapshot_read", true, 5000));
+        assert_eq!(timed_out.outcome, Some(LaunchOutcome::Timeout));
+        assert_eq!(timed_out.error_source.as_deref(), Some("external_storage_eintr"));
+        assert_eq!(timed_out.elapsed_ms, Some(5000));
     }
 
     #[test]

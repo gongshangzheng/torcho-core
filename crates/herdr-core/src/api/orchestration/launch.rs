@@ -58,6 +58,16 @@ fn capability_digest_well_formed(digest: Option<&str>) -> bool {
 }
 
 #[allow(dead_code)]
+pub(in crate::api) fn observe_launch_placement(
+    target: crate::terminals::LaunchTarget,
+    observation: crate::terminals::LaunchObservation,
+) -> crate::terminals::LaunchRecord {
+    let mut record = crate::terminals::LaunchRecord::new(target);
+    record.observe(observation);
+    record
+}
+
+#[allow(dead_code)]
 pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchItem) -> Result<BatchRecord, RpcError> {
     let reserved_id = reserve_terminal_id(core).await?;
     let address = crate::terminals::address(reserved_id);
