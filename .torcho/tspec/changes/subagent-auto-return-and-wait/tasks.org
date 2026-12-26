@@ -44,7 +44,7 @@ Recorder: core-verify-15. Reviewed commit 06d46538 (merged at 31423fa0) against 
 :RECORDER: core-verify-15
 :END:
 Accepted by core-verify-15 after independent verification.
-* VERIFY Verify concurrency and late results
+* DONE Verify concurrency and late results
 :PROPERTIES:
 :ID: sar00002-0000-4000-8000-000000000002
 :HANDLE: verify-concurrency-and-late-results
@@ -73,6 +73,25 @@ Accepted by core-verify-15 after independent verification.
 :RECORDED_AT: 2026-12-26T18:22:19.589Z
 :END:
 Base commit: c0c7f97b (origin/master). Addressed hagfish notes: changed ~close_wait_batch~ in ~crates/herdr-core/src/orchestration/auto_return.rs~ to return ~Result<WaitBatchPartition, RpcError>~ and reject ~WaitCloseReason::AllReady~ before mutating any turn when awaiting members remain (removing the prior ~.expect~ panic risk). Added ~all_ready_refuses_while_awaiting_members_remain_without_partial_mutation~ and ~concurrent_waits_and_restart_round_trip_preserve_single_winner_and_key~ (competing wait threads, JSON round-trip preserving ~delivery_key~/~batch_id~/~state~, and closed approval-wait rejecting late ~DecisionObserved~) in ~crates/herdr-core/src/orchestration/auto_return/tests.rs~. Added isolated E2E test ~auto_return_wait_timeout_late_result_and_restart_do_not_duplicate~ in ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ covering live ~torcho dispatch~, server restart without duplicate terminals/workspaces, ~AllReady~ refusal, deadline ~completed~/~pending~ partition, late-result individual commit, unverified-idempotency retry blocking, and key-checked acknowledgement. Updated ~sar00002~ Criteria from ~--strict --full~ to ~--strict --no-cache~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~ in isolated temp XDG/~HC_SESSION~: ~cargo check --locked -p herdr-core --tests~ (pass); ~orchestration::auto_return~ (8/8); ~orchestration_cli_convergence auto_return~ (1/1); ~orchestration_cli_convergence~ (19/19); ~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ (valid). Installed torcho-core current directory untouched.
+*** [PASS] 2026-12-26T18:25:27.457Z Independent verification PASS on 69c892cb (27147ee1): AllReady Result guard, single-winner/restart tests, and isolated E2E check
+:PROPERTIES:
+:ID: 3f102cd1-6fb1-4eca-8518-94467b83ee8a
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 8016e584538e4514e3a0ba69c7ac1192c3451eb04a7a4e732a0a1948ee10aedb
+:RECORDED_AT: 2026-12-26T18:25:27.457Z
+:END:
+Recorder: core-verify-16. Reviewed commit 27147ee1 (merged at 69c892cb) against ~sar00002~ Criteria and both prior core-verify-15 observations: (1) ~close_wait_batch~ in ~crates/herdr-core/src/orchestration/auto_return.rs~ now returns ~Result<WaitBatchPartition, RpcError>~, refuses ~WaitCloseReason::AllReady~ with ~invalid_transition~ before mutating any turn when awaiting members remain, and replaces ~.expect~ with ~?~; (2) ~all_ready_refuses_while_awaiting_members_remain_without_partial_mutation~ and ~concurrent_waits_and_restart_round_trip_preserve_single_winner_and_key~ verify non-mutating refusal, single-winner competing lock threads, JSON round-trip of ~delivery_key~/~batch_id~/~state~, and closed approval-wait rejecting late events; (3) ~auto_return_wait_timeout_late_result_and_restart_do_not_duplicate~ in ~tests/orchestration_cli_convergence.rs~ exercises live ~torcho dispatch~ and server restart stability alongside the pure ~auto_return~ FSM, wrapper, retry, and key-checked ack helpers. Coverage boundary note: ~TurnDelivery~ snapshot serialization in the E2E test uses a test file (~auto-return-snapshot.json~) rather than ~CoreStore~ persistence, and live runtime wiring into ~TaskQueue~ (~follow-up~) / ~MessageQueue~ (~steer~) host delivery remains separate from the pure FSM primitives verified here. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~orchestration::auto_return~ (8/8); ~orchestration_cli_convergence~ (19/19); ~tspec change validate subagent-auto-return-and-wait --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T18:25:27.604Z Accepted by core-verify-16
+:PROPERTIES:
+:ID: 6c777407-2c5b-472c-b9ac-d06f04ee03a5
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 8016e584538e4514e3a0ba69c7ac1192c3451eb04a7a4e732a0a1948ee10aedb
+:RECORDED_AT: 2026-12-26T18:25:27.604Z
+:RECORDER: core-verify-16
+:END:
+Accepted by core-verify-16 after independent verification.
 * TODO Add opt-in Pi result delivery
 :PROPERTIES:
 :ID: sar00003-0000-4000-8000-000000000003
