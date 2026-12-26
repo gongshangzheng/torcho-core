@@ -132,7 +132,7 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
     );
     let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
     if !terminal.is_empty() {
-        s.json(&["kill", &terminal]);
+        s.json(&["kill", "--force", &terminal]);
     }
     let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--items", &items]);
     assert_eq!(replay.status.code(), Some(0), "{}", String::from_utf8_lossy(&replay.stderr));
@@ -334,7 +334,7 @@ fn first_dispatch_failure_keeps_auto_registration_for_retry() {
     );
     let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
     if !terminal.is_empty() {
-        s.json(&["kill", &terminal]);
+        s.json(&["kill", "--force", &terminal]);
     }
 }
 

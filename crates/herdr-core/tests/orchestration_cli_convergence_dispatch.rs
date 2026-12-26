@@ -300,7 +300,7 @@ fn dispatch_input_forms_stdin_runtime_nodes_and_legacy_verbs() {
     );
     let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
     if !terminal.is_empty() {
-        s.json(&["kill", &terminal]);
+        s.json(&["kill", "--force", &terminal]);
     }
     let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-stdin", "--items", &stdin_items]);
     assert!(
@@ -540,7 +540,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     );
     let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
     if !terminal.is_empty() {
-        s.json(&["kill", &terminal]);
+        s.json(&["kill", "--force", &terminal]);
     }
 
     let count_before_failure =
@@ -603,7 +603,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     );
     let terminal = result["items"][0]["terminal"].as_str().unwrap_or("").to_string();
     if !terminal.is_empty() {
-        s.json(&["kill", &terminal]);
+        s.json(&["kill", "--force", &terminal]);
     }
 }
 

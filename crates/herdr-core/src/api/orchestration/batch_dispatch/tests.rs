@@ -479,6 +479,15 @@ fn non_pi_and_fork_launches_keep_the_exact_single_fallback_hint() {
 }
 
 #[test]
+fn promptless_non_pi_launch_does_not_inject_first_message() {
+    let (argv, line, prompt, auto) = result_launch_with(Some("sh -c 'exit 0'"), None, false, None);
+    assert!(argv.is_empty());
+    assert_eq!(line.as_deref(), Some("sh -c 'exit 0'"));
+    assert!(prompt.is_none(), "promptless shell launches must not trigger first_message: {prompt:?}");
+    assert!(!auto);
+}
+
+#[test]
 fn pi_result_command_appends_to_a_different_extension_and_keeps_the_managed_selection() {
     assert_eq!(
         crate::orchestration::role_adapters::pi_result_command(

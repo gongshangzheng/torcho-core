@@ -839,7 +839,7 @@ pub(super) fn result_launch_with(
     let prompt = if auto_result {
         prompt.map(str::to_string)
     } else {
-        Some(prompt.map_or(hint.to_string(), |prompt| format!("{prompt}\n\n{hint}")))
+        prompt.map(|prompt| format!("{prompt}\n\n{hint}"))
     };
     (argv, line, prompt, auto_result)
 }
