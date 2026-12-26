@@ -699,6 +699,42 @@ fn four_transactions_enforce_cas_rollback_and_worktree_exclusivity() {
 }
 
 #[test]
+fn legacy_admission_preserves_exclusive_binding_after_reload() {
+    let dir = scratch("exclusive-admission-reload");
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Ready)).unwrap();
+    store.insert_node(node("n2", NodeState::Ready)).unwrap();
+    store.insert_agent(agent("a1", AgentState::Ready, None, Some("wt1"))).unwrap();
+    store.insert_agent(agent("a2", AgentState::Ready, None, Some("wt1"))).unwrap();
+    store
+        .tx_admission(AdmissionTx {
+            node_uuid: "n1".into(),
+            expected_node_revision: 0,
+            agent_uuid: "a1".into(),
+            expected_agent_revision: 0,
+            admission_id: "adm-1".into(),
+            worktree_uuid: Some("wt1".into()),
+        })
+        .unwrap();
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    let before = reloaded.state().clone();
+    let err = reloaded
+        .tx_admission(AdmissionTx {
+            node_uuid: "n2".into(),
+            expected_node_revision: 0,
+            agent_uuid: "a2".into(),
+            expected_agent_revision: 0,
+            admission_id: "adm-2".into(),
+            worktree_uuid: Some("wt1".into()),
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, KIND_INVALID_TRANSITION);
+    assert_eq!(reloaded.state(), &before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn outbox_rejects_stale_executor_lost_and_keeps_deliver_message_idempotent() {
     let mut store = CoreStore::empty();
     store.insert_node(node("n1", NodeState::Active)).unwrap();
