@@ -9,7 +9,7 @@ Reason: 拒绝同树第二个 Agent 的规则会阻断写域不相交的子任�
 
 ** Requirement: Shared worktrees enforce exclusive task write domains at admission
 
-Core SHALL 在同一 Worktree 代际允许多个 Agent 绑定，按当前任务的实际写域默认互斥。子代理派发 MUST 继承派发者的 Worktree，不另建、不切换；新建、复用、fork 和批量入口遵守同一检查。Core SHALL 原子检查同批及存量占用、授权上限与资源冲突，禁止通过另建工作树绕过拒绝。缺失可确定写域不授予项目写权；非法声明 MUST 拒绝。仅下述显式并写许可可豁免写域互斥。
+Core SHALL 在同一 Worktree 代际允许多个 Agent 绑定，按当前任务的实际写域默认互斥。有确定写域的执行派发 SHALL 默认共享派发者当前 Worktree；未声明写域的执行任务 MUST 使用独立、独占的 Worktree，显式指定已授权兼容检出或省略目标时分配新树，~fork~ 只复制上下文，~to~ 不迁移绑定。纯 Prompt 无写域时项目只读。非法声明与同树冲突 MUST 拒绝，不自动改路；调用者可缩窄写域或显式改用不同独占树重试。Core SHALL 原子检查同批及存量占用、授权上限与资源冲突；缺失可确定写域不授予项目写权。仅下述显式并写许可可豁免写域互斥。
 
 派发声明 SHALL 在可委派权限内同时申请本任务的初始写授权和实际占用。Core MUST NOT 把父项的目录权限视为已占用目录，或要求子项为已生效范围再次申请权限。冲突判定 SHALL 包括父项真正持有的写域。
 
@@ -25,6 +25,16 @@ Core SHALL 在同一 Worktree 代际允许多个 Agent 绑定，按当前任务�
 - *WHEN* 父项在当前树派发两个子项，分别写 ~src/a~ 与 ~src/ab~，随后 fork 只读子项
 - *THEN* 三者沿用父项检出，读可共享；直属 Agent 数增加三，工作树数不变；复用另一树的 Agent 被拒绝且不迁移绑定
 
+*** Scenario: Execution scope missing gets an exclusive Worktree
+- *GIVEN* 父项可委派 ~src/~，当前共享树已有其他 Agent，派发项是无写域声明的执行任务
+- *WHEN* 分别以省略与显式兼容目标派发该执行任务，并另试绑定另一树的已有 Agent
+- *THEN* 省略目标时为新任务分配独立且不加入其他 Agent 的 Worktree，显式目标须为已授权专用检出；纯 Prompt 不声明写域时仍只读并沿用当前树
+- *AND* 不把空声明解释为整树写权，~fork~ 只取上下文，~to~ 不迁移 Agent，缺少可写目标或权限时拒绝且零副作用
+
+*** Scenario: Conflict retry can use a distinct exclusive Worktree
+- *WHEN* 上一派发因同树写域重叠被拒绝，调用者缩窄写域或显式指定不同独占 Worktree 后重试
+- *THEN* 原拒绝不留下 Agent、Run 或占用；重试沿用原请求键并重新准入，只有显式新目标与权限通过才提交，Core 不自动改道、切换或迁移已有 Agent
+
 *** Scenario: Overlapping batch and existing claims fail before admission
 - *WHEN* 未获并写许可时同批路径相同、目录覆盖子路径、别名指向同一文件、模式不能证明互斥，或请求与父项及其他活跃写域重叠
 - *THEN* 整批在创建 Run、进程或绑定前拒绝，不产生部分占用；并发争用同一范围至多一个提交成功；空声明不授予整树写权
@@ -35,7 +45,7 @@ Core SHALL 在同一 Worktree 代际允许多个 Agent 绑定，按当前任务�
 
 ** Requirement: Explicit overlap preserves both writers within the approved intersection
 
-Core SHALL 在提交前枚举并去重所有冲突对及其规范化交集。仅派发和扩域审批可显式强制；上游 MUST 对每对双方都有写域管理权。许可仅覆盖本次同树代际、双方任务和确定的交集，MUST NOT 转移原占用、跨任务继承、覆盖其他门禁或自动合并内容。
+Core SHALL 在提交前枚举并去重所有冲突对及其规范化交集，写域冲突列双方、Worktree 和路径，资源冲突列双方和资源。仅派发和扩域审批可显式强制；上游 MUST 对每对双方都有写域管理权。许可仅覆盖本次同树代际、双方任务和确定的交集，MUST NOT 转移原占用、跨任务继承、覆盖其他门禁或自动合并内容。
 
 *** Scenario: An upstream manager permits both agents to write the same file
 - *WHEN* 原任务持有 ~src/~，有权管理双方的上游强制派发另一任务写 ~src/audio.rs~
@@ -46,5 +56,6 @@ Core SHALL 在提交前枚举并去重所有冲突对及其规范化交集。仅
 - *THEN* 整批拒绝，无新增占用；所有冲突对均明确获准且其余条件满足时，整批才可提交
 
 *** Scenario: Both participants receive overlap and release facts once
-- *WHEN* 显式并写生效，随后一方释放交集，期间发生重复提交、拒绝或回滚
-- *THEN* 每次真实关系变化通过 ~MessageQueue~ 以 ~steer~ 分别向双方发送一次可见事实，含对方和路径；不因失败或重放重复通知，另一方写权保持
+- *WHEN* 有权上游强制派发与运行方重叠，随后一方释放交集，期间发生重复提交、拒绝或回滚
+- *THEN* 新任务首条任务消息附一次由准入事实生成的可见说明，含对方、Worktree、交集与协调提示；原运行方以 ~steer~ 收到事实，不另发重复消息
+- *AND* 扩域生效与真实解除按每对任务通过 ~steer~ 向双方发送一次可见事实；不因失败、重放或未变关系重复通知，按视角过滤隐藏对象，另一方写权保持

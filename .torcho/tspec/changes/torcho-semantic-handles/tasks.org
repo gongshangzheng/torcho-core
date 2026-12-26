@@ -24,12 +24,12 @@ TSPEC_DIR=.torcho/tspec tspec validate torcho-semantic-handles --strict 通过�
 :RECORDED_AT: 2026-12-20T21:04:14.999Z
 :END:
 只读核对 decisions.rs(32-34,36-42,45-58)、core_sm_api.rs(48-56,71,84)、core_sm/mod.rs(136,423,595)、core_store/mod.rs(27,77-94,281-291,293)、platform/mod.rs(552 random_hex 32-hex)、delegate.rs(501,891-918)、collab/mod.rs(262-275)、api/types/orchestration.rs(1262,1277,1312,1370)、parking.rs(18) 与 batch-parallel-task-dispatch/tasks.org(b1260301,b1260401,b1260402)；修正 proposal.org 中 storage_key 行号(32-34)与 insert_node 结束行(291)，确认 FORMAT_VERSION=1，tspec validate --strict 0 errors 0 warnings。
-* TODO Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
+* DOING Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b7067eb1-b3b3-4d02-ab2e-2c08dc48bd28
 :END:
 2.1 实现纯判定句柄模块，2.2 实现 AgentRow/NodeRow handle 字段与 CoreStore schema v2。两叶子写域完全不相交且互不依赖；Rust 构建遵守 shared-cargo 串行约束。
-** TODO 实现纯判定句柄模块 orchestration/handles.rs
+** DONE 实现纯判定句柄模块 orchestration/handles.rs
 :PROPERTIES:
 :ID: 01a9e265-074c-41fa-8f53-977550d354aa
 :DEPENDS_ON: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
@@ -39,6 +39,14 @@ TSPEC_DIR=.torcho/tspec tspec validate torcho-semantic-handles --strict 通过�
 在 crates/herdr-core/src/orchestration/handles.rs 实现 HandleSeq（BTreeMap<String, u64> 按 agent:<role> 与 node 独立单调递增且不回收）、role_token（复用 validate_option_slug 并补充拒绝 32 位纯十六进制串，失败返回 invalid_params 并命名角色名）、agent_handle、node_handle、is_canonical_id（识别 36 字符 RFC 4122 UUID 与 32 位小写十六进制 random_hex）以及 HandleRef；在 orchestration/mod.rs 仅新增一行 pub mod handles;（注：与 item 126 b1260301 的 pub mod batch; 行不冲突，但勿在同一工作树并行执行）。
 *** Acceptance Criteria
 cargo test -p herdr-core --lib orchestration::handles 全部通过：agent:worker、agent:reviewer 与 node 三类独立单调递增且不回收；role_token 拒绝 A、含连字符值、36 字符 UUID 与 32 位纯十六进制串并在消息中包含角色名，对 worker 返回 worker；node_handle(3) 为 node-3；is_canonical_id 准确区分 36 字符 UUID、32-hex 与句柄。
+*** Evidence
+**** [PASS] 2026-12-24T12:47:07.564Z 主线交付回填
+:PROPERTIES:
+:RESULT: pass
+:CRITERIA_SHA256: 6f1a2f63b39ea3c4e57d36a0a141a684971d37d6ad0d29f2d567840d15da19ad
+:RECORDED_AT: 2026-12-24T12:47:07.564Z
+:END:
+主线实现 ~78fa278~ 已包含于 ~5106d11~。主线 lib 验证 812 项通过、1 项忽略，其中 ~orchestration::handles~ 4/4 覆盖独立序列、角色 token、句柄格式和规范 ID。证据日志：~/var/tmp/tortor-done-core-lib.1Sj2QQ~。
 ** TODO 为 AgentRow/NodeRow 增加 handle 字段并升级 CoreStore 到 schema v2
 :PROPERTIES:
 :ID: d2a409cf-0ece-463f-83ad-41bf543f330a

@@ -1,4 +1,4 @@
-%% tspec-fsm: mode=full target=authority-wait-resume
+%% tspec-fsm: mode=full slug=authority-wait-resume lifecycle=terminating
 stateDiagram-v2
     [*] --> Waiting : Observe [active wait]
     Waiting --> Handling : Claim [authorized pending request from awaited turn] / resume same head via follow-up and preserve locks and deadline

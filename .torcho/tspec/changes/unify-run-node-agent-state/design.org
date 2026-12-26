@@ -5,7 +5,7 @@
 
 本设计落实已批准的 ~proposal.org~，覆盖四项审计发现与主人裁定的两项取舍。当前实现的三个分裂点为：~CoreStateFile~ 在 ~nodes~、~agents~ 之外用 ~executions~ 镜像一份 ~Run~ 表，而权威 ~Run~ 表在独立内存结构中通过 ~sync_executions~ 往返复制；dispatch 准入路径只推进 ~Node~ 与 ~Agent~ 状态转换，不登记 ~Run~，因此依赖 ~Run~ 的观察、控制与验收路径无法覆盖 dispatch 任务；~decision~ 未决游标只存在于 ~Node~ 上，~get~ 与 ~wait~ 的投影没有读取它。身份方面，~Run.run_id~ 直接复用 ~Node.node_uuid~，~batch_read~ 又以 ~node.node_uuid~ 生成 ~run_id~ 视图，三个实体共享同一标识。
 
-本设计遵循 ~docs/design-principles.org~：实体建模为 class，UUID 是身份，名称只作显示标签；不做静默兼容与回退；每个属性有具名 reader；不复制其他对象的状态。状态机与执行流细节以 ~fsms/unified-run-node-agent-state.mmd~ 为准，本文只说明结构、职责、取舍与边界。
+本设计遵循 ~docs/design-principles.org~：实体建模为 class，UUID 是身份，名称只作显示标签；不做静默兼容与回退；每个属性有具名 reader；不复制其他对象的状态。状态机与执行流细节以 ~fsms/node.mmd~ 与 ~fsms/agent.mmd~ 为准，本文只说明结构、职责、取舍与边界。
 
 * Architecture & Module Breakdown
 
@@ -15,7 +15,7 @@
 
 ~crates/herdr-core/src/orchestration/run.rs~、~run/file.rs~ 与 ~run/transition.rs~ 中的 ~Run~ 类型收敛为一次尝试的执行记录：字段包含 ~run_uuid~、~node_uuid~、~agent_uuid~、~attempt~、~task~、~work_role~、~claim~、~acceptance~、~terminal~、~workspace_uuid~、~capability_digest~、~evidence~、~report~、~outcome~、~history~ 与时间戳；~state~、~wait~ 与决策游标不在 ~Run~ 上保存，读取时从被引用的 ~Node~ 投影。~run::Table~ 不再拥有独立存储与脏标记，所有读写委托 ~CoreStore~ 的单个快照事务。
 
-~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 负责纯状态机判定，不接触 IO。~Node~ 保留 8 个状态并删除无生产调用者的转换与事件；~Agent~ 收敛为 ~Ready~、~Idle~、~Active~、~Failed~、~Retired~，创建直接持久化 ~Ready~，结束经 ~Retire~ 进入 ~Retired~；~core_sm::GroupState~ 收敛为唯一可达的 ~Active~。清理后的 ~Node~ 与 ~Agent~ 转换写入 ~fsms/unified-run-node-agent-state.mmd~，~Group~ 收敛为常量 ~Active~ 且不再有转换，因此不进入状态图；~tspec change validate --strict --full~ 验证可达性与非死锁。现有 ~.torcho/tspec/fsms/global-fsm.mmd~ 是历史汇总文件，其循环状态不满足当前终止性校验，本变更以新的 FSM 目标文件发布清理后的机器，不改写历史汇总。
+~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 负责纯状态机判定，不接触 IO。~Node~ 保留 8 个状态并删除无生产调用者的转换与事件；~Agent~ 收敛为 ~Ready~、~Idle~、~Active~、~Failed~、~Retired~，创建直接持久化 ~Ready~，结束经 ~Retire~ 进入 ~Retired~；~core_sm::GroupState~ 收敛为唯一可达的 ~Active~。清理后的 ~Node~ 与 ~Agent~ 转换写入 ~fsms/node.mmd~ 与 ~fsms/agent.mmd~，~Group~ 收敛为常量 ~Active~ 且不再有转换，因此不进入状态图；~tspec change validate --strict --full~ 验证可达性与非死锁。两份模型承接 ~global-fsm~ 拆分后的同名机器。合成时以本变更清理过的转换为准，并核对常量化后的 Group 不再发布旧转换。
 
 ** 身份与引用
 

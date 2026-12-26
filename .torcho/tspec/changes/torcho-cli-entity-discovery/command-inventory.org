@@ -112,9 +112,9 @@ torcho config --help
 与上面 50 条现行路径分开统计（这些名字当前在主线不是可执行命令，或属于目标调整后的名字）。
 
 | 名称 | 来源/状态 | 现行证据 | 处置与归属 |
-| ~dispatch --files~ 与 ~claim.files~ | 现有字段，调整下游派发语义 | ~BatchDispatchItemParams.claim~ 和 ~ClaimSnapshot.files~ | 同树初始写域随派发授权，不要求重复 ~--grant-write~；实际占用默认互斥，跨树目标拒绝 |
+| ~dispatch --files~ 与 ~claim.files~ | 现有字段，调整下游派发语义 | ~BatchDispatchItemParams.claim~ 和 ~ClaimSnapshot.files~ | 确定写域的执行项默认共享派发者当前树，初始写域随派发授权；未声明写域的执行项使用独立独占 Worktree，可显式指定专用树或由 Core 分配 |
 | ~dispatch --prompt~ 与结构化 ~prompt~ | 无任务身份的单轮委托 | ~batch.dispatch~ | 按单项角色、批次默认、~executor~ 解析；无项目写域则项目只读。补充信息用 ~child send~，不建 Node |
-| ~dispatch --force~ 与逐项 ~force~ | 目标新增 | ~batch.dispatch~ | 只允许有权管理双方写域的上游显式并写；默认拒绝和强制成功均返回 ~conflicts~ |
+| ~dispatch --force~ 与逐项 ~force~ | 目标新增 | ~batch.dispatch~ | 只允许有权管理双方写域的上游显式并写，资源与其他门禁不豁免；默认拒绝和强制成功均返回带双方、Worktree 与路径的 ~conflicts~；新任务首条任务消息附冲突说明，原运行方以 ~steer~ 获知 |
 | ~authority approve <request_id> --force~ | 目标新增 | ~authority.approve~ | 仅用于当前扩域申请；~authority request~ 和 ~file write~ 不接受该参数 |
 | ~authority request --write <path>~ | 下游申请扩域 | 现行 ~authority.approve~ 只处理已有申请 | C-06 新增 ~authority.request~；返回申请状态，上游独立审批排决策 Node，关联等待恢复原队头，~authority list~ 发现可见请求 |
 | ~authority reject <request_id>~ | 上游拒绝申请 | 现行授权撤销面向已签发记录 | C-06 新增 ~authority.reject~，与 ~authority approve~ 共用请求标识；~authority snapshot~ 查询生效范围 |

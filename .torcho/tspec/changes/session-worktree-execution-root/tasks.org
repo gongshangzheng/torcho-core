@@ -11,9 +11,10 @@
 :END:
 实现 Session 根、Worktree class、Git 首派识别、远端租约和迁移关联；不引入独立 Workspace。
 实现直属 Child 向下授权、绑定派生的向上权限和写域门禁；文件操作复用 HC API，命令发现由 235 Core 接入。
-按任务登记默认互斥的写域，接入同树派发、扩域审批、沙箱确认与作用域释放。按冲突对检查显式并写权限，记录交集、通知双方并处理解除和重放。先完成设计中所列旧契约的合成核对。
+按任务登记默认互斥的写域，接入同树派发、扩域审批、沙箱确认与作用域释放；无写域声明的执行任务使用独占 Worktree，冲突时不自动改道。按冲突对检查显式并写权限，记录 Worktree、交集与资源冲突，强制派发的新任务首条消息带说明，其余事实按契约通知并处理解除和重放。先完成设计中所列旧契约的合成核对。
 *** Acceptance Criteria
 拒绝零写入；重放不重复登记；主检出保护；旧 Workspace 迁移保留身份且无双轨。
+隔离核验有无写域声明的执行派发、省略或显式目标、~to~ 与 ~fork~：缺失声明分配独占树，显式重试允许换独立树，冲突拒绝不自动迁移。对照冲突清单的双方、Worktree、路径或资源，确认拒绝整批零副作用；强制派发首条消息含说明，原运行方与扩域、解除通知经正确通道且仅一次，权限不足和重放不泄露或重复。验证场景：~Scenario: Execution scope missing gets an exclusive Worktree~、~Scenario: Conflict retry can use a distinct exclusive Worktree~、~Scenario: Overlapping batch and existing claims fail before admission~、~Scenario: Every conflicting pair must qualify before a batch commits~、~Scenario: Both participants receive overlap and release facts once~。
 * TODO Verify roots, remote leases and sandbox inheritance
 :PROPERTIES:
 :ID: swe00002-0000-4000-8000-000000000002

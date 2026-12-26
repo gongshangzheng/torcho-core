@@ -1,0 +1,10 @@
+%% tspec-fsm: mode=full slug=decision-tree lifecycle=persistent
+stateDiagram-v2
+    direction TB
+
+    state "DecisionTree: Unregistered" as DT_Unregistered
+    state "DecisionTree: Registered" as DT_Registered
+
+    [*] --> DT_Unregistered : InitDecisionTree / no DecisionTree definition stored
+    DT_Unregistered --> DT_Registered : decision.tree_put [acyclic max_depth 1..3 no dangling ref leaf action whitelisted slugs valid] / store definition
+    DT_Registered --> DT_Registered : decision.tree_put [same validation] / replace definition by tree_id

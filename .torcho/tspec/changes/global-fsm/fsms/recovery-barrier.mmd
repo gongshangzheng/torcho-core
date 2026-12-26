@@ -1,0 +1,15 @@
+%% tspec-fsm: mode=full slug=recovery-barrier lifecycle=persistent
+stateDiagram-v2
+    direction TB
+
+    state "RecoveryBarrier: Clear" as B_Clear
+    state "RecoveryBarrier: Set" as B_Set
+
+    [*] --> B_Clear : InitBarrier / no .recovery-barrier.json
+    B_Clear --> B_Set : RaiseBarrier [authority or recovery audit scan fails at startup] / write .recovery-barrier.json atomically
+    B_Set --> B_Set : RaiseBarrier [another cause] / append unique detail preserving prior entries
+    B_Set --> B_Clear : ClearBarrier [human operator nonempty reason coordinator credential and audit append succeeds] / delete barrier file
+
+    note right of B_Set
+        A startup authority or recovery audit scan failure raises .recovery-barrier.json with every prior entry preserved; unreadable orchestration tables or startup reconcile failures also keep startup_reconciled false and gate admission without writing the barrier. While the barrier is set, mutating workspace operations and preflight refuse with recovery_required naming the barrier file and torcho doctor --clear-barrier. Only a person with a nonempty reason and successful BarrierCleared audit append may clear it.
+    end note

@@ -3,7 +3,7 @@
 
 * Context
 
-本设计落实 ~global-fsm~ 提案，是一项纯文档规划产物：把源码中分散的 Node、Agent、Group、DecisionTree/DecisionCursor、Worktree/写租约与恢复屏障状态机收敛到单个 Mermaid ~stateDiagram-v2~ 模型，并把 ~torcho-viewer~ 全局 FSM 视图的只读消费边界写成可验证契约。本阶段不修改 Rust 源码、测试、schema 或技能手册，不运行 Cargo，不执行 merge 或 push。
+本设计把 ~global-fsm~ 原有总图按机器拆分，供 ~tspec~ 逐机校验，并定义 ~torcho-viewer~ 如何组合只读全局视图。下文的状态、角色与写租约描述保留拆分输入的语义，后继 Change 的业务修订另行合成。
 
 事实来源按实体边界分离，文档不引入源码之外的第二事实源：
 
@@ -18,15 +18,27 @@
 
 ** 产物落点与文件名
 
-当前 ~tspec~ 严格校验在 Change 目录中发现旧版 ~model.mmd~ 会直接报错，并要求 FSM 放在 ~fsms/<name>.mmd~ 且带 ~%% tspec-fsm: mode=<full|delta> target=<kebab-id>~ 头。本变更因此使用 ~.torcho/tspec/changes/global-fsm/fsms/global-fsm.mmd~（~mode=full~、~target=global-fsm~），不创建旧版 ~model.mmd~；这是为满足任务要求的严格校验而对产物文件名做的唯一调整。归档后该完整模型提升为规划根 ~fsms/global-fsm.mmd~，作为 ~torcho-viewer~ 全局基线 FSM 视图的输入。
+在 ~changes/global-fsm/fsms/~ 内，每台机器独占一个 ~stateDiagram-v2~ 文件，例如 ~node.mmd~ 首行为 ~%% tspec-fsm: mode=full slug=node lifecycle=terminating~。文件主名与 ~slug~ 一致。全局视图由各机组合，~global-fsm~ 仍是 Change 和能力名称，不再用作新增模型的短名。
 
 * Architecture & Diagram Partition
 
-** 单一图与稳定状态标识
+** 文件与状态引用迁移
 
-全局图使用一个 ~stateDiagram-v2~ 和扁平命名空间，按实体前缀区分状态：~N_*~（Node）、~A_*~（Agent）、~G_*~（Group）、~DT_*~（DecisionTree 定义）、~DC_*~（DecisionCursor）、~W_*~（Worktree 绑定）、~B_*~（RecoveryBarrier）。每个状态以 ~state "Display" as ID~ 分离内部 ID 与显示标题，使 ~torcho-viewer~ 可以把 ID 作为稳定引用、把标题作为展示文本，而不从标签反推状态。各实体是独立机器，图用多个顶层初始转换分别进入各机器入口，避免把跨实体效果误画成实体之间的状态转换。
+保留旧图的状态 ID 和标题。引用旧总图中的状态时，用下表定位文件，再按原状态 ID 查询。文件名用于定位，显示标题不参与匹配。
 
-扁平结构避免嵌套复合状态在严格校验中的父状态可达性与出边歧义，也避免读者把 Group 模式或 QuestionNode 误读为独立父状态。图中 transition 标签统一写成 ~event [guard] / effect~；只写源码中存在的事件、事务动作和守卫拒绝，不补默认迁移。
+| 文件 | 状态前缀 | 生命周期 | 状态数 |
+|---+---+---+---|
+| ~node.mmd~ | ~N_~ | ~terminating~ | 8 |
+| ~agent.mmd~ | ~A_~ | ~terminating~ | 8 |
+| ~group.mmd~ | ~G_~ | ~terminating~ | 3 |
+| ~decision-tree.mmd~ | ~DT_~ | ~persistent~ | 2 |
+| ~decision-cursor.mmd~ | ~DC_~ | ~persistent~ | 2 |
+| ~worktree.mmd~ | ~W_~ | ~persistent~ | 4 |
+| ~recovery-barrier.mmd~ | ~B_~ | ~persistent~ | 2 |
+
+迁移时比较七份文件与旧图中状态声明、转换及注释块的多重集合，保留全部 29 个状态、81 条边（含 7 条初始边和 5 条终止边）及 6 条注释。每个转换的两端只解析本机状态。~event [guard] / effect~ 中的文字说明保持原义；只有已解析的事件引用才能形成跨机连线。
+
+发布必须先核对旧基线和所有受影响引用，保证七份模型与旧总图的移除一起生效。发布工具不能完成整组替换时阻止发布，保留原基线。后继 ~unify-run-node-agent-state~ 复用 ~node~ 和 ~agent~，不另建汇总模型。合成时核对该包移除的 Agent 状态和 Group 常量化、~session-worktree-execution-root~ 的写域规则以及 ~agent-work-role-convergence~ 的角色修订，避免历史图覆盖新行为。
 
 ** 严格校验约束的建模方式
 
@@ -105,14 +117,14 @@ Group 三状态：~Active~、~Waiting~、~Archived~（终态）；四事件：~W
 
 ~torcho-viewer~ 的全局 FSM 视图是 ~ui/torcho-viewer~ 的只读子视图，与单 Change delta FSM 视图、运行时 Node 图严格分区：
 
-- 数据源仅为 ~tspec~ 解析器输出的基线 ~fsms/<target>.mmd~ 结构（或等价的 ~tspec fsm list/show --json~ 快照）；视图不自行解析正文散文、不从源码或运行日志重算拓扑，不创建第二套状态机。基线文件缺失、解析失败、header target 与文件名不一致、或 change delta 引用的 target 无基线时显示显式错误或缺失事实，不回退默认状态或空图。
-- 全局视图只展示规划根 ~fsms/~ 下的基线模型；Change 的 ~changes/<id>/fsms/*.mmd~ 属于该 Change 的 delta FSM 视图，不得混入全局视图。归档后提升的 ~fsms/global-fsm.mmd~ 才成为全局基线。
+- 从 ~tspec fsm list --json~ 的基线目录按短名读取 ~tspec fsm show <slug> --json~。缺失文件、解析错误、生命周期缺失或短名与文件名不符时显示相应位置与原因，不补空图，也不回读旧总图。
+- Change 本地模型仅在对应变更视图显示。全局视图按已发布模型和已解析的调用关系组合；调用边不改变本机拓扑，也不替代本机终止边。
 - 视图按模型原样保留状态 ID、显示标题、初始与终止边、事件、guard、effect 与 note 字段；缺字段不补齐。运行时 Node、Agent、Worktree、Group 的当前状态由独立的运行时叠加层或运行时视图呈现，不合并进基线结构图；若提供高亮，只能以状态 ID 映射并显式标出无法映射的运行时事实，不得改写标签、添加未声明状态或把运行时状态伪装成基线状态。
 - 所有图视图保持只读，不提供派发、取消、重试、唤醒、验收、合并、删除或权限授予写入；不写核心状态文件。画布布局和缩放等偏好只存前端本地状态，不创建 ~model.view.json~。
 
 * Technical Trade-offs
 
-- 使用扁平前缀而不是嵌套复合状态：牺牲一些分组视觉，换取严格校验下明确的可达性、单一命名空间和稳定的状态 ID；显示分组由标题前缀承载。
+- 每台机器独立维护初始状态和出边，原状态前缀保留以便迁移既有引用。前端按模型分组，不借助标签猜测机器边界。
 - 把同一 from/to 对的多个事件合并为一条边：满足严格校验禁止并行边的规则，同时通过标签与 guard 保留各事件差异；代价是单条边信息更密，guard 与 effect 必须写清区别。
 - 把 GroupMode 保持为属性而不是状态：忠实于源码中不可变字段，不制造未持久化的模式状态；模式动作通过 ~G_Active~ 的守卫注记与自环表达。
 - 明确区分静态 QuestionNode 与可变 DecisionCursor：避免为了画图虚构问题状态或认领字段；问答历史由 ~chosen_path~ 与当前问题派生，减少状态冗余。

@@ -101,7 +101,7 @@ UUID 是内部主键。模型面对的 Child（Agent/CMD 共享名称空间）�
 
 ** Requirement: Dispatch and authority expose shared worktree write scopes
 
-~dispatch~ SHALL 接受可重复的 ~--files~ 或结构化派发项的 ~claim.files~，沿用派发者当前 Worktree 并默认执行同树互斥。下游 SHALL 能用 ~authority request --write <path>~ 申请新增范围。~authority list~ SHALL 仅投影有权查看的请求，~authority approve~ 与 ~authority reject~ SHALL 仅由有裁决权的上游执行。CLI MUST NOT 代替 Core 判断写域已生效。
+~dispatch~ SHALL 接受可重复 ~--files~ 或 ~claim.files~；有确定写域的执行任务默认沿用派发者当前 Worktree 并执行同树互斥，无写域声明的执行任务 MUST 使用独立独占 Worktree。结构项 MUST 逐项显式选择 Change 与 Task 或使用纯 Prompt，首批不接受 ~task next~ 输出直传。~authority request/list/approve/reject~ SHALL 按可见范围、裁决权和 Core 生效事实处理新增范围。CLI MUST NOT 代替 Core 判断写域已生效。
 
 派发帮助 SHALL 说明默认角色和初始授权。普通派发以单项角色优先，其次为批次默认，均缺省时采用 ~executor~。在父项可委派范围内，Core 确认写域生效后 SHALL 允许直接写入，MUST NOT 要求重复指定 ~--grant-write~ 或另行申请同一路径。
 
@@ -114,8 +114,14 @@ UUID 是内部主键。模型面对的 Child（Agent/CMD 共享名称空间）�
 - *THEN* 前者创建一个 Prompt Node，正常回传后自动结算，无须文件交付；后者通过 ~steer~ 补充信息，不新建工作或改变权限
 
 *** Scenario: Single and structured dispatch share the parent checkout
-- *WHEN* 分别以单项参数和结构化输入派发不相交的写域，再指定跨树复用目标或未获并写许可的重叠路径
-- *THEN* 合法项返回同一 Worktree 句柄；跨树或重叠的派发被拒绝，不改绑、不新建检出，读权限不产生写域
+- *WHEN* 分别以单项参数和结构化输入派发不相交的写域，再试无声明执行项、未获并写许可的重叠路径，以及收窄写域或显式指定不同独占 Worktree 重试
+- *THEN* 有确定写域的合法项共享派发者的 Worktree 句柄；无声明执行项使用独立独占树，不自动加入其他 Agent；重叠首次整批拒绝，显式改用不同独占树的请求重新准入，Core 不改绑、不迁移或自动新建回退；读权限不产生写域
+
+*** Scenario: Structured dispatch selects tasks explicitly across Changes
+- *GIVEN* 多个 Active Change 各自有可启动叶任务，调用者具有相应权限，另有资源被其他执行者占用
+- *WHEN* 结构化请求逐项选择 Change 与 Task 并提交，另试把 ~task next~ 输出直接作为输入或混入未获许可的资源冲突
+- *THEN* 显式任务项经任务前置与权限重验后可并行提交；查询输出不作为输入契约；任一权限、资源、沙箱或写域冲突未解决则整批拒绝且不启动任何子代理
+- *AND* 写域失败列出可见双方、Worktree 与路径，资源失败列出双方与资源；调用者显式缩窄写域或改用独占树后可用原键重试，Core 不自动改派
 
 *** Scenario: A child requests additional paths without granting itself access
 - *WHEN* 下游重复使用 ~--write~ 申请两个路径，上游从 ~authority list~ 取回请求标识并执行 ~authority approve <request_id>~
@@ -132,7 +138,7 @@ UUID 是内部主键。模型面对的 Child（Agent/CMD 共享名称空间）�
 
 ** Requirement: Write conflicts identify both participants and explicit overlap is scoped
 
-CLI SHALL 对写域冲突返回可见双方与规范交集路径，逐对去重。文本使用 ~AGENT / AGENT / PATH~ 表，JSON 单对象包含 ~conflicts~ 数组，每项含 ~requester~、~other~、~path~。仅单项 ~dispatch --force~、结构化派发项 ~force: true~ 和扩域 ~authority approve <request_id> --force~ 可请求并写，默认关闭。Core SHALL 检查每对双方的上游管理权；强制成功必须保留冲突事实与双方原有写权。
+CLI SHALL 对写域冲突返回可见双方、Worktree 与规范交集路径，逐对去重；资源冲突列双方与资源。文本写域表含 ~AGENT / OTHER / WORKTREE / PATH~，JSON 单对象包含 ~conflicts~ 数组，写域项含 ~requester~、~other~、~worktree~、~path~，资源项含 ~requester~、~other~、~resource~。仅单项 ~dispatch --force~、结构化派发项 ~force: true~ 和扩域 ~authority approve <request_id> --force~ 可请求并发写，默认关闭，不豁免资源、权限、沙箱或路径门禁。Core SHALL 检查每对双方的上游管理权；强制成功必须保留冲突事实与双方原有写权。强制派发的新任务 SHALL 在首条任务消息收到准入事实生成的可见说明，含对方、Worktree、交集与协调提示；原运行方通过 ~steer~ 收到事实，不重复通知，扩域及解除沿用 ~steer~。
 
 *** Scenario: A conflict report lists every visible pair and precise intersection
 - *WHEN* 一项请求与两个持有者相交，存在重复路径、目录包含文件、嵌套目录和未创建的派发项
@@ -141,6 +147,12 @@ CLI SHALL 对写域冲突返回可见双方与规范交集路径，逐对去重�
 *** Scenario: Forced dispatch reports overlap and preserves idempotency
 - *WHEN* 有权管理双方的上游在准入拒绝后用原请求键加 ~--force~ 重试，再重放相同请求
 - *THEN* 成功结果含完整可见清单，双方均保留交集写权；重放不重复派发或提醒。已提交后改变强制标志触发幂等冲突
+
+*** Scenario: Forced dispatch explains overlap in the first task message
+- *GIVEN* 有权上游对一项新任务指定 ~force: true~，其写域与已运行任务相交，另一项资源冲突仍存在，且调用者与部分主体之间不可见
+- *WHEN* 分别提交含未解决资源冲突的批次与仅有获准写域重叠的批次
+- *THEN* 前者整批不启动；后者成功保留双方写权，新任务首条任务消息只含可见对方、Worktree、交集与协调提示，原运行方仅通过 ~steer~ 收到事实
+- *AND* 不重复发送说明，不泄露不可见主体、路径或资源；解除与扩域生效仍单次通过 ~steer~ 通知，重放和拒绝不重复提醒
 
 *** Scenario: Structured force is explicit per conflicting item
 - *WHEN* 两个同批新项写域相交，先仅一项指定 ~force: true~，再两项均指定且上游具备管理权

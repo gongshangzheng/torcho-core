@@ -1,0 +1,16 @@
+%% tspec-fsm: mode=full slug=decision-cursor lifecycle=persistent
+stateDiagram-v2
+    direction TB
+
+    state "DecisionCursor: Cleared" as DC_Cleared
+    state "DecisionCursor: PendingQuestion" as DC_PendingQuestion
+
+    [*] --> DC_Cleared : InitDecisionCursor / node has no DecisionCursor
+    DC_Cleared --> DC_PendingQuestion : decision.start [node Active tree registered no cursor and path absent or incomplete] / Block node to Waiting decision_pending set cursor expires_at
+    DC_Cleared --> DC_Cleared : decision.start [explicit complete path from root ending at Leaf] / apply leaf action in same transaction without pending wait
+    DC_PendingQuestion --> DC_PendingQuestion : decision.answer [slug declared now_ms<expires_at NextTarget Question] / append chosen_path update current_question_id revision+1
+    DC_PendingQuestion --> DC_Cleared : decision.answer | decision.escalate | decision.tick [leaf action or nonempty reason or now_ms>=expires_at] / clear cursor and map Continue to Active Replan to Ready Cancel to Cancelled Escalate to Waiting needs_authority
+
+    note right of DC_PendingQuestion
+        DecisionTree and QuestionNode definitions are static validated data and have no independent mutable state or claim field. The only mutable decision state is DecisionCursor on NodeRow; the current QuestionNode is derived from cursor.current_question_id and answered questions from chosen_path. Expired or unknown-slug answers are rejected without mutation, and Node remains Waiting(decision_pending) until a leaf action, explicit escalation, or timeout_action converges it.
+    end note

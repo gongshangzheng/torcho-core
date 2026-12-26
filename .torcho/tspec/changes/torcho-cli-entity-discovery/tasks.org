@@ -55,7 +55,10 @@ Settlement: verifier；验证 gate、Child 视图与 snapshot 同读 AuthoritySt
 比较同文派发和补充消息的 Node 数、宿主投递方式及回传，不依赖交付文件。
 ** Criterion: Single and structured dispatch share the parent checkout
 对应 Scenario: Single and structured dispatch share the parent checkout
-核对单项、批量、复用与 fork 的 Worktree 身份，断言相交路径不产生部分派发。
+核对单项、批量、复用与 fork 的 Worktree 身份：确定写域共享当前树，无声明执行任务获得独立独占树，显式重试可改用不同独占树；断言冲突不产生部分派发、Core 不自动改道或迁移。
+** Criterion: Structured dispatch selects tasks explicitly across Changes
+对应 Scenario: Structured dispatch selects tasks explicitly across Changes
+在多个 Active Change 比较逐项显式选择任务的结构化批次、~task next~ 输出直传负例、资源与写域冲突整批零启动、原键显式重试；核对冲突中的双方、Worktree、路径或资源及权限过滤。
 ** Criterion: A child requests additional paths without granting itself access
 对应 Scenario: A child requests additional paths without granting itself access
 核对申请、上游可见列表、审批和沙箱生效前后的实际写域，自批失败。
@@ -65,6 +68,9 @@ Settlement: verifier；验证 gate、Child 视图与 snapshot 同读 AuthoritySt
 ** Criterion: Forced dispatch reports overlap and preserves idempotency
 对应 Scenario: Forced dispatch reports overlap and preserves idempotency
 核对默认拒绝、原键重试、双方可写、单次通知、提交后异载荷冲突及真实解除提醒。
+** Criterion: Forced dispatch explains overlap in the first task message
+对应 Scenario: Forced dispatch explains overlap in the first task message
+核对强制新任务首条消息由 Core 准入事实生成，包含可见对方、Worktree、交集与协调提示；原运行方以 ~steer~ 收到且不重发，扩域与解除单次通知；资源未解仍拒绝整批，隐藏对象不泄露。
 ** Criterion: Structured force is explicit per conflicting item
 对应 Scenario: Structured force is explicit per conflicting item
 核对同批双方显式指定、存量冲突逐项处理、权限不足时整批拒绝与全局标志误用。
@@ -307,7 +313,7 @@ Settlement: verifier；Agent 指引不推荐裸 ~hc~，hc 指引面向人类。
 在 ~crates/herdr-core/src/cli/output.rs~、各 CLI 错误路径与读取结果类型中统一输出分层和错误包络，保留既有 dispatch 退出码、Clap 用法码和 RpcError 码分类；错误 hint 从 C-10 元数据构造器生成真实命令。截断与不完整必须显式标明边界、省略量和定向续读参数，不把部分历史呈现为完整成功。
 ** Criterion: A conflict report lists every visible pair and precise intersection
 对应 Scenario: A conflict report lists every visible pair and precise intersection
-逐行对照文本表与 JSON，包含多持有者、目录交集、派发项标识、去重、权限过滤和强制成功的清单。
+逐行对照文本表与 JSON，包含双方、Worktree、路径或资源、多持有者、目录交集、派发项标识、去重、权限过滤和强制成功清单。
 ** Criterion: Plain errors keep stdout clean and give one actionable fix or wait
 对应 Scenario: Plain errors keep stdout clean and give one actionable fix or wait
 Settlement: machine；文本错误 stdout 为空，stderr 一条修复或等待事实。

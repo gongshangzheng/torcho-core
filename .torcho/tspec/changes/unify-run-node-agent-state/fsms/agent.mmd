@@ -1,0 +1,30 @@
+%% tspec-fsm: mode=full slug=agent lifecycle=terminating
+stateDiagram-v2
+    direction TB
+
+    state "Agent: Ready" as A_Ready
+    state "Agent: Idle" as A_Idle
+    state "Agent: Active" as A_Active
+    state "Agent: Failed" as A_Failed
+    state "Agent: Retired" as A_Retired
+
+    [*] --> A_Ready : CreateAgent [parent_agent_uuid tree valid and distinct agent_uuid] / persist Ready AgentRow
+    A_Ready --> A_Ready : EnqueueNode | RemoveQueuedNode [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue update state unchanged
+    A_Ready --> A_Active : DispatchStart [queue_entry_token_matches] / Active
+    A_Ready --> A_Failed : RuntimeFailed / clear queue ensure retention intent
+    A_Ready --> A_Retired : Retire / clear queue ensure retention intent
+    A_Idle --> A_Idle : EnqueueNode | RemoveQueuedNode [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue update state unchanged
+    A_Idle --> A_Active : DispatchStart [queue_entry_token_matches] / Active
+    A_Idle --> A_Failed : RuntimeFailed / clear queue ensure retention intent
+    A_Idle --> A_Retired : Retire / clear queue ensure retention intent
+    A_Active --> A_Active : EnqueueNode | RemoveQueuedNode [EnqueueNode holder match; RemoveQueuedNode only when not removing head] / queue update state unchanged
+    A_Active --> A_Idle : HeadEnded | RemoveQueuedNode [removing head with token match] / Idle
+    A_Active --> A_Failed : RuntimeFailed / clear queue ensure retention intent emit ExecutorLost for head
+    A_Active --> A_Retired : Retire / clear queue ensure retention intent emit ExecutorLost for head
+    A_Failed --> A_Failed : RuntimeFailed / exit_to Failed idempotent
+    A_Failed --> A_Retired : Retire / clear queue ensure retention intent
+    A_Retired --> [*] : Terminal / all events rejected
+
+    note right of A_Ready
+        Agent creation persists Ready directly. Created, Retiring and Quarantined states and the ProvisionSucceeded, RetireDrained, Quarantine, ResolveQuarantine, DeliverMessage and ConsumeMessage events are removed; Retire moves any non-retired state directly to Retired.
+    end note

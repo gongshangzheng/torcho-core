@@ -1,5 +1,4 @@
-%% tspec-fsm: mode=full target=unified-run-node-agent-state
-%% Node and Agent state machines after dead-state cleanup. Group collapses to constant Active and has no transitions.
+%% tspec-fsm: mode=full slug=node lifecycle=terminating
 stateDiagram-v2
     direction TB
 
@@ -12,15 +11,7 @@ stateDiagram-v2
     state "Node: Failed" as N_Failed
     state "Node: Cancelled" as N_Cancelled
 
-    state "Agent: Ready" as A_Ready
-    state "Agent: Idle" as A_Idle
-    state "Agent: Active" as A_Active
-    state "Agent: Failed" as A_Failed
-    state "Agent: Retired" as A_Retired
-
     [*] --> N_Pending : CreateNode [valid creation parameters and distinct node_uuid] / persist Pending NodeRow and RunRow with explicit references
-    [*] --> A_Ready : CreateAgent [parent_agent_uuid tree valid and distinct agent_uuid] / persist Ready AgentRow
-
     N_Pending --> N_Ready : DependenciesSatisfied / Ready
     N_Pending --> N_Cancelled : Cancel / Cancelled
     N_Ready --> N_Ready : ClaimBoardClaim [Group Active claim_board and acceptance_gate and member and permission/affinity match and leaf has no queue_reservation and CAS expected_node_revision expected_agent_revision match] / set queue_reservation enqueue Agent bind worktree revision+1
@@ -40,28 +31,9 @@ stateDiagram-v2
     N_Failed --> [*] : Terminal / failure evidence preserved
     N_Cancelled --> [*] : Terminal / cancellation evidence preserved
 
-    A_Ready --> A_Ready : EnqueueNode | RemoveQueuedNode [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue update state unchanged
-    A_Ready --> A_Active : DispatchStart [queue_entry_token_matches] / Active
-    A_Ready --> A_Failed : RuntimeFailed / clear queue ensure retention intent
-    A_Ready --> A_Retired : Retire / clear queue ensure retention intent
-    A_Idle --> A_Idle : EnqueueNode | RemoveQueuedNode [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue update state unchanged
-    A_Idle --> A_Active : DispatchStart [queue_entry_token_matches] / Active
-    A_Idle --> A_Failed : RuntimeFailed / clear queue ensure retention intent
-    A_Idle --> A_Retired : Retire / clear queue ensure retention intent
-    A_Active --> A_Active : EnqueueNode | RemoveQueuedNode [EnqueueNode holder match; RemoveQueuedNode only when not removing head] / queue update state unchanged
-    A_Active --> A_Idle : HeadEnded | RemoveQueuedNode [removing head with token match] / Idle
-    A_Active --> A_Failed : RuntimeFailed / clear queue ensure retention intent emit ExecutorLost for head
-    A_Active --> A_Retired : Retire / clear queue ensure retention intent emit ExecutorLost for head
-    A_Failed --> A_Failed : RuntimeFailed / exit_to Failed idempotent
-    A_Failed --> A_Retired : Retire / clear queue ensure retention intent
-    A_Retired --> [*] : Terminal / all events rejected
-
     note right of N_Ready
         Node owns the lifecycle state and decision cursor. Run is an attempt record with its own run_uuid that references node_uuid and agent_uuid explicitly; get, wait and kill address the Run by run_uuid and read the referenced Node state and Agent binding.
     end note
     note right of N_Waiting
         Pending decision cursors are reported by get and wait as decision_pending with the current question identifier and pending_hint. Waiting to Failed and Verifying to Ready via VerificationFailed are removed along with VerificationFailed.
-    end note
-    note right of A_Ready
-        Agent creation persists Ready directly. Created, Retiring and Quarantined states and the ProvisionSucceeded, RetireDrained, Quarantine, ResolveQuarantine, DeliverMessage and ConsumeMessage events are removed; Retire moves any non-retired state directly to Retired.
     end note

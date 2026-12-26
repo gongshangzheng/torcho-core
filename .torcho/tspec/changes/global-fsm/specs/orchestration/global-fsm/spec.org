@@ -2,16 +2,21 @@
 
 * Purpose
 
-定义 torcho-core 全局状态机文档的权威模型：以单个 Mermaid ~stateDiagram-v2~ 覆盖 Node、Agent、Group 三模式、DecisionTree 与 DecisionCursor、Worktree/写租约与恢复屏障，闭合记录转换事件、guard、效果与拒绝路径，并给出与真实源码和既有规格一致的边界。
+定义 torcho-core 全局状态机文档的权威模型：以七个独立的 Mermaid ~stateDiagram-v2~ 文件 覆盖 Node、Agent、Group 三模式、DecisionTree 与 DecisionCursor、Worktree/写租约与恢复屏障，闭合记录转换事件、guard、效果与拒绝路径，并给出与真实源码和既有规格一致的边界。
 
 * ADDED Requirements
 
 ** Requirement: Global FSM covers every torcho-core orchestration machine with stable IDs
-全局 FSM 模型 SHALL 以 Mermaid ~stateDiagram-v2~ 声明 Node、Agent、Group、DecisionTree、DecisionCursor、Worktree 绑定与 RecoveryBarrier 七类状态，并为每个状态提供稳定 ID 与显示标题；状态集合 MUST NOT 新增源码之外的可变状态，所有状态从初始转换可达且每个非终止状态有出边。
+全局 FSM 模型 SHALL 以 Mermaid ~stateDiagram-v2~ 声明 Node、Agent、Group、DecisionTree、DecisionCursor、Worktree 绑定与 RecoveryBarrier 七类状态，并为每个状态提供稳定 ID 与显示标题；状态集合 MUST NOT 新增源码之外的可变状态，所有状态从初始转换可达且每个非终止状态有出边。 每份 ~fsms/<slug>.mmd~ SHALL 声明与文件主名一致的 ~slug~、~mode=full~ 和本机 ~lifecycle~。
 
 *** Scenario: Every declared machine is reachable and closed
-- *WHEN* 审阅者打开 ~fsms/global-fsm.mmd~ 并检查顶层初始转换
+- *WHEN* 审阅者逐一检查 ~node~、~agent~、~group~、~decision-tree~、~decision-cursor~、~worktree~、~recovery-barrier~ 的初始转换
 - *THEN* Node 八状态、Agent 八状态、Group 三状态、DecisionTree 两状态、DecisionCursor 两状态、Worktree 四状态与 RecoveryBarrier 两状态均可达，终态为 Node 的 ~Completed~/~Failed~/~Cancelled~、Agent 的 ~Retired~ 与 Group 的 ~Archived~，其余组合由类型化拒绝闭合
+
+*** Scenario: 本机生命周期独立校验
+- *WHEN* Node、Agent、Group 声明 ~terminating~，其余四台声明 ~persistent~，各机都可达且无死锁和歧义
+- *THEN* 19 个终止型状态各自可到达本机终态，10 个持久型状态不需要终止边
+- *AND* 删除 Node 必要出口会报错；删除屏障唯一出边仍会报死锁，其他机器的终止边不能抵消错误
 
 *** Scenario: No invented states or modes
 - *WHEN* 审阅者对照 ~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 与模型状态
@@ -54,7 +59,7 @@ Node 模型 SHALL 准确反映八状态事件表与 ~apply_node_event~ 的 guard
 全局 FSM 文档与守卫说明 SHALL 使用八个工作角色 ~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~，并 MUST 注明 ~verifier~ 取代 ~tester~ 且移除 ~WorkRole::Worker~；权限档位 ~Role::Planner~、~Role::Reviewer~、~Role::Worker~ 保留。
 
 *** Scenario: Role vocabulary is consistent across artifacts
-- *WHEN* 审阅者检索 ~proposal.org~、~design.org~、~fsms/global-fsm.mmd~ 与两份 delta spec 的工作角色词
+- *WHEN* 审阅者检索 ~proposal.org~、~design.org~、~fsms/node.mmd~ 与两份 delta spec 的工作角色词
 - *THEN* 只出现上述八个角色，~tester~ 仅作为被更名的旧词说明，~WorkRole::Worker~ 仅作为被移除项说明，权限档位仍包含 ~Role::Worker~
 
 ** Requirement: Agent lifecycle and parent tree invariants are explicit

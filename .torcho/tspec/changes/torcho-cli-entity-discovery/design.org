@@ -41,7 +41,7 @@ flowchart TD
     F --> M[Remote machines]
 #+END_SRC
 
-- ~tspec~：离线需求规格、Change、Task、FSM 与逐条验收证据的唯一入口。Agent 用 ~tspec task next --change <id>~ 选任务、用 ~tspec instructions <key> --content~ 查制品/澄清指引；~tspec~ 不派生进程、不管终端。
+- ~tspec~：离线需求规格、Change、Task、FSM 与逐条验收证据的唯一入口。Agent 用 ~tspec task next~ 跨可见 Active Change 分组选候选，或用 ~--change <slug,...>~ 筛选，定向读取显式带 ~--change~；用 ~tspec instructions <key> --content~ 查制品或澄清指引。~tspec~ 不派生进程、不管终端。
 - ~torcho~：受管 Agent 的运行与编排入口，按实体设 scope，统一 ~list~。所有准入、角色、租约/独占写域、父子授权、Run 生命周期、Child 投影、Group、自动回传与结果日志查询都经它暴露给模型。
 - ~hc~：底层终端、进程、文件、机器连接与网络运行时。人类运维与直接终端脚本可继续使用原 ~hc~ 命令；*面向受管 Agent 的 Skill、Help、instructions、错误 hint、~next~ 提示和运行结果不推荐裸 ~hc~*。不按可执行文件名鉴权：无论请求来自 ~torcho~ CLI、~hc~ CLI 还是直连 RPC，Core 都按同一已认证 Principal、动作、资源、状态和有效权限裁决。
 - *底层复用与领域语义分离*：Torcho 直接调用 HC 的模块/内部函数/客户端通道（如同 crate 内 ~files~、~terminal~、~machines~ 模块），不起 ~hc~ 子进程解析文本，也不为所有 ~hc~ 命令机械做 ~torcho~ 镜像。A/B/C 分类只描述接口改动量，与“是否推荐模型调用”正交。
@@ -71,7 +71,7 @@ flowchart TD
 - 主体：规划/执行 Agent。输入：人类需求。动作：目标 ~tspec change new <name>~ 默认给三行内短提示且不写盘（需求已明确时 ~tspec change new <name> --clarified~）；~tspec instructions clarify --content~ 离线可读；查任务用 ~tspec task next --change <id>~ 与 ~tspec task tree --change <id>~。结果：拿到持久 Task 句柄与最小上下文，不依赖位置号。无合法动作：存在未决澄清问题时先向人提问，不创建执行 Run。权威归 tspec 235 ~tspec-cli-entity-discovery~ 与 tspec 233。
 
 *** DP-03 准入派发与初始权限声明（跨实体唯一入口）
-- 主体：具有 ~delegate:child~ 权限的父 Agent。输入：~torcho dispatch <checkout> <request-id>~（单任务参数、~--input~、~--input-file~ 三选一）。单项可声明 ~--role~、~--grant-read <path>~、~--grant-write <path>~（初始文件权限与后续 ~authority grant~ 同一契约）与 231 harness 参数。机器事实：已认证 Principal、父当前有效权限、Git checkout 与 Worktree 登记、目标机沙箱能力。动作：本地校验互斥参数（不发 RPC）；Core 在事务内逐项识别/复用 Worktree（首次自动登记，拒绝不写入，重放不重复登记）、计算子权限严格真子集、验证 OS 沙箱可强制实施、签发授权并创建/复用 Agent 与一次 Run。结果：逐项返回 Child 词组句柄、Run 词组句柄与 Worktree 句柄，不回显令牌或要求 UUID。失败：权限不窄、沙箱缺失或参数冲突时整体拒绝且零部分授权/零孤儿 Worktree 绑定。重复派发：同幂等键同载荷重放返回原结果；同键异载荷冲突；并发进行中返回 ~in_progress~（退出码 14）。
+- 主体：具有 ~delegate:child~ 权限的父 Agent。输入：~torcho dispatch <checkout> <request-id>~（单任务参数、~--input~、~--input-file~ 三选一）。每项可显式指定 Change 与 Task 或在无任务身份时给纯 Prompt，参数含 ~--role~、~--grant-read <path>~、~--grant-write <path>~、写域及 231 harness 参数；首批不接受把 ~task next~ 输出直接作为派发输入。机器事实：已认证 Principal、父当前有效权限、显式选择的 Task 前置、Git checkout 与 Worktree 登记、目标机沙箱能力、写域与资源占用。动作：本地校验互斥参数（不发 RPC）；Core 在事务内逐项识别或分配目标 Worktree（首次自动登记，拒绝不写入，重放不重复登记）、重验任务依赖、权限、路径、沙箱及共享资源，计算子权限严格真子集并创建或复用 Agent 与一次 Run。每项是独立可并行提交的派发目标，任一项未解决冲突使整批在创建子代理前拒绝。结果：逐项返回 Child、Run 与 Worktree 句柄，不要求 UUID。失败：写域冲突返回双方、Worktree 与路径，资源冲突返回双方与资源；可缩窄写域或显式指定不同独占 Worktree 重试，不自动改派或迁移运行方。权限、沙箱或参数冲突整体拒绝且零部分授权或孤儿绑定。重复派发：同幂等键同载荷重放返回原结果；同键异载荷冲突；并发进行中返回 ~in_progress~（退出码 14）。
 
 单项可重复 ~--files <pattern>~，结构化输入中的每项沿用 ~claim~。例如两个派发项分别声明以下写域：
 
@@ -82,7 +82,7 @@ flowchart TD
 ]
 #+END_SRC
 
-派发者当前检出是子代理的唯一目标，~<checkout>~ 只用于核对身份；~--fork~ 只派生会话，~--to~ 不改绑其他工作树的 Agent。单项 ~--files~ 与 ~--whole-repo~ 互斥。绑定 Task 时采用声明的写域，显式范围只能收窄。没有确定范围时项目只读，不将空列表解释为整树。父项可委派的初始写域随派发授权，不要求同路径的 ~--grant-write~；若另设授权上限则必须同时满足。仅权限重合不冲突，实际写域重叠才需处理。Core 默认拒绝未获许可的同批和存量重叠，不另建树重试。
+确定写域的执行派发默认共享派发者当前检出，~<checkout>~ 用于核对或识别目标；无写域声明的执行任务必须使用独立、独占的 Worktree，可显式指定已授权的兼容专用检出，省略目标时为该项分配新树。纯 Prompt 无写域时保持只读并可沿用当前树。~--fork~ 只派生上下文，~--to~ 复用已有 Agent 须核验绑定，不自动迁移。单项 ~--files~ 与 ~--whole-repo~ 互斥；绑定 Task 时采用其声明，显式范围只能收窄。父项可委派的初始写域随派发授权，不要求同路径的 ~--grant-write~；另设授权上限须同时满足。仅权限重合不冲突，实际写域重叠才处理。Core 默认拒绝未获许可的同批、存量写域或资源冲突；拒绝后不自动改道，调用者显式缩窄写域或指定不同独占树后可重试。Task 属性可投影同一派发参数，其定义归独立 Task 属性契约。
 
 **** 默认角色与单轮委托
 
@@ -120,25 +120,25 @@ torcho dispatch . req-01 --to blue-fox --files src/audio.rs
 
 #+BEGIN_EXAMPLE
 WRITE DOMAIN CONFLICT
-AGENT       AGENT       PATH
-blue-fox    amber-owl   src/audio.rs
-blue-fox    green-cat   src/audio.rs
+AGENT       OTHER       WORKTREE     PATH
+blue-fox    amber-owl   audio-tree   src/audio.rs
+blue-fox    green-cat   audio-tree   src/audio.rs
 #+END_EXAMPLE
 
 #+BEGIN_SRC json
-{"code":"write_domain_held","message":"WRITE DOMAIN CONFLICT","conflicts":[{"requester":"blue-fox","other":"amber-owl","path":"src/audio.rs"},{"requester":"blue-fox","other":"green-cat","path":"src/audio.rs"}]}
+{"code":"write_domain_held","message":"WRITE DOMAIN CONFLICT","conflicts":[{"requester":"blue-fox","other":"amber-owl","worktree":"audio-tree","path":"src/audio.rs"},{"requester":"blue-fox","other":"green-cat","worktree":"audio-tree","path":"src/audio.rs"}]}
 #+END_SRC
 
-先按可见范围过滤，再一次列出每对 Agent 的全部交集。文件优先于包含它的目录，目录取较小范围并以斜杠结尾。按无序双方和规范路径去重；同批双方按输入顺序呈现，未创建者用 ~item:1~ 等从 1 起的派发项标识。不可见项不泄露名称、路径或计数。普通拒绝退出非零，文本表写 stderr；强制成功保留正常结果并在 stdout 附相同清单，JSON 在原结果对象中附 ~conflicts~，不再输出第二个文档。清单只描述交集，不代表许可已生效。
+先按可见范围过滤，再一次列出每对 Agent 的全部冲突。写域冲突列双方、Worktree 与交集路径，文件优先于包含它的目录，目录取较小范围并以斜杠结尾；按无序双方、Worktree 和规范路径去重。资源冲突列双方与资源，~force~ 不豁免。同批双方按输入顺序，未创建者用 ~item:1~ 等从 1 起标识。不可见项不泄露名称、Worktree、路径、资源或计数。普通拒绝退出非零，文本写 stderr；强制成功在 stdout 附相同清单，JSON 在原结果对象中附 ~conflicts~，不再输出第二个文档。清单只描述冲突，不代表许可已生效。
 
 #+BEGIN_SRC sh
 torcho dispatch . req-01 --to blue-fox --files src/audio.rs --force
 torcho authority approve req-02 --force
 #+END_SRC
 
-~batch.dispatch~ 的单项参数映射到该项 ~force~ 布尔值；~--input~ 和 ~--input-file~ 只接受各项与 ~claim~ 同级的 ~force~，不接受全局覆盖。未指定为 false。相交的同批新项须双方显式指定；与存量冲突只要求新项指定。整批逐对核验上游管理权，任一失败则无部分准入。未提交的派发可沿用请求键加 ~--force~；已提交请求改变标志按幂等冲突处理。
+~batch.dispatch~ 的单项参数映射到该项 ~force~ 布尔值；~--input~ 和 ~--input-file~ 只接受各项与 ~claim~ 同级的 ~force~，不接受全局覆盖。未指定为 false。相交的同批新项须双方显式指定；与存量冲突只要求新项指定。整批逐对核验上游管理权，任一失败则无部分准入；任一权限、沙箱、路径保护、只读验收或资源冲突即使有 ~force~ 仍拒绝整批。未提交的派发可沿用原请求键、在缩窄写域或指定不同独占 Worktree 后重试；已提交请求改变标志按幂等冲突处理。
 
-~authority.approve~ 的 ~force~ 仅用于写域扩展。普通批准遇到冲突保留待批申请，上游可沿用申请标识强制审批。仅当 Core 确认生效时双方可同时写入交集；不自动移交或停止任何一方。重叠及解除事实由 Core 通过 ~steer~ 分别发给双方。~authority request~ 与 ~file write~ 均拒绝 ~--force~。叶子 Help 说明所有入口、并写的覆盖风险与不可绕过的门禁，错误提示不自动建议强制。
+~authority.approve~ 的 ~force~ 仅用于写域扩展。普通批准遇到冲突保留待批申请，上游可沿用申请标识强制审批。仅当 Core 确认生效时双方可同时写入交集；不自动移交或停止任何一方。强制派发生效时，受影响的新任务在首条任务消息收到 Core 从实际准入事实生成的说明，含可见对方、Worktree、路径和协调提示；原运行方通过 ~MessageQueue~ 的 ~steer~ 收到对应事实。扩域生效及重叠解除按每对任务通过 ~steer~ 通知双方，已有同一说明不重发。~authority request~ 与 ~file write~ 均拒绝 ~--force~。叶子 Help 说明所有入口、并写风险与不可绕过的门禁，错误提示不自动建议强制。
 
 *** DP-04 查看直属 Child 列表与详情
 - 主体：父代理。输入：~torcho child list~ 或 ~torcho child show <child-handle>~。机器事实：调用者直属主父边（含本地/远端 Agent 与 CMD）、Child 当前角色与状态、绑定 Worktree 及其 HEAD。动作：Core 按调用者权限过滤后投影。结果：列表列 ~CHILD TYPE ROLE STATE LATEST~（Agent 的 LATEST 为 Worktree HEAD commit message 首行、最多 48 Unicode 显示列，缺失显示 ~—~；CMD 为最近命令脱敏尾部最多两行、合计 120 列，无法确定归属时标未知）；默认不回显完整命令、环境变量、绝对路径或 UUID。~child show~ 额外给当前 Run 句柄、Worktree 句柄、通过 ~torcho file~ 访问的入口提示与调用者可用权限摘要，不输出裸 ~hc~ 命令。无合法动作：不可见句柄返回统一 ~not_found~。
@@ -508,7 +508,7 @@ For access rules, read `torcho instructions parent-child-files --content`.
 
 *** 第二层：torcho-core 与 torcho-spec 跨仓接口（8 条，保持原编号并更新状态）
 
-1. *任务选择与显式 Change*：Torcho 的 ~wait~ 回传/提示只给 ~tspec task next --change <id>~ 或 ~tspec task tree --change <id>~ 形状；tspec 负责任务挑选。状态：tspec 235 已设计 ~task next~ 与 ~task tree~，待 233 ~task-tree-and-cli-slimming~ 落定。
+1. *任务选择与显式 Change*：Torcho 的 ~wait~ 回传或提示可给 ~tspec task next~ 分组查询，定向读取与动作给 ~tspec task next --change <id>~ 或 ~tspec task tree --change <id>~ 形状；tspec 负责任务挑选，写命令始终显式单一 Change。状态：tspec 235 与 233 已设计跨 Change 只读分组、显式空组和筛选用途，待落定。
 2. *Task 句柄与身份类型*：Task 用显式 ~--change~ + 语义 slug/handle，UUID 由机器字段 ~id:<uuid>~ 显式输入；Torcho 的 Child/Run/Group/Worktree 用词组句柄。两仓都禁止把位置号或 8 位前缀当持久句柄。状态：tspec 235 与 233 已采纳稳定 ~:HANDLE:~ 方向，Torcho 侧需 233 修正 ~torcho-semantic-handles~ 旧 seq 文本。
 3. *逐项验收与证据*：tspec 拥有 Criterion ID、~:VERIFIER: script:<path>|intelligence~、三态脚本 verdict、Task 级 Evidence、认证 recorder、VERIFY 与 verdict；~tspec task submit~ 是唯一正常送验入口，Core 仅在 review/intelligence 待判项且无有效 fail/执行错误时复用 dispatch 服务；目标 Agent 忙碌时进任务队列。首条消息只交待判 Criterion 标题和可查询 ID；材料与脚本输出按权限查询。验收 CLI/输出无公开 attempt 输入或输出。Torcho 只交付运行结果与处置事实。状态：目标契约见共享最新决定（~item233-235-design-revision.md:57~，尤其 ~:61~、~:68~、~:83~）；Core 233 ~task-submit-verifier-runtime~ 是运行侧作者快照；已装 ~tspec 0.1.0~ 尚无 ~task criterion add --verifier~、脚本协议与 ~submit --input~ 接口，旧 ~task-criterion-evidence-contract~ 中的 hybrid/checker 契约需上游修订。
 4. *指引命名空间与语义键*：两仓各自 ~instructions <key>~ + ~--list~ / ~--content~、无 ~--full~、同预算公式（CJK 汉字 + 非汉字空白词）；各仓注册自身键，不跨仓共享运行时注册表。状态：tspec 235 已定；tspec 233 ~cli-instruction-registry~ 已把命令面、~--list~ 与退役顺序归 235，剩余对齐是 CJK+英文预算公式与 warning 格式（其 proposal 仍以 30 英文词为候选起点并把中文/混排计量列为 Open Questions，见 ~spec-revisions.org~ E）。
@@ -567,7 +567,7 @@ $ torcho wait
 <torcho id="t123">exit 0 - 12 tests passed</torcho>
 $ torcho get bright-heron
 run bright-heron  Completed  agent amber-fox  worktree silver-otter  exit 0
-$ tspec task next --change parser-fix
+$ tspec task next
 $ tspec task submit --change parser-fix <handle>
 #+END_EXAMPLE
 

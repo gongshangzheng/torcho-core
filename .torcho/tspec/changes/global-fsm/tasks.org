@@ -2,19 +2,21 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: leaf-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
-* TODO Author global FSM model, guard semantics and viewer consumption specs
+* TODO 按生命周期拆分全局状态机并迁移引用
 :PROPERTIES:
 :ID: 332aae0b-a723-454a-898f-f463509be5bf
 :FILES: .torcho/tspec/changes/global-fsm/**
 :END:
-Complete proposal.org, design.org, fsms/global-fsm.mmd, specs/orchestration/global-fsm/spec.org and specs/ui/torcho-viewer-global-fsm/spec.org against real core_sm, verify_state, roles, collab, decision tree, admission, workspace, barrier, recover and cli/orch sources without changing source code or running Cargo.
-** Acceptance Criteria
-All planning artifacts exist in Org syntax and the full FSM covers Node, Agent, Group modes, DecisionTree/DecisionCursor, Worktree/write lease and recovery barrier with torcho-viewer contract; docs use eight WorkRoles with verifier replacing tester and no WorkRole::Worker.
-* TODO Strict-validate global FSM artifacts and obtain independent verifier review
+按 ~design.org~ 的文件映射拆分七台机器，迁移状态引用和 Viewer 消费契约。保留旧基线，发布前检查后继 Change 的状态与写域差异。
+** Criteria
+*** 拆分无损
+对照 ~Scenario: Every declared machine is reachable and closed~ 和 ~Scenario: 按机器组合全局视图~，原有状态、转换和注释逐项一致，引用按本机短名和状态 ID 定位。
+* TODO 严格校验各机并复核发布边界
 :PROPERTIES:
 :ID: e61202bf-a080-48a9-82e6-0880d1fd61fd
 :FILES: .torcho/tspec/changes/global-fsm/**
 :END:
-Run tspec change validate global-fsm --strict, cross-check every state, guard, error kind and consumer contract clause against the cited source files, fix documentation findings, and hand the documentation-only change to an independent verifier without running Cargo or modifying business code.
-** Acceptance Criteria
-Strict validation passes with zero errors and warnings; independent verifier review confirms coverage of Node/Agent/Group/DecisionTree/Worktree/Barrier machines, eight-role verifier wording, and torcho-viewer read-only baseline contract with no source changes.
+使用支持生命周期的 ~tspec~ 在隔离副本检查完整模型与负例；主代理复核引用和后继合成顺序。未经授权不归档、不改基线。
+** Criteria
+*** 独立校验与视图隔离
+核对 ~Scenario: 本机生命周期独立校验~ 和 ~Scenario: Active change delta does not appear as baseline~，持久循环通过，缺失终止出口、死锁、不可达或歧义均被拒绝，未发布模型不混入基线。
