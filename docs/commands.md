@@ -53,6 +53,7 @@ More
   update [--from <file>]              swap in a local build (network update disabled)
   connect                     the API over stdin/stdout (ssh box hc connect)
   schema                      the API as JSON Schema, for app builders
+  design-principles           the design principles this binary embeds (--json)
 
 <t> is an address like t7 or t1b, or a name. In a terminal, attach, read, get,
 kill, rm, wait and interrupt pick one when it's left out.
@@ -102,6 +103,18 @@ Options:
       --json               JSON output even in a terminal
       --session <SESSION>  The hc session to reach, like HC_SESSION (one command that reads the same in sh, cmd and PowerShell)
   -h, --help               Print help
+```
+
+## hc design-principles
+
+```text
+Print the design principles this binary embeds (offline, read-only)
+
+Usage: hc design-principles [OPTIONS]
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
 ```
 
 ## hc events

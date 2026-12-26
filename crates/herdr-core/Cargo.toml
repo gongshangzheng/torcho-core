@@ -65,6 +65,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[build-dependencies]
+sha2 = "0.10"
+
 [dev-dependencies]
 iroh-relay = { version = "=1.5.0", default-features = false, features = ["server"] }
 rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs"] }

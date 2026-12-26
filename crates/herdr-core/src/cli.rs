@@ -15,6 +15,7 @@ use std::io::{IsTerminal, Read};
 mod config;
 mod agent;
 mod core_sm;
+mod design_principles;
 mod file;
 mod machine;
 mod network;
@@ -133,6 +134,8 @@ enum Cmd {
     },
     /// Every API method with its JSON Schema, for app builders.
     Schema,
+    /// Print the design principles this binary embeds (offline, read-only).
+    DesignPrinciples,
     /// Speak the protocol over stdin/stdout (`ssh box hc connect`).
     Connect {
         /// The hc session to reach, like HC_SESSION (one command that reads
@@ -361,6 +364,9 @@ fn bare(paths: &Paths, json: bool) -> Result<Option<Out>, RpcError> {
 /// `json`: print JSON (asked, or piped). `asked`: `--json` itself, not a
 /// program's argument that happens to read `--json`.
 fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcError> {
+    if let Some(Cmd::DesignPrinciples) = cmd {
+        return Ok(Some(design_principles::out()?));
+    }
     let paths = Paths::from_env()?;
     let Some(cmd) = cmd else {
         return bare(&paths, json);
@@ -572,6 +578,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             let human = serde_json::to_string_pretty(&r).unwrap_or_default();
             Out { json: r, human }
         }
+        Cmd::DesignPrinciples => unreachable!("design principles answer before resolving paths"),
         Cmd::Server { action: action @ (ServerCmd::Start | ServerCmd::Status | ServerCmd::Restart { .. }) } => {
             if let ServerCmd::Restart { fresh } = action {
                 restart(&paths, fresh)?;

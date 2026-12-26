@@ -43,6 +43,7 @@ More
   update [--from <file>]              swap in a local build (network update disabled)
   connect                     the API over stdin/stdout (ssh box hc connect)
   schema                      the API as JSON Schema, for app builders
+  design-principles           the design principles this binary embeds (--json)
 
 <t> is an address like t7 or t1b, or a name. In a terminal, attach, read, get,
 kill, rm, wait and interrupt pick one when it's left out.
