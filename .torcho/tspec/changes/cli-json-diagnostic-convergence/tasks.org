@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement typed CLI error renderer
+* DONE Implement typed CLI error renderer
 :PROPERTIES:
 :ID: cjd00001-0000-4000-8000-000000000001
 :HANDLE: implement-typed-cli-error-renderer
@@ -24,7 +24,26 @@
 :RECORDED_AT: 2026-12-26T18:50:07.487Z
 :END:
 Added ~crates/herdr-core/src/cli/orch/error.rs~ (~DiagnosticCode~ closed registry, ~CliDiagnostic~ sanitization, stderr JSON and <=2-line plain text renderers), routed ~cli/orch.rs~ and ~cli/orch/dispatch.rs~ through it, mapped ~unknown_harness~ to exit code ~2~ with ~field="harness"~ in ~rpc.rs~ and ~role_adapters.rs~, kept ~hc~ (~cli.rs~, ~help.txt~) untouched, and added missing ~barrier clear~ entry in ~cli/orch/tests.rs~. Verified serially: ~cargo test --locked -p herdr-core --lib orchestration::role_adapters::tests -- --test-threads=1~ (15 passed, 0 failed), ~cli::orch::tests~ (17 passed, 0 failed), ~cli_output_slimming~ (5 passed, 0 failed), ~cli_docs~ (3 passed, 0 failed), ~batch_dispatch~ (7 passed, 0 failed), ~skill~ (25 passed, 0 failed), ~orchestration_cli_convergence~ (20 passed, 0 failed), ~orchestration_cli_convergence_dispatch~ (6 passed, 0 failed).
-* VERIFY Resolve Item 229 and Item 231 diagnostic overlap
+*** [PASS] 2026-12-26T18:54:37.571Z Independent verification PASS on 4ac8a4f3 (a1bad13f): typed torcho DiagnosticCode registry, exit parity, and 98/98 tests
+:PROPERTIES:
+:ID: d10fa8b9-16c4-4718-9629-6ba627d6337e
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 223416de784ad775d15415da268a9b52b11101dff1b14ed01c5931893986ff30
+:RECORDED_AT: 2026-12-26T18:54:37.571Z
+:END:
+Recorder: core-verify-20. Reviewed commit a1bad13f (merged at 4ac8a4f3) against ~cjd00001~ Criteria and ~cli-json-diagnostics~ specs: closed 29-variant ~DiagnosticCode~ registry and ~CliDiagnostic~ renderer in ~crates/herdr-core/src/cli/orch/error.rs~ round-trip every code with exact ~RpcError::exit_code()~ parity, map unknown/~internal~ to ~internal_error~ (exit 1) and ~runtime_unavailable~ to ~unavailable~ (exit 5), emit single-line JSON on stderr with empty stdout under ~--json~ and <=2-line sanitized plain stderr otherwise; ~unknown_harness~ returns exit 2 with ~field="harness"~ across ~role_adapters.rs~, ~rpc.rs~, and ~cli/orch.rs~; ~hc~ and ~config list~ untouched; ~barrier clear~ entry added to ~cli/orch/tests.rs~. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~role_adapters::tests~ (15/15); ~cli::orch::tests~ (17/17); ~cli_output_slimming~ (5/5); ~cli_docs~ (3/3); ~batch_dispatch~ (7/7); ~skill~ (25/25); ~orchestration_cli_convergence~ (20/20); ~orchestration_cli_convergence_dispatch~ (6/6); ~tspec change validate cli-json-diagnostic-convergence --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T18:54:37.709Z Accepted by core-verify-20
+:PROPERTIES:
+:ID: b5a81fa8-cb7b-44a1-b87f-24870c4f269a
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 223416de784ad775d15415da268a9b52b11101dff1b14ed01c5931893986ff30
+:RECORDED_AT: 2026-12-26T18:54:37.709Z
+:RECORDER: core-verify-20
+:END:
+Accepted by core-verify-20 after independent verification.
+* DONE Resolve Item 229 and Item 231 diagnostic overlap
 :PROPERTIES:
 :ID: cjd00000-0000-4000-8000-000000000000
 :HANDLE: resolve-item-229-and-item-231-diagnostic-overlap
@@ -43,6 +62,25 @@ Added ~crates/herdr-core/src/cli/orch/error.rs~ (~DiagnosticCode~ closed registr
 :RECORDED_AT: 2026-12-26T18:50:07.214Z
 :END:
 Both Item 229 (~d43cce3c~) and Item 231 (~role_adapters::launch_argv~ and ~--harness/--model/--effort~) are already merged on ~origin/master~ (~6d87ab65~). Settled contract: retain stderr ~{"error":{"kind","message","hint"}}~ and ~dispatch~ ~{"status":"refused","error":...}~; scope strictly to ~torcho~ (leaving ~hc~ ~cli.rs~, ~help.txt~, piped JSON, and ~config list~ unchanged); plain stderr keeps ~error:~ plus optional ~hint:~ (at most 2 lines); ~unknown_harness~ maps to exit code ~2~ with ~field="harness"~. Updated ~proposal.org~, ~design.org~, ~spec.org~, ~tasks.org~, and ~supervision.md~; ~tspec change validate cli-json-diagnostic-convergence --strict --no-cache~ passed.
+*** [PASS] 2026-12-26T18:54:37.299Z Independent verification PASS on 4ac8a4f3 (a1bad13f): Item 229/231 diagnostic contract resolution confirmed
+:PROPERTIES:
+:ID: 9d5fc158-18f8-461b-af35-4fce1e7d1afd
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: cc0a9065cb3e8776e0f3d83506c59a466986017cd53a4b72af0bb8e205d5148a
+:RECORDED_AT: 2026-12-26T18:54:37.299Z
+:END:
+Recorder: core-verify-20. Reviewed commit a1bad13f (merged at 4ac8a4f3) against ~cjd00000~ Criteria and settled autonomous decisions: Item 229 stderr ~{"error":{"kind","message","hint"}}~ and dispatch ~{"status":"refused","error":...}~ preserved; plain stderr kept to ~error:~ plus optional ~hint:~ (at most 2 lines); scoped strictly to ~torcho~ (~hc~ ~cli.rs~, ~help.txt~, and ~config list~ untouched); ~unknown_harness~ mapped to exit code ~2~ with ~error.field="harness"~; ~supervision.md~ updated consistently. Verified with ~tspec change validate cli-json-diagnostic-convergence --strict --no-cache~ (valid) and serial Cargo suite (98/98 passed). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T18:54:37.435Z Accepted by core-verify-20
+:PROPERTIES:
+:ID: 780034d3-fb5b-46ec-9674-08212e47ffd4
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: cc0a9065cb3e8776e0f3d83506c59a466986017cd53a4b72af0bb8e205d5148a
+:RECORDED_AT: 2026-12-26T18:54:37.435Z
+:RECORDER: core-verify-20
+:END:
+Accepted by core-verify-20 after independent verification.
 * TODO Verify installed CLI diagnostics
 :PROPERTIES:
 :ID: cjd00002-0000-4000-8000-000000000002
