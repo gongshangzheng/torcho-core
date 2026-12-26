@@ -171,6 +171,10 @@ pub(super) fn batch_view(st: &crate::runtime::State, record: &crate::orchestrati
                     .map(|agent| agent.handle.clone()),
                 worktree_uuid: item.worktree_uuid.clone(),
                 terminal: item.reserved_terminal_id.clone(),
+                terminal_label: item
+                    .reserved_terminal_id
+                    .as_deref()
+                    .and_then(|addr| st.reg.resolve_terminal_label_by_address(addr)),
                 attempt: item.attempt,
                 state: item.state,
                 stage: item.stage.clone(),

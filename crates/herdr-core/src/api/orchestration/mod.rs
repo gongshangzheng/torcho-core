@@ -178,7 +178,7 @@ pub(super) fn pending_decision(
     })
 }
 
-fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunView {
+pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunView {
     let deterministic = deterministic_result_for_run(st, record);
     let node = st.and_then(|s| s.orchestration.core.state().nodes.get(&record.node_uuid));
     let decision_pending = st.and_then(|s| node.and_then(|node| pending_decision(s.orchestration.core.state(), node)));
@@ -200,6 +200,8 @@ fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunVie
         survival: wire(&record.survival),
         reclaim_policy: wire(&record.reclaim_policy),
         terminal: record.terminal.clone(),
+        terminal_label: st
+            .and_then(|s| record.terminal.as_deref().and_then(|addr| s.reg.resolve_terminal_label_by_address(addr))),
         workspace_id: record.workspace_id.clone(),
         machine: record.machine.clone(),
         change: record.task.change.clone(),

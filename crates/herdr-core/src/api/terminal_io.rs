@@ -97,9 +97,13 @@ pub(super) async fn read(
             None => core.stitch(id, lines).await,
         };
         let result = match capture {
-            Some((text, complete, why)) => {
-                ReadResult { text, complete, how: "stitched".into(), why: why.map(Into::into) }
-            }
+            Some((text, complete, why)) => ReadResult {
+                text,
+                complete,
+                how: "stitched".into(),
+                why: why.map(Into::into),
+                terminal_label: core.lock().reg.terminal_label_view(id),
+            },
             None => {
                 let st = core.lock();
                 if let Some(check) = &check {
@@ -113,7 +117,13 @@ pub(super) async fn read(
                     .and_then(|t| t.status.as_ref())
                     .filter(|s| matches!(s.state.as_str(), "working" | "blocked" | "error"))
                     .map(|s| s.state.clone());
-                ReadResult { text, complete: false, how: "screen".into(), why }
+                ReadResult {
+                    text,
+                    complete: false,
+                    how: "screen".into(),
+                    why,
+                    terminal_label: st.reg.terminal_label_view(id),
+                }
             }
         };
         core.flush_observed().await?;
@@ -146,6 +156,7 @@ pub(super) async fn read(
             complete,
             how: if lines == 0 { "screen" } else { "history" }.into(),
             why: None,
+            terminal_label: st.reg.terminal_label_view(id),
         }
     };
     core.flush_observed().await?;

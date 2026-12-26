@@ -126,6 +126,8 @@ pub struct BatchItemView {
     pub worktree_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_label: Option<crate::terminals::TerminalLabel>,
     pub attempt: Option<u32>,
     pub state: BatchItemState,
     pub stage: Option<String>,
@@ -194,6 +196,7 @@ pub fn batch_get(
                         agent_handle: None,
                         worktree_uuid: i.worktree_uuid.clone(),
                         terminal: i.reserved_terminal_id.clone(),
+                        terminal_label: None,
                         attempt: i.attempt,
                         state: i.state,
                         stage: i.stage.clone(),
@@ -505,6 +508,9 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         survival: "ephemeral_parent".into(),
         reclaim_policy: "when_done".into(),
         terminal: item.and_then(|item| item.reserved_terminal_id.clone()),
+        terminal_label: item
+            .and_then(|item| item.reserved_terminal_id.as_deref())
+            .and_then(|addr| st.reg.resolve_terminal_label_by_address(addr)),
         workspace_id: item.and_then(|item| item.worktree_uuid.clone()),
         machine: None,
         change: String::new(),
@@ -612,6 +618,8 @@ pub fn batch_get_from_core(core: Ctx<'_>, store_id: &str, ids: &[String]) -> Res
                     })
                     .and_then(|row| row.reserved_terminal_id.clone());
             }
+            item.terminal_label =
+                item.terminal.as_deref().and_then(|addr| st.reg.resolve_terminal_label_by_address(addr));
             if let Some(result) = item.node_uuid.as_deref().and_then(|node| state.deterministic_results.get(node)) {
                 item.ended = Some(result.ended);
                 item.outcome = Some(result.outcome.clone());

@@ -9,6 +9,28 @@ use std::collections::BTreeMap;
 pub const RETAIN_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MAX_FINISHED: usize = 500;
 pub const KEEP_RETRY_MS: u64 = 1500;
+pub const SPACE_LABEL: &str = "herdr.space";
+pub const KIND_LABEL_TAKEN: &str = "label_taken";
+pub const KIND_LABEL_FORBIDDEN: &str = "forbidden";
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelSource {
+    Generated,
+    Caller,
+    Workspace,
+    Dispatch,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct TerminalLabel {
+    pub label: String,
+    pub space: String,
+    pub source: LabelSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    pub terminal_id: String,
+}
 
 fn sized_by_default() -> bool {
     true
@@ -19,6 +41,8 @@ pub struct Terminal {
     /// `t7`: this terminal forever on this core.
     pub address: String,
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_label: Option<TerminalLabel>,
     pub labels: BTreeMap<String, String>,
     pub argv: Vec<String>,
     pub cwd: String,
@@ -367,6 +391,7 @@ impl Registry {
             Terminal {
                 address: address(id),
                 name: new.name,
+                terminal_label: None,
                 labels: new.labels.into_iter().filter(|(_, v)| !v.is_empty()).collect(),
                 argv: new.argv,
                 cwd: new.cwd,
@@ -466,6 +491,117 @@ impl Registry {
         found
             .map(Terminal::id)
             .ok_or_else(|| RpcError::new("not_found", format!("no terminal {local:?}"), "see `hc ls --all`"))
+    }
+
+    pub fn assign_terminal_label(
+        &mut self,
+        id: u32,
+        space: &str,
+        desired: Option<&str>,
+        source: LabelSource,
+        owner: Option<&str>,
+    ) -> Result<TerminalLabel, RpcError> {
+        check_space(space)?;
+        let (address, existing_owner) = match self.terminals.get(&id).filter(|t| t.is_live()) {
+            Some(t) => (t.address.clone(), t.terminal_label.as_ref().and_then(|tl| tl.owner.clone())),
+            None => {
+                return Err(RpcError::new(
+                    "not_found",
+                    format!("no live terminal {}", address(id)),
+                    "create the terminal before assigning its label",
+                ));
+            }
+        };
+        if let Some(current_owner) = existing_owner.as_deref()
+            && owner != Some(current_owner)
+        {
+            return Err(RpcError::new(
+                KIND_LABEL_FORBIDDEN,
+                format!("terminal {address} label is owned by {current_owner:?}"),
+                "use the owning principal or keep the existing label",
+            ));
+        }
+        let (label, effective_source) = match desired {
+            Some(raw) => {
+                check_label_value(raw)?;
+                if let Some(other) = self.terminals.values().find(|t| {
+                    t.is_live()
+                        && t.id() != id
+                        && t.terminal_label.as_ref().is_some_and(|tl| tl.space == space && tl.label == raw)
+                }) {
+                    return Err(RpcError::new(
+                        KIND_LABEL_TAKEN,
+                        format!("label {raw:?} in space {space:?} is already bound to {}", other.address),
+                        format!("use {} or pick another label", other.address),
+                    ));
+                }
+                (raw.to_string(), source)
+            }
+            None => (address.clone(), LabelSource::Generated),
+        };
+        let bound = TerminalLabel {
+            label,
+            space: space.to_string(),
+            source: effective_source,
+            owner: owner.map(str::to_string),
+            terminal_id: address,
+        };
+        self.terminals.get_mut(&id).expect("checked live").terminal_label = Some(bound.clone());
+        Ok(bound)
+    }
+
+    /// Resolves a live terminal strictly by `(space, label)`; deleted or finished
+    /// terminals never match and never fall back to historical entries.
+    pub fn resolve_by_label(&self, space: &str, label: &str) -> Result<u32, RpcError> {
+        if space.trim().is_empty() || label.trim().is_empty() {
+            return Err(RpcError::new(
+                "not_found",
+                format!("no live terminal with label {label:?} in space {space:?}"),
+                "use the terminal identity directly",
+            ));
+        }
+        self.terminals
+            .values()
+            .find(|t| {
+                t.is_live()
+                    && t.terminal_label
+                        .as_ref()
+                        .is_some_and(|tl| tl.space == space && tl.label == label && tl.terminal_id == t.address)
+            })
+            .map(Terminal::id)
+            .ok_or_else(|| {
+                RpcError::new(
+                    "not_found",
+                    format!("no live terminal with label {label:?} in space {space:?}"),
+                    "use the terminal identity directly",
+                )
+            })
+    }
+
+    pub fn resolve_terminal_label(&self, id: u32) -> Result<TerminalLabel, RpcError> {
+        let Some(t) = self.terminals.get(&id).filter(|t| t.is_live()) else {
+            return Err(RpcError::new(
+                "not_found",
+                format!("no live terminal {}", address(id)),
+                "use a live terminal identity",
+            ));
+        };
+        match t.terminal_label.as_ref() {
+            Some(tl) if tl.terminal_id == t.address => Ok(tl.clone()),
+            _ => Err(RpcError::new(
+                "not_found",
+                format!("terminal {} has no bound label", t.address),
+                "assign a label through core before resolving it",
+            )),
+        }
+    }
+
+    pub fn terminal_label_view(&self, id: u32) -> Option<TerminalLabel> {
+        self.resolve_terminal_label(id).ok()
+    }
+
+    pub fn resolve_terminal_label_by_address(&self, addr: &str) -> Option<TerminalLabel> {
+        parse_id(addr).and_then(|id| self.terminal_label_view(id))
     }
 
     pub fn finish(&mut self, id: u32, code: Option<i32>, signal: Option<i32>, reason: &str, now_ms: u64) {
@@ -615,6 +751,27 @@ fn is_zero(n: &u64) -> bool {
 fn check_label_key(key: &str) -> Result<(), RpcError> {
     if key.is_empty() || key.contains('=') {
         return Err(RpcError::invalid_params(format!("bad label key {key:?}")));
+    }
+    Ok(())
+}
+
+pub fn check_label_value(label: &str) -> Result<(), RpcError> {
+    let valid_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let starts_valid = label.starts_with(|c: char| c.is_ascii_alphanumeric());
+    if !starts_valid || label.len() > 64 || !label.chars().all(valid_char) {
+        return Err(RpcError::invalid_params(format!(
+            "bad label {label:?}: use 1-64 of a-z A-Z 0-9 - _ . starting with a letter or digit"
+        )));
+    }
+    Ok(())
+}
+
+pub fn check_space(space: &str) -> Result<(), RpcError> {
+    if space.is_empty()
+        || space.len() > 128
+        || space.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '='))
+    {
+        return Err(RpcError::invalid_params(format!("bad space {space:?}")));
     }
     Ok(())
 }
@@ -848,5 +1005,89 @@ mod tests {
         assert_eq!(record.observations.len(), 1, "the mismatch is retained");
         assert_eq!(record.observe(placement(&target)), Observed::Placement);
         assert_eq!(record.outcome, Some(LaunchOutcome::Launched));
+    }
+
+    #[test]
+    fn terminal_label_enforces_uniqueness_owner_spaces_and_identity_authority() {
+        let mut reg = Registry::default();
+        let t1 = reg.create(new(None), 1000).unwrap();
+        let t2 = reg.create(new(None), 1001).unwrap();
+        let t3 = reg.create(new(None), 1002).unwrap();
+
+        let bound = reg
+            .assign_terminal_label(t1, "ws-1", Some("planner-1"), LabelSource::Workspace, Some("owner-a"))
+            .unwrap();
+        assert_eq!(
+            bound,
+            TerminalLabel {
+                label: "planner-1".into(),
+                space: "ws-1".into(),
+                source: LabelSource::Workspace,
+                owner: Some("owner-a".into()),
+                terminal_id: address(t1),
+            }
+        );
+        assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap(), t1);
+        assert_eq!(reg.resolve_terminal_label_by_address(&address(t1)), Some(bound.clone()));
+        assert_eq!(reg.resolve_terminal_label_by_address("planner-1"), None, "labels are not identities");
+
+        // Duplicate in the same space fails and points to existing identity without renaming.
+        let dup = reg
+            .assign_terminal_label(t2, "ws-1", Some("planner-1"), LabelSource::Dispatch, Some("owner-a"))
+            .unwrap_err();
+        assert_eq!(dup.kind, KIND_LABEL_TAKEN);
+        assert!(dup.message.contains(&address(t1)), "{}", dup.message);
+        assert_eq!(reg.terminal_label_view(t2), None);
+
+        // Wrong owner cannot overwrite an owned label.
+        let denied = reg
+            .assign_terminal_label(t1, "ws-1", Some("other"), LabelSource::Caller, Some("owner-b"))
+            .unwrap_err();
+        assert_eq!(denied.kind, KIND_LABEL_FORBIDDEN);
+        assert_eq!(reg.resolve_terminal_label(t1).unwrap(), bound);
+
+        // Same label in another space is valid and preserves its own space and owner.
+        let other_space = reg
+            .assign_terminal_label(t2, "ws-2", Some("planner-1"), LabelSource::Dispatch, Some("owner-b"))
+            .unwrap();
+        assert_eq!(other_space.space, "ws-2");
+        assert_eq!(other_space.terminal_id, address(t2));
+        assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap(), t1);
+        assert_eq!(reg.resolve_by_label("ws-2", "planner-1").unwrap(), t2);
+
+        // Generated label uses permanent terminal address with zero random suffix.
+        let generated = reg.assign_terminal_label(t3, "ws-1", None, LabelSource::Caller, None).unwrap();
+        assert_eq!(generated.label, address(t3));
+        assert_eq!(generated.source, LabelSource::Generated);
+        assert_eq!(generated.terminal_id, address(t3));
+
+        // Finishing/removing the terminal releases the label and rejects stale lookups.
+        reg.finish(t1, Some(0), None, "exited", 1010);
+        assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap_err().kind, "not_found");
+        assert_eq!(reg.resolve_terminal_label(t1).unwrap_err().kind, "not_found");
+        assert_eq!(reg.terminal_label_view(t1), None);
+
+        let rebound = reg
+            .assign_terminal_label(t3, "ws-1", Some("planner-1"), LabelSource::Dispatch, Some("owner-c"))
+            .unwrap();
+        assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap(), t3);
+        assert_eq!(rebound.terminal_id, address(t3));
+
+        reg.terminals.remove(&t3);
+        assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap_err().kind, "not_found");
+        assert_eq!(reg.resolve_terminal_label_by_address(&address(t3)), None);
+
+        // Invalid label and space values fail closed.
+        for bad in ["", "bad label", "a/b", "-lead", "a=b", &"a".repeat(65)] {
+            assert_eq!(check_label_value(bad).unwrap_err().kind, "invalid_params", "{bad:?}");
+        }
+        for bad in ["", "ws 1", "ws/1", "ws=1"] {
+            assert_eq!(check_space(bad).unwrap_err().kind, "invalid_params", "{bad:?}");
+        }
+
+        // Mismatched terminal_id inside a persisted label fails closed.
+        reg.terminals.get_mut(&t2).unwrap().terminal_label.as_mut().unwrap().terminal_id = address(t1);
+        assert_eq!(reg.resolve_terminal_label(t2).unwrap_err().kind, "not_found");
+        assert_eq!(reg.resolve_by_label("ws-2", "planner-1").unwrap_err().kind, "not_found");
     }
 }

@@ -1104,6 +1104,16 @@
               "null"
             ]
           },
+          "terminal_label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "worktree_uuid": {
             "type": [
               "string",
@@ -2919,6 +2929,15 @@
         ],
         "type": "object"
       },
+      "LabelSource": {
+        "enum": [
+          "generated",
+          "caller",
+          "workspace",
+          "dispatch"
+        ],
+        "type": "string"
+      },
       "LatestCommitView": {
         "properties": {
           "short": {
@@ -4609,6 +4628,16 @@
             "description": "\"screen\", \"history\", or \"stitched\" (a full-screen app, read by scrolling it).",
             "type": "string"
           },
+          "terminal_label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
             "type": "string"
           },
@@ -5286,6 +5315,16 @@
               "null"
             ]
           },
+          "terminal_label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "type": "string"
           },
@@ -5543,6 +5582,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "terminal_label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalLabel"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "title": {
@@ -6533,6 +6582,16 @@
               "null"
             ]
           },
+          "terminal_label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "type": "string"
           },
@@ -6604,6 +6663,35 @@
         "required": [
           "id",
           "ok"
+        ],
+        "type": "object"
+      },
+      "TerminalLabel": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/LabelSource"
+          },
+          "space": {
+            "type": "string"
+          },
+          "terminal_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "space",
+          "source",
+          "terminal_id"
         ],
         "type": "object"
       },
