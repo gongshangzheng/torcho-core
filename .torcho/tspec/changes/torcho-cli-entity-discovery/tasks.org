@@ -8,6 +8,7 @@
 * TODO Implement word-pair handles, read scopes, and one effective authority source
 :PROPERTIES:
 :ID: 112c0b0c-c411-40fe-9196-8df21840d99c
+:HANDLE: implement-word-pair-handles-read-scopes-and-one-effective-authority-source
 :RESOURCES: shared-cargo
 :END:
 在 ~orchestration/handles.rs~、相关 CoreStore 记录、~api/orchestration/{handles,run,batch_read,terminal_io,agent_list,mod}.rs~、~api/types/orchestration.rs~ 与 ~orchestration/roles.rs~ 实现 C-01、C-02、C-03 的读侧与 C-06 的有效授权源部分，并按 233 ~design-principles-runtime-boundary~ 的句柄与统一门禁原则对齐，不为 233 旧 seq 文本另建第二套解析。先做纯分配/墓碑/解析存储测试，再接隔离 Core 读路径测试。
@@ -43,6 +44,7 @@ Settlement: verifier；验证 gate、Child 视图与 snapshot 同读 AuthoritySt
 * TODO Implement child lifecycle, run cancellation, group identity, and authority write paths
 :PROPERTIES:
 :ID: 7c97593b-2755-4459-8173-84dc6a0f1b04
+:HANDLE: implement-child-lifecycle-run-cancellation-group-identity-and-authority-write-paths
 :DEPENDS_ON: 112c0b0c-c411-40fe-9196-8df21840d99c
 :RESOURCES: shared-cargo
 :END:
@@ -127,6 +129,7 @@ Settlement: verifier；覆盖共享、无专属引用与运行关联 Evidence �
 * TODO Expose run log and unified worktree file read/write through Core
 :PROPERTIES:
 :ID: bc23a9a8-4922-441a-a147-6c6bff5082f6
+:HANDLE: expose-run-log-and-unified-worktree-file-read-write-through-core
 :DEPENDS_ON: 7c97593b-2755-4459-8173-84dc6a0f1b04
 :RESOURCES: shared-cargo
 :END:
@@ -187,6 +190,7 @@ Settlement: machine；进程审计证明无 ~hc~ 子进程且边界校验在目�
 * TODO Implement automatic return, aggregate wait, and report disposition
 :PROPERTIES:
 :ID: b852f27b-978b-4716-9639-00dcfbcac647
+:HANDLE: implement-automatic-return-aggregate-wait-and-report-disposition
 :DEPENDS_ON: bc23a9a8-4922-441a-a147-6c6bff5082f6
 :RESOURCES: shared-cargo
 :END:
@@ -208,6 +212,7 @@ Settlement: verifier；确认交付/处置后任务仍由 tspec Criterion 结算
 * TODO Migrate the Torcho CLI to one scope per entity and one entry per action
 :PROPERTIES:
 :ID: c34392b4-5dcc-4690-a474-8ca7bcc615bd
+:HANDLE: migrate-the-torcho-cli-to-one-scope-per-entity-and-one-entry-per-action
 :DEPENDS_ON: b852f27b-978b-4716-9639-00dcfbcac647
 :RESOURCES: shared-cargo
 :END:
@@ -288,6 +293,7 @@ Settlement: machine；核对 94 个现有 RPC 与返回形状兼容。
 * TODO Generate help, completion, hints, and guard text from one command definition
 :PROPERTIES:
 :ID: deef04ea-2ac5-4e73-a7ec-204743d4f4ce
+:HANDLE: generate-help-completion-hints-and-guard-text-from-one-command-definition
 :DEPENDS_ON: c34392b4-5dcc-4690-a474-8ca7bcc615bd
 :RESOURCES: shared-cargo
 :END:
@@ -312,6 +318,7 @@ help 行数与字节上限、scope 一句话摘要和叶子例子均成为测试
 * TODO Add offline instructions and single-source Skill templates
 :PROPERTIES:
 :ID: fe252b1a-7e3e-477b-b695-ff08f285f338
+:HANDLE: add-offline-instructions-and-single-source-skill-templates
 :DEPENDS_ON: deef04ea-2ac5-4e73-a7ec-204743d4f4ce
 :RESOURCES: shared-cargo
 :END:
@@ -402,6 +409,7 @@ Settlement: verifier；Agent 指引不推荐裸 ~hc~，hc 指引面向人类。
 * TODO Make plain, JSON, and truncated output non-misleading
 :PROPERTIES:
 :ID: 80b79cb2-61a7-4cb9-b3bc-46e28027928d
+:HANDLE: make-plain-json-and-truncated-output-non-misleading
 :DEPENDS_ON: fe252b1a-7e3e-477b-b695-ff08f285f338
 :RESOURCES: shared-cargo
 :END:
@@ -423,6 +431,7 @@ Settlement: verifier；截断、不完整、省略量与续读入口不静默丢
 * TODO Run the shared drills and cross-agent installed acceptance
 :PROPERTIES:
 :ID: abd240ad-7d8e-46cc-9318-073e3837c970
+:HANDLE: run-the-shared-drills-and-cross-agent-installed-acceptance
 :DEPENDS_ON: 80b79cb2-61a7-4cb9-b3bc-46e28027928d
 :RESOURCES: shared-cargo
 :END:
@@ -442,6 +451,7 @@ Settlement: verifier；先过最小权限负例，再扩大到本地/远端 Chil
 * TODO Reconcile the revision list, independently review, and archive in order
 :PROPERTIES:
 :ID: 12b27b7a-3e97-44a4-8bc0-ac369a6ff219
+:HANDLE: reconcile-the-revision-list-independently-review-and-archive-in-order
 :DEPENDS_ON: abd240ad-7d8e-46cc-9318-073e3837c970
 :RESOURCES: shared-cargo
 :END:

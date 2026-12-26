@@ -6,6 +6,7 @@
 * TODO Implement child projection and result lifecycle
 :PROPERTIES:
 :ID: crr00001-0000-4000-8000-000000000001
+:HANDLE: implement-child-projection-and-result-lifecycle
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/runtime
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Verify run logs and remote delivery
 :PROPERTIES:
 :ID: crr00002-0000-4000-8000-000000000002
+:HANDLE: verify-run-logs-and-remote-delivery
 :DEPENDS_ON: crr00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1

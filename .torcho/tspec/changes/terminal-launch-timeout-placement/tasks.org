@@ -6,6 +6,7 @@
 * TODO Implement launch observation closure
 :PROPERTIES:
 :ID: tlt00001-0000-4000-8000-000000000001
+:HANDLE: implement-launch-observation-closure
 :FILES: crates/herdr-core/src/terminals.rs,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Verify installed launch on local and remote
 :PROPERTIES:
 :ID: tlt00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-launch-on-local-and-remote
 :DEPENDS_ON: tlt00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test exec -- --test-threads=1

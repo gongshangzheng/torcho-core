@@ -6,6 +6,7 @@
 * TODO Implement atomic batch success binding
 :PROPERTIES:
 :ID: btb00001-0000-4000-8000-000000000001
+:HANDLE: implement-atomic-batch-success-binding
 :FILES: crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/src/orchestration/core_store
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Verify partial batches in isolation
 :PROPERTIES:
 :ID: btb00002-0000-4000-8000-000000000002
+:HANDLE: verify-partial-batches-in-isolation
 :DEPENDS_ON: btb00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1

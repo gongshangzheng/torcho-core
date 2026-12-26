@@ -6,6 +6,7 @@
 * DONE Persist and validate ordered chain records
 :PROPERTIES:
 :ID: 5a7b0e1c-2d4f-4a6e-9b8c-1d2e3f4a5b6c
+:HANDLE: persist-and-validate-ordered-chain-records
 :FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/verdict.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/orchestration/docs.rs
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@ Chain records round-trip with per-step claims/evidence, malformed chains make th
 * DONE Implement chain admission, parsing, and CLI chain file input
 :PROPERTIES:
 :ID: 6b8c1f2d-3e5a-4b7f-ac9d-2e3f4a5b6c7d
+:HANDLE: implement-chain-admission-parsing-and-cli-chain-file-input
 :FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api/types/orchestration.rs
 :RESOURCES: shared-cargo
 :END:
@@ -24,6 +26,7 @@ Conflicts on any chain step are refused before writes with kind and step/holder 
 * DONE Implement chain driver, step acceptance, retry, and completion verification
 :PROPERTIES:
 :ID: 7c9d2e3f-4f6b-4c8a-bd0e-3f4a5b6c7d8e
+:HANDLE: implement-chain-driver-step-acceptance-retry-and-completion-verification
 :FILES: crates/herdr-core/src/orchestration/chain.rs,crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/viewers.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/server.rs,crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/orchestration/run/recover.rs,crates/herdr-core/src/orchestration/mod.rs
 :RESOURCES: shared-cargo
 :END:
@@ -33,6 +36,7 @@ Every step executes acceptance in order and records evidence; any failure parks 
 * DONE Add chain tests, manuals, and run the validation window
 :PROPERTIES:
 :ID: 8d0e3f4a-5a7c-4d9b-ce1f-4a5b6c7d8e9f
+:HANDLE: add-chain-tests-manuals-and-run-the-validation-window
 :FILES: crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/api/orchestration/delegate/tests.rs,crates/herdr-core/tests/orchestration_chain.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/worked-examples.md,crates/herdr-core/src/skill/admission-and-graph.md,crates/herdr-core/src/skill/boundaries.org,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo
 :END:

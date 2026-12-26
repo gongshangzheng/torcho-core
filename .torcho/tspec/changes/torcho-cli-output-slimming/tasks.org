@@ -7,12 +7,14 @@
 * TODO Wave 1: CLI 呈现层瘦身（共享 cli/orch.rs，串行）
 :PROPERTIES:
 :ID: d583fa27-8b36-46cf-a207-3bf5c2cebf97
+:HANDLE: wave-1-cli-cli-orch-rs
 :END:
 四个叶子都修改 ~crates/herdr-core/src/cli/orch.rs~，按依赖串行执行。RPC、类型与 schema 不改动，不运行 schema 再生成。
 
 ** TODO 删除 torcho graph 命令、CLI 渲染与帮助条目
 :PROPERTIES:
 :ID: 7fe7d016-9e53-4159-9b81-322cc1673e13
+:HANDLE: torcho-graph-cli
 :FILES: crates/herdr-core/src/cli,crates/herdr-core/src/orchestration/collab
 :RESOURCES: shared-cargo
 :END:
@@ -23,6 +25,7 @@
 ** TODO 实现 torcho ls 默认关注过滤、--all 与紧凑行
 :PROPERTIES:
 :ID: ba14daec-676c-460d-a061-5180979ca7b2
+:HANDLE: torcho-ls-all
 :DEPENDS_ON: 7fe7d016-9e53-4159-9b81-322cc1673e13
 :FILES: crates/herdr-core/src/cli
 :RESOURCES: shared-cargo
@@ -34,6 +37,7 @@
 ** TODO 实现 torcho read 默认行数与行宽限制及覆盖开关
 :PROPERTIES:
 :ID: 86bd32d8-b2fe-42bf-9482-df9c5932f748
+:HANDLE: torcho-read
 :DEPENDS_ON: ba14daec-676c-460d-a061-5180979ca7b2
 :FILES: crates/herdr-core/src/cli
 :RESOURCES: shared-cargo
@@ -45,6 +49,7 @@
 ** TODO 实现 doctor、authority 与 config 默认摘要与 --full 展开
 :PROPERTIES:
 :ID: 55e63031-ca64-41a1-8c20-e4c4b5610b11
+:HANDLE: doctor-authority-config-full
 :DEPENDS_ON: 86bd32d8-b2fe-42bf-9482-df9c5932f748
 :FILES: crates/herdr-core/src/cli
 :RESOURCES: shared-cargo
@@ -56,12 +61,14 @@
 * TODO Wave 2: 提示、手册与帮助用语清理（与 Wave 1 文件互斥，可在 Wave 1 期间并行）
 :PROPERTIES:
 :ID: 6a400ee9-c518-4b0d-8810-a3016697b02f
+:HANDLE: wave-2-wave-1-wave-1
 :END:
 两个叶子分别负责服务端提示与面向模型的文档，写域不相交。两者都不改 RPC 字段与 schema。
 
 ** TODO 移除服务端拒绝提示中的 torcho graph 指引
 :PROPERTIES:
 :ID: 8b9bd315-172b-42a2-a877-d02fb7858b51
+:HANDLE: torcho-graph
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/tests/orchestration_delegate.rs
 :RESOURCES: shared-cargo
 :END:
@@ -72,6 +79,7 @@
 ** TODO 更新监督手册、技能文档与边界示例
 :PROPERTIES:
 :ID: e25b8374-3089-40f0-8cef-8906523ffcfe
+:HANDLE: e25b8374-3089-40f0-8cef-8906523ffcfe
 :FILES: crates/herdr-core/src/skill,skills/torcho
 :RESOURCES: shared-cargo
 :END:
@@ -82,12 +90,14 @@
 * TODO Wave 3: 帮助用语清理、文档测试与隔离端到端验证
 :PROPERTIES:
 :ID: ed102b52-2eeb-4a29-8638-a3b567635b4b
+:HANDLE: wave-3
 :END:
 依赖 Wave 1 与 Wave 2 完成，并依赖 item 197 ~torcho-cli-convergence~ 先落地。
 
 ** TODO 清理 torcho 帮助中的 OpenSpec、tspec 与 delegate 旧词
 :PROPERTIES:
 :ID: c728cd78-9c7b-4aa4-93f8-bc310435b1d3
+:HANDLE: torcho-open-spec-tspec-delegate
 :DEPENDS_ON: 55e63031-ca64-41a1-8c20-e4c4b5610b11, e25b8374-3089-40f0-8cef-8906523ffcfe
 :FILES: crates/herdr-core/src/cli
 :RESOURCES: shared-cargo
@@ -99,6 +109,7 @@
 ** TODO 更新 CLI 文档与手册契约测试
 :PROPERTIES:
 :ID: 2d985044-a8c3-459f-ba49-0720621b9657
+:HANDLE: cli
 :DEPENDS_ON: 7fe7d016-9e53-4159-9b81-322cc1673e13, e25b8374-3089-40f0-8cef-8906523ffcfe
 :FILES: crates/herdr-core/tests,crates/herdr-core/src/cli/tests.rs
 :RESOURCES: shared-cargo
@@ -110,6 +121,7 @@
 ** TODO 在隔离会话与真实 Core/PTY 上端到端验证瘦身输出
 :PROPERTIES:
 :ID: ff750343-8076-472e-ae89-ff3cae99ec98
+:HANDLE: core-pty
 :DEPENDS_ON: c728cd78-9c7b-4aa4-93f8-bc310435b1d3, 2d985044-a8c3-459f-ba49-0720621b9657
 :FILES: crates/herdr-core/tests
 :RESOURCES: shared-cargo

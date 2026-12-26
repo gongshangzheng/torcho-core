@@ -6,6 +6,7 @@
 * TODO Converge torcho CLI verbs, input forms and batch query surface
 :PROPERTIES:
 :ID: 03405296-d1aa-4e72-8417-758c663bf24d
+:HANDLE: converge-torcho-cli-verbs-input-forms-and-batch-query-surface
 :END:
 在 ~crates/herdr-core/src/cli/orch.rs~ 删除 ~delegate~ 与顶层 ~batch~ 命令及帮助条目，使 ~dispatch~ 成为唯一派发命令、~get~ 成为唯一详情查询命令。为 ~dispatch~ 实现三种互斥输入形式（单任务旗标、~--items '<json>'~ 内联 JSON 数组、~--items-file <path|->~）与顶层 ~--to~ / ~--fork~ / ~--cmd~ 选择器，校验失败在调用 RPC 前以退出码 ~12~ 拒绝；为 ~get~ 增加 ~--batch <batch_id>~ 并保证全局 ~--json~ 只控制输出。保留 ~dispatch~ 的 ~request_id~ 幂等与退出码 ~0/12/13/14~，不提供旧命令别名或静默回退。
 ** Criteria
@@ -14,6 +15,7 @@ CLI 测试覆盖：~delegate~ 与顶层 ~batch~ 均被拒绝且不发出 RPC；~
 * TODO Extend dispatch item model, fingerprint and admission for targets and optional Task
 :PROPERTIES:
 :ID: a69a5cef-5ff7-4eab-a11e-d92967895a61
+:HANDLE: extend-dispatch-item-model-fingerprint-and-admission-for-targets-and-optional-task
 :DEPENDS_ON: 03405296-d1aa-4e72-8417-758c663bf24d
 :END:
 在 ~crates/herdr-core/src/api/types/orchestration.rs~、~crates/herdr-core/src/orchestration/batch.rs~ 与 ~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ 中使派发项的 ~task~ 身份可选，并增加严格互斥的 ~to~ / ~fork~ / ~cmd~ 目标表示。创建运行期 ~Node~ 不必然需要 ~Task~，仅传 ~prompt~ 或 ~cmd~ 的项可被接受，缺少所有身份的项在提交前拒绝。把目标变体与参数、可选任务身份、提示词、命令及输入顺序纳入规范化 ~content_fingerprint~ 与单快照审计，保持既有幂等作用域与 ~0/12/13/14~ 退出码分类；为 ~cmd~ 节点定义并在运行与批次视图类型中暴露 ~ended~、~outcome~、~exit_code~、~duration_ms~、~output_summary~ 与 ~failure_reason~。
@@ -23,6 +25,7 @@ CLI 测试覆盖：~delegate~ 与顶层 ~batch~ 均被拒绝且不发出 RPC；~
 * TODO Implement to, fork and cmd execution targets with queue serialization
 :PROPERTIES:
 :ID: 9e2ef9fe-7ba2-415c-9b33-9f78a3363e48
+:HANDLE: implement-to-fork-and-cmd-execution-targets-with-queue-serialization
 :DEPENDS_ON: a69a5cef-5ff7-4eab-a11e-d92967895a61
 :END:
 执行目标路径：省略目标保留新建 Agent 与 worktree；~to~ 通过现有句柄解析复用已有 Agent 与 worktree，多个项指向同一 ~to~ 时按输入顺序使用 ~queue_reservation~ 串行执行且不并发写同一 worktree；~fork~ 派生新 Agent 与新 worktree、保留上下文并只允许权限收窄；~cmd~ 不创建 Agent，复用底层 ~hc~ 终端启动确定性命令并走完整 Node 生命周期，观察到退出码 ~0~ 时记录非空回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~，非零退出/超时/启动失败按 ~Failed~ 记录原因，取消进入 ~Cancelled~，同时持久化可查询的结束状态、退出码、耗时与受限脱敏输出摘要。纯决策校验与 IO 分离，队列、绑定与准入在同一次提交中完成。
@@ -32,6 +35,7 @@ CLI 测试覆盖：~delegate~ 与顶层 ~batch~ 均被拒绝且不发出 RPC；~
 * TODO Update manuals, CLI docs and regenerated schema for the converged surface
 :PROPERTIES:
 :ID: 61209092-e287-4892-b918-0c3a64dda4b5
+:HANDLE: update-manuals-cli-docs-and-regenerated-schema-for-the-converged-surface
 :DEPENDS_ON: 9e2ef9fe-7ba2-415c-9b33-9f78a3363e48
 :END:
 更新 ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、CLI 文档测试与相关帮助示例，只记录 ~torcho dispatch~、~torcho get --batch~、三种互斥输入形式、逐项 ~to~ / ~fork~ / ~cmd~ 目标、运行期 ~Node~ 可省略 ~Task~、~cmd~ 通过详情与批次视图可查看成功/失败/超时/取消/结束、退出码、耗时与输出摘要，以及 ~0/12/13/14~ 退出码，不保留 ~delegate~ 或顶层 ~batch~ 的旧用法。API 类型变化后按仓库约定通过 ~HC_UPDATE_SCHEMA=1~ 重新生成 ~schema/hc.openrpc.json~。
@@ -41,6 +45,7 @@ CLI 测试覆盖：~delegate~ 与顶层 ~batch~ 均被拒绝且不发出 RPC；~
 * TODO Verify converged dispatch and get end to end in isolated PTY sessions
 :PROPERTIES:
 :ID: 53b93803-5e6d-49f6-8a88-26d2846f4b2b
+:HANDLE: verify-converged-dispatch-and-get-end-to-end-in-isolated-pty-sessions
 :DEPENDS_ON: 61209092-e287-4892-b918-0c3a64dda4b5
 :END:
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下使用真实 Core 与 PTY 验证完整链路，清理 scratch 且不触碰生产 Core。覆盖单任务与多任务 ~dispatch~、~--items~ 与 ~--items-file -~、同键重放与冲突、处理中退出码 ~14~、提交前拒绝 ~12~、提交后部分失败 ~13~、~to~ 排队不并发、~fork~ 上下文与权限收窄、~cmd~ 退出码 ~0~ 进入 ~Verifying~、非零退出/超时/取消的失败或取消状态与结束详情通过 ~torcho get~ 和 ~torcho get --batch~ 可查询、~get --batch~ 读取，以及 ~delegate~/~batch~ 命令不存在。

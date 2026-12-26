@@ -6,6 +6,7 @@
 * DONE Persist and govern swarm membership
 :PROPERTIES:
 :ID: 1f05eab7-ca8f-4d32-8c0a-d521a186e205
+:HANDLE: persist-and-govern-swarm-membership
 :FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm/** ,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/** ,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
 :RESOURCES: shared-cargo
 :END:
@@ -16,6 +17,7 @@ Isolated CLI tests preserve concurrent joins across core restart, refuse resurre
 * DONE Observe persisted messages from a sequence cursor
 :PROPERTIES:
 :ID: cfe18976-9375-4692-a4cb-e063386e6411
+:HANDLE: observe-persisted-messages-from-a-sequence-cursor
 :DEPENDS_ON: 1f05eab7-ca8f-4d32-8c0a-d521a186e205
 :FILES: crates/herdr-core/src/runtime/persistence.rs,crates/herdr-core/src/orchestration/{mod,persistence}.rs,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/server.rs,crates/herdr-core/tests/orchestration_swarm.rs
 :RESOURCES: shared-cargo
@@ -27,6 +29,7 @@ A wait returns committed messages that land during or after subscription, filter
 * DONE Deliver notices only for committed posts
 :PROPERTIES:
 :ID: 636621e2-69a8-4dcc-b609-36d916c3f83c
+:HANDLE: deliver-notices-only-for-committed-posts
 :DEPENDS_ON: cfe18976-9375-4692-a4cb-e063386e6411
 :FILES: crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
 :RESOURCES: shared-cargo
@@ -38,6 +41,7 @@ Real terminal tests show that failed writes do not deliver notices, directed fai
 * DONE Inspect stalls and nudge a single target
 :PROPERTIES:
 :ID: 16d00398-c52b-44dc-8014-40ce478583b1
+:HANDLE: inspect-stalls-and-nudge-a-single-target
 :DEPENDS_ON: 636621e2-69a8-4dcc-b609-36d916c3f83c
 :FILES: crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
 :RESOURCES: shared-cargo
@@ -49,6 +53,7 @@ Isolated CLI and terminal tests observe no write or send for read-only or health
 * DONE Verify the native swarm command contract
 :PROPERTIES:
 :ID: bf462a6d-6017-42b5-b08d-4baf250b3e02
+:HANDLE: verify-the-native-swarm-command-contract
 :DEPENDS_ON: 16d00398-c52b-44dc-8014-40ce478583b1
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/cli/swarm.rs,crates/herdr-core/src/skill/** ,crates/herdr-core/tests/** ,schema/hc.openrpc.json,.torcho/tspec/**
 :RESOURCES: shared-cargo

@@ -6,6 +6,7 @@
 * TODO Integrate and test Item 224 candidate on master
 :PROPERTIES:
 :ID: hcr00001-0000-4000-8000-000000000001
+:HANDLE: integrate-and-test-item-224-candidate-on-master
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/batch_read.rs,crates/herdr-core/src/api/orchestration/batch_read/tests.rs,crates/herdr-core/src/api/orchestration/terminal_io.rs
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Verify installed Item 224 read_batch behavior
 :PROPERTIES:
 :ID: hcr00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-item-224-read-batch-behavior
 :DEPENDS_ON: hcr00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test machines -- --test-threads=1
@@ -27,6 +29,7 @@
 * TODO Verify approved per-target authorization and remote reads
 :PROPERTIES:
 :ID: hcr00003-0000-4000-8000-000000000003
+:HANDLE: verify-approved-per-target-authorization-and-remote-reads
 :DEPENDS_ON: hcr00001-0000-4000-8000-000000000001
 :END:
 以所有者批准的批量上限、拒绝投影和远端授权为执行前置；与当前本地候选分开验收。

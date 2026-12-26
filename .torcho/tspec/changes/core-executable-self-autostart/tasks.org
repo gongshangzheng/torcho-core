@@ -6,6 +6,7 @@
 * TODO Implement verified executable resolution
 :PROPERTIES:
 :ID: esa00001-0000-4000-8000-000000000001
+:HANDLE: implement-verified-executable-resolution
 :FILES: crates/herdr-core/src/platform,crates/herdr-core/src/cli/server.rs
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Verify installed self-start scenarios
 :PROPERTIES:
 :ID: esa00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-self-start-scenarios
 :DEPENDS_ON: esa00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test environment -- --test-threads=1

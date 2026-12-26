@@ -6,6 +6,7 @@
 * TODO Implement automation persistence and trigger FSM
 :PROPERTIES:
 :ID: atr00001-0000-4000-8000-000000000001
+:HANDLE: implement-automation-persistence-and-trigger-fsm
 :FILES: crates/herdr-core/src/orchestration,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@ cron 与 event 共用准入；未授权零执行副作用；重复事件一次�
 * TODO Verify installed automation end to end
 :PROPERTIES:
 :ID: atr00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-automation-end-to-end
 :DEPENDS_ON: atr00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence automation -- --test-threads=1

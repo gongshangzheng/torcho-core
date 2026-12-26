@@ -7,12 +7,14 @@
 * TODO Wave 0: 确认子包边界并建立 torcho-spec 可选子包骨架
 :PROPERTIES:
 :ID: 2a9bed12-c08c-4034-a267-49d384b432b7
+:HANDLE: wave-0-torcho-spec
 :END:
 创建 ~packages/spec-viz~ 可选子包骨架，固定公开开源依赖与零后端耦合边界。
 
 ** TODO 建立 packages/spec-viz 可选子包骨架与依赖清单
 :PROPERTIES:
 :ID: 12fc4f8f-2939-48da-a244-8e2ffaefe270
+:HANDLE: packages-spec-viz
 :FILES: torcho-spec/packages/spec-viz/package.json,torcho-spec/packages/spec-viz/tsconfig.json,torcho-spec/packages/spec-viz/vitest.config.ts,torcho-spec/packages/spec-viz/README.md,torcho-spec/packages/spec-viz/src/index.ts
 :ACCEPTANCE: 在 torcho-spec 仓的 packages/spec-viz 建立可选子包骨架，package.json 只声明 @xyflow/react、mermaid、elkjs 与 React peer 等公开依赖且不含 tspec/torcho CLI 调用或私有路径；核心 CLI 的安装与打包清单不引用该子包；README 写明只消费图快照 JSON 与可选运行时叠加层；包可独立 typecheck 与构建，导出入口存在。
 :END:
@@ -27,12 +29,14 @@ node -e "const p=require('./torcho-spec/packages/spec-viz/package.json'); const 
 * TODO Wave 1: 快照契约与宿主接口（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: 0f8b476d-ef84-4ce2-ad8b-eba7d317dbb0
+:HANDLE: wave-1-2
 :END:
 1.1 定义布局无关快照与叠加层契约；1.2 实现通用宿主接口。两者写域不相交，可并行。
 
 ** TODO 定义布局无关快照与可选运行时叠加层契约及校验
 :PROPERTIES:
 :ID: 607e338c-cc99-43a6-86fe-12257d3336be
+:HANDLE: 607e338c-cc99-43a6-86fe-12257d3336be
 :DEPENDS_ON: 12fc4f8f-2939-48da-a244-8e2ffaefe270
 :FILES: torcho-spec/packages/spec-viz/src/contract/snapshot.ts,torcho-spec/packages/spec-viz/src/contract/overlay.ts,torcho-spec/packages/spec-viz/src/contract/validate.ts,torcho-spec/packages/spec-viz/src/contract/index.ts,torcho-spec/packages/spec-viz/test/contract/validate.test.ts
 :ACCEPTANCE: 契约模块导出 schemaVersion 1 的快照与叠加层类型及校验函数；快照类型不含坐标/视口/固定/折叠/筛选/选中/主题任何布局或视图字段；叠加层按节点 id 与 baseRevision 合并；未知版本、缺失必填字段、悬空边与不匹配 revision 返回类型化错误且无默认值回填；单元测试覆盖有效快照、无叠加层、叠加层匹配与四类非法输入。
@@ -48,6 +52,7 @@ pnpm --dir torcho-spec/packages/spec-viz typecheck
 ** TODO 实现图标映射、主题变量、扩展插槽与数据源适配器接口
 :PROPERTIES:
 :ID: 9ee8f52f-262b-4e43-97d4-8aa5170e6ac9
+:HANDLE: 9ee8f52f-262b-4e43-97d4-8aa5170e6ac9
 :DEPENDS_ON: 12fc4f8f-2939-48da-a244-8e2ffaefe270
 :FILES: torcho-spec/packages/spec-viz/src/host/iconMap.ts,torcho-spec/packages/spec-viz/src/host/theme.ts,torcho-spec/packages/spec-viz/src/host/theme.css,torcho-spec/packages/spec-viz/src/host/slots.ts,torcho-spec/packages/spec-viz/src/host/dataSource.ts,torcho-spec/packages/spec-viz/src/host/SpecVizShell.tsx,torcho-spec/packages/spec-viz/src/host/index.ts,torcho-spec/packages/spec-viz/test/host/interfaces.test.tsx
 :ACCEPTANCE: 宿主接口导出类型化 IconMap（含中性默认字形与宿主覆盖）、--ltg-* 主题变量与深浅/跟随系统模式、node/edge/toolbar/inspector/minimap/replayDock/header/help/settings/empty/loading/error 插槽与泛型 GraphDataSource（快照加载与可选叠加层订阅）；默认内容不含 OpenSpec/Torcho/tspec/tspec CLI/.torcho/tspec 字样或品牌字形；测试验证宿主覆盖图标、主题变量与插槽生效以及数据仅经注入的数据源进入。
@@ -63,12 +68,14 @@ pnpm --dir torcho-spec/packages/spec-viz typecheck
 * TODO Wave 2: 视图映射、静态宿主与删除重复源码（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: adeda331-0860-4c0d-8bd4-93d97456ebaf
+:HANDLE: wave-2-3
 :END:
 2.1 迁移通用视图薄映射；2.2 接入 torcho-spec 静态宿主并验证核心 CLI 零依赖；2.3 在 torcho-core 删除 web/live-task-graph 并建立消费方宿主桥接。三者写域不相交，可并行。
 
 ** TODO 迁移通用任务图、FSM、波次与车道视图薄映射
 :PROPERTIES:
 :ID: 40b062ea-9eee-48ca-b211-b327986e1e06
+:HANDLE: fsm
 :DEPENDS_ON: 607e338c-cc99-43a6-86fe-12257d3336be, 9ee8f52f-262b-4e43-97d4-8aa5170e6ac9
 :FILES: torcho-spec/packages/spec-viz/src/views/tasks.tsx,torcho-spec/packages/spec-viz/src/views/fsm.tsx,torcho-spec/packages/spec-viz/src/views/waves.tsx,torcho-spec/packages/spec-viz/src/views/lanes.tsx,torcho-spec/packages/spec-viz/src/views/index.ts,torcho-spec/packages/spec-viz/test/views/render.test.tsx,torcho-spec/packages/spec-viz/test/fixtures/graph-snapshot.json
 :ACCEPTANCE: 视图层基于 @xyflow/react 与 mermaid/elkjs 渲染任务树、依赖、波次、执行、演进、FSM 与 spec 图薄映射；所有输入只来自快照契约与宿主接口，视图状态仅保存在组件/宿主布局状态；源码与默认文案无 tspec/torcho/OpenSpec 品牌或 CLI 路径引用；组件测试覆盖静态快照与带叠加层渲染。
@@ -84,6 +91,7 @@ pnpm --dir torcho-spec/packages/spec-viz build
 ** TODO 接入 torcho-spec 静态快照宿主并验证核心 CLI 零依赖
 :PROPERTIES:
 :ID: 71f12ccf-d7c1-46d2-914f-f75dec48ee84
+:HANDLE: torcho-spec-cli
 :DEPENDS_ON: 607e338c-cc99-43a6-86fe-12257d3336be, 9ee8f52f-262b-4e43-97d4-8aa5170e6ac9
 :FILES: torcho-spec/packages/spec-viz/src/static-host/mount.ts,torcho-spec/packages/spec-viz/src/static-host/index.ts,torcho-spec/packages/spec-viz/test/static-host/mount.test.ts,torcho-spec/packages/spec-viz/docs/integration.md,torcho-spec/README.md
 :ACCEPTANCE: 静态宿主入口只通过数据源适配器加载快照 JSON 并挂载 Viewer，支持本地文件或静态 URL，不启动 torcho-core 或任何桥接服务；integration.md 记录固定 tag/预编译 dist 消费方式与可选子包不进入核心 CLI 依赖的打包校验；测试覆盖静态快照挂载与错误态；核心 CLI 依赖树不含 @xyflow/react、mermaid、elkjs 或 spec-viz。
@@ -99,6 +107,7 @@ node -e "const p=require('./torcho-spec/package.json'); const banned=['@xyflow/r
 ** TODO 删除 torcho-core 重复前端源码并建立消费方只读宿主桥接
 :PROPERTIES:
 :ID: f51ad998-cf9f-45a1-a028-0f77c8c5360b
+:HANDLE: torcho-core
 :DEPENDS_ON: 607e338c-cc99-43a6-86fe-12257d3336be, 9ee8f52f-262b-4e43-97d4-8aa5170e6ac9
 :FILES: web/live-task-graph,web/task-graph-host/package.json,web/task-graph-host/tsconfig.json,web/task-graph-host/src/server.ts,web/task-graph-host/src/snapshotSource.ts,web/task-graph-host/src/overlay.ts,web/task-graph-host/test/host.test.ts,web/task-graph-host/README.md,.gitignore,README.md
 :ACCEPTANCE: torcho-core 中不再存在 web/live-task-graph 源码与相关 README/.gitignore 引用；新增 web/task-graph-host 作为宿主侧只读 HTTP/SSE 桥接，只消费 tspec 快照 JSON 并通过固定 torcho-spec tag 的预编译静态 dist 提供前端资源，附加的运行时叠加层为独立文档且不重写基础快照；主机桥接源码不含图模型重复实现或前端渲染代码；文档写明固定 tag 或 dist 的消费方式与不保留历史兼容。

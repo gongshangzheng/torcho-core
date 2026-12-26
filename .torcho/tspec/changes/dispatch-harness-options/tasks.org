@@ -6,6 +6,7 @@
 * TODO Resolve Item 229 and Item 231 integration contract
 :PROPERTIES:
 :ID: dho00000-0000-4000-8000-000000000000
+:HANDLE: resolve-item-229-and-item-231-integration-contract
 :END:
 协调者确认 229 与 231 的整合顺序及三份共享文件合并策略；无论顺序，结构化断言都显式传 ~--json~，普通模式断言单行诊断。
 *** Criteria
@@ -13,6 +14,7 @@
 * TODO Integrate pure harness argv construction
 :PROPERTIES:
 :ID: dho00001-0000-4000-8000-000000000001
+:HANDLE: integrate-pure-harness-argv-construction
 :DEPENDS_ON: dho00000-0000-4000-8000-000000000000
 :FILES: crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/tests.rs
 :RESOURCES: shared-cargo
@@ -23,6 +25,7 @@
 * TODO Integrate CLI flags refusals and missing-program hint
 :PROPERTIES:
 :ID: dho00002-0000-4000-8000-000000000002
+:HANDLE: integrate-cli-flags-refusals-and-missing-program-hint
 :DEPENDS_ON: dho00001-0000-4000-8000-000000000001
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/tests/batch_dispatch.rs
 :RESOURCES: shared-cargo
@@ -33,6 +36,7 @@
 * TODO Verify installed dispatch harness behavior
 :PROPERTIES:
 :ID: dho00003-0000-4000-8000-000000000003
+:HANDLE: verify-installed-dispatch-harness-behavior
 :DEPENDS_ON: dho00002-0000-4000-8000-000000000002
 :FILES: crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo

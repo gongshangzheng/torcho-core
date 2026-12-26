@@ -6,11 +6,13 @@
 * DONE Wave 0: 契约核验与前置门禁
 :PROPERTIES:
 :ID: 6cef95fd-41d3-4374-8fb9-5fa83f2ae04e
+:HANDLE: wave-0
 :END:
 只读核对 proposal.org、design.org 与 spec.org 引用的代码锚点、ID 格式（32-hex / 36-char UUID）、FORMAT_VERSION == 1 与 item 126 写域边界，不修改业务代码。
 ** DONE 核验代码锚点、ID 格式与 item 126 写域边界
 :PROPERTIES:
 :ID: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
+:HANDLE: id-item-126
 :FILES: .torcho/tspec/changes/torcho-semantic-handles/proposal.org,.torcho/tspec/changes/torcho-semantic-handles/design.org,.torcho/tspec/changes/torcho-semantic-handles/specs/orchestration/semantic-handles/spec.org
 :END:
 逐项核对 decisions.rs（第 36-42、45-57 行）、core_sm_api.rs（第 48-56 行）、core_sm/mod.rs（第 136、423、595 行）、core_store/mod.rs（第 27、77-94、281-293 行）、delegate.rs（第 501、891-918 行）、platform/mod.rs（第 552 行 random_hex 为 32 位小写十六进制）与 item 126 tasks.org 的共享写域清单，并确认 FORMAT_VERSION 仍为 1。
@@ -29,11 +31,13 @@ TSPEC_DIR=.torcho/tspec tspec validate torcho-semantic-handles --strict 通过�
 * DOING Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b7067eb1-b3b3-4d02-ab2e-2c08dc48bd28
+:HANDLE: wave-1-2
 :END:
 2.1 实现纯判定句柄模块，2.2 实现 AgentRow/NodeRow handle 字段与 CoreStore schema v2。两叶子写域完全不相交且互不依赖；Rust 构建遵守 shared-cargo 串行约束。
 ** DONE 实现纯判定句柄模块 orchestration/handles.rs
 :PROPERTIES:
 :ID: 01a9e265-074c-41fa-8f53-977550d354aa
+:HANDLE: orchestration-handles-rs
 :DEPENDS_ON: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
 :FILES: crates/herdr-core/src/orchestration/handles.rs,crates/herdr-core/src/orchestration/handles/tests.rs,crates/herdr-core/src/orchestration/mod.rs
 :RESOURCES: shared-cargo
@@ -54,6 +58,7 @@ cargo test -p herdr-core --lib orchestration::handles 全部通过：agent:worke
 ** TODO 为 AgentRow/NodeRow 增加 handle 字段并升级 CoreStore 到 schema v2
 :PROPERTIES:
 :ID: d2a409cf-0ece-463f-83ad-41bf543f330a
+:HANDLE: agent-row-node-row-handle-core-store-schema-v2
 :DEPENDS_ON: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/tests.rs
 :RESOURCES: shared-cargo
@@ -64,11 +69,13 @@ cargo test -p herdr-core --lib orchestration::core_sm && cargo test -p herdr-cor
 * TODO Wave 2: 摘要投影与派发分配（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b50be345-ab33-4db1-b893-cf3ffd8b280f
+:HANDLE: wave-2-2
 :END:
 3.1 更新 CompactAgentSummary，3.2 编写 api 层解析模块并接入 delegate.rs 句柄分配。两叶子写域完全不相交，均不触碰 item 126 的 api/types/schema 共享写域。
 ** TODO 在 CompactAgentSummary 并列输出 handle
 :PROPERTIES:
 :ID: 9623381e-a491-44ff-8032-56b5b5f78583
+:HANDLE: compact-agent-summary-handle
 :DEPENDS_ON: d2a409cf-0ece-463f-83ad-41bf543f330a
 :FILES: crates/herdr-core/src/orchestration/collab/mod.rs,crates/herdr-core/src/orchestration/collab/tests.rs
 :RESOURCES: shared-cargo
@@ -79,6 +86,7 @@ cargo test -p herdr-core --lib orchestration::collab 全部通过：project_comp
 ** TODO 实现 api 层句柄解析模块并接入 delegate.rs 句柄分配
 :PROPERTIES:
 :ID: 52939722-58a7-4807-be31-9393ec9a9cd9
+:HANDLE: api-delegate-rs
 :DEPENDS_ON: 01a9e265-074c-41fa-8f53-977550d354aa, d2a409cf-0ece-463f-83ad-41bf543f330a
 :FILES: crates/herdr-core/src/api/orchestration/handles.rs,crates/herdr-core/src/api/orchestration/delegate.rs
 :RESOURCES: shared-cargo
@@ -89,11 +97,13 @@ cargo test -p herdr-core --lib orchestration::collab 全部通过：project_comp
 * TODO Wave 3: 共享 API 接线与 OpenRPC 再生（单叶子）
 :PROPERTIES:
 :ID: 1136432c-b6c8-4176-8659-9870106aed99
+:HANDLE: wave-3-api-open-rpc
 :END:
 本变更唯一触碰 item 126 API/类型/Schema 共享写域的叶子；api.rs 与 cli/orch.rs 保持零改动。
 ** TODO 接线 api/orchestration/handles.rs、core_sm_api.rs 与再生 OpenRPC Schema
 :PROPERTIES:
 :ID: b97aa876-231b-40a0-8b30-9a6c76bdc55c
+:HANDLE: api-orchestration-handles-rs-core-sm-api-rs-open-rpc-schema
 :DEPENDS_ON: 9623381e-a491-44ff-8032-56b5b5f78583, 52939722-58a7-4807-be31-9393ec9a9cd9
 :FILES: crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/api/types/orchestration.rs,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
@@ -104,11 +114,13 @@ cargo test -p herdr-core --lib api::orchestration::handles && HC_UPDATE_SCHEMA=1
 * TODO Wave 4: CLI 输出、文档与隔离端到端验收（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: 6a4d429d-8d8a-4d42-bcb3-4aae83764b86
+:HANDLE: wave-4-cli-3
 :END:
 三个叶子写域完全不相交，均依赖 Wave 3 接线完成；Rust 构建遵守 shared-cargo 串行约束。
 ** TODO 调整 cli/core_sm.rs 默认显示句柄且 --verbose 追加 UUID
 :PROPERTIES:
 :ID: 6c75b84a-6f3d-4b47-9bab-ad64c1eb0110
+:HANDLE: cli-core-sm-rs-verbose-uuid
 :DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
 :FILES: crates/herdr-core/src/cli/core_sm.rs
 :RESOURCES: shared-cargo
@@ -119,6 +131,7 @@ cargo test -p herdr-core --lib cli::core_sm 全部通过：默认 human 输出�
 ** TODO 更新监督手册与技能文档示例并校验文档测试
 :PROPERTIES:
 :ID: 2f0c5c41-e52f-4e08-9a7f-5751068acbc3
+:HANDLE: 2f0c5c41-e52f-4e08-9a7f-5751068acbc3
 :DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
 :FILES: crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
 :RESOURCES: shared-cargo
@@ -129,6 +142,7 @@ cargo test -p herdr-core --test cli_docs --test skill 全部通过；torcho --sk
 ** TODO 升级 v2 测试夹具并新增隔离 Core 句柄端到端验收
 :PROPERTIES:
 :ID: 015d1998-baba-4e1e-96c9-0eb7b47f5b74
+:HANDLE: v2-core
 :DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
 :FILES: crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/core_sm_engine.rs,crates/herdr-core/tests/orchestration_core_sm_e2e.rs,crates/herdr-core/tests/orchestration_semantic_handles.rs
 :RESOURCES: shared-cargo

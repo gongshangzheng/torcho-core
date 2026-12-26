@@ -6,6 +6,7 @@
 * TODO Implement embedded design principles output
 :PROPERTIES:
 :ID: wcb00001-0000-4000-8000-000000000001
+:HANDLE: implement-embedded-design-principles-output
 :FILES: crates/herdr-core/build.rs,crates/herdr-core/src,docs/design-principles.org
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Verify installed output and package surfaces
 :PROPERTIES:
 :ID: wcb00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-output-and-package-surfaces
 :DEPENDS_ON: wcb00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1

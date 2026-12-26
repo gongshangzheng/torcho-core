@@ -6,11 +6,13 @@
 * TODO Implementation
 :PROPERTIES:
 :ID: 1a6bdf65-c775-45f4-9b17-349fba052c27
+:HANDLE: implementation
 :END:
 
 ** TODO Implement handoff transition decisions
 :PROPERTIES:
 :ID: 1ff9fe38-3fd6-4178-8219-ccb809b17683
+:HANDLE: implement-handoff-transition-decisions
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs
 :END:
 Define dedicated graceful Node transition and stale intent checks.
@@ -19,6 +21,7 @@ Tests cover continuation, preserved attempt and writers, and ordinary executor l
 ** TODO Implement handoff context and audit record
 :PROPERTIES:
 :ID: db2d0942-1548-41d3-9116-d1ae5974d605
+:HANDLE: implement-handoff-context-and-audit-record
 :FILES: crates/herdr-core/src/orchestration/handoff.rs
 :END:
 Define payload, authoritative references, authorization and durable audit.
@@ -27,6 +30,7 @@ Tests cover identity, reference access, authorization rejection and audit replay
 ** TODO Implement atomic handoff store transactions
 :PROPERTIES:
 :ID: 0b86f14b-18aa-4394-bf89-6da50987f0c5
+:HANDLE: implement-atomic-handoff-store-transactions
 :DEPENDS_ON: 1ff9fe38-3fd6-4178-8219-ccb809b17683, db2d0942-1548-41d3-9116-d1ae5974d605
 :FILES: crates/herdr-core/src/orchestration/core_store/**
 :END:
@@ -36,6 +40,7 @@ Tests cover atomicity, stale intents, restarts and exclusive binding.
 ** TODO Integrate process lifecycle and public interface
 :PROPERTIES:
 :ID: d8a88642-e647-4f94-8023-1fe260b827d3
+:HANDLE: integrate-process-lifecycle-and-public-interface
 :DEPENDS_ON: 0b86f14b-18aa-4394-bf89-6da50987f0c5
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/** ,crates/herdr-core/src/rpc/** ,crates/herdr-core/src/skill/** ,crates/herdr-core/src/bin/** ,crates/herdr-core/tests/m0.rs
 :END:
@@ -45,6 +50,7 @@ Tests confirm observed exit before successor start, authorization and documented
 ** TODO Verify handoff end to end
 :PROPERTIES:
 :ID: 7b980a19-b7aa-4876-979d-aac47edf79be
+:HANDLE: verify-handoff-end-to-end
 :DEPENDS_ON: d8a88642-e647-4f94-8023-1fe260b827d3
 :FILES: crates/herdr-core/tests/orchestration_handoff.rs
 :END:

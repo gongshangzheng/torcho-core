@@ -6,6 +6,7 @@
 * DONE Ignore mentions in quoted and code text
 :PROPERTIES:
 :ID: 5fe4279b-8097-4fe1-ac36-5b0eb95c9235
+:HANDLE: ignore-mentions-in-quoted-and-code-text
 :END:
 In crates/herdr-core/src/orchestration/swarm.rs, make extract_mentions skip Markdown blockquote lines, fenced code blocks, inline code spans, double-quoted spans, and backslash-escaped @ while preserving email, case, length, dedupe, and first-appearance rules. Add unit coverage in crates/herdr-core/src/orchestration/swarm/tests.rs.
 ** Criteria
@@ -23,6 +24,7 @@ cargo test -p herdr-core orchestration::swarm::tests::mentions covers quoted/cod
 * DONE Enforce wake rules and mention fanout in group send
 :PROPERTIES:
 :ID: 6e9adf20-4f90-4293-a1ec-7b3c3954f5ef
+:HANDLE: enforce-wake-rules-and-mention-fanout-in-group-send
 :DEPENDS_ON: 5fe4279b-8097-4fe1-ac36-5b0eb95c9235
 :END:
 In crates/herdr-core/src/api/orchestration/swarm.rs and crates/herdr-core/src/orchestration/swarm.rs, make Waiting groups persist mentions without targets, deliveries, intents, or wakes; filter eligible targets by joined_seq < message seq; apply mention targeting to fanout_intents_for_message; keep unknown mentions explicit undelivered and partial failures per target. Extend crates/herdr-core/tests/orchestration_swarm.rs with isolated CLI end-to-end coverage for multiple mentions, @all, duplicates, quoted text, unknown handle, Waiting silence, permissions, and partial delivery.
@@ -41,6 +43,7 @@ cargo test -p herdr-core --test orchestration_swarm and swarm unit tests pass wi
 * DONE Document group send mention CLI examples and validate change
 :PROPERTIES:
 :ID: 657f3e06-ea95-4fb9-a5d9-a347961cf90f
+:HANDLE: document-group-send-mention-cli-examples-and-validate-change
 :DEPENDS_ON: 6e9adf20-4f90-4293-a1ec-7b3c3954f5ef
 :END:
 Update crates/herdr-core/src/skill/swarm.md with CLI examples for multiple mentions, @all, quoted text ignored, and --no-wake, and keep skill docs tests aligned. Validate the change with tspec change validate group-send-mentions --strict.

@@ -6,6 +6,7 @@
 * DONE Define Principal, three-tier permission, and grant chain model
 :PROPERTIES:
 :ID: 29561f30-9d11-4600-840b-c48abdf20240
+:HANDLE: define-principal-three-tier-permission-and-grant-chain-model
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/authority.rs,crates/herdr-core/src/orchestration/authority/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Pure authority module (no IO) defines Principal::{Human, Agent(agentUUID)}, PermissionTier::{Allow, Ask, Deny} with Deny > Ask > Allow ordering, PermissionGrant with parent_grant_id/issuer/grantee/domain/revocation_epoch/one_time/consumed, monotonic attenuation validator, cascade revocation engine over derived and pending one-time grants, OneTimeGrantRequest digest binding, three-tier evaluator (Allow, Ask -> needs_authority with Principal waitOwner, Deny -> permission_denied non-requestable), and read-only EffectivePermissionSnapshot export; unit tests pass.
@@ -18,6 +19,7 @@ Evidence (backfilled from master): implemented in commit ~314bab8~ (merged via ~
 * DONE Wire authority persistence, audit records, and sandbox snapshot types
 :PROPERTIES:
 :ID: 6d99ea2f-b574-4457-b93e-b48cee10ae2a
+:HANDLE: wire-authority-persistence-audit-records-and-sandbox-snapshot-types
 :DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240
 :FILES: crates/herdr-core/src/orchestration/persistence.rs,crates/herdr-core/src/orchestration/audit.rs,crates/herdr-core/src/orchestration/types.rs
 :RESOURCES: shared-cargo
@@ -31,6 +33,7 @@ Evidence (backfilled from master): implemented in commit ~0a42f95~ (merged via ~
 * DONE Refactor role config and adapters into template expansion and derived prompt
 :PROPERTIES:
 :ID: a714ce08-b4dd-4573-8e2b-3d612948de5f
+:HANDLE: refactor-role-config-and-adapters-into-template-expansion-and-derived-prompt
 :DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240
 :FILES: crates/herdr-core/src/orchestration/role_config.rs,crates/herdr-core/src/orchestration/role_config/** ,crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/**
 :RESOURCES: shared-cargo
@@ -44,6 +47,7 @@ Evidence (backfilled from master): implemented in commit ~56424c1~ (merged via ~
 * DONE Enforce grant-only checks and needs_authority waitOwner in run and roles
 :PROPERTIES:
 :ID: 09214a94-2464-4f9c-ba87-bf0c781063a9
+:HANDLE: enforce-grant-only-checks-and-needs-authority-wait-owner-in-run-and-roles
 :DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240
 :FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/** ,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/**
 :RESOURCES: shared-cargo
@@ -57,6 +61,7 @@ Evidence (backfilled from master): implemented in commit ~5e529ce~ (merged via ~
 * DONE Wire admission monotonic attenuation and runtime role switching
 :PROPERTIES:
 :ID: 871fe3cc-2e05-41d4-8d84-11f3515bd6f0
+:HANDLE: wire-admission-monotonic-attenuation-and-runtime-role-switching
 :DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240, 6d99ea2f-b574-4457-b93e-b48cee10ae2a, a714ce08-b4dd-4573-8e2b-3d612948de5f, 09214a94-2464-4f9c-ba87-bf0c781063a9
 :FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/admission/sample.rs
 :RESOURCES: shared-cargo
@@ -70,6 +75,7 @@ Evidence (backfilled from master): implemented in commit ~9ce4117~ (merged via ~
 * DONE Expose authority grants, one-time approval, revocation, and role switch RPCs
 :PROPERTIES:
 :ID: cd9996f6-7e17-4ba4-a3cf-63396d5adb02
+:HANDLE: expose-authority-grants-one-time-approval-revocation-and-role-switch-rp-cs
 :DEPENDS_ON: 29561f30-9d11-4600-840b-c48abdf20240, 6d99ea2f-b574-4457-b93e-b48cee10ae2a, a714ce08-b4dd-4573-8e2b-3d612948de5f, 09214a94-2464-4f9c-ba87-bf0c781063a9
 :FILES: crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/api/orchestration/role_mount.rs,crates/herdr-core/src/api/types/orchestration.rs
 :RESOURCES: shared-cargo
@@ -83,6 +89,7 @@ Evidence (backfilled from master): implemented in commit ~8470ee0~ (fix ~030d2fd
 * DONE Update CLI surfaces, OpenRPC schema, and skill documentation
 :PROPERTIES:
 :ID: d06004d8-a7a1-472d-b9c5-239e811b5fb8
+:HANDLE: update-cli-surfaces-open-rpc-schema-and-skill-documentation
 :DEPENDS_ON: 871fe3cc-2e05-41d4-8d84-11f3515bd6f0, cd9996f6-7e17-4ba4-a3cf-63396d5adb02
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/role.rs,crates/herdr-core/src/skill/**,skills/torcho/SKILL.md,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
@@ -96,6 +103,7 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照经生成命令更新�
 * DONE Verify authority, attenuation, role switching, and three-tier gates end-to-end
 :PROPERTIES:
 :ID: b074cda3-82b3-4455-bbb5-3712c64e512c
+:HANDLE: verify-authority-attenuation-role-switching-and-three-tier-gates-end-to-end
 :DEPENDS_ON: d06004d8-a7a1-472d-b9c5-239e811b5fb8
 :FILES: crates/herdr-core/tests/orchestration_authority.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
 :RESOURCES: shared-cargo

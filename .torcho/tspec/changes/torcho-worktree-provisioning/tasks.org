@@ -6,6 +6,7 @@
 * DONE 实现宿主机根目录与局部例外目录覆盖配置
 :PROPERTIES:
 :ID: prov.host-config
+:HANDLE: prov-host-config
 :FILES: crates/herdr-core/src/config.rs,crates/herdr-core/tests/config_provisioning.rs
 :ACCEPTANCE: cargo test -p herdr-core --test config_provisioning
 :END:
@@ -18,6 +19,7 @@ Evidence (backfilled from master): implemented in commit ~b209d58~ (merge ~a5f30
 * DONE 实现跨平台目录链接与不跟随探测抽象
 :PROPERTIES:
 :ID: prov.platform-link
+:HANDLE: prov-platform-link
 :FILES: crates/herdr-core/src/platform/mod.rs,crates/herdr-core/src/platform/unix.rs,crates/herdr-core/src/platform/windows.rs,crates/herdr-core/src/platform/fs_link.rs,crates/herdr-core/tests/platform_fs_link.rs
 :ACCEPTANCE: cargo test -p herdr-core --test platform_fs_link
 :END:
@@ -30,6 +32,7 @@ Evidence (backfilled from master): implemented in commit ~0524f9c~ (merge ~a5f30
 * DONE 扩展异步 Git 稀疏检出与忽略项探测原语
 :PROPERTIES:
 :ID: prov.git-ops
+:HANDLE: git
 :FILES: crates/herdr-core/src/orchestration/git.rs,crates/herdr-core/tests/git_provisioning_ops.rs
 :ACCEPTANCE: cargo test -p herdr-core --test git_provisioning_ops
 :END:
@@ -42,6 +45,7 @@ Evidence (backfilled from master): implemented in commit ~dd987f5~ (merge ~a5f30
 * DONE 定义后台供给凭据、外部链接与权威等待类型
 :PROPERTIES:
 :ID: prov.state-types
+:HANDLE: prov-state-types
 :FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/tests/orchestration_provisioning_types.rs
 :ACCEPTANCE: cargo test -p herdr-core --test orchestration_provisioning_types
 :END:
@@ -54,6 +58,7 @@ Evidence (backfilled from master): implemented in commit ~7d0c46d~ (merge ~a5f30
 * DONE 实现窄仓库配置、只读规划、检出裁剪、回滚应用与依赖锁核验引擎
 :PROPERTIES:
 :ID: prov.engine
+:HANDLE: prov-engine
 :DEPENDS_ON: prov.host-config, prov.platform-link, prov.git-ops, prov.state-types
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/provisioning/**,crates/herdr-core/tests/provisioning_engine.rs
 :ACCEPTANCE: cargo test -p herdr-core --test provisioning_engine
@@ -67,6 +72,7 @@ Evidence (backfilled from master): implemented in commit ~8b8bcb8~ (merge ~a5f30
 * DONE 实现预检忽略项白名单、外部保留链接清单与跨平台权威占用门禁
 :PROPERTIES:
 :ID: prov.preflight-guard
+:HANDLE: prov-preflight-guard
 :DEPENDS_ON: prov.platform-link, prov.git-ops, prov.state-types
 :FILES: crates/herdr-core/src/orchestration/workspace/preflight.rs,crates/herdr-core/src/orchestration/occupancy.rs,crates/herdr-core/tests/workspace_preflight_provisioning.rs
 :ACCEPTANCE: cargo test -p herdr-core --test workspace_preflight_provisioning
@@ -80,6 +86,7 @@ Evidence (backfilled from master): implemented in commit ~29a36f5~ (merge ~a5f30
 * DONE 集成工作树创建供给与防误删产出回收链路
 :PROPERTIES:
 :ID: prov.workspace-lifecycle
+:HANDLE: prov-workspace-lifecycle
 :DEPENDS_ON: prov.engine, prov.preflight-guard
 :FILES: crates/herdr-core/src/orchestration/workspace/mod.rs,crates/herdr-core/src/orchestration/workspace/cleanup.rs,crates/herdr-core/src/orchestration/workspace/tests.rs,crates/herdr-core/tests/workspace_provisioning_lifecycle.rs
 :ACCEPTANCE: cargo test -p herdr-core --test workspace_provisioning_lifecycle
@@ -93,6 +100,7 @@ Evidence (backfilled from master): implemented in commit ~59a1d7a~ (merge ~a5f30
 * DONE 集成运行期环境变量注入、任务隔离与 needs_authority 挂起对齐
 :PROPERTIES:
 :ID: prov.run-integration
+:HANDLE: needs-authority
 :DEPENDS_ON: prov.engine, prov.preflight-guard
 :FILES: crates/herdr-core/src/orchestration/run/provision.rs,crates/herdr-core/src/orchestration/run/parking.rs,crates/herdr-core/tests/orchestration_run_provisioning.rs
 :ACCEPTANCE: cargo test -p herdr-core --test orchestration_run_provisioning
@@ -106,6 +114,7 @@ Evidence (backfilled from master): implemented in commit ~f210ef1~ (merge ~a5f30
 * DONE 暴露 OpenRPC 与 CLI 供给接口并同步 Schema
 :PROPERTIES:
 :ID: prov.rpc-and-cli
+:HANDLE: open-rpc-cli-schema
 :DEPENDS_ON: prov.workspace-lifecycle, prov.run-integration
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/workspace.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/output.rs,schema/hc.openrpc.json,crates/herdr-core/tests/orchestration_workspace_cli.rs
 :ACCEPTANCE: HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 && cargo test -p herdr-core --test orchestration_workspace_cli
@@ -119,6 +128,7 @@ Evidence (backfilled from master): implemented in commit ~b15eb9b~ (merge ~a5f30
 * DONE 同步监督手册、可安装 Skill 与命令文档
 :PROPERTIES:
 :ID: prov.docs-and-skill
+:HANDLE: skill
 :DEPENDS_ON: prov.rpc-and-cli
 :FILES: crates/herdr-core/src/skill/**,skills/torcho/SKILL.md,docs/commands.md,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
 :ACCEPTANCE: cargo test -p herdr-core --test cli_docs --test skill

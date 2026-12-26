@@ -6,6 +6,7 @@
 * TODO Implement read-only doctor and barrier decisions
 :PROPERTIES:
 :ID: dbc00001-0000-4000-8000-000000000001
+:HANDLE: implement-read-only-doctor-and-barrier-decisions
 :FILES: crates/herdr-core/src/cli,crates/herdr-core/src/api
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@ unknown 不通过；barrier 超时保留事实；JSON/文本一致。
 * TODO Verify installed doctor and barrier
 :PROPERTIES:
 :ID: dbc00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-doctor-and-barrier
 :DEPENDS_ON: dbc00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test machines -- --test-threads=1

@@ -6,6 +6,7 @@
 * TODO Split delegation authority into can_delegate and can_grant_delegation
 :PROPERTIES:
 :ID: 605d79a4-f3b7-4396-a6eb-1d16c53c07ba
+:HANDLE: split-delegation-authority-into-can-delegate-and-can-grant-delegation
 :FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/orchestration/role_config/templates.rs,crates/herdr-core/src/orchestration/role_config/tests.rs,crates/herdr-core/src/cli/role.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: roles.rs replaces may_delegate/may_delegate_work_role with DelegationVerdict two-key check (can_delegate first, then can_grant_delegation when the target preset has can_delegate=Allow); Deny or missing returns permission_denied without suspension; preset_rules carries two keys per design table and compile_entry refuses delegate:child with invalid_params; expand_against_parent attenuates both keys independently; torcho role outputs can_delegate, can_grant_delegation, targets, delegation_targets; roles, templates, and cli role tests pass.
@@ -17,6 +18,7 @@ Planner 派 Planner 返回 ~permission_denied~ 且无 Node 进入 ~Waiting~；Ar
 * TODO Define agent write_scope and the pre-window containment check
 :PROPERTIES:
 :ID: 5cb3732d-8c9a-4de5-b8d4-194a54b788f7
+:HANDLE: define-agent-write-scope-and-the-pre-window-containment-check
 :FILES: crates/herdr-core/src/orchestration/authority.rs,crates/herdr-core/src/orchestration/authority/tests.rs,crates/herdr-core/src/orchestration/dispatch_scope.rs,crates/herdr-core/src/orchestration/dispatch_scope/tests.rs,crates/herdr-core/src/orchestration/graph/pattern.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: authority.rs adds WriteScope (Empty, Patterns, WholeRepository) and write_scope(&EffectivePermissionSnapshot) merging code:write=Allow scopes; dispatch_scope.rs adds write_scope_covers(agent, task) handling Unscoped, WholeRepository, Proven via Pattern covers, and Empty; direct and task_set parse refuse claim.files outside the caller's write_scope with write_scope_out_of_scope naming the path; pattern.rs adds prefix covers; authority, dispatch_scope, and pattern tests pass.
@@ -28,6 +30,7 @@ Planner 派 Planner 返回 ~permission_denied~ 且无 Node 进入 ~Waiting~；Ar
 * TODO Add fork launch-argument adapters per agent
 :PROPERTIES:
 :ID: b82da272-b980-4f01-9d68-0adebb29690a
+:HANDLE: add-fork-launch-argument-adapters-per-agent
 :FILES: crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/pi.rs,crates/herdr-core/src/orchestration/role_adapters/tests.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: role_adapters.rs adds SessionRef (agent, native_session_id, provider, model, account_home) with serde/JsonSchema and ForkLaunch, and fork_args(agent, launch) returning Claude --resume <id> --fork-session [--resume-session-at <through>], Pi --fork <file>, and fork_unsupported for unknown agents while never emitting --model or --provider; core_sm AgentRow gains session: Option<SessionRef> and validates agent is non-blank; adapter and core_sm tests pass.
@@ -39,6 +42,7 @@ Planner 派 Planner 返回 ~permission_denied~ 且无 Node 进入 ~Waiting~；Ar
 * TODO Add the private compact_control helper and bounded offline fallback summary
 :PROPERTIES:
 :ID: 607809b6-e370-4e9a-becd-9659c21d4c05
+:HANDLE: add-the-private-compact-control-helper-and-bounded-offline-fallback-summary
 :FILES: crates/herdr-core/src/orchestration/session_ops.rs,crates/herdr-core/src/orchestration/session_ops/tests.rs,crates/herdr-core/src/orchestration/mod.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: New module orchestration/session_ops.rs exports CompactOutcome (native, fallback_summary, unavailable), compact_command(agent) -> Some("/compact") for claude, codex, pi, opencode and None otherwise, Budget::new(budget_tokens) defaulting to 16_000 tokens with byte cap min(64_000, tokens*4), strip_reasoning removing thinking segments, fallback_summary(run, budget) building newest-first text from rounds, report, and evidence, trimmed to budget, prefixed by the context-and-no-reasoning declaration and returning None when empty, and decide_compact(agent, state, terminal_present, send_result) -> CompactOutcome as the pure decision the handoff Mode B path drives; the module is pub(in crate::api::orchestration) so no RPC or CLI can reach it; mod.rs exports the module; session_ops tests pass.
@@ -50,6 +54,7 @@ Planner 派 Planner 返回 ~permission_denied~ 且无 Node 进入 ~Waiting~；Ar
 * TODO Enforce write-scope containment before the admission window and report it separately
 :PROPERTIES:
 :ID: 9953dd60-1b32-4c47-80bf-d6119a5ac708
+:HANDLE: enforce-write-scope-containment-before-the-admission-window-and-report-it-separately
 :DEPENDS_ON: 5cb3732d-8c9a-4de5-b8d4-194a54b788f7
 :FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/graph.rs,crates/herdr-core/src/orchestration/graph/tests.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs
 :RESOURCES: shared-cargo
@@ -62,6 +67,7 @@ Planner 派 Planner 返回 ~permission_denied~ 且无 Node 进入 ~Waiting~；Ar
 * TODO Wire delegate --fork, compact_control, and handoff modes into CoreStore and RPC
 :PROPERTIES:
 :ID: 74f80aa0-4091-4b53-957c-31fa02c8b679
+:HANDLE: wire-delegate-fork-compact-control-and-handoff-modes-into-core-store-and-rpc
 :DEPENDS_ON: b82da272-b980-4f01-9d68-0adebb29690a, 607809b6-e370-4e9a-becd-9659c21d4c05, 9953dd60-1b32-4c47-80bf-d6119a5ac708
 :FILES: crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/tests.rs,crates/herdr-core/src/orchestration/core_store/handoff.rs,crates/herdr-core/src/orchestration/handoff.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/delegate/modes.rs,crates/herdr-core/src/api/orchestration/handoff.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api.rs
 :RESOURCES: shared-cargo
@@ -74,6 +80,7 @@ fork 派发五步任一失败时无新 Agent、worktree 或终端；衰减失败
 * TODO Add the experimental idle-agent reuse switch
 :PROPERTIES:
 :ID: afb0684f-38c3-4ab7-9dc7-d7532221771d
+:HANDLE: add-the-experimental-idle-agent-reuse-switch
 :DEPENDS_ON: 9953dd60-1b32-4c47-80bf-d6119a5ac708
 :FILES: crates/herdr-core/src/orchestration/config.rs,crates/herdr-core/src/orchestration/run/provision.rs
 :RESOURCES: shared-cargo
@@ -86,6 +93,7 @@ fork 派发五步任一失败时无新 Agent、worktree 或终端；衰减失败
 * TODO Expose CLI subcommands, refresh OpenRPC schema, and update supervision docs
 :PROPERTIES:
 :ID: ca9c4949-f924-400e-a599-7efb19994864
+:HANDLE: expose-cli-subcommands-refresh-open-rpc-schema-and-update-supervision-docs
 :DEPENDS_ON: 74f80aa0-4091-4b53-957c-31fa02c8b679, afb0684f-38c3-4ab7-9dc7-d7532221771d, 605d79a4-f3b7-4396-a6eb-1d16c53c07ba
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/worked-examples.md,skills/torcho/SKILL.md,docs/commands.md,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
@@ -98,6 +106,7 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且�
 * TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:
 :ID: d160c5d6-174e-4e1c-84d5-ba215b34e430
+:HANDLE: verify-delegation-admission-fork-compact-and-handoff-invariants-end-to-end
 :DEPENDS_ON: ca9c4949-f924-400e-a599-7efb19994864
 :FILES: crates/herdr-core/tests/orchestration_delegation_and_reuse.rs,crates/herdr-core/tests/orchestration_handoff.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/common/orchestration.rs
 :RESOURCES: shared-cargo

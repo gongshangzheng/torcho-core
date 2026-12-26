@@ -6,6 +6,7 @@
 * DONE Land verification-rules skill and planner global role template managed sources
 :PROPERTIES:
 :ID: f456fc9d-4e55-47e1-b304-b0b2d152d049
+:HANDLE: land-verification-rules-skill-and-planner-global-role-template-managed-sources
 :END:
 在仓库受管来源下落地 ~skills/verification-rules/SKILL.md~、~skills/verification-rules/references/verification-design.md~、~skills/verification-rules/references/runtime-probes.md~、~skills/verification-rules/references/spec-and-review.md~ 与 ~roles/planner.md~，并在本机物化到 ~$HOME/.agents/skills/verification-rules/~ 与 ~$HOME/.config/torcho-core/roles/planner.md~。技能入口保持一屏内并采用渐进式披露，只写语义验收规则，彻底排除机器硬门禁条目；~planner~ 模板声明 ~permission: planner~ 与 ~skills: verification-rules~。
 Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec tspec change validate planner-verification-rules --strict --full~ 通过；~torcho config skill check --global~ 通过。
@@ -16,6 +17,7 @@ Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec 
 * TODO Materialize default torcho-core config root and embed built-in planner profile
 :PROPERTIES:
 :ID: 45fe3521-38e5-4f62-aa08-387d3b85c3bf
+:HANDLE: materialize-default-torcho-core-config-root-and-embed-built-in-planner-profile
 :END:
 在后续实现中把默认配置根迁至 ~$HOME/.config/torcho-core/{templates,roles}/~，首次启动或首次读取时自动物化缺失目录与内置模板、角色配置文件，已存在用户文件不覆盖；把 ~roles/planner.md~ 作为内置 ~planner~ 默认 profile 嵌入并挂载 ~verification-rules~；保持非法 frontmatter 与非法技能引用 fail-closed，不保留旧 ~herdr-core~ 与 ~torcho~ 配置目录双读或迁移 shim。
 
@@ -25,6 +27,7 @@ Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec 
 * TODO Verify planner skill mounting and default config materialization end to end
 :PROPERTIES:
 :ID: 49b56d67-34da-4d4e-aacf-24a20b5724ef
+:HANDLE: verify-planner-skill-mounting-and-default-config-materialization-end-to-end
 :DEPENDS_ON: 45fe3521-38e5-4f62-aa08-387d3b85c3bf
 :END:
 在隔离 ~HOME~、~XDG_CONFIG_HOME~ 与 scratch 检出下用真实 core 与 CLI 验证默认配置根物化、~planner~ 挂载 ~verification-rules~ 及多层委派不丢失技能；确认 ~torcho config skill check~ 对内置 ~torcho~ 技能仍通过且不把 ~verification-rules~ 判为未受管文件；清理 scratch 数据。

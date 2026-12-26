@@ -6,6 +6,7 @@
 * TODO Connect submit to guarded dispatch and queue
 :PROPERTIES:
 :ID: 501dbca2-bbd2-42e5-b883-94d65e715ab7
+:HANDLE: connect-submit-to-guarded-dispatch-and-queue
 :END:
 验证 tspec 提交与 Core 的授权快照配对；隔离会话记录准入、重启、换派与队列意图，不执行本轮产品验收。
 *** Criterion
@@ -19,6 +20,7 @@
 * TODO Verify signoff and runtime isolation
 :PROPERTIES:
 :ID: c0f8ab03-0ef3-4b73-b1f7-3e32e0bcb7bf
+:HANDLE: verify-signoff-and-runtime-isolation
 :DEPENDS_ON: 501dbca2-bbd2-42e5-b883-94d65e715ab7
 :END:
 对相同交付分别使用真实独立身份、写入者、失效 Run 和上游授权主体，在目标安装版验收。针对每个现有 attempt 消费方运行重放与迟到负例。

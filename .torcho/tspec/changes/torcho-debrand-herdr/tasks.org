@@ -8,6 +8,7 @@
 * TODO Rewrite README as Torcho outer orchestration over herdr-core with fork acknowledgment
 :PROPERTIES:
 :ID: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+:HANDLE: rewrite-readme-as-torcho-outer-orchestration-over-herdr-core-with-fork-acknowledgment
 :FILES: README.md
 :RESOURCES: shared-cargo
 :ACCEPTANCE: README.md opens by presenting Torcho as the outer orchestration system wrapping herdr-core (hc), distinguishes inner runtime from outer orchestration, keeps accurate install/command/path facts for herdr-core, hc, Herdr Core.app and dev.herdr.core, and keeps a clear fork acknowledgment/source note for herdrdev/herdr without deleted provenance.
@@ -19,6 +20,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 * TODO Rebrand outer docs and macOS permission copy to Torcho display branding
 :PROPERTIES:
 :ID: 2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e
+:HANDLE: rebrand-outer-docs-and-mac-os-permission-copy-to-torcho-display-branding
 :FILES: AGENTS.md,CHANGELOG.md,docs/machines.md,distribution/macos-signing.md,distribution/macos-Info.plist
 :RESOURCES: shared-cargo
 :ACCEPTANCE: AGENTS.md, CHANGELOG.md, docs/machines.md and distribution/macos-signing.md replace generic product-brand Herdr prose with Torcho while preserving upstream provenance/herdrdev links, Herdr Core.app/dev.herdr.core/herdr-core artifact names, hc/HC_* and technical paths; distribution/macos-Info.plist changes the 15 Herdr terminals privacy purpose strings to Torcho terminals while CFBundleName/CFBundleDisplayName remain Herdr Core, CFBundleIdentifier remains dev.herdr.core and CFBundleExecutable remains herdr-core.
@@ -30,6 +32,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 * TODO Rebrand skill stubs, help text, and embedded manuals to Torcho display branding
 :PROPERTIES:
 :ID: 3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f
+:HANDLE: rebrand-skill-stubs-help-text-and-embedded-manuals-to-torcho-display-branding
 :FILES: skills/herdr-core/SKILL.md,skills/torcho/SKILL.md,crates/herdr-core/src/help.txt,crates/herdr-core/src/skill/admission-and-graph.md,crates/herdr-core/src/skill/boundaries.org,crates/herdr-core/src/skill/capabilities-and-tokens.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/swarm.md,crates/herdr-core/src/skill/terminal.md,crates/herdr-core/src/skill/worked-examples.md,crates/herdr-core/src/skill/worktree-provisioning.md
 :RESOURCES: shared-cargo
 :ACCEPTANCE: skills/herdr-core/SKILL.md, skills/torcho/SKILL.md, crates/herdr-core/src/help.txt and the ten embedded manuals use Torcho for product-brand display prose (e.g. Torcho window, Torcho mods, Torcho desktop host, hc/torcho layer heading) while keeping herdr-core, herdr_core, hc, HC_*, herdr-app command, herdr.space/herdr.tab labels, paths, protocols and file/directory/skill names unchanged; help.txt technical path remains intact.
@@ -41,6 +44,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 * TODO Replace product-brand Herdr copy in user-facing source prompts and titles
 :PROPERTIES:
 :ID: 4d5e6f7a-8b9c-4d0e-9f2a-3b4c5d6e7f8a
+:HANDLE: replace-product-brand-herdr-copy-in-user-facing-source-prompts-and-titles
 :FILES: crates/herdr-core/src/api/orchestration/window.rs,crates/herdr-core/src/cli.rs,crates/herdr-core/src/cli/network.rs,crates/herdr-core/src/cli/server.rs,crates/herdr-core/src/config.rs,crates/herdr-core/src/network/chain.rs,crates/herdr-core/src/network/net.rs,crates/herdr-core/src/network/rpc.rs,crates/herdr-core/src/orchestration/config.rs,crates/herdr-core/src/platform/macos_session.rs,crates/herdr-core/src/platform/windows.rs,crates/herdr-core/src/platform/windows_session.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: user-facing prompts, help doc comments, titles and error hints in the 12 listed source files change product-brand Herdr to Torcho (Torcho Cloud, Torcho Desktop, outside Torcho, needs a newer Torcho, Torcho requires TLS 1.3, Torcho/Orca) while preserving all RPC/error codes, parameters, herdr-core/hc/HC_* names, Herdr Core.app/dev.herdr.core strings, URLs/endpoints, protocol constants and control flow; macos_bundle.rs, platform/mod.rs, machines.rs and releases.rs artifact strings remain unchanged.
@@ -52,6 +56,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 * TODO Align user-facing prompt test assertions with Torcho copy
 :PROPERTIES:
 :ID: 5e6f7a8b-9c0d-4e1f-8a3b-4c5d6e7f8a9b
+:HANDLE: align-user-facing-prompt-test-assertions-with-torcho-copy
 :DEPENDS_ON: 4d5e6f7a-8b9c-4d0e-9f2a-3b4c5d6e7f8a
 :FILES: crates/herdr-core/tests/environment.rs,crates/herdr-core/tests/windows.rs
 :RESOURCES: shared-cargo
@@ -64,6 +69,7 @@ README 首段说明 Torcho 与 herdr-core 的内外层关系；安装/构建命�
 * TODO Regenerate schema and command docs; add brand surface and invariant regression gate
 :PROPERTIES:
 :ID: 6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8a9b0c
+:HANDLE: regenerate-schema-and-command-docs-add-brand-surface-and-invariant-regression-gate
 :DEPENDS_ON: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d,2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e,3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f,4d5e6f7a-8b9c-4d0e-9f2a-3b4c5d6e7f8a,5e6f7a8b-9c0d-4e1f-8a3b-4c5d6e7f8a9b
 :FILES: docs/commands.md,schema/hc.openrpc.json,crates/herdr-core/tests/brand_surface.rs
 :RESOURCES: shared-cargo

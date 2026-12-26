@@ -6,6 +6,7 @@
 * DONE Planner/architect 子代理派发与运行身份实现
 :PROPERTIES:
 :ID: 80912480-6f57-416c-b5d9-1eefaee8b0d6
+:HANDLE: planner-architect
 :END:
 按已批准的工作项 104 实现 planner/architect 的从属子代理派发、运行租约令牌身份解析、运行上下文 CLI 令牌隔离、降权 profile 行为、文档与测试。合并顺序：先合入工作项 97（swarm）与工作项 99（run.send，冲突时先整合两者并保留各自操作与测试），再将本实现 rebase 到该基线并把 RunSend 与 swarm 操作显式纳入 Operation::ALL、holding_role、gate、参数与 role_cli 计数；随后实现工作项 103 的按角色面板默认值，最后处理工作项 105 的角色说明校准。所有子任务共享同一工作树文件，按顺序执行与验证；本轮仅允许静态检查，完整 Cargo 验证留待获批共享窗口。
 Evidence (backfilled from master): merged in ~2827e5f~ and ~5ca53fa~.
@@ -13,6 +14,7 @@ Evidence (backfilled from master): merged in ~2827e5f~ and ~5ca53fa~.
 ** DONE 实现角色表、运行能力网关与派发封顶
 :PROPERTIES:
 :ID: fee21230-e92d-4668-847a-d8042cb00b71
+:HANDLE: fee21230-e92d-4668-847a-d8042cb00b71
 :FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/workspace.rs,crates/herdr-core/src/api/orchestration/lease.rs,crates/herdr-core/src/api/orchestration/run.rs
 :RESOURCES: shared-cargo
 :END:
@@ -24,6 +26,7 @@ Evidence (backfilled from master): implemented in commit ~2827e5f~ (merge ~5ca53
 ** DONE 更新 CLI 运行上下文注入与 torcho role 输出契约
 :PROPERTIES:
 :ID: 043247df-bb35-4fc2-b9a6-05fbdb2b9ea4
+:HANDLE: cli-torcho-role
 :DEPENDS_ON: fee21230-e92d-4668-847a-d8042cb00b71
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/role.rs,crates/herdr-core/tests/role_cli.rs
 :RESOURCES: shared-cargo
@@ -36,6 +39,7 @@ role_cli 与 cli/role 单元测试覆盖默认 planner/architect 与 lowering；
 ** DONE 更新 OpenRPC Schema、监督手册与 skill 契约
 :PROPERTIES:
 :ID: 706370cc-df37-4c31-8f01-8d9aa3e80707
+:HANDLE: open-rpc-schema-skill
 :DEPENDS_ON: 043247df-bb35-4fc2-b9a6-05fbdb2b9ea4
 :FILES: schema/hc.openrpc.json,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/capabilities-and-tokens.md,skills/torcho/SKILL.md,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
 :RESOURCES: shared-cargo
@@ -48,6 +52,7 @@ Evidence (backfilled from master): synced in ~2827e5f~ and ~4e21ce7~ (merge ~5ca
 ** DONE 运行静态检查并准备共享 Cargo 验证汇报
 :PROPERTIES:
 :ID: abddf407-e4e6-42d7-9a5b-07d56a33cd7c
+:HANDLE: cargo
 :DEPENDS_ON: 706370cc-df37-4c31-8f01-8d9aa3e80707
 :FILES: .torcho/tspec/changes/torcho-planner-dispatch/** ,crates/herdr-core/** ,schema/hc.openrpc.json,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo

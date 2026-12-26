@@ -6,6 +6,7 @@
 * TODO Write proposal, design and delta specs for baseline alignment
 :PROPERTIES:
 :ID: ca94314b-d892-4ab8-9818-346c7f19ce71
+:HANDLE: write-proposal-design-and-delta-specs-for-baseline-alignment
 :FILES: .torcho/tspec/changes/baseline-specs-sync/**
 :RESOURCES: docs-only
 :ACCEPTANCE: proposal.org, design.org and every delta spec exist under .torcho/tspec/changes/baseline-specs-sync, state the retired-to-current alignment and the missing Group, role, DecisionTree, handle, VERIFY and Torcho Core.app capabilities, and tspec change validate baseline-specs-sync --strict exits zero.
@@ -17,6 +18,7 @@
 * TODO Record retired wording and coordinate-role cleanup in delta specs
 :PROPERTIES:
 :ID: 8a738715-e002-42b6-8fde-44218d3a0a75
+:HANDLE: record-retired-wording-and-coordinate-role-cleanup-in-delta-specs
 :DEPENDS_ON: ca94314b-d892-4ab8-9818-346c7f19ce71
 :FILES: .torcho/tspec/changes/baseline-specs-sync/specs/orchestration/roles-and-reports/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/role-profiles/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/swarm/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/host-bridge/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/direct-delegate/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/run-lifecycle/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/admission-scheduling/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/workspace-management/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/write-leases/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/distribution/release-channel/spec.org
 :RESOURCES: docs-only
@@ -29,6 +31,7 @@
 * TODO Record Group modes, DecisionTree, handles, VERIFY guard and single daemon additions
 :PROPERTIES:
 :ID: e24a9ea6-8b9a-47ee-b6c4-2232a6357d0f
+:HANDLE: record-group-modes-decision-tree-handles-verify-guard-and-single-daemon-additions
 :DEPENDS_ON: ca94314b-d892-4ab8-9818-346c7f19ce71
 :FILES: .torcho/tspec/changes/baseline-specs-sync/specs/orchestration/group-collaboration/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/decision-tree/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/semantic-handles/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/verify-guard/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/single-core-daemon/spec.org
 :RESOURCES: docs-only
@@ -41,6 +44,7 @@
 * TODO Record WorkRole alignment items without touching source code
 :PROPERTIES:
 :ID: 565587ec-b92a-499e-8e43-5833b330f64a
+:HANDLE: record-work-role-alignment-items-without-touching-source-code
 :DEPENDS_ON: 8a738715-e002-42b6-8fde-44218d3a0a75
 :FILES: .torcho/tspec/changes/baseline-specs-sync/proposal.org,.torcho/tspec/changes/baseline-specs-sync/design.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/roles-and-reports/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/role-profiles/spec.org
 :RESOURCES: docs-only
@@ -53,6 +57,7 @@
 * TODO Sync delta specs into baseline after approval
 :PROPERTIES:
 :ID: a11deac9-173a-4ff6-8df1-9cc5c490ec0a
+:HANDLE: sync-delta-specs-into-baseline-after-approval
 :DEPENDS_ON: 8a738715-e002-42b6-8fde-44218d3a0a75, e24a9ea6-8b9a-47ee-b6c4-2232a6357d0f, 565587ec-b92a-499e-8e43-5833b330f64a
 :FILES: .torcho/tspec/specs/**
 :RESOURCES: docs-only
@@ -65,6 +70,7 @@ apply 后基线列出八个工作角色、三档权限、Group 三模式、Decis
 * TODO Independent verifier review of the docs-only change
 :PROPERTIES:
 :ID: a3ea4bcc-e571-4321-9977-7b1e1ea8f851
+:HANDLE: independent-verifier-review-of-the-docs-only-change
 :DEPENDS_ON: a11deac9-173a-4ff6-8df1-9cc5c490ec0a
 :FILES: .torcho/tspec/changes/baseline-specs-sync/**
 :RESOURCES: docs-only

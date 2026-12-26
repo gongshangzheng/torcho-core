@@ -7,11 +7,13 @@
 * TODO Wave 1: 主分支集成构建与实跑验收（持全机 Cargo 锁）
 :PROPERTIES:
 :ID: 14fa324c-8aa6-4fe6-9109-c399f8cfe874
+:HANDLE: wave-1-cargo
 :END:
 
 ** TODO 主分支构建并运行报告自动处置单元与集成测试
 :PROPERTIES:
 :ID: 73a1d243-adca-43a4-9efd-0ddeddb27bf3
+:HANDLE: 73a1d243-adca-43a4-9efd-0ddeddb27bf3
 :FILES: crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/report/tests.rs,crates/herdr-core/src/orchestration/run/orphan.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/notes.rs,crates/herdr-core/src/runtime/tests_orchestration.rs
 :RESOURCES: shared-cargo
 :END:
@@ -22,6 +24,7 @@
 ** TODO 主分支验证 torcho report 命令面移除与错误输出契约
 :PROPERTIES:
 :ID: 198c907c-7c86-4520-b27e-0e473f723d43
+:HANDLE: torcho-report
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/tests/cli_output_slimming.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo
 :END:
@@ -32,6 +35,7 @@
 ** TODO 主分支验证构建期默认指引告警与默认输出回归
 :PROPERTIES:
 :ID: c86f4100-ee9b-4224-9557-23cff45c125b
+:HANDLE: c86f4100-ee9b-4224-9557-23cff45c125b
 :FILES: crates/herdr-core/build.rs,crates/herdr-core/src/guidance.rs,crates/herdr-core/src/orchestration/role_defaults.rs,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo
 :END:

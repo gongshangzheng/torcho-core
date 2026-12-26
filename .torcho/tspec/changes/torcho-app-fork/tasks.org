@@ -6,11 +6,13 @@
 * TODO Wave 0: 所有者确认与外部仓创建
 :PROPERTIES:
 :ID: 0f2077af-0841-4f0a-8e12-33677c333a99
+:HANDLE: wave-0
 :END:
 确认发布阶段默认值并创建独立 torcho-app 仓库，为后续所有叶子解除阻塞。
 ** TODO 确认待发布默认值并创建 torcho-app 独立仓库
 :PROPERTIES:
 :ID: 5cbf8c87-1580-4fc2-9a8f-143a13d9a4df
+:HANDLE: torcho-app
 :FILES: .torcho/tspec/changes/torcho-app-fork/proposal.org,.torcho/tspec/changes/torcho-app-fork/design.org
 :END:
 向主人确认 proposal.org 中标注“待发布阶段确认”的推荐默认值（本地自签与临时签名、侧边栏出厂快照可覆盖、不做配置根迁移、上游补丁式同步），并在确认后创建独立 torcho-app 仓库（fork 自 herdrdev/herdr-app 的 11ca88ff7f968cf7bb6503b9707893ebb7b53bef，保留 LICENSE 与 NOTICE）。将仓库地址与确认结果回填到 design.org；本叶子只改规划文档，不改业务代码。
@@ -19,11 +21,13 @@
 * TODO Wave 1: torcho-core 删除侧边栏注入层（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: c50abfd5-7c97-4fd1-9c11-faae74e086a4
+:HANDLE: wave-1-torcho-core-2
 :END:
 2.1 删除注入代码与打包资源，2.2 清理安装、打包与回滚流程中的侧边栏步骤。两者写域不相交，可并行推进；Rust 构建遵守 shared-cargo 串行约束。
 ** TODO 删除侧边栏注入代码、手册与打包资源
 :PROPERTIES:
 :ID: f46f45dc-a2da-4c71-9ae2-178144026368
+:HANDLE: f46f45dc-a2da-4c71-9ae2-178144026368
 :DEPENDS_ON: 5cbf8c87-1580-4fc2-9a8f-143a13d9a4df
 :FILES: crates/herdr-core/src/cli/config.rs,crates/herdr-core/src/skill/mod.rs,crates/herdr-core/src/skill/sidebar.md,packaging/herdr-sidebar,scripts/install-sidebar.sh,scripts/install-sidebar.ps1
 :RESOURCES: shared-cargo
@@ -34,6 +38,7 @@ cargo test -p herdr-core --lib cli 通过且 config 组件清单不再包含 her
 ** TODO 清理安装器、发布归档与回滚流程中的侧边栏步骤
 :PROPERTIES:
 :ID: 697b6bcf-0b1c-4383-9682-901070c9b528
+:HANDLE: 697b6bcf-0b1c-4383-9682-901070c9b528
 :DEPENDS_ON: 5cbf8c87-1580-4fc2-9a8f-143a13d9a4df
 :FILES: scripts/install-local.sh,scripts/install-local.ps1,scripts/rollback-local.sh,scripts/package,distribution/install.sh,distribution/install.ps1,.github/workflows/release.yml
 :END:
@@ -43,11 +48,13 @@ sh -n scripts/install-local.sh scripts/package distribution/install.sh scripts/r
 * TODO Wave 2: torcho-core 测试与手册清理
 :PROPERTIES:
 :ID: 584ec663-8e14-48a3-bb23-d981f2dcac85
+:HANDLE: wave-2-torcho-core
 :END:
 单叶子，依赖 Wave 1 的两个叶子完成。
 ** TODO 清理侧边栏测试并更新手册与 README
 :PROPERTIES:
 :ID: 589f5300-694e-4661-8be2-fff327bc5434
+:HANDLE: readme
 :DEPENDS_ON: f46f45dc-a2da-4c71-9ae2-178144026368, 697b6bcf-0b1c-4383-9682-901070c9b528
 :FILES: crates/herdr-core/tests/sidebar_install.rs,crates/herdr-core/tests/sidebar_install_windows.rs,crates/herdr-core/tests/config_cli.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/distribution.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/src/skill/supervision.md,README.md,skills/herdr-core/SKILL.md,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo
@@ -58,11 +65,13 @@ cargo test -p herdr-core --test config_cli --test cli_docs --test distribution -
 * TODO Wave 3: torcho-app 独立仓 fork 基线与品牌替换
 :PROPERTIES:
 :ID: ba933902-183d-4bab-87be-23d9eae7de94
+:HANDLE: wave-3-torcho-app-fork
 :END:
 单叶子，在独立 torcho-app 仓完成 fork 基线与一次性品牌、名称、图标与配置根替换。
 ** TODO 创建 torcho-app fork 并替换名称、图标与配置根
 :PROPERTIES:
 :ID: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
+:HANDLE: torcho-app-fork
 :DEPENDS_ON: 589f5300-694e-4661-8be2-fff327bc5434
 :FILES: torcho-app/Cargo.toml,torcho-app/README.md,torcho-app/assets/icon.png,torcho-app/assets/frame/welcome/torcho.png,torcho-app/src/config.rs,torcho-app/packaging/macos/Info.plist
 :RESOURCES: shared-cargo
@@ -73,11 +82,13 @@ cargo test -p herdr-core --test config_cli --test cli_docs --test distribution -
 * TODO Wave 4: torcho-app 内置侧边栏、预留扩展点与发布流程（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: f062a844-4d62-4a21-97bb-fdc738a5d352
+:HANDLE: wave-4-torcho-app-3
 :END:
 3.2 内置侧边栏预设，3.3 预留 Bot 区域与任务图视图扩展点，3.4 建立独立发布与签名流程。三者写域不相交，均依赖 3.1。
 ** TODO 将侧边栏预设迁入 torcho-app 作为内置默认布局
 :PROPERTIES:
 :ID: 21b6d463-ef34-49d1-bd6e-ff88dcf5599a
+:HANDLE: torcho-app-2
 :DEPENDS_ON: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
 :FILES: torcho-app/sidebar/mods/sheet-side-roles/main.js,torcho-app/sidebar/mods/sheet-side-roles/sidebar.js,torcho-app/sidebar/mods/sheet-side-roles/roles-model.js,torcho-app/sidebar/layouts/main-roles.json,torcho-app/sidebar/settings-fragment.json
 :RESOURCES: shared-cargo
@@ -88,6 +99,7 @@ cargo test -p herdr-core --test config_cli --test cli_docs --test distribution -
 ** TODO 预留 Bot 区域与 live-task-graph 视图扩展点（非 MVP）
 :PROPERTIES:
 :ID: e1d2fb5e-dba5-4bae-871f-50570634199d
+:HANDLE: bot-live-task-graph-mvp
 :DEPENDS_ON: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
 :FILES: torcho-app/src/extensions/mod.rs,torcho-app/src/extensions/bot_region.rs,torcho-app/src/extensions/task_graph.rs,torcho-app/docs/extensions.md
 :RESOURCES: shared-cargo
@@ -98,6 +110,7 @@ MVP 构建产物中不存在 Bot 列表、状态或控制界面与 live-task-gra
 ** TODO 建立 torcho-app 独立发布与签名流程
 :PROPERTIES:
 :ID: a59862a7-cdba-460d-a8d6-8f2c0bf741d0
+:HANDLE: torcho-app-3
 :DEPENDS_ON: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
 :FILES: torcho-app/.github/workflows/release.yml,torcho-app/scripts/install.sh,torcho-app/docs/signing.md,torcho-app/docs/macos-tcc.md
 :RESOURCES: shared-cargo

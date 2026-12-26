@@ -6,6 +6,7 @@
 * DONE 整合基线记录
 :PROPERTIES:
 :ID: 7f3d6a20-6f3e-4f53-9e62-3f6c5d7a8b01
+:HANDLE: 7f3d6a20-6f3e-4f53-9e62-3f6c5d7a8b01
 :FILES: .torcho/tspec/changes/torcho-architect-researcher-delegation/design.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/proposal.org
 :RESOURCES: cargo-target
 :END:
@@ -18,6 +19,7 @@ Evidence (backfilled from master): baseline integrated in commit ~246231b~.
 * DONE 实现 architect 派发与 researcher 只读权限矩阵
 :PROPERTIES:
 :ID: 9c5a1e70-3a2d-4b6f-8e91-5d2f7c1a9b02
+:HANDLE: architect-researcher
 :FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/orchestration/role_defaults.rs,crates/herdr-core/src/orchestration/role_defaults/tests.rs,crates/herdr-core/src/api/types/orchestration.rs,schema/hc.openrpc.json
 :RESOURCES: cargo-target
 :END:
@@ -30,6 +32,7 @@ Evidence (backfilled from master): implemented in commit ~246231b~.
 * DONE 同步 CLI role 输出、帮助、文档与技能说明
 :PROPERTIES:
 :ID: b2e4f6a1-7c8d-4e3f-9a10-6b7c8d9e0f03
+:HANDLE: cli-role
 :FILES: crates/herdr-core/src/cli/role.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/capabilities-and-tokens.md,crates/herdr-core/src/skill/boundaries.org,skills/torcho/SKILL.md,crates/herdr-core/tests/role_cli.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/orchestration_planner_dispatch.rs
 :RESOURCES: cargo-target
 :END:
@@ -42,6 +45,7 @@ Evidence (backfilled from master): CLI/docs/skills synced in commit ~246231b~.
 * DONE 校验 OpenSpec 与共享 Cargo 窗口待验证命令
 :PROPERTIES:
 :ID: d6f8a2b3-1e2f-4a5b-8c6d-7e8f9a0b1c04
+:HANDLE: open-spec-cargo
 :FILES: .torcho/tspec/changes/torcho-architect-researcher-delegation/proposal.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/design.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/tasks.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/specs/orchestration/roles-and-reports/spec.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/specs/orchestration/role-profiles/spec.org,.torcho/tspec/changes/torcho-architect-researcher-delegation/specs/orchestration/host-bridge/spec.org
 :RESOURCES: cargo-target
 :END:

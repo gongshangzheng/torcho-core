@@ -6,6 +6,7 @@
 * TODO Implement single terminal label resolver
 :PROPERTIES:
 :ID: tlc00001-0000-4000-8000-000000000001
+:HANDLE: implement-single-terminal-label-resolver
 :FILES: crates/herdr-core/src/terminals.rs,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Verify installed labels and placement
 :PROPERTIES:
 :ID: tlc00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-labels-and-placement
 :DEPENDS_ON: tlc00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence label -- --test-threads=1

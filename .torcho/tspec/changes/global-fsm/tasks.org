@@ -5,6 +5,7 @@
 * TODO 按生命周期拆分全局状态机并迁移引用
 :PROPERTIES:
 :ID: 332aae0b-a723-454a-898f-f463509be5bf
+:HANDLE: 332aae0b-a723-454a-898f-f463509be5bf
 :FILES: .torcho/tspec/changes/global-fsm/**
 :END:
 按 ~design.org~ 的文件映射拆分七台机器，迁移状态引用和 Viewer 消费契约。保留旧基线，发布前检查后继 Change 的状态与写域差异。
@@ -20,6 +21,7 @@
 * TODO 严格校验各机并复核发布边界
 :PROPERTIES:
 :ID: e61202bf-a080-48a9-82e6-0880d1fd61fd
+:HANDLE: e61202bf-a080-48a9-82e6-0880d1fd61fd
 :FILES: .torcho/tspec/changes/global-fsm/**
 :END:
 使用支持生命周期的 ~tspec~ 在隔离副本检查完整模型与负例；主代理复核引用和后继合成顺序。未经授权不归档、不改基线。

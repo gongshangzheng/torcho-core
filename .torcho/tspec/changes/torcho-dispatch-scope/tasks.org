@@ -6,6 +6,7 @@
 * DONE Define dispatch scope types and range parser
 :PROPERTIES:
 :ID: 541f9bf6-cd4c-422d-82f8-7b395884537b
+:HANDLE: define-dispatch-scope-types-and-range-parser
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/dispatch_scope.rs,crates/herdr-core/src/orchestration/dispatch_scope/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Pure DispatchScope model covers Task, TaskSet, and Change with disjoint OpenSpec(change, leaf) and Direct(task_id) namespaces, rejects empty/duplicate/mixed-mode inputs, preserves per-member write scope and optional task_set edges, and enforces no dependency flags on single-task direct mode; unit tests pass.
@@ -18,6 +19,7 @@ Evidence (backfilled from master): implemented in commit ~9b1b265~ (merge ~e9953
 * DONE Replace needs_human with needs_authority domain semantics in run and roles
 :PROPERTIES:
 :ID: e734bce8-e574-4052-aa09-147ce1517ae9
+:HANDLE: replace-needs-human-with-needs-authority-domain-semantics-in-run-and-roles
 :FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/** ,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: All super-authority suspensions use needs_authority with typed domain (deployment_admin, project_authority, scoped_grant) and fail closed on unknown domain; legacy needs_human, panel, survival, reclaim_policy, and lease.* authority fields are refused at boundary; role and run tests pass.
@@ -30,6 +32,7 @@ Evidence (backfilled from master): implemented in commit ~642f41d~ (merge ~e9953
 * DONE Add Group owner wake, joined_seq watermark, and title/description metadata
 :PROPERTIES:
 :ID: 87578768-5683-468b-8f8d-5831705ae35c
+:HANDLE: add-group-owner-wake-joined-seq-watermark-and-title-description-metadata
 :FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Every Group requires one ownerAgentUUID, non-empty title, and optional description (owner-only updates in Active/Waiting, immutable in Archived); Waiting messages stay history-only without auto-wake; owner Wake uses single-entity CAS; Active broadcast excludes senderAgentUUID; GroupMember captures immutable joined_seq (reset on rejoin), clamps default reads/waits, and returns historical_read_denied for pre-join queries without audited grant.
@@ -42,6 +45,7 @@ Evidence (backfilled from master): implemented in commit ~9fb778d~ (merge ~e9953
 * DONE Enforce Worktree one-to-one exclusivity and scope admission ordering
 :PROPERTIES:
 :ID: 9bbb6cef-f469-428f-a0c4-1261f6faadf5
+:HANDLE: enforce-worktree-one-to-one-exclusivity-and-scope-admission-ordering
 :DEPENDS_ON: 541f9bf6-cd4c-422d-82f8-7b395884537b, e734bce8-e574-4052-aa09-147ce1517ae9
 :FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/graph.rs,crates/herdr-core/src/orchestration/graph/**
 :RESOURCES: shared-cargo
@@ -55,6 +59,7 @@ Evidence (backfilled from master): implemented in commit ~d7a476a~ (merge ~e9953
 * DONE Wire dispatch scope, needs_authority, and Group rules into orchestration API
 :PROPERTIES:
 :ID: 023574b7-df73-4958-be94-4403955748a6
+:HANDLE: wire-dispatch-scope-needs-authority-and-group-rules-into-orchestration-api
 :DEPENDS_ON: 541f9bf6-cd4c-422d-82f8-7b395884537b, e734bce8-e574-4052-aa09-147ce1517ae9, 87578768-5683-468b-8f8d-5831705ae35c
 :FILES: crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/api/types/orchestration.rs
 :RESOURCES: shared-cargo
@@ -68,6 +73,7 @@ Evidence (backfilled from master): implemented in commit ~55ebf9c~ (merge ~e9953
 * DONE Update CLI surfaces, OpenRPC schema, and agent-facing skill docs
 :PROPERTIES:
 :ID: 9680afdd-a257-4177-a2bc-e97f19266f2b
+:HANDLE: update-cli-surfaces-open-rpc-schema-and-agent-facing-skill-docs
 :DEPENDS_ON: 9bbb6cef-f469-428f-a0c4-1261f6faadf5, 023574b7-df73-4958-be94-4403955748a6
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/swarm.rs,crates/herdr-core/src/skill/**,skills/torcho/SKILL.md,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
@@ -81,6 +87,7 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且�
 * DONE Verify dispatch scope, exclusivity, authority, and Group invariants end-to-end
 :PROPERTIES:
 :ID: 712ca21c-5252-4c48-860b-ee192d146255
+:HANDLE: verify-dispatch-scope-exclusivity-authority-and-group-invariants-end-to-end
 :DEPENDS_ON: 9680afdd-a257-4177-a2bc-e97f19266f2b
 :FILES: crates/herdr-core/tests/orchestration_dispatch_scope.rs,crates/herdr-core/tests/orchestration_swarm.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
 :RESOURCES: shared-cargo

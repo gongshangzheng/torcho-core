@@ -6,6 +6,7 @@
 * TODO Rename torcho-core host directory, package and entry to torcho-viewer
 :PROPERTIES:
 :ID: 78b5fcd7-b0ae-441a-8cb7-5e8362114649
+:HANDLE: rename-torcho-core-host-directory-package-and-entry-to-torcho-viewer
 :END:
 把 ~torcho-core~ 的 ~web/task-graph-host~ 一次性改名为 ~web/torcho-viewer~，包名、启动入口与文档说明统一为 ~torcho-viewer~，宿主路由前缀切换为 ~/api/viewer/v1~；删除旧目录、旧包名、旧入口与旧路由别名，并同步更新根 README、忽略规则、测试与所有引用。
 ** Criteria
@@ -13,6 +14,7 @@
 * TODO Extend torcho-viewer host with multi-view snapshots, runtime overlay and Roles endpoints
 :PROPERTIES:
 :ID: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
+:HANDLE: extend-torcho-viewer-host-with-multi-view-snapshots-runtime-overlay-and-roles-endpoints
 :DEPENDS_ON: 78b5fcd7-b0ae-441a-8cb7-5e8362114649
 :END:
 在 ~torcho-core~ 的 ~web/torcho-viewer~ 扩展只读多视图数据端点：Change 列表与切换上下文、全局基线 Spec/FSM、单 Change delta Spec/FSM/Task、运行时实体叠加层（Node 含确定性 ~--cmd~ 的 ~success~ / ~failure~ / ~timeout~ / ~cancelled~ 与可空 ~exit_code~、Agent、Worktree、Group、DecisionTree 引用、Terminal/Machine）以及 SSE 刷新；新增 Roles 读写端点，限定写入 ~/.config/torcho-core/roles/<role>.md 并按核心 profile 语法校验与原子替换，同时把核心用户角色解析路径与之一致化且不保留旧路径回退。
@@ -21,6 +23,7 @@
 * TODO Build WebView torcho-viewer multi-view surfaces and Roles editor
 :PROPERTIES:
 :ID: de7ea836-80bf-40b8-b981-d1c2b8bc7dda
+:HANDLE: build-web-view-torcho-viewer-multi-view-surfaces-and-roles-editor
 :DEPENDS_ON: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
 :END:
 在 ~torcho-spec~ 的 ~spec-viz~ 与 ~torcho-viewer~ 前端实现全部 WebView 多视图：侧栏 Change 切换、全局基线 Spec 视图、全局 FSM 视图、单 Change delta Spec/FSM/Task 图、运行时 Node 图（含确定性 ~--cmd~ 结果）、Agent 组织架构图、Worktree 拓扑图、Group 视图、DecisionTree 引用展示、Terminal/Machine 拓扑，以及读写 ~/.config/torcho-core/roles/ 的 Roles 管理界面；全局与 Change 上下文分区，图视图只读，不实现 ~BatchRecord~ 图与 ~PermissionGrant~ 图。
@@ -29,6 +32,7 @@
 * TODO Switch torcho-app WebView host integration to torcho_viewer entry
 :PROPERTIES:
 :ID: 2d647e4d-f63c-4c88-ba24-1745c14add53
+:HANDLE: switch-torcho-app-web-view-host-integration-to-torcho-viewer-entry
 :DEPENDS_ON: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
 :END:
 在 ~torcho-app~ 把 WebView 宿主模块与命令入口一次性改为 ~src/extensions/torcho_viewer.rs~ 的 ~torcho_viewer.open~、~torcho_viewer.close~、~torcho_viewer.status~，由新入口启动 ~torcho-viewer~ 宿主并保留本地网络许可与 DOM 状态探针；删除 ~task_graph_host~ 与 ~task_graph.*~ 旧文件、旧命令和别名，更新打包与命令文档。
@@ -37,6 +41,7 @@
 * TODO Implement GPUI native panel first version for persistent topology and quick jump
 :PROPERTIES:
 :ID: 26399b5a-0154-49b4-8e3d-3429dc1e1a22
+:HANDLE: implement-gpui-native-panel-first-version-for-persistent-topology-and-quick-jump
 :DEPENDS_ON: 2d647e4d-f63c-4c88-ba24-1745c14add53
 :END:
 在 ~torcho-app~ 实现 GPUI 原生面板首版，入口为 ~torcho_viewer.native_open~、~torcho_viewer.native_close~、~torcho_viewer.native_status~；使用共享快照与运行时叠加层绘制有界常驻拓扑（活跃 Node、Agent 父子、Worktree 绑定、Group 成员、Terminal/Machine 归属），支持实体搜索与跳转到 ~torcho-viewer~ 对应视图或终端查看器；面板只读，不编辑 Roles，不绘制基线/Change 规划图与 ~BatchRecord~ / ~PermissionGrant~ 图。
@@ -45,6 +50,7 @@
 * TODO Verify torcho-viewer end to end, cleanup and documentation
 :PROPERTIES:
 :ID: 1858b2c0-f9d9-4f29-953a-a7b5dd09927f
+:HANDLE: verify-torcho-viewer-end-to-end-cleanup-and-documentation
 :DEPENDS_ON: de7ea836-80bf-40b8-b981-d1c2b8bc7dda, 2d647e4d-f63c-4c88-ba24-1745c14add53, 26399b5a-0154-49b4-8e3d-3429dc1e1a22
 :END:
 完成三仓库端到端验证与收口：验证 ~torcho-viewer~ WebView 全部多视图与 Roles 读写、GPUI 原生面板常驻拓扑与快速跳转、共享快照/叠加层一致性；检查旧名与旧路由零残留、~BatchRecord~ 与 ~PermissionGrant~ 图缺席、Roles 非法输入不覆盖原文件；更新使用文档、角色说明与技能手册。

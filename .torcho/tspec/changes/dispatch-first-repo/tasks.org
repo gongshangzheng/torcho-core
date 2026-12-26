@@ -6,6 +6,7 @@
 * DONE Implement first-dispatch repository registration reuse
 :PROPERTIES:
 :ID: dfr00001-0000-4000-8000-000000000001
+:HANDLE: implement-first-dispatch-repository-registration-reuse
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence first_dispatch -- --test-threads=1
@@ -36,6 +37,7 @@ directory 并复用 ~register_repository_with_common_dir~。移除新建工作�
 * DONE Add isolated end-to-end coverage and contract validation
 :PROPERTIES:
 :ID: dfr00002-0000-4000-8000-000000000002
+:HANDLE: add-isolated-end-to-end-coverage-and-contract-validation
 :DEPENDS_ON: dfr00001-0000-4000-8000-000000000001
 :FILES: crates/herdr-core/tests/orchestration_cli_convergence.rs,.torcho/tspec/changes/dispatch-first-repo/proposal.org,.torcho/tspec/changes/dispatch-first-repo/design.org,.torcho/tspec/changes/dispatch-first-repo/specs/orchestration/batch-parallel-dispatch/spec.org,.torcho/tspec/changes/dispatch-first-repo/tasks.org
 :RESOURCES: shared-cargo

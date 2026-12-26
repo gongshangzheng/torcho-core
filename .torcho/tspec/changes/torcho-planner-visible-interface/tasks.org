@@ -6,12 +6,14 @@
 * DONE Planner desktop interface delivery
 :PROPERTIES:
 :ID: 0d35eeeb-6569-44f8-be00-bbaa046d152a
+:HANDLE: planner-desktop-interface-delivery
 :END:
 Track the approved window and desktop-label implementation, build verification, and isolated Herdr Desktop acceptance for work item 103. Non-build implementation is complete on this branch; Cargo, schema regeneration, GUI acceptance, and production installation require the later authorizations recorded in design.org.
 Backfill note (master): landed in commits ~5b8bf91~, ~1821348~, and ~692b67e~ (note: leaf ~127f269e~ remains ~[PARTIAL]~ for Windows cross clippy because ~zig~ is not installed).
 ** DONE Implement window label contract, remove panel, and update tests and manuals
 :PROPERTIES:
 :ID: b9baad76-783b-41cd-8959-b4bf305e912b
+:HANDLE: implement-window-label-contract-remove-panel-and-update-tests-and-manuals
 :FILES: crates/herdr-core/src/api/orchestration/window.rs,crates/herdr-core/src/api/orchestration/window/** ,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/orchestration/run/policy.rs,crates/herdr-core/src/orchestration/docs.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/capabilities-and-tokens.md,crates/herdr-core/tests/orchestration_window.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,crates/herdr-core/tests/orchestration_handover.rs,.torcho/tspec/changes/torcho-planner-visible-interface/**
 :END:
 Implement the approved non-build changes: parse ~--window auto|tab|none~ on ~run.delegate~, derive long-lived role visibility from the resolved work role, copy only the calling terminal ~herdr.space~ label, refuse explicit ~tab~ without a calling space before any resource write, remove the legacy ~Panel~ record and ~outside_panel~ flag, and update CLI, skill manuals, fixtures, unit tests, and the real-core integration test ~crates/herdr-core/tests/orchestration_window.rs~. This leaf does not run Cargo, rustc, schema regeneration, or any Desktop GUI, and does not modify the role permission table, gate, role configuration contract, or role mount contract.
@@ -30,6 +32,7 @@ Implemented the approved window option, caller herdr.space label copy, long-live
 ** DONE Regenerate OpenRPC schema and run the herdr-core Cargo suite
 :PROPERTIES:
 :ID: 127f269e-ce4b-4fca-9f5d-6021ee10d45e
+:HANDLE: regenerate-open-rpc-schema-and-run-the-herdr-core-cargo-suite
 :DEPENDS_ON: b9baad76-783b-41cd-8959-b4bf305e912b
 :FILES: schema/hc.openrpc.json,crates/herdr-core/**
 :RESOURCES: shared-cargo
@@ -51,6 +54,7 @@ Rebased to local master 9c95cd7. cargo fmt check passed. Targeted lib, delegatio
 ** DONE Validate desktop panes in an isolated Herdr Desktop session
 :PROPERTIES:
 :ID: 167a815d-9b46-477a-b2cb-fb652ee75fa1
+:HANDLE: validate-desktop-panes-in-an-isolated-herdr-desktop-session
 :DEPENDS_ON: 127f269e-ce4b-4fca-9f5d-6021ee10d45e
 :RESOURCES: isolated-herdr-desktop
 :END:
@@ -71,6 +75,7 @@ Isolated core session item103gui and isolated HERDR_APP_HOME under /var/tmp/item
 ** DONE Install and observe the production desktop build after owner approval
 :PROPERTIES:
 :ID: 9e5f12af-1cd8-44b1-b946-e5f68b9e57d8
+:HANDLE: install-and-observe-the-production-desktop-build-after-owner-approval
 :DEPENDS_ON: 167a815d-9b46-477a-b2cb-fb652ee75fa1
 :RESOURCES: production-desktop
 :END:

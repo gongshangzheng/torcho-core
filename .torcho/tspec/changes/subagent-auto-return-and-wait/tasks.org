@@ -6,6 +6,7 @@
 * TODO Implement durable auto-return and wait lock
 :PROPERTIES:
 :ID: sar00001-0000-4000-8000-000000000001
+:HANDLE: implement-durable-auto-return-and-wait-lock
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/orchestration
 :RESOURCES: shared-cargo
 :END:
@@ -16,6 +17,7 @@
 * TODO Verify concurrency and late results
 :PROPERTIES:
 :ID: sar00002-0000-4000-8000-000000000002
+:HANDLE: verify-concurrency-and-late-results
 :DEPENDS_ON: sar00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence auto_return -- --test-threads=1
@@ -33,6 +35,7 @@
 * TODO Add opt-in Pi result delivery
 :PROPERTIES:
 :ID: sar00003-0000-4000-8000-000000000003
+:HANDLE: add-opt-in-pi-result-delivery
 :DEPENDS_ON: sar00001-0000-4000-8000-000000000001
 :FILES: crates/herdr-core/src/cli/config.rs,crates/herdr-core/src/cli/components,crates/herdr-core/src/api/orchestration/terminal_io.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs
 :RESOURCES: shared-cargo

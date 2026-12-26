@@ -6,6 +6,7 @@
 * TODO Verify all 32 mappings and evidence classes
 :PROPERTIES:
 :ID: idx00001-0000-4000-8000-000000000001
+:HANDLE: verify-all-32-mappings-and-evidence-classes
 :END:
 主代理只读审查 32 项到 Change 的映射、路径/分支、已有/需改/新增/阻塞状态和跨仓边界；补回填各组实际路径后更新索引正文。
 *** Criterion
@@ -16,6 +17,7 @@
 * TODO Lock reviewable package set
 :PROPERTIES:
 :ID: idx00002-0000-4000-8000-000000000002
+:HANDLE: lock-reviewable-package-set
 :DEPENDS_ON: idx00001-0000-4000-8000-000000000001
 :END:
 对本树新增/修订包运行 tspec strict、FSM 校验、Org 标记检查、~git diff --check~ 和未跟踪清单；分支引用逐条记录当前 SHA 与 dirty 状态。

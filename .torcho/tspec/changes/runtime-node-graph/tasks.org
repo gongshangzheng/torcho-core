@@ -6,6 +6,7 @@
 * TODO Add Node metadata fields, closed node_kind and deterministic description fallbacks
 :PROPERTIES:
 :ID: 5fc3b481-7765-4355-a7af-07c4f4d98c64
+:HANDLE: add-node-metadata-fields-closed-node-kind-and-deterministic-description-fallbacks
 :END:
 在 ~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 的 ~NodeRow~ 增加必填的 ~node_kind~、~title~、~summary~ 与闭集 ~NodeKind~（~root~、~task~、~prompt~、~verify~、~command~、~decision~），并在各创建入口写入实际创建路径对应的类型。实现单行、非空、长度有界的显式校验，以及按创建来源的确定性兜底：~command~ 默认说明取命令本身、单行默认标题取命令文本；~task~ 继承任务标题与摘要并处理缺失退化；~prompt~、~verify~、~decision~、~root~ 使用各自固定来源。显式非空值不被覆盖，空/缺失值不落盘，后续状态转换不改写字段，旧状态缺字段失败关闭。同步更新节点详情、运行与批次项视图暴露这三个字段。
 ** Criteria
@@ -16,6 +17,7 @@
 * TODO Implement append-only runtime Node graph, automatic spawned tree and typed fact edge derivation
 :PROPERTIES:
 :ID: 17f6edec-b8da-4eca-9591-76bff5b54e74
+:HANDLE: implement-append-only-runtime-node-graph-automatic-spawned-tree-and-typed-fact-edge-derivation
 :DEPENDS_ON: 5fc3b481-7765-4355-a7af-07c4f4d98c64
 :END:
 在 ~crates/herdr-core/src/orchestration/core_store/mod.rs~ 增加 append-only 边集合（~edge_uuid~、闭集 ~kind~、~from_node_uuid~、~to_node_uuid~、~created_ms~、~origin~）并递增状态格式版本；旧格式或缺失字段按格式不匹配失败关闭，不提供迁移或默认值。实现加载与写入前的图不变量校验（端点存在、非自指、无重复三元组、~spawned~ 无环、每节点至多一条入向 ~spawned~、每节点可沿链到达树根）。在 ~delegate.rs~、~batch_dispatch.rs~、~core_sm_api.rs~、~handoff.rs~、~launch.rs~ 的 Node 创建与领域提交事务中，从认证调用者上下文唯一解析上游 Node 并原子写入 ~spawned~ 边；解析失败、歧义或跨 Core 时在副作用前拒绝，仅明确顶层入口创建树根。按领域事实推导 ~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~：handoff 为接管创建 successor Node 并记录来源 handoff id/attempt；拒绝请求载荷中的 ~edge_kind~/端点字段，禁止从文本、状态名或 Agent 自述猜边；不产生重复边，不改写旧节点记录。
@@ -25,6 +27,7 @@
 * TODO Implement --cmd command Node execution, output capture, timeout and cancellation
 :PROPERTIES:
 :ID: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
+:HANDLE: implement-cmd-command-node-execution-output-capture-timeout-and-cancellation
 :DEPENDS_ON: 17f6edec-b8da-4eca-9591-76bff5b54e74
 :END:
 接入 ~--cmd~ 和批量 CMD 准入，建立 command Node 与单次 Run，无 Agent。实现 Worktree/cwd 约束、进程环境、超时、脱敏结果和私有捕获。由 Run 取消动作向 command Node 提交取消；观察结算并保留受管 Shell。
@@ -34,6 +37,7 @@
 * TODO Expose runtime graph, command view and cancel in RPC, CLI, manuals and schema
 :PROPERTIES:
 :ID: 2583492e-58c3-4f23-a3ae-756cf791ce54
+:HANDLE: expose-runtime-graph-command-view-and-cancel-in-rpc-cli-manuals-and-schema
 :DEPENDS_ON: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
 :END:
 在 ~crates/herdr-core/src/api/types/orchestration.rs~ 增加 ~node.graph~ 参数及视图类型。图读取覆盖认证根、可见主父链、后代和两端均可见的关联边；输出稳定且无悬空端点。按 ~torcho-cli-entity-discovery~ 接入获准入口，保留 ~torcho graph~ 的 OpenSpec 语义，取消尝试遵循 ~kill-command-ownership~。实施时按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 更新 RPC schema。
@@ -43,6 +47,7 @@
 * TODO Verify runtime graph, metadata and --cmd end to end in isolated sessions
 :PROPERTIES:
 :ID: 27bfb3bb-c792-4038-bbf9-657249efc418
+:HANDLE: verify-runtime-graph-metadata-and-cmd-end-to-end-in-isolated-sessions
 :DEPENDS_ON: 2583492e-58c3-4f23-a3ae-756cf791ce54
 :END:
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 使用真实 Core、PTY 与已批准 CLI 验证链路并清理 scratch。覆盖六种 Node、合法主父链、关联边、伪造边拒绝、按需 Worktree 视图回收及命令可观察结果。运行中、结束后和重启后核查授权切片；私有结果路径不出现在图中，旧状态格式由恢复门禁拒绝。

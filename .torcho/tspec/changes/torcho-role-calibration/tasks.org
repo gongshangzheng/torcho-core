@@ -6,6 +6,7 @@
 * DONE 本仓 torcho-core 实施
 :PROPERTIES:
 :ID: 16874299-4503-4844-aa12-4e2b78d53b64
+:HANDLE: torcho-core
 :END:
 本任务树包含 ~torcho-core~ 仓库内的五个实施叶，覆盖核心内置角色契约与 profile 合并、角色说明文件生成、~torcho role~ 展示、文档与技能搜索顺序一致性以及最终门禁。实现改动已落在当前分支的非构建阶段提交，Cargo、rustc 与模型门禁留待获批窗口执行并记录证据。合并顺序为 97/99 → 104 → 103/105（即 ~#97/#99 → #104 → #103/#105~）；本变更不修改 #104 的 ~roles.rs~ 操作授权表、令牌门禁与 delegate 权限断言，不修改 #103 的面板窗口逻辑，不触碰 ~MyConf~、真实用户 profile、已安装技能或生产核心。每个接触的 Rust 文件严格低于 48,000 字节。
 Evidence (backfilled from master): merged in ~0b57a79~ and ~d099446~.
@@ -13,6 +14,7 @@ Evidence (backfilled from master): merged in ~0b57a79~ and ~d099446~.
 ** DONE 实现核心内置角色契约与 profile 合并诊断
 :PROPERTIES:
 :ID: afeafef3-e0ee-4201-9cd1-80d00ebac8cf
+:HANDLE: profile
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/role_defaults.rs,crates/herdr-core/src/orchestration/role_defaults/tests.rs,crates/herdr-core/src/orchestration/role_config.rs,crates/herdr-core/src/orchestration/role_config/tests.rs
 :RESOURCES: cargo-target
 :END:
@@ -25,6 +27,7 @@ Evidence (backfilled from master): implemented in commit ~0b57a79~ (merge ~d0994
 ** DONE 为每个派发运行生成有效角色说明文件
 :PROPERTIES:
 :ID: 6a6233f8-c2ea-4394-af37-029f7806d283
+:HANDLE: 6a6233f8-c2ea-4394-af37-029f7806d283
 :DEPENDS_ON: afeafef3-e0ee-4201-9cd1-80d00ebac8cf
 :FILES: crates/herdr-core/src/api/orchestration/role_mount.rs,crates/herdr-core/tests/orchestration_role_profiles.rs,crates/herdr-core/tests/orchestration_long_lived.rs
 :RESOURCES: cargo-target
@@ -38,6 +41,7 @@ Evidence (backfilled from master): implemented in commit ~0b57a79~ (merge ~d0994
 ** DONE 展示无 profile 时的内置角色契约与 profile 补充
 :PROPERTIES:
 :ID: 160bbaf0-c2c9-400a-b447-4e46d8539930
+:HANDLE: profile-profile
 :DEPENDS_ON: afeafef3-e0ee-4201-9cd1-80d00ebac8cf
 :FILES: crates/herdr-core/src/cli/role.rs,crates/herdr-core/tests/role_cli.rs
 :RESOURCES: cargo-target
@@ -51,6 +55,7 @@ Evidence (backfilled from master): implemented in commit ~0b57a79~ (merge ~d0994
 ** DONE 对齐技能搜索顺序并更新角色文档与一致性测试
 :PROPERTIES:
 :ID: 7a5ffc3e-1d5a-4b88-991f-eac66bc793c6
+:HANDLE: 7a5ffc3e-1d5a-4b88-991f-eac66bc793c6
 :DEPENDS_ON: afeafef3-e0ee-4201-9cd1-80d00ebac8cf, 6a6233f8-c2ea-4394-af37-029f7806d283, 160bbaf0-c2c9-400a-b447-4e46d8539930
 :FILES: crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/boundaries.org,skills/torcho/SKILL.md,crates/herdr-core/tests/skill.rs
 :RESOURCES: cargo-target
@@ -64,6 +69,7 @@ Evidence (backfilled from master): synced in commit ~0b57a79~ (merge ~d099446~).
 ** DONE 校验合并顺序、静态检查与完整 Cargo 门禁
 :PROPERTIES:
 :ID: ce707285-bb0c-4900-87fd-076f8bd8b8ab
+:HANDLE: cargo
 :DEPENDS_ON: 7a5ffc3e-1d5a-4b88-991f-eac66bc793c6
 :FILES: .torcho/tspec/changes/torcho-role-calibration/design.org,.torcho/tspec/changes/torcho-role-calibration/specs/orchestration/role-profiles/spec.org,.torcho/tspec/changes/torcho-role-calibration/tasks.org,crates/herdr-core/tests/cli_docs.rs
 :RESOURCES: cargo-target

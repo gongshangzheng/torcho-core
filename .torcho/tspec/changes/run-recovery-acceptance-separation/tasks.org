@@ -6,6 +6,7 @@
 * TODO Implement recovery classification and acceptance gate
 :PROPERTIES:
 :ID: rra00001-0000-4000-8000-000000000001
+:HANDLE: implement-recovery-classification-and-acceptance-gate
 :FILES: crates/herdr-core/src/orchestration/core_sm,crates/herdr-core/src/orchestration/core_store,crates/herdr-core/src/orchestration/run
 :RESOURCES: shared-cargo
 :END:
@@ -18,6 +19,7 @@
 * TODO Add restart and exit integration tests
 :PROPERTIES:
 :ID: rra00002-0000-4000-8000-000000000002
+:HANDLE: add-restart-and-exit-integration-tests
 :DEPENDS_ON: rra00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence recovery -- --test-threads=1

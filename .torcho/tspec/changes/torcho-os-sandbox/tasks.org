@@ -6,6 +6,7 @@
 * DONE Define pure sandbox policy model and snapshot projector
 :PROPERTIES:
 :ID: d9f0f30e-03a5-4fc1-be2c-1ff30e7055c4
+:HANDLE: define-pure-sandbox-policy-model-and-snapshot-projector
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/sandbox.rs,crates/herdr-core/src/orchestration/sandbox/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Pure module (no IO beyond explicit path canonicalize helper boundary) defines SandboxMode, SandboxOptions, SandboxRuntimePaths, SandboxPlan, EnforcementState, typed errors (sandbox_unsupported_platform, sandbox_unavailable, sandbox_policy_invalid), and SandboxPlan::project(&ReadOnlyPermissionSnapshot, &SandboxOptions, &SandboxRuntimePaths); enforces GLOBAL_DENY_ACTIONS, Ask/Deny -> readonly, bounded workspace scope, D2 default no .git write, D3 default no packed-refs.lock write; unit tests pass.
@@ -17,6 +18,7 @@
 * DONE Implement macOS SBPL renderer and platform capability backend
 :PROPERTIES:
 :ID: 20599276-165e-4ae3-9a35-a70749cde1a9
+:HANDLE: implement-mac-os-sbpl-renderer-and-platform-capability-backend
 :DEPENDS_ON: d9f0f30e-03a5-4fc1-be2c-1ff30e7055c4
 :FILES: crates/herdr-core/src/platform/mod.rs,crates/herdr-core/src/platform/sandbox.rs,crates/herdr-core/src/platform/sandbox_macos.rs,crates/herdr-core/src/platform/sandbox_windows.rs,crates/herdr-core/src/platform/sandbox_linux.rs
 :RESOURCES: shared-cargo
@@ -29,6 +31,7 @@
 * DONE Wire opt-in sandbox wrapping into PTY terminal spawn and run metadata
 :PROPERTIES:
 :ID: 7e6abd74-76f7-4ff5-b9de-d23856294cb3
+:HANDLE: wire-opt-in-sandbox-wrapping-into-pty-terminal-spawn-and-run-metadata
 :DEPENDS_ON: d9f0f30e-03a5-4fc1-be2c-1ff30e7055c4, 20599276-165e-4ae3-9a35-a70749cde1a9
 :FILES: crates/herdr-core/src/api/run.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/orchestration/run.rs
 :RESOURCES: shared-cargo
@@ -41,6 +44,7 @@
 * DONE Update CLI flags, OpenRPC schema, security docs, and boundaries
 :PROPERTIES:
 :ID: 387514c7-9ac7-4546-b86e-0ca8670a8358
+:HANDLE: update-cli-flags-open-rpc-schema-security-docs-and-boundaries
 :DEPENDS_ON: 7e6abd74-76f7-4ff5-b9de-d23856294cb3
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/run.rs,schema/hc.openrpc.json,docs/security.md,crates/herdr-core/src/skill/boundaries.org
 :RESOURCES: shared-cargo
@@ -53,6 +57,7 @@
 * DONE Run isolated macOS Seatbelt E2E and real Cargo verification suite
 :PROPERTIES:
 :ID: dd564c78-f9a5-4cd2-9cfa-1cdc08d500c5
+:HANDLE: run-isolated-mac-os-seatbelt-e2-e-and-real-cargo-verification-suite
 :DEPENDS_ON: 387514c7-9ac7-4546-b86e-0ca8670a8358
 :FILES: crates/herdr-core/tests/orchestration_sandbox.rs
 :RESOURCES: shared-cargo

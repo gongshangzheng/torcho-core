@@ -6,6 +6,7 @@
 * TODO Implement preflight predicate and machine guard
 :PROPERTIES:
 :ID: wpg00001-0000-4000-8000-000000000001
+:HANDLE: implement-preflight-predicate-and-machine-guard
 :FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Verify installed preflight and remote guard
 :PROPERTIES:
 :ID: wpg00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-preflight-and-remote-guard
 :DEPENDS_ON: wpg00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test provisioning_engine -- --test-threads=1

@@ -6,6 +6,7 @@
 * DONE 编写 agent ls 真实隔离验收测试并记录旧行为失败
 :PROPERTIES:
 :ID: 82c87909-49f5-4301-be6b-cfb754ca2e01
+:HANDLE: agent-ls
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
@@ -25,6 +26,7 @@
 * DONE 实现 agent.list 只读 RPC 并刷新 OpenRPC schema
 :PROPERTIES:
 :ID: 0248aca4-ecf8-42d9-a520-bfed59232120
+:HANDLE: agent-list-rpc-open-rpc-schema
 :DEPENDS_ON: 82c87909-49f5-4301-be6b-cfb754ca2e01
 :RESOURCES: shared-cargo
 :DRIVER: orca
@@ -45,6 +47,7 @@
 * DONE 实现 torcho agent ls CLI、同步手册与生成文档
 :PROPERTIES:
 :ID: 47ed0075-8dd8-4932-be94-576110d427c8
+:HANDLE: torcho-agent-ls-cli
 :DEPENDS_ON: 0248aca4-ecf8-42d9-a520-bfed59232120
 :RESOURCES: shared-cargo
 :DRIVER: orca
@@ -65,6 +68,7 @@ torcho agent ls 仅调用一次 agent.list；--full、agent list、--parent <uui
 * DONE 执行串行全量回归、复用准入核验与边界清理
 :PROPERTIES:
 :ID: f0de0f8e-484c-4cba-98f2-116bbb55676c
+:HANDLE: f0de0f8e-484c-4cba-98f2-116bbb55676c
 :DEPENDS_ON: 47ed0075-8dd8-4932-be94-576110d427c8
 :RESOURCES: shared-cargo
 :DRIVER: orca
@@ -85,6 +89,7 @@ agent_ls 集成测试与 m0、cli_docs、skill、brand_surface 全部通过（�
 * DONE 修正 ROLE 当前角色授权投影与 Failed 非终态契约测试
 :PROPERTIES:
 :ID: 69f511d2-59e0-4a62-b6cc-2f3fd2d04b45
+:HANDLE: role-failed
 :DEPENDS_ON: f0de0f8e-484c-4cba-98f2-116bbb55676c
 :FILES: crates/herdr-core/src/api/orchestration/agent_list.rs,crates/herdr-core/tests/agent_ls.rs,schema/hc.openrpc.json
 :RESOURCES: shared-cargo

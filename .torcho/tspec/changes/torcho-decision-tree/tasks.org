@@ -6,6 +6,7 @@
 * DONE Define pure DecisionTree model, validator, and pending hint
 :PROPERTIES:
 :ID: 399eb245-93de-49c0-8d1d-75ca98a57cda
+:HANDLE: define-pure-decision-tree-model-validator-and-pending-hint
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/decision_tree.rs,crates/herdr-core/src/orchestration/decision_tree/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Pure decision_tree module defines DecisionTree, QuestionNode, NextTarget, LeafAction, and DecisionCursor with serde/JsonSchema derives; validate() enforces the four static rules (acyclic, max_depth 1..=3 hard cap, no dangling references, leaf action whitelist continue/replan/cancel/escalate) with typed errors; start_cursor, advance, timeout_action_at, pending_hint, and validate_option_slug are pure and unit-tested; module compiles standalone with cargo test -p herdr-core --lib orchestration::decision_tree.
@@ -30,6 +31,7 @@ cargo test --locked -p herdr-core --lib orchestration::decision_tree
 * DONE Reduce tspec_decision to pure external boundary parsing
 :PROPERTIES:
 :ID: a163318e-ac9e-4296-adf2-5cccd8f5799c
+:HANDLE: reduce-tspec-decision-to-pure-external-boundary-parsing
 :FILES: crates/herdr-core/src/orchestration/tspec_decision.rs,crates/herdr-core/src/orchestration/tspec_decision/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: tspec_decision.rs keeps only tspec status/decide argument builders, output parsers, pending validation, and TspecPendingDecision/TspecDecisionOption/TspecDecisionSnapshot; TspecDecisionWait, TspecDecisionRequest, map_pending_decision, suspend_node, format_release_command, and write_decision helpers are removed; no NodeRow or apply_node_event dependency remains; parser and validation tests pass.
@@ -54,6 +56,7 @@ cargo test --locked -p herdr-core --lib orchestration::tspec_decision
 * DONE Store DecisionTree definitions, NodeRow cursor, invariant, and format version 3
 :PROPERTIES:
 :ID: 882f3c28-2cff-46e0-b3b5-124fe429acd8
+:HANDLE: store-decision-tree-definitions-node-row-cursor-invariant-and-format-version-3
 :DEPENDS_ON: 399eb245-93de-49c0-8d1d-75ca98a57cda
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/decision_tree.rs,crates/herdr-core/src/orchestration/core_store/tests.rs,crates/herdr-core/src/api/orchestration/handles.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/batch_dispatch/tests.rs,crates/herdr-core/src/orchestration/batch/tests.rs,crates/herdr-core/src/orchestration/collab/tests.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/tests/core_sm_engine.rs,crates/herdr-core/tests/orchestration_core_sm_e2e.rs,crates/herdr-core/tests/orchestration_semantic_handles.rs,crates/herdr-core/tests/orchestration_handoff.rs,crates/herdr-core/tests/common/orchestration.rs
 :RESOURCES: shared-cargo
@@ -80,6 +83,7 @@ cargo check --locked -p herdr-core --all-targets
 * DONE Compile external tspec pending decisions into a depth-one DecisionTree
 :PROPERTIES:
 :ID: e18956b4-8e14-41f9-a41e-06f4c850ff8f
+:HANDLE: compile-external-tspec-pending-decisions-into-a-depth-one-decision-tree
 :DEPENDS_ON: 399eb245-93de-49c0-8d1d-75ca98a57cda, a163318e-ac9e-4296-adf2-5cccd8f5799c
 :FILES: crates/herdr-core/src/orchestration/tspec_decision.rs,crates/herdr-core/src/orchestration/tspec_decision/tests.rs
 :RESOURCES: shared-cargo
@@ -105,6 +109,7 @@ cargo test --locked -p herdr-core --lib orchestration::tspec_decision
 * DONE Replace legacy decision RPC/CLI/storage with DecisionTree operations and update docs/schema/E2E
 :PROPERTIES:
 :ID: 87459cfe-0135-467b-a382-acf5e43a8208
+:HANDLE: replace-legacy-decision-rpc-cli-storage-with-decision-tree-operations-and-update-docs-schema-e2-e
 :DEPENDS_ON: 882f3c28-2cff-46e0-b3b5-124fe429acd8, e18956b4-8e14-41f9-a41e-06f4c850ff8f
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/cli/core_sm.rs,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/decisions.rs,crates/herdr-core/src/orchestration/core_store/tests.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/worked-examples.md,crates/herdr-core/src/skill/lifecycle-and-rounds.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/boundaries.org,skills/torcho/SKILL.md,crates/herdr-core/tests/orchestration_decision_tree.rs,crates/herdr-core/tests/orchestration_core_sm_e2e.rs,crates/herdr-core/tests/orchestration_semantic_handles.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs,docs/commands.md,schema/hc.openrpc.json
 :RESOURCES: shared-cargo

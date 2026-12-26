@@ -6,12 +6,14 @@
 * TODO Implementation
 :PROPERTIES:
 :ID: 1877e7d9-7e23-4a73-808f-3e7b20fc9e75
+:HANDLE: implementation
 :END:
 实现 agy 对话到全新 pi 会话的 portable handoff，覆盖托管与离线来源、内容筛选脱敏、双上限、首条消息确认、会话身份记录与隔离验证。
 
 ** TODO Implement portable agy context builder
 :PROPERTIES:
 :ID: 08a668ed-301d-4122-bfa2-894660d7c1e2
+:HANDLE: implement-portable-agy-context-builder
 :END:
 在独立纯模块中实现 agy transcript 解析、reasoning/tool/system/附件排除、凭据遮蔽、原任务/最新进展/下一步选择、最终渲染双上限（16000 token / 64000 bytes）与截断标记，并补充单元测试。
 
@@ -21,6 +23,7 @@
 ** TODO Extend handoff protocol and transactions for portable and offline sources
 :PROPERTIES:
 :ID: 9994ba24-dcef-4357-a0d7-8cbd70782d6a
+:HANDLE: extend-handoff-protocol-and-transactions-for-portable-and-offline-sources
 :DEPENDS_ON: 08a668ed-301d-4122-bfa2-894660d7c1e2
 :END:
 扩展 HandoffMode、来源类型、可选托管字段、portable 快照/目标会话/送达结果记录与事务；托管便携复用单写者释放/准入与权限衰减，离线来源只创建目标 Agent 并校验显式目标目录，不触碰 worktree 绑定或 grant；便携完成只能由确认送达触发。
@@ -31,6 +34,7 @@
 ** TODO Wire pi new-session launch first-message delivery and CLI/API
 :PROPERTIES:
 :ID: 2a782a00-002e-4270-971b-9d82467b0c31
+:HANDLE: wire-pi-new-session-launch-first-message-delivery-and-cli-api
 :DEPENDS_ON: 9994ba24-dcef-4357-a0d7-8cbd70782d6a
 :END:
 实现便携请求的 RPC/CLI 参数与 ~handoff conversation~ 子命令，校验目标 ~pi~ 与禁止续接/fork 参数，生成新会话 UUID 并传 ~--session-id~，通过 ~Core::first_message~ 投递快照文本，按 ~sent~ 与 ~started~ 记录 delivered/failed/unconfirmed 并回写目标 Agent 会话引用；同步 schema 与技能手册。
@@ -41,6 +45,7 @@
 ** TODO Add isolated synthetic CLI integration and end-to-end coverage
 :PROPERTIES:
 :ID: 48f8402c-5823-40d8-be55-6a3cb5faf6ce
+:HANDLE: add-isolated-synthetic-cli-integration-and-end-to-end-coverage
 :DEPENDS_ON: 2a782a00-002e-4270-971b-9d82467b0c31
 :END:
 使用隔离会话、合成 agy transcript 与假 ~pi~ 可执行文件补充真实 torcho CLI 集成测试，覆盖托管/离线权限隔离、筛选脱敏、双限边界、投递失败与新会话身份；不读取或泄露真实用户会话。
@@ -51,6 +56,7 @@
 ** TODO Independent verifier review
 :PROPERTIES:
 :ID: 2885a4be-54bb-4adb-b405-7970b4b1084c
+:HANDLE: independent-verifier-review
 :DEPENDS_ON: 08a668ed-301d-4122-bfa2-894660d7c1e2, 9994ba24-dcef-4357-a0d7-8cbd70782d6a, 2a782a00-002e-4270-971b-9d82467b0c31, 48f8402c-5823-40d8-be55-6a3cb5faf6ce
 :END:
 由独立 verifier 检查实现 diff、验证证据与 spec 场景覆盖，记录通过或拒绝结论。

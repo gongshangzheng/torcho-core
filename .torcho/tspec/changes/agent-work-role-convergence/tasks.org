@@ -6,6 +6,7 @@
 * TODO Align role admission profiles and discovery
 :PROPERTIES:
 :ID: 1ccfef32-aa98-4809-8201-bfbbc658ae53
+:HANDLE: align-role-admission-profiles-and-discovery
 :END:
 在获准的后续实施中核验当前工作角色列表、历史记录、权限档位和旧输入拒绝；与 235 对齐 CLI/Skill，向 App 提交标签消费者定位。
 *** Criterion

@@ -6,6 +6,7 @@
 * TODO Implement typed CLI error renderer
 :PROPERTIES:
 :ID: cjd00001-0000-4000-8000-000000000001
+:HANDLE: implement-typed-cli-error-renderer
 :FILES: crates/herdr-core/src/cli,crates/herdr-core/src/help.txt
 :RESOURCES: shared-cargo
 :END:
@@ -15,6 +16,7 @@
 * TODO Resolve Item 229 and Item 231 diagnostic overlap
 :PROPERTIES:
 :ID: cjd00000-0000-4000-8000-000000000000
+:HANDLE: resolve-item-229-and-item-231-diagnostic-overlap
 :END:
 等待 229 的 ~torcho-report-auto-disposition~ 与 231 的 ~dispatch-harness-options~ 落盘后，核对 ~crates/herdr-core/src/cli/orch.rs~、~crates/herdr-core/src/skill/supervision.md~ 和 ~skills/torcho/SKILL.md~ 的合并结果；结构化错误只允许显式 ~--json~。
 *** Criteria
@@ -22,6 +24,7 @@
 * TODO Verify installed CLI diagnostics
 :PROPERTIES:
 :ID: cjd00002-0000-4000-8000-000000000002
+:HANDLE: verify-installed-cli-diagnostics
 :DEPENDS_ON: cjd00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1

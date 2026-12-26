@@ -6,6 +6,7 @@
 * TODO Implement pure three-entity state machine and selection evaluator
 :PROPERTIES:
 :ID: 8a76a37f-d7b2-4fd0-9b75-47581a7f6707
+:HANDLE: implement-pure-three-entity-state-machine-and-selection-evaluator
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/core_sm/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Pure module defines Node (8 states), Agent (with embedded nodeQueue, inbox, immutable parent_agent_uuid, revocation_epoch, sandbox_state), Group (3 states, mode, ownerAgentUUID, joined_seq, acceptance_gate), exhaustive transition matrices returning invalid_transition for all disallowed pairs, absence of Node.Retry/Node.generation/Group.Resume, and pure collaboration-selection signal evaluator; unit tests pass.
@@ -17,6 +18,7 @@ Wave 0：实现纯三实体状态机、不可变 ~parent_agent_uuid~ 字段定�
 * TODO Implement single-writer CAS store, four transactions, outbox, and reconciliation
 :PROPERTIES:
 :ID: db38dc25-1248-4685-acf5-d35f94728ea8
+:HANDLE: implement-single-writer-cas-store-four-transactions-outbox-and-reconciliation
 :DEPENDS_ON: 8a76a37f-d7b2-4fd0-9b75-47581a7f6707
 :FILES: crates/herdr-core/src/orchestration/core_store/**
 :RESOURCES: shared-cargo
@@ -29,6 +31,7 @@ Wave 1（与 ~e460c982~ 文件完全互斥并行）：实现单写者 CAS 存储
 * TODO Implement Group modes, atomic claim_board reservation, and short prompt renderer
 :PROPERTIES:
 :ID: e460c982-47d9-43a2-ad47-6e3da8bfdc23
+:HANDLE: implement-group-modes-atomic-claim-board-reservation-and-short-prompt-renderer
 :DEPENDS_ON: 8a76a37f-d7b2-4fd0-9b75-47581a7f6707
 :FILES: crates/herdr-core/src/orchestration/collab/**
 :RESOURCES: shared-cargo
@@ -41,6 +44,7 @@ Wave 1（与 ~db38dc25~ 文件完全互斥并行）：实现 ~Group~ 三模式�
 * TODO Verify core-engine conformance matrices, atomicity, and crash recovery
 :PROPERTIES:
 :ID: d23da01f-505b-4eee-aa9c-0386c17dfb95
+:HANDLE: verify-core-engine-conformance-matrices-atomicity-and-crash-recovery
 :DEPENDS_ON: db38dc25-1248-4685-acf5-d35f94728ea8, e460c982-47d9-43a2-ad47-6e3da8bfdc23
 :FILES: crates/herdr-core/tests/core_sm_engine.rs
 :RESOURCES: shared-cargo
@@ -53,6 +57,7 @@ Wave 2（~core-engine~ 独立可合入检查点）：补齐引擎级一致性、
 * TODO Wire backend API onto core-engine and retire legacy state and lease layers
 :PROPERTIES:
 :ID: 22068c9c-d8c9-4868-9a9b-c1a7447cc613
+:HANDLE: wire-backend-api-onto-core-engine-and-retire-legacy-state-and-lease-layers
 :DEPENDS_ON: d23da01f-505b-4eee-aa9c-0386c17dfb95
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/** ,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/orchestration/leases/** ,crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/** ,crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/**
 :RESOURCES: shared-cargo
@@ -65,6 +70,7 @@ Wave 3（~core-wiring~ 后端切换与旧实现一次性删除）：将后端 AP
 * TODO Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
 :PROPERTIES:
 :ID: 4163898c-4e11-4edd-954c-a7c930bb3e34
+:HANDLE: cut-over-cli-commands-compact-payloads-short-hints-and-open-rpc-schema
 :DEPENDS_ON: 22068c9c-d8c9-4868-9a9b-c1a7447cc613
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/swarm.rs,crates/herdr-core/src/cli/output.rs,crates/herdr-core/src/cli/tests.rs,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
@@ -77,6 +83,7 @@ Wave 4（与 ~24d2db70~ 文件完全互斥并行）：切换 CLI 命令面、精
 * TODO Align skill manuals, boundaries, and security documentation
 :PROPERTIES:
 :ID: 24d2db70-a0e9-43d6-84c7-bf3ba4f6042a
+:HANDLE: align-skill-manuals-boundaries-and-security-documentation
 :DEPENDS_ON: 22068c9c-d8c9-4868-9a9b-c1a7447cc613
 :FILES: crates/herdr-core/src/skill/**,skills/torcho/SKILL.md,docs/security.md
 :RESOURCES: shared-cargo
@@ -89,6 +96,7 @@ Wave 4（与 ~4163898c~ 文件完全互斥并行）：同步技能手册、边�
 * TODO Run isolated end-to-end acceptance and crash-recovery verification
 :PROPERTIES:
 :ID: 54c21b5f-3bc1-4e5f-a91d-86d6a54f7167
+:HANDLE: run-isolated-end-to-end-acceptance-and-crash-recovery-verification
 :DEPENDS_ON: 4163898c-4e11-4edd-954c-a7c930bb3e34, 24d2db70-a0e9-43d6-84c7-bf3ba4f6042a
 :FILES: crates/herdr-core/tests/orchestration_core_sm_e2e.rs
 :RESOURCES: shared-cargo
