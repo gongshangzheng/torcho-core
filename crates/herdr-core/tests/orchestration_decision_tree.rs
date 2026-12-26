@@ -319,10 +319,12 @@ fn explicit_escalate_clears_the_cursor_and_keeps_recovery_data() {
     );
     assert_eq!(escalated["result"]["node_state"], "waiting", "{escalated}");
     assert_eq!(escalated["result"]["cursor"], json!(null), "{escalated}");
+    assert_eq!(escalated["result"]["needs_you_id"], "needs-you-1", "{escalated}");
     let on_disk = read_node(&s);
     assert_eq!(on_disk["wait"]["wait_reason"], "needs_authority: owner must decide", "{on_disk}");
     assert_eq!(on_disk["wait"]["wait_owner"], "agent:22222222-2222-4222-8222-222222222222", "{on_disk}");
     assert_eq!(on_disk["wait"]["return_point"], "decision_tree:triage:keep-shape", "{on_disk}");
+    assert_eq!(on_disk["wait"]["needs_you_id"], "needs-you-1", "{on_disk}");
     let again = conn.call(
         6,
         "decision.escalate",

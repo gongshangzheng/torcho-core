@@ -61,13 +61,19 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
         "leaf": record.task.leaf,
         "terminal": record.terminal,
         "workspace": workspace,
-        "wait": wait.as_ref().map(|w| json!({
-            "wait_reason": w.wait_reason,
-            "wait_owner": w.wait_owner,
-            "release_event": w.release_event,
-            "return_point": w.return_point,
-            "cause": park_cause.map(|c| c.name()),
-        })),
+        "wait": wait.as_ref().map(|w| {
+            let mut value = json!({
+                "wait_reason": w.wait_reason,
+                "wait_owner": w.wait_owner,
+                "release_event": w.release_event,
+                "return_point": w.return_point,
+                "cause": park_cause.map(|c| c.name()),
+            });
+            if let Some(id) = w.needs_you_id.as_deref() {
+                value["needs_you_id"] = json!(id);
+            }
+            value
+        }),
         "report": record.report.status,
     });
     if record.task.is_direct() {

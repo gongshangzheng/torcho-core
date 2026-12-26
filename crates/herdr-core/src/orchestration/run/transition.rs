@@ -90,6 +90,11 @@ pub fn apply(
         ));
     }
     let draft = step(&current, &node, event, observed)?;
+    if event == NodeEvent::Block
+        && let Some(id) = observed.ctx.wait_info.as_ref().and_then(|w| w.needs_you_id.as_deref())
+    {
+        crate::orchestration::handles::parse_needs_you_id(id)?;
+    }
     let from = node.state;
     let mut next = current.clone();
     apply_edge_to(&mut next, from, event, &draft, observed);
@@ -97,7 +102,14 @@ pub fn apply(
     let mut next_node = node;
     next_node.state = draft.to;
     if event == NodeEvent::Block {
-        next_node.wait = observed.ctx.wait_info.clone();
+        let mut wait = observed.ctx.wait_info.clone();
+        if let Some(info) = wait.as_mut()
+            && info.needs_you_id.is_none()
+            && info.wait_reason.contains(crate::orchestration::authority::KIND_NEEDS_AUTHORITY)
+        {
+            info.needs_you_id = Some(store.allocate_needs_you_id());
+        }
+        next_node.wait = wait;
         next_node.park_cause = observed.park_cause;
     } else if draft.clear_wait || draft.to != NodeState::Waiting {
         next_node.wait = None;
@@ -265,5 +277,75 @@ mod tests {
         .expect("Verifying -> Completed");
         assert_eq!(table.run_state(&completed), NodeState::Completed);
         assert_eq!(completed.outcome, Some(Outcome::Completed));
+    }
+
+    #[test]
+    fn block_allocates_needs_you_id_only_for_needs_authority_waits() {
+        let auth_run = sample_record(NodeState::Active);
+        let auth_id = auth_run.run_id.clone();
+        let mut table = store_with(auth_run, NodeState::Active);
+        let auth_wait = NodeWaitInfo {
+            wait_reason: "needs_authority: approval required".into(),
+            wait_owner: "authority".into(),
+            release_event: "signal_ready".into(),
+            return_point: "merge".into(),
+            needs_you_id: None,
+        };
+        let parked = apply(&mut table, &auth_id, 1, NodeEvent::Block, &Observed::with_wait(10, auth_wait, ParkCause::Other))
+            .expect("block needs_authority");
+        assert_eq!(
+            table.run_wait(&parked).and_then(|w| w.needs_you_id),
+            Some("needs-you-1".into())
+        );
+
+        let mut orphan_run = sample_record(NodeState::Active);
+        orphan_run.run_id = "orphan-run".into();
+        orphan_run.node_uuid = "orphan-node".into();
+        orphan_run.agent_uuid = "orphan-agent".into();
+        let orphan_id = orphan_run.run_id.clone();
+        let mut orphan_table = store_with(orphan_run, NodeState::Active);
+        let orphan_wait = NodeWaitInfo {
+            wait_reason: "orphaned_observed: parent exited".into(),
+            wait_owner: "parent".into(),
+            release_event: "cancel".into(),
+            return_point: "orphan_converge".into(),
+            needs_you_id: None,
+        };
+        let orphan_parked = apply(
+            &mut orphan_table,
+            &orphan_id,
+            1,
+            NodeEvent::Block,
+            &Observed::with_wait(20, orphan_wait, ParkCause::OrphanedObserved),
+        )
+        .expect("block orphaned_observed");
+        assert_eq!(orphan_table.run_wait(&orphan_parked).and_then(|w| w.needs_you_id), None);
+
+        let bad_run = sample_record(NodeState::Active);
+        let bad_id = bad_run.run_id.clone();
+        let mut bad_table = store_with(bad_run, NodeState::Active);
+        let bad_wait = NodeWaitInfo {
+            wait_reason: "needs_authority: bad link".into(),
+            wait_owner: "authority".into(),
+            release_event: "signal_ready".into(),
+            return_point: "merge".into(),
+            needs_you_id: Some("ny-1".into()),
+        };
+        let err = apply(&mut bad_table, &bad_id, 1, NodeEvent::Block, &Observed::with_wait(30, bad_wait, ParkCause::Other))
+            .expect_err("malformed pre-populated needs_you_id must be rejected");
+        assert_eq!(err.kind, "invalid_params");
+        assert_eq!(bad_table.run_state(bad_table.run_by_uuid(&bad_id).unwrap()), NodeState::Active);
+
+        let preset_wait = NodeWaitInfo {
+            wait_reason: "needs_authority: prelinked".into(),
+            wait_owner: "authority".into(),
+            release_event: "signal_ready".into(),
+            return_point: "merge".into(),
+            needs_you_id: Some("needs-you-5".into()),
+        };
+        let preset_parked =
+            apply(&mut bad_table, &bad_id, 1, NodeEvent::Block, &Observed::with_wait(31, preset_wait, ParkCause::Other))
+                .expect("valid pre-populated needs_you_id accepted");
+        assert_eq!(bad_table.run_wait(&preset_parked).and_then(|w| w.needs_you_id), Some("needs-you-5".into()));
     }
 }

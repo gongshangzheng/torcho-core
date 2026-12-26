@@ -77,6 +77,7 @@ pub fn observe_finish_in(
                     wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "parent".into()),
                     release_event: "cancel".into(),
                     return_point: "orphan_converge".into(),
+                    needs_you_id: None,
                 };
                 let observed = Observed::with_wait(now_ms, wait_info, ParkCause::OrphanedObserved);
                 transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;
@@ -102,6 +103,7 @@ pub fn observe_finish_in(
                 wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
                 release_event: "signal_ready".into(),
                 return_point: "chain".into(),
+                needs_you_id: None,
             };
             let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);
             transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;
@@ -133,6 +135,7 @@ pub fn observe_finish_in(
             wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
             release_event: "signal_ready".into(),
             return_point: "execute".into(),
+            needs_you_id: None,
         };
         let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);
         transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;

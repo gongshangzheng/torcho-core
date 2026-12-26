@@ -108,6 +108,7 @@ fn full_node_agent_group_conformance_matrices() {
                         wait_owner: "agent:owner".into(),
                         release_event: "signal_ready".into(),
                         return_point: "apply".into(),
+                        needs_you_id: None,
                     }),
                     ..default_node_ctx.clone()
                 },

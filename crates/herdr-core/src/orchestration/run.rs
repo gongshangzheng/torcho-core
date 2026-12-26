@@ -561,6 +561,7 @@ fn test_install_run(
         wait_owner: "owner".into(),
         release_event: "signal_ready".into(),
         return_point: "test".into(),
+        needs_you_id: None,
     });
     let park = (state == NodeState::Waiting).then_some(ParkCause::Other);
     if store.state().nodes.contains_key(&run.node_uuid) {

@@ -41,6 +41,7 @@ fn transition_matrix_is_closed_and_refusals_do_not_mutate() {
                         wait_owner: "owner".into(),
                         release_event: "signal_ready".into(),
                         return_point: "decide".into(),
+                        needs_you_id: None,
                     }),
                     ..default_ctx.clone()
                 },

@@ -57,9 +57,50 @@ fn formatting_and_handle_ref_match_contract() {
     assert_eq!(agent_handle("worker", 1), "worker-1");
     assert_eq!(agent_handle("reviewer", 12), "reviewer-12");
     assert_eq!(node_handle(3), "node-3");
+    assert_eq!(needs_you_id(1), "needs-you-1");
+    assert_eq!(needs_you_id(42), "needs-you-42");
 
     assert_eq!(HandleRef::Agent("abc".into()), HandleRef::Agent("abc".into()));
     assert_ne!(HandleRef::Agent("abc".into()), HandleRef::Node("abc".into()));
+    assert_ne!(HandleRef::Node("abc".into()), HandleRef::NeedsYou("abc".into()));
+    assert_ne!(HandleRef::Agent("abc".into()), HandleRef::NeedsYou("abc".into()));
+}
+
+#[test]
+fn needs_you_id_validates_strictly_and_stays_disjoint_from_other_namespaces() {
+    let mut seq = HandleSeq::new();
+    assert_eq!(seq.next(NEEDS_YOU_CATEGORY), 1);
+    assert_eq!(seq.next(NODE_CATEGORY), 1);
+    assert_eq!(seq.next(NEEDS_YOU_CATEGORY), 2);
+    assert_eq!(seq.current(NEEDS_YOU_CATEGORY), 2);
+    assert_eq!(seq.current(NODE_CATEGORY), 1);
+
+    assert_eq!(parse_needs_you_id("needs-you-1").unwrap(), 1);
+    assert_eq!(parse_needs_you_id("needs-you-999").unwrap(), 999);
+    assert!(is_needs_you_id("needs-you-1"));
+    assert!(!is_canonical_id("needs-you-1"));
+    assert!(role_token("needs-you").is_err());
+
+    for invalid in [
+        "",
+        "needs-you-",
+        "needs-you-0",
+        "needs-you-01",
+        "needs-you-abc",
+        "needs-you-1 ",
+        " needs-you-1",
+        "NEEDS-YOU-1",
+        "needs_you-1",
+        "ny-1",
+        "node-1",
+        "worker-1",
+        "needs-you-99999999999999999999999999999",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "0123456789abcdef0123456789abcdef",
+    ] {
+        assert!(!is_needs_you_id(invalid), "expected invalid for {invalid:?}");
+        assert_eq!(parse_needs_you_id(invalid).unwrap_err().kind, "invalid_params", "{invalid:?}");
+    }
 }
 
 #[test]

@@ -1330,6 +1330,12 @@
               }
             ]
           },
+          "needs_you_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "node_state": {
             "$ref": "#/components/schemas/NodeState"
           },
@@ -1382,6 +1388,12 @@
       },
       "DecisionPendingView": {
         "properties": {
+          "needs_you_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "node_uuid": {
             "type": "string"
           },
@@ -1413,6 +1425,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "needs_you_id": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "node_state": {

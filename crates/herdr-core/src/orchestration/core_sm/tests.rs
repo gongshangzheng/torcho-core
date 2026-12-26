@@ -22,6 +22,7 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
                         wait_owner: "agent:owner".into(),
                         release_event: "signal_ready".into(),
                         return_point: "merge".into(),
+                        needs_you_id: None,
                     }),
                     ..default_ctx.clone()
                 },
@@ -311,6 +312,7 @@ fn waiting_decision_row() -> NodeRow {
             wait_owner: "human:owner-1".into(),
             release_event: "signal_ready".into(),
             return_point: "decision_tree".into(),
+            needs_you_id: Some("needs-you-1".into()),
         }),
         park_cause: None,
         code_writers: BTreeSet::new(),
