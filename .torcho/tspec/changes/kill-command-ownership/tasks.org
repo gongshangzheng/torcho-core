@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement typed kill targets and effects
+* DONE Implement typed kill targets and effects
 :PROPERTIES:
 :ID: kco00001-0000-4000-8000-000000000001
 :HANDLE: implement-typed-kill-targets-and-effects
@@ -24,6 +24,25 @@
 :RECORDED_AT: 2026-12-26T16:33:26.015Z
 :END:
 Base commit: 785bf380 (origin/master). Added ResolvedKillTarget (Run/Agent/Terminal -> StopEffect) in core_sm/mod.rs; enforced retire_proven_idle for AgentEvent::Retire in core_store/transactions.rs; added persisted Run.stop_evidence in orchestration/run.rs; updated api/orchestration/run.rs run_kill to construct ResolvedKillTarget::Run, include both machine and address on remote machine_unknown errors with zero signal/state write, record StopEvidence on observed stops, and fail closed with stop_unobserved (stopped: None, no Cancelled transition) when a terminal remains live after signaling. Added/strengthened unmocked tests in api/orchestration/run.rs, core_sm/tests.rs, and core_store/tests.rs. Verified: cargo check --locked -p herdr-core --tests; orchestration::core_sm (11/11); orchestration::core_store (29/29); api::orchestration::run (5/5); api::tests::kill_guard_reads_and_never_writes (1/1); run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly (1/1); orchestration_run_provisioning (5/5); tspec change validate --all --strict --no-cache (61/61).
+*** [PASS] 2026-12-26T16:40:43.909Z Independent verification PASS on 65387efa (ac96b5f5): ResolvedKillTarget, retire_proven_idle, StopEvidence, remote machine_unknown, stop_unobserved fail-closed
+:PROPERTIES:
+:ID: f88e6942-21f0-44bd-9c0d-74888643f298
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 27bff6545d4b274ae8190130f7e33eb7bd874ff3053202ee7ec6f812fffbabc4
+:RECORDED_AT: 2026-12-26T16:40:43.909Z
+:END:
+Recorder: core-verify-4. Reviewed commit ac96b5f5 (merged at 65387efa) against kco00001 Criteria and kill-command-ownership specs: ResolvedKillTarget (Run/Agent/Terminal -> StopEffect) in core_sm/mod.rs; retire_proven_idle enforced on AgentEvent::Retire in core_store/transactions.rs; persisted Run.stop_evidence with serde default/skip_serializing_if; run_kill checks auth and terminal state idempotency, includes machine and address on remote machine_unknown errors without signal/state write, records confirmed StopEvidence (stopped=Some(true)) before NodeEvent::Cancel on observed stops, and records unknown StopEvidence (stopped=None) returning stop_unobserved without Cancelled transition when terminal stays live. Non-blocking observations: (1) resolve_local_id checks addr::local(address) without separately checking record.machine.is_none() if an unprefixed remote address ever occurred; (2) no automated test simulates a terminal remaining live post-kill to directly hit the stop_unobserved return path. Executed serially with CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo, RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup, Zig 0.16.0: cargo check --locked -p herdr-core --tests (passed); orchestration::core_sm (11/11); orchestration::core_store (29/29); api::orchestration::run (5/5); api::tests::kill_guard_reads_and_never_writes (1/1); runtime::tests_orchestration::tests_orchestration_handoff::run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly (1/1); orchestration_run_provisioning (5/5); TSPEC_DIR=.torcho/tspec tspec change validate --all --strict --no-cache (61/61). ~/.local/share/torcho-core/current was not modified.
+*** [PASS] 2026-12-26T16:40:44.095Z Accepted by core-verify-4
+:PROPERTIES:
+:ID: ec0f02db-db88-44d8-a925-fc0d30d95485
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 27bff6545d4b274ae8190130f7e33eb7bd874ff3053202ee7ec6f812fffbabc4
+:RECORDED_AT: 2026-12-26T16:40:44.095Z
+:RECORDER: core-verify-4
+:END:
+Accepted by core-verify-4 after independent verification.
 * TODO Verify installed kill paths
 :PROPERTIES:
 :ID: kco00002-0000-4000-8000-000000000002
