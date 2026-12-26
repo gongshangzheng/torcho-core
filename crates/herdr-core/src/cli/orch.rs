@@ -54,8 +54,13 @@ enum Cmd {
         #[command(subcommand)]
         action: WorkspaceCmd,
     },
-    /// Holder, barrier, startup status, git locks, and host identity, as observed.
+    /// Holder, barrier, startup status, git locks, and host identity, as observed (read-only).
     Doctor(DoctorArgs),
+    /// Explicit recovery barrier operations.
+    Barrier {
+        #[command(subcommand)]
+        action: BarrierCmd,
+    },
     /// Inspect grants, revoke chains, approve one-time Ask requests, or switch agent roles.
     Authority {
         #[command(subcommand)]
@@ -480,12 +485,25 @@ struct RecoverArgs {
 
 #[derive(clap::Args)]
 struct DoctorArgs {
-    /// Clear the recovery barrier with this recorded reason instead of only reporting it.
-    #[arg(long)]
-    pub clear_barrier: Option<String>,
     /// Print the complete doctor record instead of anomalies and a summary.
     #[arg(long)]
     pub full: bool,
+}
+
+#[derive(Subcommand)]
+enum BarrierCmd {
+    /// Clear the recovery barrier with an audited reason (coordinator outside any run).
+    Clear(BarrierClearArgs),
+}
+
+#[derive(clap::Args)]
+struct BarrierClearArgs {
+    /// Non-empty operator reason recorded in the recovery audit log.
+    #[arg(long)]
+    pub reason: String,
+    /// Optional target machine name or core id; must match the core owning the barrier.
+    #[arg(long)]
+    pub machine: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -893,6 +911,41 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
         Cmd::Agent { action } => super::agent::run(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
+        Cmd::Barrier { action } => match action {
+            BarrierCmd::Clear(args) => {
+                if in_run_context() {
+                    return Err(RpcError::new(
+                        "role_denied",
+                        "clearing the recovery barrier requires coordinator credentials outside a run terminal",
+                        "run `torcho barrier clear --reason <reason>` from the operator shell",
+                    ));
+                }
+                let Some(token) = coordinator_token(&paths) else {
+                    return Err(RpcError::new(
+                        "role_denied",
+                        "clearing the recovery barrier requires valid coordinator.token credentials",
+                        "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
+                    ));
+                };
+                let result = call(
+                    &paths,
+                    "barrier.clear",
+                    json!({
+                        "reason": args.reason,
+                        "machine": args.machine,
+                        "coordinator_token": token,
+                    }),
+                )?;
+                Out {
+                    human: format!(
+                        "cleared recovery barrier at {} (operation {})",
+                        result["barrier_path"].as_str().unwrap_or("?"),
+                        result["operation_id"].as_str().unwrap_or("?")
+                    ),
+                    json: result,
+                }
+            }
+        },
         Cmd::Automation { action } => automation::run(&paths, action)?,
         Cmd::Authority { action } => run_authority(&paths, action)?,
         Cmd::Config(_) => unreachable!("config commands return before resolving paths"),

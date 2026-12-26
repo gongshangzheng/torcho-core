@@ -214,7 +214,7 @@ impl Audit {
                 "recovery_required",
                 format!("audit log {} has a torn tail without a trailing newline", self.path.display()),
                 format!(
-                    "inspect {} and clear the recovery barrier with `torcho doctor --clear-barrier ...`",
+                    "inspect {} and clear the recovery barrier with `torcho barrier clear --reason <reason>`",
                     self.path.display()
                 ),
             ));
@@ -224,7 +224,7 @@ impl Audit {
                 "recovery_required",
                 format!("audit log {} is not valid UTF-8: {e}", self.path.display()),
                 format!(
-                    "inspect {} and clear the recovery barrier with `torcho doctor --clear-barrier ...`",
+                    "inspect {} and clear the recovery barrier with `torcho barrier clear --reason <reason>`",
                     self.path.display()
                 ),
             )
@@ -236,7 +236,7 @@ impl Audit {
                     "recovery_required",
                     format!("audit log {} line {} is not a whole audit event", self.path.display(), index + 1),
                     format!(
-                        "inspect {} and clear the recovery barrier with `torcho doctor --clear-barrier ...`",
+                        "inspect {} and clear the recovery barrier with `torcho barrier clear --reason <reason>`",
                         self.path.display()
                     ),
                 ));
@@ -279,7 +279,7 @@ mod tests {
         let err = audit.read().expect_err("a torn tail is not silently skipped");
         assert_eq!(err.kind, "recovery_required");
         assert!(err.message.contains(FILE), "names the log: {}", err.message);
-        assert!(err.hint.contains("--clear-barrier"), "names the way out: {}", err.hint);
+        assert!(err.hint.contains("barrier clear --reason"), "names the way out: {}", err.hint);
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 
