@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement child projection and result lifecycle
+* DONE Implement child projection and result lifecycle
 :PROPERTIES:
 :ID: crr00001-0000-4000-8000-000000000001
 :HANDLE: implement-child-projection-and-result-lifecycle
@@ -24,6 +24,25 @@
 :RECORDED_AT: 2026-12-26T18:11:40.063Z
 :END:
 Base commit: e283bc22 (origin/master). Audited existing implementation (authorized ~agent_list~, ~report.rs~ streaming/cap/disposition outside ~Core.state~, ~run/verdict.rs~, ~run/orphan.rs~, ~batch_finish.rs~ redaction, ~run.report~ contract) and implemented the settled missing pieces without guessing open-question thresholds. Added ~RESULT_RETENTION_MS~ (24h), ~ResultFileState~, ~ResultFileEvent~, ~ResultFileRecord~, pure ~transition_result_file~ matching ~fsms/result-file.mmd~, ~withdraw_parent_link~ (removes parent link first and preserves ~delivered_before_withdraw~), and ~expire_result_file~ (24h gate removing parent link and private file) in ~crates/herdr-core/src/orchestration/report.rs~ with unit test ~result_file_fsm_enforces_transitions_withdrawal_and_24h_expiry~ in ~report/tests.rs~. Bounded Agent Child ~commit~ HEAD first line to ~AGENT_HEAD_MAX_WIDTH~ (48 cols) via ~.lines().next()~ in ~crates/herdr-core/src/cli/agent.rs~. Added ~CMD_TAIL_MAX_LINES~ (2), ~CMD_TAIL_MAX_COLS~ (120), and ~bounded_redacted_cmd_tail~ reusing ~redact_credentials~ and ~bounded_redacted_summary~ in ~crates/herdr-core/src/orchestration/batch_finish.rs~ with unit test. Added ~InterruptAction~ (~SoftInterrupt~, ~CancelRun~, ~RetireIdleChild~) and ~interrupt_action_guard~ in ~crates/herdr-core/src/api/orchestration/run.rs~ with unit test verifying distinct guards. Added ~VERIFY~ to ~#+TODO:~ in ~tasks.org~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~orchestration::report~ (26/26); ~orchestration::batch_finish~ (1/1); ~cli::agent~ (1/1); ~api::orchestration::run~ (8/8); ~orchestration::run::orphan~ (3/3); ~tspec change validate child-result-and-run-log --strict --no-cache~ (valid). Open questions in ~proposal.org~/~design.org~ (directory quota, remote segment size, concurrent read limit, cross-machine temp lifecycle) and ~crr00002~ (paid real-agent smoke, ~run log~, remote size routing) remain untouched. Installed torcho-core current directory untouched.
+*** [PASS] 2026-12-26T18:13:52.194Z Independent verification PASS on 61646c9f (40fb720f): result-file FSM, 48-col HEAD bound, redacted CMD tail, and interrupt action guards
+:PROPERTIES:
+:ID: 303b76fe-0884-4ea3-acc5-c2998fbb1fbc
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 7e12f859ca54fc7e59ddb2634d548fe1ab4633013195588caeb8868aad0fe7d6
+:RECORDED_AT: 2026-12-26T18:13:52.194Z
+:END:
+Recorder: core-verify-14. Reviewed commit 40fb720f (merged at 61646c9f) against ~crr00001~ Criteria and ~fsms/result-file.mmd~: ~RESULT_RETENTION_MS~ (24h), ~ResultFileState~, ~ResultFileEvent~, ~ResultFileRecord~, ~transition_result_file~ (exact match to ~fsms/result-file.mmd~ including ~incomplete~ survival on publish, ~role_denied~ without parent auth, ~invalid_transition~ on unlisted events or premature expiry), ~withdraw_parent_link~ (removes parent link first and preserves ~delivered_before_withdraw~), and ~expire_result_file~ (removes parent link and private file at 24h) in ~crates/herdr-core/src/orchestration/report.rs~; 48-col first-line ~commit~ HEAD bound (~AGENT_HEAD_MAX_WIDTH = 48~) in ~crates/herdr-core/src/cli/agent.rs~; ~bounded_redacted_cmd_tail~ reusing ~redact_credentials~ and ~bounded_redacted_summary~ (max 2 non-empty lines, max 120 chars) in ~crates/herdr-core/src/orchestration/batch_finish.rs~; ~InterruptAction~ and ~interrupt_action_guard~ requiring ~Idle~ with empty queue for ~RetireIdleChild~ in ~crates/herdr-core/src/api/orchestration/run.rs~. Non-blocking observation for ~crr00002~: these new primitives (~ResultFileRecord~ lifecycle, ~bounded_redacted_cmd_tail~, and ~#[allow(dead_code)]~ ~InterruptAction~/~interrupt_action_guard~) should be wired and exercised end to end once open questions and paid real-agent smoke approval settle. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~orchestration::report~ (26/26); ~orchestration::batch_finish~ (1/1); ~cli::agent~ (1/1); ~api::orchestration::run~ (8/8); ~orchestration::run::orphan~ (3/3); ~tspec change validate child-result-and-run-log --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T18:13:52.353Z Accepted by core-verify-14
+:PROPERTIES:
+:ID: 42f1b977-6c18-49d5-a3d1-e6190555a16c
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 7e12f859ca54fc7e59ddb2634d548fe1ab4633013195588caeb8868aad0fe7d6
+:RECORDED_AT: 2026-12-26T18:13:52.353Z
+:RECORDER: core-verify-14
+:END:
+Accepted by core-verify-14 after independent verification.
 * TODO Verify run logs and remote delivery
 :PROPERTIES:
 :ID: crr00002-0000-4000-8000-000000000002
