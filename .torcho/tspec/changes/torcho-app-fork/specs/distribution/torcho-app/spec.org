@@ -1,5 +1,12 @@
 #+TITLE: Spec Delta — distribution/torcho-app
 
+* Purpose
+
+定义独立 ~torcho-app~ 发行形态和 MVP 行为边界。
+
+- ~torcho-app~ 不提供从 ~herdr-app~ 配置根到 ~torcho-app~ 配置根的自动迁移或回退读取。
+- ~torcho-app~ 的源码树结构在阶段 1 创建独立仓库后校正任务路径，本规格的行为要求不变。
+
 * ADDED Requirements
 
 ** Requirement: torcho-app is an independent repository forked from herdr-app
@@ -88,8 +95,3 @@ The ~torcho-app~ MVP SHALL NOT implement the ~torcho-bot-architect~ Bot region o
 *** Scenario: Reserved extension slot is documented
 - *WHEN* the ~torcho-app~ extension boundary documentation is read
 - *THEN* it names the reserved Bot region slot and the reserved local web view slot as post-MVP work tied to ~torcho-bot-architect~ and the read-only bridge contract
-
-* Boundaries
-
-- ~torcho-app~ 不提供从 ~herdr-app~ 配置根到 ~torcho-app~ 配置根的自动迁移或回退读取。
-- ~torcho-app~ 的源码树结构在阶段 1 创建独立仓库后校正任务路径，本规格的行为要求不变。
