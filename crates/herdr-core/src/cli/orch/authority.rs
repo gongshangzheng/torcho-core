@@ -214,10 +214,13 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
                 _ => None,
             };
             let template = resolve_role_template(&args.role_name, &roots, dispatch)?;
-            let Some(work_role) = template.work_role() else {
-                return Err(RpcError::invalid_params("role template must resolve to exactly one built-in work role"));
+            let (work_role, permission, role_contract) = match template.work_role() {
+                Some(work_role) => {
+                    let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
+                    (Some(work_role), Some(profile.permission), profile.body)
+                }
+                None => (None, None, String::new()),
             };
-            let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
             let (mut file, mut store) = load_local_authority_store(&dir)?;
             let receipt = crate::orchestration::admission::switch_agent_role_atomic(
                 &mut store,
@@ -248,10 +251,10 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
                 receipt.new_grant_id.clone(),
                 crate::orchestration::types::RoleGrant {
                     role_name: template.name.clone(),
-                    work_role: work_role.name().into(),
-                    permission: profile.permission,
+                    work_role: work_role.map(|r| r.name().into()),
+                    permission,
                     scope: crate::orchestration::authority::normalize_scope(&args.scope)?,
-                    role_contract: profile.body,
+                    role_contract,
                 },
             );
             let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir)
@@ -276,15 +279,15 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
             let error = "no running core daemon; cannot deliver role-switch notification";
             let message = crate::orchestration::admission::role_switch_confirmation(
                 &args.target_agent,
-                &args.role_name,
+                &template.name,
                 false,
                 Some(error),
                 &self_check_command,
             );
             let value = json!({
                 "role_name": template.name,
-                "work_role": work_role.name(),
-                "permission": profile.permission.name(),
+                "work_role": work_role.map(|r| r.name()),
+                "permission": permission.map(|p| p.name()),
                 "revoked_grants": receipt.revoked_grants,
                 "new_grant_id": receipt.new_grant_id,
                 "derived_prompt": receipt.derived_prompt,

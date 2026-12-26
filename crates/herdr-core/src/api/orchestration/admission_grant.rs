@@ -121,8 +121,8 @@ pub(in crate::api) fn build_admission_grant(
     };
     let binding = RoleGrant {
         role_name: role_name.into(),
-        work_role: work_role.name().into(),
-        permission,
+        work_role: Some(work_role.name().into()),
+        permission: Some(permission),
         scope: norm_scope,
         role_contract: role_contract.into(),
     };
@@ -151,8 +151,8 @@ pub(in crate::api) fn seed_admission_grant(
     {
         file.role_grants.entry(existing_id.clone()).or_insert_with(|| RoleGrant {
             role_name: role_name.into(),
-            work_role: work_role.name().into(),
-            permission,
+            work_role: Some(work_role.name().into()),
+            permission: Some(permission),
             scope: "*".into(),
             role_contract: role_contract.into(),
         });

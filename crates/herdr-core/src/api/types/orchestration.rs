@@ -718,8 +718,8 @@ pub struct AuthorityRoleSwitchParams {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct AuthorityRoleSwitchResult {
     pub role_name: String,
-    pub work_role: String,
-    pub permission: String,
+    pub work_role: Option<String>,
+    pub permission: Option<String>,
     pub revoked_grants: Vec<String>,
     pub new_grant_id: String,
     pub derived_prompt: String,

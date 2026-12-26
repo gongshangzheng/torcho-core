@@ -49,10 +49,13 @@ pub(super) fn authority_role_switch_at(
         _ => None,
     };
     let template = resolve_role_template(&p.role_name, &roots, dispatch)?;
-    let Some(work_role) = template.work_role() else {
-        return Err(RpcError::invalid_params("role template must resolve to exactly one built-in work role"));
+    let (work_role, permission, role_contract) = match template.work_role() {
+        Some(work_role) => {
+            let profile = role_config::resolve(work_role, &roots)?;
+            (Some(work_role), Some(profile.permission), profile.body)
+        }
+        None => (None, None, String::new()),
     };
-    let profile = role_config::resolve(work_role, &roots)?;
     let mut file = crate::orchestration::persistence::load_authority(dir)?;
     let mut store = authority_store_from_file(&file)?;
     let now = p.now_ms.unwrap_or_else(now_ms);
@@ -85,10 +88,10 @@ pub(super) fn authority_role_switch_at(
         receipt.new_grant_id.clone(),
         RoleGrant {
             role_name: template.name.clone(),
-            work_role: work_role.name().into(),
-            permission: profile.permission,
+            work_role: work_role.map(|r| r.name().into()),
+            permission,
             scope: crate::orchestration::authority::normalize_scope(&p.scope)?,
-            role_contract: profile.body,
+            role_contract,
         },
     );
     save_authority_file(dir, file)?;
@@ -109,15 +112,15 @@ pub(super) fn authority_role_switch_at(
     let target_label = principal_label(&p.target_agent);
     let message = crate::orchestration::admission::role_switch_confirmation(
         &target_label,
-        &p.role_name,
+        &template.name,
         false,
         Some("notification pending runtime delivery"),
         &self_check_command,
     );
     Ok(AuthorityRoleSwitchResult {
         role_name: template.name,
-        work_role: work_role.name().into(),
-        permission: profile.permission.name().into(),
+        work_role: work_role.map(|r| r.name().into()),
+        permission: permission.map(|p| p.name().into()),
         revoked_grants: receipt.revoked_grants,
         new_grant_id: receipt.new_grant_id,
         derived_prompt: receipt.derived_prompt,
@@ -249,8 +252,8 @@ pub(in crate::api) async fn authority_role_switch(
             let was = st.reg.terminals.get(&id).cloned();
             let updates = std::collections::BTreeMap::from([
                 ("torcho.permission_role".into(), res.role_name.clone()),
-                ("torcho.role".into(), res.work_role.clone()),
-                ("torcho.perm".into(), res.permission.clone()),
+                ("torcho.role".into(), res.work_role.clone().unwrap_or_default()),
+                ("torcho.perm".into(), res.permission.clone().unwrap_or_default()),
             ]);
             let _ = st.reg.label(id, &updates);
             core.save(&st);
@@ -266,23 +269,45 @@ pub(in crate::api) async fn authority_role_switch(
             else {
                 return None;
             };
-            let mut next_plan = current_plan.clone();
-            next_plan.active_grant_ids = vec![res.new_grant_id.clone()];
-            next_plan.max_revocation_epoch = next_plan.max_revocation_epoch.saturating_add(1);
-            Some((agent_id.to_string(), next_plan))
+            Some((agent_id.to_string(), current_plan.clone()))
         });
         (resolved_id, next_sandbox)
     };
-    if let Some((agent_id, next_plan)) = sandbox_plan_to_apply {
-        let outcome = super::sandbox_transition::execute_sandbox_transition(
-            core,
-            &agent_id,
-            target_term_id,
-            &next_plan,
-            false,
-            None,
-        )
-        .await?;
+    if let Some((agent_id, current_plan)) = sandbox_plan_to_apply {
+        let reprojected = (|| {
+            let file = crate::orchestration::persistence::load_authority(&orch_dir(core))?;
+            let store = authority_store_from_file(&file)?;
+            let ro_snapshot =
+                crate::orchestration::types::ReadOnlyPermissionSnapshot::new(store.snapshot_for(&target_agent, now_ms()));
+            current_plan.reproject(&ro_snapshot)
+        })();
+        let outcome = match reprojected {
+            Ok(next_plan) => {
+                super::sandbox_transition::execute_sandbox_transition(
+                    core,
+                    &agent_id,
+                    target_term_id,
+                    &next_plan,
+                    false,
+                    None,
+                )
+                .await?
+            }
+            Err(err) => {
+                let reason = format!("sandbox re-projection failed closed: {}", err.message);
+                if let Some(id) = target_term_id {
+                    core.kill(&[id]).await;
+                }
+                super::sandbox_transition::persist_agent_sandbox(
+                    core,
+                    &agent_id,
+                    crate::orchestration::sandbox::EnforcementState::FailedClosed { reason: reason.clone() },
+                    None,
+                    true,
+                )?;
+                super::sandbox_transition::SandboxTransitionOutcome::PausedFailedClosed { reason }
+            }
+        };
         if let super::sandbox_transition::SandboxTransitionOutcome::PausedFailedClosed { reason } = outcome {
             {
                 let mut st = core.lock();
@@ -291,13 +316,14 @@ pub(in crate::api) async fn authority_role_switch(
             }
             res.notification_delivered = false;
             res.notification_error = Some(reason.clone());
-            res.message = format!("Role switched to {role_name}, but sandbox transition failed closed: {reason}");
+            res.message =
+                format!("Role switched to {}, but sandbox transition failed closed: {reason}", res.role_name);
             let _ = core.flush_saved().await;
             return Ok(res);
         }
     }
     let notice = crate::orchestration::admission::role_switch_notification(
-        &role_name,
+        &res.role_name,
         &res.new_grant_id,
         res.revoked_grants.len(),
         &res.derived_prompt,
@@ -306,7 +332,7 @@ pub(in crate::api) async fn authority_role_switch(
     let (delivered, error) = deliver_role_switch_notification(
         core,
         &target_agent,
-        &role_name,
+        &res.role_name,
         &res.new_grant_id,
         res.revoked_grants.len(),
         &res.derived_prompt,
@@ -329,7 +355,7 @@ pub(in crate::api) async fn authority_role_switch(
     res.notification_error = error.clone();
     res.message = crate::orchestration::admission::role_switch_confirmation(
         &target_label,
-        &role_name,
+        &res.role_name,
         delivered,
         error.as_deref(),
         &res.self_check_command,
@@ -398,7 +424,7 @@ pub(super) fn authority_self_at(
         .first()
         .and_then(|id| file.role_grants.get(id))
         .ok_or_else(|| permission_denied_error("no effective role grant for this run"))?;
-    let work_role = WorkRole::parse(&binding.work_role)?;
+    let work_role = binding.work_role.as_deref().map(WorkRole::parse).transpose()?;
     let permission = binding.permission;
     let derived_prompt = crate::orchestration::role_adapters::render_permission_prompt(&snapshot, None);
     let allows = |action| {
@@ -409,14 +435,17 @@ pub(super) fn authority_self_at(
     };
     let can_delegate = allows(ACTION_CAN_DELEGATE);
     let can_grant_delegation = can_delegate && allows(ACTION_CAN_GRANT_DELEGATION);
-    let (targets, delegation_targets) = crate::orchestration::roles::delegation_targets(work_role, permission);
+    let (targets, delegation_targets) = match (work_role, permission) {
+        (Some(wr), Some(perm)) => crate::orchestration::roles::delegation_targets(wr, perm),
+        _ => (Vec::new(), Vec::new()),
+    };
     Ok(AuthoritySelfResult {
         agent_uuid: record.agent_uuid.clone(),
         run_id: record.run_id.clone(),
         attempt: record.attempt,
         role_name: binding.role_name.clone(),
-        work_role: work_role.name().to_string(),
-        permission: permission.name().to_string(),
+        work_role: work_role.map(|wr| wr.name().to_string()),
+        permission: permission.map(|perm| perm.name().to_string()),
         run_state: wire(&run_state),
         checkout: checkout.display().to_string(),
         self_check_command: role_config::self_check_command(&checkout),

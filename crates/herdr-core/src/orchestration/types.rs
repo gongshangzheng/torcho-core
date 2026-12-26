@@ -178,8 +178,10 @@ pub struct AuthorityFile {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct RoleGrant {
     pub role_name: String,
-    pub work_role: String,
-    pub permission: crate::orchestration::roles::Role,
+    #[serde(default)]
+    pub work_role: Option<String>,
+    #[serde(default)]
+    pub permission: Option<crate::orchestration::roles::Role>,
     pub scope: String,
     pub role_contract: String,
 }

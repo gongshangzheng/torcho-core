@@ -69,8 +69,8 @@ fn prepare_self_session() -> (common::Session, String) {
             "g-plan".into(),
             RoleGrant {
                 role_name: "Planner".into(),
-                work_role: "planner".into(),
-                permission: Role::Planner,
+                work_role: Some("planner".into()),
+                permission: Some(Role::Planner),
                 scope: "crates/herdr-core".into(),
                 role_contract: herdr_core::orchestration::role_defaults::built_in_body(WorkRole::Planner),
             },
@@ -568,4 +568,174 @@ fn role_catalog_does_not_write_profiles_or_expose_prompts() {
     let after = fs::metadata(s.root.join("config/torcho/roles.json")).unwrap().len();
     assert_eq!(before, after);
     assert!(text.contains("PromptRole"));
+}
+
+#[test]
+fn role_switch_accepts_baseless_inline_template_with_badge_authority_and_sandbox_tightening() {
+    use herdr_core::orchestration::sandbox::{
+        EnforcementState, SandboxMode, SandboxOptions, SandboxPlan, SandboxRuntimePaths,
+    };
+    use herdr_core::orchestration::types::ReadOnlyPermissionSnapshot;
+
+    let (s, agent_uuid) = prepare_self_session();
+    let repo = s.root.join("repo");
+    let mut conn = s.connect();
+
+    // Part 1: non-sandboxed switch updates badge label to template name, clears stale
+    // work_role/permission labels, and keeps effective authority strictly to template rules.
+    let switched = conn.call(
+        1,
+        "authority.role_switch",
+        json!({
+            "actor": {"kind": "agent", "id": "arch-1"},
+            "target_agent": {"kind": "agent", "id": agent_uuid},
+            "parent_grant_id": "g-arch",
+            "new_grant_id": "g-read-badge",
+            "role_name": "ignored-arg-name",
+            "role_json": r#"{"name":"ReadBadge","permissions":{"rules":{"repo:read":"allow"}},"identity_prompt":"read only badge"}"#,
+            "scope": "crates/herdr-core",
+            "expires_at_ms": u64::MAX / 8,
+            "budget_limit": 20,
+            "checkout": repo.display().to_string(),
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let res = switched.get("result").unwrap_or_else(|| panic!("base-less switch failed: {switched}"));
+    assert_eq!(res["role_name"], "ReadBadge");
+    assert!(res["work_role"].is_null(), "{res}");
+    assert!(res["permission"].is_null(), "{res}");
+    assert!(res["derived_prompt"].as_str().unwrap().contains("read only badge"), "{res}");
+
+    let self_view = conn.call(
+        2,
+        "authority.self",
+        json!({"checkout": repo.display().to_string(), "run_capability": TOKEN, "run_generation": 1}),
+    );
+    let sv = self_view.get("result").unwrap_or_else(|| panic!("authority.self failed: {self_view}"));
+    assert_eq!(sv["role_name"], "ReadBadge");
+    assert!(sv["work_role"].is_null(), "{sv}");
+    assert!(sv["permission"].is_null(), "{sv}");
+    assert_eq!(sv["delegation"]["can_delegate"], false, "{sv}");
+    assert_eq!(sv["delegation"]["targets"], json!([]), "{sv}");
+    assert_eq!(sv["snapshot"]["active_grant_ids"], json!(["g-read-badge"]), "{sv}");
+    let rules = sv["snapshot"]["effective_rules"].as_array().unwrap();
+    assert!(rules.iter().any(|r| r["action"] == "repo:read" && r["tier"] == "allow"), "{sv}");
+    assert!(!rules.iter().any(|r| r["action"] == "code:write"), "{sv}");
+
+    let denied = conn.call(
+        3,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "blocked-baseless",
+            "branch": "blocked/baseless",
+            "base": "HEAD",
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(denied["error"]["data"]["kind"], "permission_denied", "{denied}");
+
+    // Part 2: enforced WorkspaceWriteOffline sandbox tightens to ReadOnly on base-less
+    // read-only template switch, stopping the live terminal and failing closed without restart.
+    let started = conn.call(4, "terminal.run", json!({"argv": ["cat"], "bg": true, "keep": true}));
+    let target_term = started["result"]["address"].as_str().unwrap().to_string();
+
+    s.json(&["server", "stop"]);
+    let state_path = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    let paths = SandboxRuntimePaths {
+        workspace_dir: s.root.join("wt"),
+        git_dir: s.root.join("wt/.git"),
+        git_common_dir: s.root.join("wt/.git"),
+        target_dir: s.root.join("target"),
+        rustup_home: s.root.join("rustup"),
+        cargo_home: s.root.join("cargo"),
+        cargo_registry_dir: None,
+        cargo_window_lock: None,
+        sandbox_tmpdir: s.root.join("tmp"),
+        state_root: s.root.join("state"),
+        coordinator_token: s.root.join("coordinator.token"),
+        role_file: s.root.join("role.md"),
+        user_secret_dirs: Vec::new(),
+    };
+    let initial_snap = ReadOnlyPermissionSnapshot::new(herdr_core::orchestration::authority::EffectivePermissionSnapshot {
+        principal: Principal::Agent(agent_uuid.clone()),
+        active_grant_ids: vec!["g-read-badge".into()],
+        max_revocation_epoch: 0,
+        effective_rules: vec![PermissionRule::new("code:write", "*", PermissionTier::Allow)],
+    });
+    let initial_plan = SandboxPlan::project(
+        &initial_snap,
+        &SandboxOptions { mode: SandboxMode::WorkspaceWriteOffline, ..Default::default() },
+        &paths,
+    )
+    .expect("initial workspace-write sandbox plan");
+    assert_eq!(initial_plan.effective_mode, SandboxMode::WorkspaceWriteOffline);
+
+    state["runs"]["run1"]["terminal"] = json!(target_term);
+    state["agents"][&agent_uuid]["terminal_address"] = json!(target_term);
+    state["agents"][&agent_uuid]["sandbox_state"] = serde_json::to_value(EnforcementState::Enforced {
+        backend: "seatbelt".into(),
+        max_revocation_epoch: 0,
+        active_grant_ids: vec!["g-read-badge".into()],
+        plan: Some(initial_plan),
+    })
+    .unwrap();
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    start(&s);
+
+    let mut conn2 = s.connect();
+    let mut sub2 = s.connect();
+    let subscribed = sub2.call(20, "events.subscribe", json!({"terminal": target_term}));
+    assert!(subscribed.get("error").is_none(), "{subscribed}");
+    let tightened = conn2.call(
+        5,
+        "authority.role_switch",
+        json!({
+            "actor": {"kind": "agent", "id": "arch-1"},
+            "target_agent": {"kind": "agent", "id": agent_uuid},
+            "parent_grant_id": "g-arch",
+            "new_grant_id": "g-audit-ro",
+            "role_name": "other-name",
+            "role_json": r#"{"name":"AuditOnly","permissions":{"rules":{"repo:read":"allow"}},"identity_prompt":"audit"}"#,
+            "scope": "crates/herdr-core",
+            "expires_at_ms": u64::MAX / 8,
+            "budget_limit": 20,
+            "checkout": repo.display().to_string(),
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let tres = tightened.get("result").unwrap_or_else(|| panic!("tightened switch failed: {tightened}"));
+    assert_eq!(tres["role_name"], "AuditOnly");
+    assert!(tres["work_role"].is_null(), "{tres}");
+    assert!(tres["permission"].is_null(), "{tres}");
+    assert_eq!(tres["notification_delivered"], false, "{tres}");
+    assert!(
+        tres["notification_error"]
+            .as_str()
+            .is_some_and(|e| e.contains("without a restart plan")),
+        "expected fail-closed sandbox tightening error: {tres}"
+    );
+    let label_event = common::next_event(&mut sub2, |ev| ev["params"]["type"] == "labels");
+    assert_eq!(label_event["params"]["data"]["labels"]["torcho.permission_role"], "AuditOnly", "{label_event}");
+    assert!(label_event["params"]["data"]["labels"].get("torcho.role").is_none(), "{label_event}");
+    assert!(label_event["params"]["data"]["labels"].get("torcho.perm").is_none(), "{label_event}");
+    let after_state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    assert_eq!(after_state["agents"][&agent_uuid]["sandbox_state"]["state"], "failed_closed", "{after_state}");
+    let intent_id = format!("switch:{agent_uuid}:g-audit-ro");
+    assert_eq!(after_state["role_switch_intents"][&intent_id]["status"], "failed_closed", "{after_state}");
+    let blocked = conn2.call(
+        6,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "blocked-tightened",
+            "branch": "blocked/tightened",
+            "base": "HEAD",
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(blocked["error"]["data"]["kind"], "recovery_required", "{blocked}");
 }

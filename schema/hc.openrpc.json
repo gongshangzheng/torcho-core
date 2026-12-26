@@ -334,7 +334,10 @@
             ]
           },
           "permission": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "revoked_grants": {
             "items": {
@@ -349,7 +352,10 @@
             "type": "string"
           },
           "work_role": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "worktree_uuid_preserved": {
             "type": [
@@ -360,8 +366,6 @@
         },
         "required": [
           "role_name",
-          "work_role",
-          "permission",
           "revoked_grants",
           "new_grant_id",
           "derived_prompt",
@@ -490,7 +494,10 @@
             "type": "string"
           },
           "permission": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "role_contract": {
             "type": "string"
@@ -511,7 +518,10 @@
             "$ref": "#/components/schemas/EffectivePermissionSnapshot"
           },
           "work_role": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -519,8 +529,6 @@
           "run_id",
           "attempt",
           "role_name",
-          "work_role",
-          "permission",
           "run_state",
           "checkout",
           "self_check_command",

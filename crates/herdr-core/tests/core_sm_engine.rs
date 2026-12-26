@@ -514,6 +514,8 @@ fn revocation_epoch_and_sandbox_state_cas_commits_persist() {
             active_grant_ids: vec!["grant-1".into()],
             git_commit_enabled: false,
             packed_refs_denied: true,
+            options: None,
+            paths: None,
         }),
     };
     assert_eq!(store.update_agent_sandbox_state("root", 0, enforced.clone()).unwrap_err().kind, KIND_REVISION_CONFLICT);

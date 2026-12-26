@@ -257,3 +257,84 @@ fn typed_error_kinds_match_contract() {
     assert_eq!(sandbox_unavailable("missing sandbox-exec").kind, KIND_SANDBOX_UNAVAILABLE);
     assert_eq!(sandbox_policy_invalid("bad").kind, KIND_SANDBOX_POLICY_INVALID);
 }
+
+#[test]
+fn reproject_computes_plan_from_baseless_snapshot_rules_and_fails_without_inputs() {
+    let paths = runtime_paths();
+    let options = SandboxOptions {
+        mode: SandboxMode::WorkspaceWriteOffline,
+        git_commit: true,
+        allow_outbound_network: true,
+        ..Default::default()
+    };
+    let initial = SandboxPlan::project(
+        &snapshot(
+            vec!["g-exec"],
+            1,
+            vec![
+                PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Allow),
+                PermissionRule::new(ACTION_GIT_COMMIT, "*", PermissionTier::Allow),
+                PermissionRule::new(ACTION_NET_OUTBOUND, "*", PermissionTier::Allow),
+            ],
+        ),
+        &options,
+        &paths,
+    )
+    .unwrap();
+    assert_eq!(initial.effective_mode, SandboxMode::WorkspaceWriteOffline);
+    assert!(initial.git_commit_enabled);
+    assert!(initial.allow_outbound_network);
+
+    let enforced = EnforcementState::Enforced {
+        backend: "seatbelt".into(),
+        max_revocation_epoch: 1,
+        active_grant_ids: vec!["g-exec".into()],
+        plan: Some(initial.clone()),
+    };
+
+    let readonly = initial
+        .reproject(&snapshot(vec!["g-bare"], 2, vec![PermissionRule::new("repo:read", "*", PermissionTier::Allow)]))
+        .unwrap();
+    assert_eq!(readonly.effective_mode, SandboxMode::ReadOnly);
+    assert_eq!(readonly.allow_write, vec![PathBuf::from("/dev/null"), paths.sandbox_tmpdir.clone()]);
+    assert!(!readonly.git_commit_enabled);
+    assert!(!readonly.allow_outbound_network);
+    assert_eq!(readonly.active_grant_ids, vec!["g-bare"]);
+    assert_eq!(readonly.max_revocation_epoch, 2);
+    assert_eq!(role_sandbox_transition(&enforced, &readonly, false), RoleSandboxTransition::RestartRequired);
+
+    let scoped = initial
+        .reproject(&snapshot(
+            vec!["g-scoped"],
+            3,
+            vec![
+                PermissionRule::new("repo:read", "crates/sub", PermissionTier::Allow),
+                PermissionRule::new(ACTION_CODE_WRITE, "crates/sub", PermissionTier::Allow),
+            ],
+        ))
+        .unwrap();
+    assert_eq!(scoped.effective_mode, SandboxMode::WorkspaceWriteOffline);
+    assert!(scoped.allow_write.contains(&paths.workspace_dir.join("crates/sub")));
+    assert!(!scoped.allow_write.contains(&paths.workspace_dir));
+    assert!(!scoped.git_commit_enabled);
+    assert!(!scoped.allow_outbound_network);
+    assert_eq!(role_sandbox_transition(&enforced, &scoped, false), RoleSandboxTransition::RestartRequired);
+
+    let with_commit = initial
+        .reproject(&snapshot(
+            vec!["g-commit"],
+            4,
+            vec![
+                PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Allow),
+                PermissionRule::new(ACTION_GIT_COMMIT, "*", PermissionTier::Allow),
+            ],
+        ))
+        .unwrap();
+    assert!(with_commit.git_commit_enabled);
+    assert!(!with_commit.allow_outbound_network);
+
+    let mut legacy = initial;
+    legacy.options = None;
+    legacy.paths = None;
+    assert_eq!(legacy.reproject(&snapshot(vec!["g-bare"], 5, vec![])).unwrap_err().kind, KIND_SANDBOX_POLICY_INVALID);
+}

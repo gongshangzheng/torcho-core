@@ -13,7 +13,7 @@ pub enum SandboxTransitionOutcome {
     PausedFailedClosed { reason: String },
 }
 
-fn persist_agent_sandbox(
+pub(super) fn persist_agent_sandbox(
     core: &Core,
     agent_uuid: &str,
     next_state: EnforcementState,

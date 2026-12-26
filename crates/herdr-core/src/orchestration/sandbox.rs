@@ -192,6 +192,10 @@ pub struct SandboxPlan {
     pub git_commit_enabled: bool,
     /// D3: `packed-refs` and `packed-refs.lock` stay denied even with `git_commit`.
     pub packed_refs_denied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<SandboxOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<SandboxRuntimePaths>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,6 +404,8 @@ impl SandboxPlan {
                 active_grant_ids: snap.active_grant_ids.clone(),
                 git_commit_enabled: false,
                 packed_refs_denied: true,
+                options: Some(options.clone()),
+                paths: Some(paths.clone()),
             });
         }
 
@@ -483,7 +489,16 @@ impl SandboxPlan {
             active_grant_ids: snap.active_grant_ids.clone(),
             git_commit_enabled,
             packed_refs_denied: true,
+            options: Some(options.clone()),
+            paths: Some(paths.clone()),
         })
+    }
+
+    pub fn reproject(&self, snapshot: &ReadOnlyPermissionSnapshot) -> Result<SandboxPlan, RpcError> {
+        let (Some(options), Some(paths)) = (&self.options, &self.paths) else {
+            return Err(sandbox_policy_invalid("active sandbox plan lacks launch options or paths for re-projection"));
+        };
+        Self::project(snapshot, options, paths)
     }
 }
 

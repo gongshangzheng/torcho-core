@@ -796,6 +796,8 @@ fn agent_row_cas_commits_revocation_epoch_and_sandbox_state_and_persists_round_t
             active_grant_ids: vec!["g-1".into()],
             git_commit_enabled: false,
             packed_refs_denied: true,
+            options: None,
+            paths: None,
         }),
     };
     let rev2 = store.update_agent_sandbox_state("root", rev1, enforced.clone()).unwrap();

@@ -202,7 +202,7 @@ fn role_switch_grant_overrides_stale_run_batch_and_label_roles() {
     };
     rpc_ok(&s, "authority.issue", json!({"child": root_grant, "coordinator_token": COORDINATOR, "caller": null}));
 
-    let switch = |grant_id: &str, role_name: &str, role_json: Option<&str>| {
+    let switch = |grant_id: &str, role_name: &str, role_json: Option<&str>| -> Value {
         let mut params = json!({
             "actor": {"kind": "agent", "id": P_UUID},
             "target_agent": {"kind": "agent", "id": ROLE_CHILD_UUID},
@@ -220,6 +220,7 @@ fn role_switch_grant_overrides_stale_run_batch_and_label_roles() {
         }
         let res = rpc_ok(&s, "authority.role_switch", params);
         assert_eq!(res["new_grant_id"], json!(grant_id), "{res}");
+        res
     };
 
     let auth_path = state_file(&s, "orchestration/authorities.json");
@@ -257,32 +258,29 @@ fn role_switch_grant_overrides_stale_run_batch_and_label_roles() {
         "custom template preset name is not a canonical work role"
     );
 
-    // authority.role_switch requires templates to resolve to one built-in work role,
-    // so seed the base-less custom inline grant directly via authority.revoke + authority.issue.
-    rpc_ok(
-        &s,
-        "authority.revoke",
-        json!({"grant_id": "g-role-custom", "coordinator_token": COORDINATOR, "caller": null}),
+    let bare_res = switch(
+        "g-role-bare",
+        "ignored-caller-name",
+        Some(r#"{"name":"BareRole","permissions":{"rules":{"repo:read":"allow"}}}"#),
     );
-    let bare_grant = PermissionGrant {
-        grant_id: "g-role-bare".into(),
-        parent_grant_id: Some("g-role-root".into()),
-        issuer: Principal::Agent(P_UUID.into()),
-        grantee: Principal::Agent(ROLE_CHILD_UUID.into()),
-        domain: AuthorityDomain::ProjectAuthority,
-        rules: vec![PermissionRule::new("repo:read", "crates/agent-switch", PermissionTier::Allow)],
-        expires_at_ms: Some(4_000_000_000_000_000u64),
-        budget_limit: Some(20),
-        revocation_epoch: 0,
-        one_time: false,
-        consumed: false,
-        status: GrantStatus::Active,
-        bound_params_digest: None,
-        preset: None,
-        source: Some("dispatch_inline_json".into()),
-        content_digest: None,
-    };
-    rpc_ok(&s, "authority.issue", json!({"child": bare_grant, "coordinator_token": COORDINATOR, "caller": null}));
+    assert_eq!(bare_res["role_name"], json!("BareRole"), "{bare_res}");
+    assert!(bare_res["work_role"].is_null(), "{bare_res}");
+    assert!(bare_res["permission"].is_null(), "{bare_res}");
+    let snap = rpc_ok(&s, "authority.snapshot", json!({"principal": {"kind": "agent", "id": ROLE_CHILD_UUID}}));
+    assert_eq!(snap["snapshot"]["active_grant_ids"], json!(["g-role-bare"]), "{snap}");
+    let rules = snap["snapshot"]["effective_rules"].as_array().unwrap();
+    assert!(
+        rules.iter().any(|r| r["action"] == "repo:read" && r["tier"] == "allow"),
+        "expected repo:read=allow in {snap}"
+    );
+    assert!(
+        rules.iter().any(|r| r["action"] == "secrets:read coordinator.token" && r["tier"] == "deny"),
+        "expected global deny redline in {snap}"
+    );
+    assert!(
+        !rules.iter().any(|r| r["action"] == "code:write"),
+        "base-less custom role must not inherit code:write: {snap}"
+    );
     let listed = agent_list_children(&s, &env, &["--json"]);
     assert_eq!(
         role_row(&listed, "child-switch-role")["role"],
