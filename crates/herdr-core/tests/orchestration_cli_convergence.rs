@@ -763,3 +763,134 @@ fn kill_paths_enforce_ownership_force_guard_and_terminal_semantics() {
     assert_eq!(removed_plain["removed"], plain, "{removed_plain}");
 }
 
+#[test]
+fn partial_batch_exposes_bound_facts_and_replays_committed_truth() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+
+    // Create a live holder at t1, then rewind next_id so the next batch's first item
+    // fails at external_start on the occupied reservation while its sibling binds cleanly.
+    let holder_items = json!([{
+        "task": {"source": "direct", "task_key": "btb-holder"},
+        "claim": {"scope": "proven", "files": ["holder.txt"], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 60'"}
+    }])
+    .to_string();
+    let holder = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-holder", "--items", &holder_items]);
+    assert_eq!(
+        holder.status.code(),
+        Some(0),
+        "holder dispatch: stdout={} stderr={}",
+        String::from_utf8_lossy(&holder.stdout),
+        String::from_utf8_lossy(&holder.stderr)
+    );
+    let holder_json: Value = serde_json::from_slice(&holder.stdout).expect("holder dispatch json");
+    let holder_terminal = holder_json["items"][0]["terminal"].as_str().expect("holder terminal").to_string();
+
+    assert!(s.hc(&["server", "stop"]).status.success());
+    let terminals_path = s.root.join("state/herdr-core/test/terminals.json");
+    let mut registry: Value = serde_json::from_slice(&std::fs::read(&terminals_path).expect("terminals.json")).expect("registry json");
+    registry["next_id"] = json!(1);
+    std::fs::write(&terminals_path, serde_json::to_vec_pretty(&registry).expect("registry bytes")).expect("write terminals.json");
+    start(&s);
+    common::wait_until_for(
+        "held terminal recovers after restart",
+        std::time::Duration::from_secs(20),
+        || common::get(&s, &holder_terminal)["state"] == "live",
+    );
+
+    let items = json!([
+        {
+            "task": {"source": "direct", "task_key": "btb-first"},
+            "claim": {"scope": "proven", "files": ["first.txt"], "resources": []},
+            "overrides": {"program": "sh -c 'sleep 60'"}
+        },
+        {
+            "task": {"source": "direct", "task_key": "btb-second"},
+            "claim": {"scope": "proven", "files": ["second.txt"], "resources": []},
+            "overrides": {"program": "sh -c 'sleep 60'"}
+        }
+    ])
+    .to_string();
+    let first = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--items", &items]);
+    assert_eq!(
+        first.status.code(),
+        Some(13),
+        "partial batch exits 13: stdout={} stderr={}",
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let dispatched: Value = serde_json::from_slice(&first.stdout).expect("partial dispatch json");
+    assert_eq!(dispatched["outcome"], "committed", "{dispatched}");
+    assert_eq!(dispatched["status"], "partial", "{dispatched}");
+
+    let dispatched_items = dispatched["items"].as_array().expect("items");
+    let good = dispatched_items
+        .iter()
+        .find(|item| item["state"] == "started")
+        .unwrap_or_else(|| panic!("started sibling missing: {dispatched}"));
+    let bad = dispatched_items
+        .iter()
+        .find(|item| item["state"] == "failed")
+        .unwrap_or_else(|| panic!("failed sibling missing: {dispatched}"));
+    let run_uuid = good["run_uuid"].as_str().expect("run_uuid");
+    let node_uuid = good["node_uuid"].as_str().expect("node_uuid");
+    let agent_uuid = good["agent_uuid"].as_str().expect("agent_uuid");
+    let terminal = good["terminal"].as_str().expect("terminal");
+    assert_ne!(run_uuid, node_uuid);
+    assert_ne!(run_uuid, agent_uuid);
+    assert_ne!(node_uuid, agent_uuid);
+    assert!(good["worktree_uuid"].as_str().is_some_and(|id| !id.is_empty()), "{good}");
+    assert_eq!(common::get(&s, terminal)["state"], "live");
+
+    assert_eq!(bad["stage"], "external_start", "{bad}");
+    assert!(
+        bad["reason"].as_str().is_some_and(|r| r.contains("reserved terminal")),
+        "failed item exposes explicit reason: {bad}"
+    );
+
+    // Per-item read view matches the committed batch response.
+    let batch_view = torcho_ok(&s, &["--json", "get", "--batch", "req-btb-partial"]);
+    assert_eq!(batch_view["status"], "partial", "{batch_view}");
+    assert_eq!(batch_view["items"], dispatched["items"], "{batch_view}");
+
+    // Persisted core-state.json snapshot matches committed facts.
+    let state_bytes = read_state_file(&s, "orchestration/core-state.json").expect("core-state.json");
+    let state_json: Value = serde_json::from_slice(&state_bytes).expect("core-state json");
+    let persisted_run = state_json["runs"]
+        .as_object()
+        .and_then(|runs| runs.values().find(|r| r["run_uuid"] == run_uuid))
+        .unwrap_or_else(|| panic!("persisted run {run_uuid} missing in core-state.json: {}", state_json["runs"]));
+    assert_eq!(persisted_run["node_uuid"], node_uuid);
+    assert_eq!(persisted_run["agent_uuid"], agent_uuid);
+    assert_eq!(persisted_run["terminal"], terminal);
+
+    let terminals_before = s.json(&["ls", "--all"]);
+    let workspaces_before = torcho_ok(&s, &["--json", "workspace", "ls"]);
+
+    // Same-key replay before and after restart returns committed truth without new side effects.
+    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--items", &items]);
+    assert_eq!(replay.status.code(), Some(13), "{}", String::from_utf8_lossy(&replay.stderr));
+    let replay_json: Value = serde_json::from_slice(&replay.stdout).expect("replay json");
+    assert_eq!(replay_json["outcome"], "replayed", "{replay_json}");
+    assert_eq!(replay_json["items"], dispatched["items"]);
+
+    assert!(s.hc(&["server", "stop"]).status.success());
+    start(&s);
+    let after_restart = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--items", &items]);
+    assert_eq!(after_restart.status.code(), Some(13), "{}", String::from_utf8_lossy(&after_restart.stderr));
+    let after_json: Value = serde_json::from_slice(&after_restart.stdout).expect("restart replay json");
+    assert_eq!(after_json["outcome"], "replayed", "{after_json}");
+    assert_eq!(after_json["items"], dispatched["items"]);
+    assert_eq!(torcho_ok(&s, &["--json", "workspace", "ls"]), workspaces_before);
+    assert_eq!(
+        s.json(&["ls", "--all"])["terminals"].as_array().map(Vec::len),
+        terminals_before["terminals"].as_array().map(Vec::len)
+    );
+
+    let _ = s.json(&["kill", "--force", terminal]);
+    let _ = s.json(&["kill", "--force", &holder_terminal]);
+}
+
