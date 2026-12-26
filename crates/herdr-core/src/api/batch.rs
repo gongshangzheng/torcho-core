@@ -1,0 +1,405 @@
+use super::*;
+
+pub(super) fn batch_run_role_from_capability(
+    st: &crate::runtime::State,
+    token: Option<&str>,
+    generation: Option<u64>,
+) -> Result<Option<crate::orchestration::roles::Role>, RpcError> {
+    let Some(token) = token else { return Ok(None) };
+    st.orchestration
+        .core
+        .runs()
+        .values()
+        .find(|record| {
+            !st.orchestration.core.run_state(record).is_terminal()
+                && crate::orchestration::identity::owns(record, Some(token), generation)
+        })
+        .map(crate::orchestration::roles::recorded_role)
+        .transpose()
+}
+
+pub(super) fn batch_run_work_role_from_capability(
+    st: &crate::runtime::State,
+    token: Option<&str>,
+    generation: Option<u64>,
+) -> Result<Option<crate::orchestration::roles::WorkRole>, RpcError> {
+    let Some(token) = token else { return Ok(None) };
+    st.orchestration
+        .core
+        .runs()
+        .values()
+        .find(|record| {
+            !st.orchestration.core.run_state(record).is_terminal()
+                && crate::orchestration::identity::owns(record, Some(token), generation)
+        })
+        .map(crate::orchestration::roles::recorded_work_role)
+        .transpose()
+}
+
+pub(super) fn batch_gate(
+    core: &Core,
+    coordinator_token: Option<&str>,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+    caller: Option<&str>,
+    operation: crate::orchestration::roles::Operation,
+) -> Result<Option<crate::orchestration::roles::Role>, RpcError> {
+    let (bound_role, suppressed) = {
+        let st = core.lock();
+        let bound = batch_run_role_from_capability(&st, run_capability, run_generation)?;
+        let suppressed = bound.is_none()
+            && caller.is_some_and(|caller| {
+                crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, caller).is_some()
+            });
+        (bound, suppressed)
+    };
+    let (coordinator_authorized, effective_role) = if let Some(role) = bound_role {
+        (false, Some(role))
+    } else if suppressed {
+        (false, Some(crate::orchestration::roles::Role::Worker))
+    } else if crate::orchestration::identity::coordinator(core, coordinator_token) {
+        (true, None)
+    } else {
+        (false, Some(crate::orchestration::roles::Role::Worker))
+    };
+    crate::orchestration::roles::decide_with_credential(coordinator_authorized, effective_role, operation)?;
+    Ok(effective_role)
+}
+
+pub(super) async fn run_get_batch(core: Ctx<'_>, p: RunGetBatchParams) -> Result<RunGetBatchResult, RpcError> {
+    let result = orchestration::batch_read::run_get_batch_from_core(core, &p.ids, p.full)?;
+    Ok(RunGetBatchResult { items: result.items })
+}
+
+pub(super) async fn run_read_batch(core: Ctx<'_>, p: RunReadBatchParams) -> Result<RunReadBatchResult, RpcError> {
+    let requests: Vec<orchestration::batch_read::ReadRequest> = p
+        .requests
+        .into_iter()
+        .map(|request| orchestration::batch_read::ReadRequest { id: request.id, max_bytes: request.max_bytes })
+        .collect();
+    let result = orchestration::batch_read::run_read_batch_from_core(core, &requests).await?;
+    Ok(RunReadBatchResult { items: result.items })
+}
+
+pub(super) async fn batch_get(core: Ctx<'_>, p: BatchGetParams) -> Result<BatchGetResult, RpcError> {
+    let store_id = p.store_id.as_deref().unwrap_or("default");
+    let result = orchestration::batch_read::batch_get_from_core(core, store_id, &p.ids)?;
+    Ok(BatchGetResult { items: result.items })
+}
+
+pub(super) async fn graph_list_batch(core: Ctx<'_>, p: GraphListBatchParams) -> Result<GraphListResult, RpcError> {
+    let mut changes = Vec::new();
+    if let Some(change) = p.change {
+        changes.push(change);
+    }
+    changes.extend(p.changes);
+    if changes.is_empty() {
+        return Err(RpcError::invalid_params("graph.list requires at least one change"));
+    }
+    let single = changes.len() == 1;
+    let mut items = orchestration::batch_read::graph_list_from_core(core, &p.checkout, &changes, p.full).await?.items;
+    if single { Ok(GraphListResult::One(items.remove(0))) } else { Ok(GraphListResult::Many(items)) }
+}
+
+pub(super) async fn workspace_preflight_batch(
+    core: Ctx<'_>,
+    p: WorkspacePreflightBatchParams,
+) -> Result<WorkspacePreflightBatchResult, RpcError> {
+    batch_gate(
+        core.core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        crate::orchestration::roles::Operation::WorkspacePreflight,
+    )?;
+    let result = orchestration::batch_read::workspace_preflight_batch_from_core(core, &p.worktree_uuids)?;
+    Ok(WorkspacePreflightBatchResult { items: result.items })
+}
+
+pub(super) fn batch_dispatch_scope(
+    scope: BatchDispatchScopeParams,
+) -> Result<crate::orchestration::dispatch_scope::DispatchScope, RpcError> {
+    use crate::orchestration::dispatch_scope::{DispatchScopeRequest, ScopeEdge};
+    let edges = scope
+        .edges
+        .into_iter()
+        .map(|edge| {
+            let from = serde_json::from_value(edge.from)
+                .map_err(|error| RpcError::invalid_params(format!("invalid scope edge from: {error}")))?;
+            let to = serde_json::from_value(edge.to)
+                .map_err(|error| RpcError::invalid_params(format!("invalid scope edge to: {error}")))?;
+            Ok(ScopeEdge { from, to })
+        })
+        .collect::<Result<Vec<_>, RpcError>>()?;
+    crate::orchestration::dispatch_scope::parse(DispatchScopeRequest {
+        change: scope.change,
+        leaf_id: scope.leaf_id,
+        direct: scope.direct,
+        task_id: scope.task_id,
+        title: scope.title,
+        claim: scope.claim,
+        dependencies: scope.dependencies,
+        task_set: scope.task_set,
+        edges,
+        topology: scope.topology,
+    })
+}
+
+pub(super) fn batch_view(st: &crate::runtime::State, record: &crate::orchestration::batch::BatchRecord) -> BatchView {
+    let state = st.orchestration.core.state();
+    BatchView {
+        request_id: record.request_id().to_string(),
+        batch_id: record.batch_id.clone(),
+        status: record.status,
+        fingerprint: record.content_fingerprint().to_string(),
+        source_sha256: record.source_sha256.clone(),
+        items: record
+            .items
+            .iter()
+            .map(|item| BatchItemView {
+                run_uuid: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| {
+                        state.runs.values().filter(|run| run.node_uuid == node).max_by_key(|run| run.attempt)
+                    })
+                    .map(|run| run.run_id.clone()),
+                task: item.task.clone(),
+                target: item.target.clone(),
+                node_uuid: item.node_uuid.clone(),
+                agent_uuid: item.agent_uuid.clone(),
+                node_handle: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|id| state.nodes.get(id))
+                    .map(|node| node.handle.clone()),
+                agent_handle: item
+                    .agent_uuid
+                    .as_deref()
+                    .and_then(|id| state.agents.get(id))
+                    .map(|agent| agent.handle.clone()),
+                worktree_uuid: item.worktree_uuid.clone(),
+                terminal: item.reserved_terminal_id.clone(),
+                attempt: item.attempt,
+                state: item.state,
+                stage: item.stage.clone(),
+                reason: item.reason.clone(),
+                ended: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .map(|result| result.ended),
+                outcome: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .map(|result| result.outcome.clone()),
+                exit_code: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.exit_code),
+                duration_ms: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.duration_ms),
+                output_summary: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.output_summary.clone()),
+                failure_reason: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.failure_reason.clone()),
+            })
+            .collect(),
+    }
+}
+
+pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Result<BatchDispatchResult, RpcError> {
+    use crate::orchestration::admission::BatchScope;
+    use crate::orchestration::batch::{
+        BatchCommitInput, BatchCommitItem, BatchExecutionTarget, BatchScopeKey, BatchTaskIdentity, CommitOutcome,
+    };
+    use crate::orchestration::dispatch_scope::DispatchScope;
+    use crate::orchestration::roles::{Operation, Role, WorkRole};
+    use crate::orchestration::run::TaskKey;
+
+    let caller_role = batch_gate(
+        core.core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::Delegate,
+    )?;
+    let caller_work_role = {
+        let st = core.lock();
+        batch_run_work_role_from_capability(&st, p.run_capability.as_deref(), p.run_generation)?
+    };
+    let (caller, caller_work_role) = match caller_role {
+        Some(role) => (role, caller_work_role),
+        None => (Role::Planner, Some(WorkRole::Architect)),
+    };
+    if p.request_id.trim().is_empty() {
+        return Err(RpcError::invalid_params("batch.dispatch requires a non-empty request_id"));
+    }
+    if p.items.is_empty() {
+        return Err(RpcError::invalid_params("batch.dispatch requires at least one item"));
+    }
+    for item in &p.items {
+        if let Some(role) = item.overrides.role.as_deref().or(p.defaults.role.as_deref()) {
+            WorkRole::parse(role)?;
+        }
+    }
+    let needs_auto_new = p.items.iter().any(|item| {
+        let explicit = item.overrides.worktree_uuid.as_deref().or(p.defaults.worktree_uuid.as_deref());
+        item.to.is_none() && item.fork.is_none() && item.cmd.is_none() && explicit.is_none()
+    });
+    if needs_auto_new {
+        let _root = crate::config::resolve_worktree_root(&core.paths.config)?;
+    }
+    let (repo_id, claims, items) = {
+        let st = core.lock();
+        let mut repo = None;
+        let mut claims = BTreeMap::new();
+        let mut items = Vec::with_capacity(p.items.len());
+        for mut item in p.items {
+            if let Some(prompt) = item.prompt.take() {
+                item.overrides.prompt = Some(prompt);
+            }
+            let target_count =
+                [item.to.as_deref(), item.fork.as_deref(), item.cmd.as_deref()].into_iter().flatten().count();
+            if target_count > 1 {
+                return Err(RpcError::invalid_params(
+                    "dispatch item selects mutually exclusive execution targets: use at most one of to, fork or cmd",
+                ));
+            }
+            let target = match (item.to.take(), item.fork.take(), item.cmd.take()) {
+                (Some(handle), None, None) => BatchExecutionTarget::To { handle: handle.trim().to_string() },
+                (None, Some(handle), None) => BatchExecutionTarget::Fork { handle: handle.trim().to_string() },
+                (None, None, Some(shell)) => BatchExecutionTarget::Cmd { shell },
+                _ => BatchExecutionTarget::New,
+            };
+            let explicit_worktree = item.overrides.worktree_uuid.as_deref().or(p.defaults.worktree_uuid.as_deref());
+            let worktree_uuid: Option<String> = match (&target, explicit_worktree) {
+                (_, Some(worktree)) => Some(worktree.to_string()),
+                (BatchExecutionTarget::To { handle }, None) => {
+                    let agent_uuid = orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
+                    st.orchestration.core.state().agents.get(&agent_uuid).and_then(|agent| agent.worktree_uuid.clone())
+                }
+                (BatchExecutionTarget::Fork { handle }, None) => {
+                    let agent_uuid = orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
+                    st.orchestration.core.state().agents.get(&agent_uuid).and_then(|agent| agent.worktree_uuid.clone())
+                }
+                (BatchExecutionTarget::Cmd { .. }, None) | (BatchExecutionTarget::New, None) => None,
+            };
+            if let Some(worktree_uuid) = worktree_uuid.as_deref() {
+                let record = st.orchestration.workspaces.workspaces.get(worktree_uuid).ok_or_else(|| {
+                    RpcError::invalid_params(format!(
+                        "unknown worktree {worktree_uuid}; create the worktree before dispatch"
+                    ))
+                })?;
+                if let Some(existing) = &repo {
+                    if existing != &record.repo_id {
+                        return Err(RpcError::invalid_params(format!(
+                            "batch items reference worktrees in different repositories: {existing} and {}",
+                            record.repo_id
+                        )));
+                    }
+                } else {
+                    repo = Some(record.repo_id.clone());
+                }
+                if explicit_worktree.is_none() && !matches!(target, BatchExecutionTarget::Fork { .. }) {
+                    item.overrides.worktree_uuid = Some(worktree_uuid.to_string());
+                }
+            }
+            if let Some(claim) = &item.claim {
+                claim.validate().map_err(|why| RpcError::invalid_params(format!("item claim: {why}")))?;
+            }
+            match (&item.task, &item.claim) {
+                (Some(BatchTaskIdentity::Direct { task_key }), Some(claim)) => {
+                    claims.insert(TaskKey::Direct(task_key.clone()), claim.clone());
+                }
+                (Some(BatchTaskIdentity::OpenSpec { .. }), Some(_)) => {
+                    return Err(RpcError::invalid_params("claim is only valid on direct batch items"));
+                }
+                _ => {}
+            }
+            items.push(BatchCommitItem {
+                task: item.task,
+                overrides: item.overrides,
+                claim: item.claim,
+                target,
+                node_uuid: None,
+                agent_uuid: None,
+                worktree_uuid: None,
+                attempt: None,
+            });
+        }
+        (repo, claims, items)
+    };
+    let parsed_scope = p.scope.map(batch_dispatch_scope).transpose()?;
+    let checkout = std::path::PathBuf::from(&p.checkout);
+    let auto_register = needs_auto_new && repo_id.is_none();
+    let repo_id = match repo_id {
+        Some(repo_id) => repo_id,
+        None if auto_register => String::new(),
+        None => {
+            return Err(RpcError::invalid_params(
+                "batch items require existing worktree_uuid values or a to/fork target",
+            ));
+        }
+    };
+    let store_id = p.store_id.unwrap_or_else(|| "default".to_string());
+    let input = BatchCommitInput {
+        batch_id: p.batch_id.unwrap_or_else(|| format!("batch-{}", crate::platform::random_hex())),
+        scope: BatchScopeKey::new(core.info.id.clone(), store_id, p.request_id),
+        repo_id,
+        changes: p.changes,
+        defaults: p.defaults,
+        items,
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: now_ms(),
+    };
+    let change_members = match parsed_scope.as_ref() {
+        Some(DispatchScope::Change { change, .. }) => input
+            .items
+            .iter()
+            .filter_map(|item| match &item.task {
+                Some(BatchTaskIdentity::OpenSpec { change: item_change, org_id }) if item_change == change => {
+                    Some(TaskKey::OpenSpec(item_change.clone(), org_id.clone()))
+                }
+                _ => None,
+            })
+            .collect(),
+        _ => Default::default(),
+    };
+    let batch_scope = parsed_scope.as_ref().map(|scope| BatchScope { scope, change_members });
+    let request = orchestration::batch_dispatch::BatchDispatchRequest {
+        input,
+        checkout,
+        auto_register,
+        caller,
+        caller_work_role,
+        caller_terminal: p.caller,
+        claims,
+        forks: Default::default(),
+    };
+    let outcome = orchestration::batch_dispatch::dispatch_batch(core, request, batch_scope.as_ref()).await?;
+    let (outcome, record) = match outcome {
+        CommitOutcome::Committed(record) => (BatchDispatchOutcome::Committed, record),
+        CommitOutcome::Replayed(record) => (BatchDispatchOutcome::Replayed, record),
+        CommitOutcome::InProgress(record) => (BatchDispatchOutcome::InProgress, record),
+    };
+    let batch = {
+        let st = core.lock();
+        batch_view(&st, &record)
+    };
+    Ok(BatchDispatchResult { outcome, batch })
+}
