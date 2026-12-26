@@ -193,7 +193,11 @@ pub fn scratch_repo_with_tspec(root: &Path) -> PathBuf {
     let change = tspec_root.join("changes/demo");
     std::fs::create_dir_all(change.join("specs/demo")).expect("change dirs");
     std::fs::write(tspec_root.join("config.yaml"), "schema: spec-driven-org\n").expect("config");
-    std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-12\n").expect("yaml");
+    std::fs::write(
+        change.join(".tspec.yaml"),
+        "schema: spec-driven-org\nid: 5f2c8b10-3a4e-4d7c-9b1f-2e6a8c0d4e11\nslug: demo\nstate: active\ncreated: 2026-12-12\n",
+    )
+    .expect("yaml");
     std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
         .expect("proposal");
     std::fs::write(change.join("design.org"), "#+TITLE: Design\n\nIt works.\n").expect("design");

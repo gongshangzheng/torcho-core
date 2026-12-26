@@ -39,7 +39,11 @@ fn repo_with_leaf_title(s: &Session, name: &str, n: u32, title: &str) -> (PathBu
     let change = tspec_root.join("changes/demo");
     std::fs::create_dir_all(change.join("specs/demo")).expect("change dirs");
     std::fs::write(tspec_root.join("config.yaml"), "schema: spec-driven-org\n").expect("config");
-    std::fs::write(change.join(".openspec.yaml"), "schema: spec-driven-org\ncreated: 2026-12-15\n").expect("yaml");
+    std::fs::write(
+        change.join(".tspec.yaml"),
+        "schema: spec-driven-org\nid: f63b9c75-2a5d-4e1f-876a-9b2c4d6e3f66\nslug: demo\nstate: active\ncreated: 2026-12-15\n",
+    )
+    .expect("yaml");
     std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
         .expect("proposal");
     std::fs::write(change.join("design.org"), "#+TITLE: Design\n\nIt works.\n").expect("design");

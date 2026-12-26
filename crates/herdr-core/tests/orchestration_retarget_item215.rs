@@ -72,8 +72,8 @@ fn init_repo(root: &Path, name: &str) -> PathBuf {
     std::fs::write(repo.join("docs/guide.md"), "docs\n").expect("docs");
     std::fs::write(repo.join(".torcho/tspec/config.yaml"), "schema: spec-driven-org\n").expect("config");
     std::fs::write(
-        repo.join(".torcho/tspec/changes/reuse/.openspec.yaml"),
-        "schema: spec-driven-org\ncreated: 2026-12-12\n",
+        repo.join(".torcho/tspec/changes/reuse/.tspec.yaml"),
+        "schema: spec-driven-org\nid: b28f4d53-1e7a-4c9b-932d-5a6e1b8d4f44\nslug: reuse\nstate: active\ncreated: 2026-12-12\n",
     )
     .expect("change marker");
     std::fs::write(repo.join(".torcho/tspec/changes/reuse/proposal.org"), "#+TITLE: Proposal\n").expect("proposal");
