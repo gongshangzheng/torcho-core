@@ -43,7 +43,7 @@ Recorder: core-verify-10. Reviewed commit 759f6048 (merged at badf5c67) against 
 :RECORDER: core-verify-10
 :END:
 Accepted by core-verify-10 after independent verification.
-* VERIFY Verify installed labels and placement
+* DONE Verify installed labels and placement
 :PROPERTIES:
 :ID: tlc00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-labels-and-placement
@@ -66,3 +66,22 @@ Accepted by core-verify-10 after independent verification.
 :RECORDED_AT: 2026-12-26T17:41:50.653Z
 :END:
 Base commit: 88269459 (origin/master). Addressed hagfish observations: added ~filter(|&id| address(id) == addr)~ in ~resolve_terminal_label_by_address~ inside ~crates/herdr-core/src/terminals.rs~ (with non-canonical address assertion in unit test), and exposed ~terminal.label_assign~ (canonical local identity only, rejects labels) and ~terminal.label_resolve~ RPC endpoints in ~crates/herdr-core/src/api/types/mod.rs~, ~crates/herdr-core/src/api/terminal_machine.rs~, and ~crates/herdr-core/src/api.rs~. Bound ~TerminalLabel~ (~LabelSource::Dispatch~, ~owner: agent_uuid~, ~space: herdr.space~ or ~workspace_id~) before committing ~tx_batch_launch_started~ in ~crates/herdr-core/src/api/orchestration/launch.rs~ and persisted ~terminals.json~ via ~core.save(&st)~. Regenerated ~schema/hc.openrpc.json~. Added isolated E2E test ~terminal_labels_enforce_uniqueness_spaces_deletion_and_unified_views~ in ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ covering Scenario ~Duplicate label is rejected~ (~label_taken~ naming existing identity, no suffixing), wrong-owner ~forbidden~, label-as-identity ~invalid_params~, cross-space same label, Scenario ~Identity is authoritative~ (kill/rm releases label and stale lookup returns ~not_found~), and Scenario ~Workspace and dispatch agree~ (identical ~terminal_label~ across ~dispatch~, ~get --batch~, ~get <run_uuid> --full~, ~hc get~, and ~terminal.read~). Updated ~tlc00002~ Criteria from ~--strict --full~ to ~--strict --no-cache~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~ using isolated temp XDG/~HC_SESSION~: ~cargo check --locked -p herdr-core --tests~ (pass); ~m0~ with ~HC_UPDATE_SCHEMA=1~ (13/13); ~terminals::~ (11/11); ~api::orchestration::launch~ (4/4); ~orchestration_cli_convergence label~ (1/1); ~orchestration_cli_convergence~ (18/18); ~batch_dispatch~ (7/7); ~tspec change validate terminal-label-convergence --strict --no-cache~ (valid). Installed torcho-core current directory untouched.
+*** [PASS] 2026-12-26T17:45:31.199Z Independent verification PASS on 5bae0059 (ceaf14ee): canonical address check, label RPCs, launch binding, additive schema, and E2E convergence
+:PROPERTIES:
+:ID: 08b5062a-818b-4de9-a9b4-224978eee0dd
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 897a399e39e05bff5963a9b5ad6d656756771ab2323b555abf306a86ed313055
+:RECORDED_AT: 2026-12-26T17:45:31.199Z
+:END:
+Recorder: core-verify-11. Reviewed commit ceaf14ee (merged at 5bae0059) against ~tlc00002~ Criteria and both prior core-verify-10 observations: (1) ~resolve_terminal_label_by_address~ in ~crates/herdr-core/src/terminals.rs~ enforces ~filter(|&id| address(id) == addr)~ and unit test rejects non-canonical ~t01~; (2) ~terminal.label_assign~ (canonical local identity only, rejects labels, persists via ~core.save~ and ~core.flush_saved~, emits ~labels~ event) and ~terminal.label_resolve~ are registered in ~crates/herdr-core/src/api.rs~ with additive ~schema/hc.openrpc.json~ diff (155 inserted, 0 deleted); (3) ~launch_batch_item~ in ~crates/herdr-core/src/api/orchestration/launch.rs~ binds ~TerminalLabel~ (~LabelSource::Dispatch~, ~owner: agent_uuid~, ~space: herdr.space~ or ~workspace_id~) and saves before ~tx_batch_launch_started~; (4) ~terminal_labels_enforce_uniqueness_spaces_deletion_and_unified_views~ in ~tests/orchestration_cli_convergence.rs~ verifies duplicate ~label_taken~, wrong-owner ~forbidden~, label-as-identity ~invalid_params~, cross-space duplicates, kill/rm release returning ~not_found~, rebind, and identical ~terminal_label~ across ~dispatch~, ~get --batch~, ~get <run_uuid> --full~, ~hc get~, and ~terminal.read~. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~m0~ (13/13); ~terminals::~ (11/11); ~api::orchestration::launch~ (4/4); ~orchestration_cli_convergence~ (18/18); ~batch_dispatch~ (7/7); ~tspec change validate terminal-label-convergence --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T17:45:31.350Z Accepted by core-verify-11
+:PROPERTIES:
+:ID: 7d3d8e44-9f6d-477c-8f4f-5c1b5bd61fae
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 897a399e39e05bff5963a9b5ad6d656756771ab2323b555abf306a86ed313055
+:RECORDED_AT: 2026-12-26T17:45:31.350Z
+:RECORDER: core-verify-11
+:END:
+Accepted by core-verify-11 after independent verification.
