@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement launch observation closure
+* DONE Implement launch observation closure
 :PROPERTIES:
 :ID: tlt00001-0000-4000-8000-000000000001
 :HANDLE: implement-launch-observation-closure
@@ -24,6 +24,25 @@
 :RECORDED_AT: 2026-12-26T18:35:41.331Z
 :END:
 Base commit: 6570e0f8 (origin/master). Audited existing ~LaunchOutcome~, ~LaunchTarget~, ~LaunchObservation~, ~Observed~, ~LaunchRecord~, and ~placed()~ in ~crates/herdr-core/src/terminals.rs~. Derived ~Serialize~, ~Deserialize~, and ~JsonSchema~ on all five launch types; added ~machine~, ~core_instance~, ~error_source~, ~elapsed_ms~, and separate ~late_observations~ history (deduplicating ~observation_id~ across both vectors so late evidence never mutates ~observations~ or terminal outcome); guarded ~placed()~ against blank ~target.address~; added ~settle_with_evidence~, ~settle_storage_interrupt~ (recording ~EINTR~ stage as ~Timeout~ or ~Unknown~ with ~external_storage_eintr~ source), and ~label_mismatch~; updated ~a_settled_launch_keeps_its_outcome_and_deduplicates_late_evidence~ and added ~launch_record_round_trips_records_label_mismatch_and_handles_eintr_interrupt~. Added ~observe_launch_placement~ in ~crates/herdr-core/src/api/orchestration/launch.rs~ with unit test in ~launch/tests.rs~. Added ~VERIFY~ to ~#+TODO:~ in ~tasks.org~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~: ~cargo check --locked -p herdr-core --tests~ (pass); ~terminals::~ (12/12); ~api::orchestration::launch~ (5/5); ~tspec change validate terminal-launch-timeout-placement --strict --no-cache~ (valid). Open questions in ~proposal.org~/~design.org~ (default timeout, platform variance, ~EINTR~ retry policy) remain unguessed. Installed torcho-core current directory untouched.
+*** [PASS] 2026-12-26T18:37:51.922Z Independent verification PASS on afbcbc2e (a5c6c08d): launch serde/JsonSchema, late_observations dedup, EINTR closure, label_mismatch, observe_launch_placement
+:PROPERTIES:
+:ID: 23750218-fd20-4e45-99c4-201241f3a915
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: f2cd0578a6350cc2ac9e6d8b1b3fc11594cd8c770d3bd6a10965b4ffa214984f
+:RECORDED_AT: 2026-12-26T18:37:51.922Z
+:END:
+Recorder: core-verify-18. Reviewed commit a5c6c08d (merged at afbcbc2e) against ~tlt00001~ Criteria and ~terminal-launch-observation~ specs: derived ~Serialize~/~Deserialize~/~JsonSchema~ on ~LaunchOutcome~, ~LaunchTarget~, ~LaunchObservation~, ~Observed~, and ~LaunchRecord~; added ~machine~, ~core_instance~, ~error_source~, ~elapsed_ms~, and separate ~late_observations~ history with ~observation_id~ deduplication across both vectors so late evidence never mutates ~observations~ or terminal outcome; guarded ~placed()~ against blank ~target.address~; added ~settle_with_evidence~, ~settle_storage_interrupt~ (~Timeout~ when timed out else ~Unknown~, ~error_source=external_storage_eintr~), and ~label_mismatch~; added ~observe_launch_placement~ in ~crates/herdr-core/src/api/orchestration/launch.rs~. Non-blocking observations for ~tlt00002~: (1) ~label_mismatch~ reports missing/mismatched keys requested in ~target.labels~ without listing unexpected extra keys on ~observation.labels~; (2) ~observe_launch_placement~ is currently ~#[allow(dead_code)]~ pending runtime wiring for local/remote launch scenarios. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~terminals::~ (12/12); ~api::orchestration::launch~ (5/5); ~tspec change validate terminal-launch-timeout-placement --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T18:37:52.272Z Accepted by core-verify-18
+:PROPERTIES:
+:ID: ecbba3cc-21fa-4fc3-9778-c7be34d4abdb
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: f2cd0578a6350cc2ac9e6d8b1b3fc11594cd8c770d3bd6a10965b4ffa214984f
+:RECORDED_AT: 2026-12-26T18:37:52.272Z
+:RECORDER: core-verify-18
+:END:
+Accepted by core-verify-18 after independent verification.
 * TODO Verify installed launch on local and remote
 :PROPERTIES:
 :ID: tlt00002-0000-4000-8000-000000000002
