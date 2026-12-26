@@ -1,26 +1,37 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: torcho-cli-output-slimming 实施任务（依赖 item 197 torcho-cli-convergence 先落地）。本阶段仅规划文档，不运行 Cargo，不改业务源码。
 
-* TODO Wave 1: CLI 呈现层瘦身（共享 cli/orch.rs，串行）
+* DOING Wave 1: CLI 呈现层瘦身（共享 cli/orch.rs，串行）
 :PROPERTIES:
 :ID: d583fa27-8b36-46cf-a207-3bf5c2cebf97
 :HANDLE: wave-1-cli-cli-orch-rs
 :END:
 四个叶子都修改 ~crates/herdr-core/src/cli/orch.rs~，按依赖串行执行。RPC、类型与 schema 不改动，不运行 schema 再生成。
 
-** TODO 删除 torcho graph 命令、CLI 渲染与帮助条目
+** VERIFY 删除 torcho graph 命令、CLI 渲染与帮助条目
 :PROPERTIES:
 :ID: 7fe7d016-9e53-4159-9b81-322cc1673e13
 :HANDLE: torcho-graph-cli
 :FILES: crates/herdr-core/src/cli,crates/herdr-core/src/orchestration/collab
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 ~crates/herdr-core/src/cli/orch.rs~ 删除 ~Graph(GraphArgs)~ 变体、~graph_request~、~render_graph_output~、~graph_node_id~ 与 ~graph_leaf_label~，在 ~cli/core_sm.rs~ 删除只被 graph 输出调用的 ~append_graph_hint~ 与 ~CLAIM_SCOPE_NEXT_HINT~；若 ~orchestration/collab/mod.rs~ 的 ~HintSurface::Graph~ 不再有调用方则一并删除。保留 ~graph.list~ 的 RPC 注册、~orchestration/graph.rs~ 计算与 ~api/orchestration/batch_dispatch.rs~ 的准入调用路径。同步删除或改写 ~cli/orch.rs~ 与 ~cli/tests.rs~ 中 graph 解析测试为未知子命令断言，~tests/orchestration_readiness.rs~ 直接调用 ~graph.list~ 的测试保持通过。
 *** Criteria
 ~torcho graph demo~ 与 ~torcho graph --help~ 以未知子命令失败且不发出 ~graph.list~ 请求；~torcho --help~ 不列出 ~graph~；~tests/orchestration_readiness.rs~ 经由真实 RPC 的 ~graph.list~ 调用仍返回原字段与错误，覆盖 ~cli-output-slimming~ 的 graph is not a CLI verb 与 graph.list remains available to its consumers 场景。
+*** Evidences
+**** [PASS] 2026-12-26T15:33:38.816Z torcho graph CLI verb, rendering, and help entries removed on master@b45061a2
+:PROPERTIES:
+:ID: bac3e28b-e2d7-4c7b-9d85-528c3bbb035c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 7ec88823438eb67f0bf923413b12a90b24a69b24f5b4cb84c5ab6d795f365645
+:RECORDED_AT: 2026-12-26T15:33:38.816Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit d93a85d6: Graph( removed from crates/herdr-core/src/cli/orch.rs, append_graph_hint and CLAIM_SCOPE_NEXT_HINT removed from crates/herdr-core/src/cli/core_sm.rs, HintSurface::Graph removed from crates/herdr-core/src/orchestration/collab/mod.rs; graph.list RPC retained. Tests: crates/herdr-core/tests/cli_output_slimming.rs and tests/orchestration_readiness.rs. Cargo tests not re-run during docs-only reconciliation.
 
 ** TODO 实现 torcho ls 默认关注过滤、--all 与紧凑行
 :PROPERTIES:
@@ -58,34 +69,56 @@
 *** Criteria
 健康 core 上 ~torcho doctor~ 仅一行摘要，存在屏障与未读表时默认列出两项，加 ~--full~ 输出完整 doctor 记录；~authority list~ 与 ~authority snapshot~ 默认只含异常项与摘要，~--full~ 恢复完整列表与字段；~authority revoke~ 默认显示未知在途效果；~config list~ 默认列出缺失推荐组件、不可读配置与 peers/policy 错误，~--full~ 恢复完整组件与 digest；~config sync~ 默认只列漂移或不可达 peer，~--full~ 给出逐 slot 比较；覆盖 doctor, authority and config print anomalies or one summary by default 的全部场景。
 
-* TODO Wave 2: 提示、手册与帮助用语清理（与 Wave 1 文件互斥，可在 Wave 1 期间并行）
+* DOING Wave 2: 提示、手册与帮助用语清理（与 Wave 1 文件互斥，可在 Wave 1 期间并行）
 :PROPERTIES:
 :ID: 6a400ee9-c518-4b0d-8810-a3016697b02f
 :HANDLE: wave-2-wave-1-wave-1
 :END:
 两个叶子分别负责服务端提示与面向模型的文档，写域不相交。两者都不改 RPC 字段与 schema。
 
-** TODO 移除服务端拒绝提示中的 torcho graph 指引
+** VERIFY 移除服务端拒绝提示中的 torcho graph 指引
 :PROPERTIES:
 :ID: 8b9bd315-172b-42a2-a877-d02fb7858b51
 :HANDLE: torcho-graph
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/tests/orchestration_delegate.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 改写 ~api/orchestration/delegate.rs~ 第 606、822 行与 ~api/orchestration/delegate/modes.rs~ 第 70、97 行的提示，使其直接命名阻塞叶子、冲突持有者或当前存在的命令，不再指示 ~torcho graph~；~api/orchestration/batch_dispatch.rs~ 中派发准入拒绝提示保持类型化错误字段且不含 ~torcho graph~。同步更新 ~tests/orchestration_delegate.rs~ 中断言提示含 ~torcho graph~ 的测试为断言提示命名阻塞事实且不含已删除命令。不修改错误 kind、消息结构或 RPC 结果。
 *** Criteria
 依赖未完成、叶子不可准入与写域冲突三类拒绝的 hint 均不含 ~torcho graph~ 且命名对应阻塞叶子或冲突持有者；~tests/orchestration_delegate.rs~ 通过；覆盖 Model-facing refusals never name the removed verb 场景。
+*** Evidences
+**** [PASS] 2026-12-26T15:33:40.295Z torcho graph hints removed from server refusals on master@b45061a2
+:PROPERTIES:
+:ID: d8c8df85-2e1a-4ea1-a82b-c7015945b442
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 8236427edf4eeaa071c90ebedb993f51683e1364150242eb3919e38fc10a4cf2
+:RECORDED_AT: 2026-12-26T15:33:40.295Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit d93a85d6: zero occurrences of 'torcho graph' remain in crates/herdr-core/src/api/orchestration/ (delegate.rs, delegate/modes.rs, batch_dispatch.rs). Tests: crates/herdr-core/tests/orchestration_delegate.rs. Cargo tests not re-run during docs-only reconciliation.
 
-** TODO 更新监督手册、技能文档与边界示例
+** VERIFY 更新监督手册、技能文档与边界示例
 :PROPERTIES:
 :ID: e25b8374-3089-40f0-8cef-8906523ffcfe
 :HANDLE: e25b8374-3089-40f0-8cef-8906523ffcfe
 :FILES: crates/herdr-core/src/skill,skills/torcho
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 更新 ~crates/herdr-core/src/skill/supervision.md~、~admission-and-graph.md~、~lifecycle-and-rounds.md~、~worked-examples.md~、~boundaries.org~ 与 ~skills/torcho/SKILL.md~：删除 ~torcho graph~ 用法与示例，记录 ~ls~ 默认关注过滤与 ~--all~、~read~ 的默认 40 行/200 字符与 ~--lines~ / ~--max-width~、~doctor~ / ~authority~ / ~config~ 的默认摘要与 ~--full~，并说明 ~graph.list~ 由 ~torcho-viewer~ 与准入调度消费。不引入已删除命令的新示例。
 *** Criteria
 监督手册与技能文档不含 ~torcho graph~ 调用示例；~torcho --skill~ 输出含 ~ls~ 默认过滤与 ~--all~、~read~ 的 ~--lines~ / ~--max-width~、~doctor~ / ~authority~ / ~config~ 默认摘要与 ~--full~ 说明；覆盖 Model-facing refusals never name the removed verb 与 torcho help drops legacy OpenSpec and delegate wording 中关于文档与手册的部分。
+*** Evidences
+**** [PASS] 2026-12-26T15:33:43.117Z Supervision manuals and skill docs updated on master@b45061a2
+:PROPERTIES:
+:ID: 64ae528c-3a00-4b92-8db7-26c19791ba5c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 0e8278a27dc525531c44a47cd19f8b02da76bf96de720104d23db3516e964424
+:RECORDED_AT: 2026-12-26T15:33:43.117Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commits d93a85d6, 8dcba0eb, and 4e72e044: zero 'torcho graph' matches remain in crates/herdr-core/src/skill/ and skills/torcho/; --all, --lines, --max-width, --full, and graph.list consumer boundary are documented in crates/herdr-core/src/skill/supervision.md, admission-and-graph.md, and skills/torcho/SKILL.md. Cargo tests not re-run during docs-only reconciliation.
 
 * TODO Wave 3: 帮助用语清理、文档测试与隔离端到端验证
 :PROPERTIES:

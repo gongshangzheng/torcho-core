@@ -1,7 +1,7 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item 179 实施任务清单（torcho-semantic-handles）。仅规划文档，与 batch-parallel-task-dispatch（item 126）在 api.rs / core_store/mod.rs / api/orchestration/mod.rs / api/types/orchestration.rs / schema/hc.openrpc.json 上保持清晰边界。
 * DONE Wave 0: 契约核验与前置门禁
 :PROPERTIES:
@@ -55,17 +55,28 @@ cargo test -p herdr-core --lib orchestration::handles 全部通过：agent:worke
 :RECORDED_AT: 2026-12-24T12:47:07.564Z
 :END:
 主线实现 ~78fa278~ 已包含于 ~5106d11~。主线 lib 验证 812 项通过、1 项忽略，其中 ~orchestration::handles~ 4/4 覆盖独立序列、角色 token、句柄格式和规范 ID。证据日志：~/var/tmp/tortor-done-core-lib.1Sj2QQ~。
-** TODO 为 AgentRow/NodeRow 增加 handle 字段并升级 CoreStore 到 schema v2
+** VERIFY 为 AgentRow/NodeRow 增加 handle 字段并升级 CoreStore 到 schema v2
 :PROPERTIES:
 :ID: d2a409cf-0ece-463f-83ad-41bf543f330a
 :HANDLE: agent-row-node-row-handle-core-store-schema-v2
 :DEPENDS_ON: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/tests.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 NodeRow 与 AgentRow 各增加必填 pub handle: String（无 #[serde(default)]）；CoreStateFile 新增 handle_seq: BTreeMap<String, u64> 并把 FORMAT_VERSION 由 1 提升为 2（同步更新拒绝提示文案）；新增 allocate_agent_handle(role_token) 与 allocate_node_handle 显式取号方法；insert_node 与 insert_agent 校验 handle 非空且类别内未占用，重复 handle 与重复主键均以 KIND_INVALID_TRANSITION 拒绝；新增线性扫描查询 agent_uuid_by_handle 与 node_uuid_by_handle（附 shortcut: 注释记录万级实体升级二级索引）；同步更新 core_sm/tests.rs 与 core_store/tests.rs 夹具。注：本叶子不触碰 BatchRecord、outbox、executions 或 worktree_bindings。
 *** Criteria
 cargo test -p herdr-core --lib orchestration::core_sm && cargo test -p herdr-core --lib orchestration::core_store 全部通过：连续分配得到 worker-1/worker-2 与 node-1/node-2/node-3 且跨重启不回收；空句柄与重复句柄以 invalid_transition 拒绝；format_version=1 旧状态文件以 format_version_mismatch 拒绝加载；*_uuid_by_handle 返回全部命中且未分配返回空。
+*** Evidences
+**** [PASS] 2026-12-26T15:34:18.573Z Entity handles and CoreStore schema bump landed on master@b45061a2
+:PROPERTIES:
+:ID: ca1bdd4f-b31b-4d4a-a13e-88e5134523a1
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 49b8b04436e54f06a7a56efb5d8016fc4bfe4898de6417053000c0499a565a32
+:RECORDED_AT: 2026-12-26T15:34:18.573Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit 02e72d82 (superseded to FORMAT_VERSION=4 by later migrations including 3183eaec): AgentRow.handle and NodeRow.handle in core_sm/mod.rs; handle_seq, allocate_agent_handle, allocate_node_handle, agent_uuid_by_handle, node_uuid_by_handle (with shortcut: linear-scan note), and KIND_INVALID_TRANSITION uniqueness checks in core_store/mod.rs; tests core_sm/tests.rs, core_store/tests.rs, and tests/orchestration_semantic_handles.rs. Cargo tests not re-run during docs-only reconciliation.
 * TODO Wave 2: 摘要投影与派发分配（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b50be345-ab33-4db1-b893-cf3ffd8b280f

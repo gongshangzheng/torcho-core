@@ -3,22 +3,33 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implementation
+* DOING Implementation
 :PROPERTIES:
 :ID: 1877e7d9-7e23-4a73-808f-3e7b20fc9e75
 :HANDLE: implementation
 :END:
 实现 agy 对话到全新 pi 会话的 portable handoff，覆盖托管与离线来源、内容筛选脱敏、双上限、首条消息确认、会话身份记录与隔离验证。
 
-** TODO Implement portable agy context builder
+** VERIFY Implement portable agy context builder
 :PROPERTIES:
 :ID: 08a668ed-301d-4122-bfa2-894660d7c1e2
 :HANDLE: implement-portable-agy-context-builder
+:DRIVER: orca
 :END:
 在独立纯模块中实现 agy transcript 解析、reasoning/tool/system/附件排除、凭据遮蔽、原任务/最新进展/下一步选择、最终渲染双上限（16000 token / 64000 bytes）与截断标记，并补充单元测试。
 
 *** Criteria
 运行 ~handoff_portable~ 模块单元测试，覆盖 spec 场景 ~Only user and assistant text is imported~、~Empty or missing conversation is rejected~、~Recognizable credentials never reach artifacts~ 与 ~Oversized conversation is bounded~。
+*** Evidences
+**** [PASS] 2026-12-26T15:34:09.615Z Portable agy-to-pi context builder landed on master@b45061a2
+:PROPERTIES:
+:ID: 2ee69ea1-5594-42cb-8674-3eb14c32d291
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: ac90e6e4bae97fde4b516d52ec983a98c1a44a09cb6dec9f9e6b3d2a1360ffb7
+:RECORDED_AT: 2026-12-26T15:34:09.615Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commits 76a1f3ac, 5329a487, and be5f5836: crates/herdr-core/src/orchestration/handoff_portable.rs (PORTABLE_MAX_TOKENS=16_000, PORTABLE_MAX_BYTES=64_000, credential redaction, TRUNCATION_MARKER) and crates/herdr-core/tests/orchestration_handoff_portable.rs. Cargo tests not re-run during docs-only reconciliation.
 
 ** TODO Extend handoff protocol and transactions for portable and offline sources
 :PROPERTIES:

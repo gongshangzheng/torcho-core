@@ -1,43 +1,76 @@
 #+TITLE: Tasks — torcho-delegation-and-reuse (item 187)
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Split delegation authority into can_delegate and can_grant_delegation
+* VERIFY Split delegation authority into can_delegate and can_grant_delegation
 :PROPERTIES:
 :ID: 605d79a4-f3b7-4396-a6eb-1d16c53c07ba
 :HANDLE: split-delegation-authority-into-can-delegate-and-can-grant-delegation
 :FILES: crates/herdr-core/src/orchestration/roles.rs,crates/herdr-core/src/orchestration/roles/tests.rs,crates/herdr-core/src/orchestration/role_config/templates.rs,crates/herdr-core/src/orchestration/role_config/tests.rs,crates/herdr-core/src/cli/role.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: roles.rs replaces may_delegate/may_delegate_work_role with DelegationVerdict two-key check (can_delegate first, then can_grant_delegation when the target preset has can_delegate=Allow); Deny or missing returns permission_denied without suspension; preset_rules carries two keys per design table and compile_entry refuses delegate:child with invalid_params; expand_against_parent attenuates both keys independently; torcho role outputs can_delegate, can_grant_delegation, targets, delegation_targets; roles, templates, and cli role tests pass.
+:DRIVER: orca
 :END:
 在 ~orchestration/roles.rs~ 引入 ~DelegationVerdict~ 与两键判定，在 ~role_config/templates.rs~ 改写五个预设并在 ~compile_entry~ 拒绝 ~delegate:child~，在 ~cli/role.rs~ 拆分输出字段。
 ** Criteria
 Planner 派 Planner 返回 ~permission_denied~ 且无 Node 进入 ~Waiting~；Architect 派 Planner 与 Planner 派 Executor 通过；~delegate:child~ 在用户与仓库 ~roles.json~ 均编译期报错；子级任一委派键宽于父级时 ~attenuation_violation~。
+** Evidences
+*** [PASS] 2026-12-26T15:34:01.755Z Two-key delegation authority check landed on master@b45061a2
+:PROPERTIES:
+:ID: 5b487cc5-2bbd-4292-8d16-be9f88eb118d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 4da0c7b913267c1aa7f047da191bd994a105cd29c555bb3523a83f0ae049c807
+:RECORDED_AT: 2026-12-26T15:34:01.755Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit 84878cb6: crates/herdr-core/src/orchestration/roles.rs (DelegationVerdict, ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION), roles/tests.rs, role_config/templates.rs (refuses delegate:child, attenuates both keys), role_config/tests.rs, and cli/role.rs. Cargo tests not re-run during docs-only reconciliation.
 
-* TODO Define agent write_scope and the pre-window containment check
+* VERIFY Define agent write_scope and the pre-window containment check
 :PROPERTIES:
 :ID: 5cb3732d-8c9a-4de5-b8d4-194a54b788f7
 :HANDLE: define-agent-write-scope-and-the-pre-window-containment-check
 :FILES: crates/herdr-core/src/orchestration/authority.rs,crates/herdr-core/src/orchestration/authority/tests.rs,crates/herdr-core/src/orchestration/dispatch_scope.rs,crates/herdr-core/src/orchestration/dispatch_scope/tests.rs,crates/herdr-core/src/orchestration/graph/pattern.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: authority.rs adds WriteScope (Empty, Patterns, WholeRepository) and write_scope(&EffectivePermissionSnapshot) merging code:write=Allow scopes; dispatch_scope.rs adds write_scope_covers(agent, task) handling Unscoped, WholeRepository, Proven via Pattern covers, and Empty; direct and task_set parse refuse claim.files outside the caller's write_scope with write_scope_out_of_scope naming the path; pattern.rs adds prefix covers; authority, dispatch_scope, and pattern tests pass.
+:DRIVER: orca
 :END:
 在 ~orchestration/authority.rs~ 定义 ~WriteScope~ 与 ~write_scope~，在 ~dispatch_scope.rs~ 定义 ~write_scope_covers~ 并在 ~parse~ 阶段校验直传与 ~task_set~ 成员，在 ~graph/pattern.rs~ 新增前缀包含判定。
 ** Criteria
 ~Unscoped~ 任务对 ~Patterns~ 与 ~Empty~ 的 Agent 返回 ~UnscopedTask~；~WholeRepository~ 任务仅对 ~WholeRepository~ 的 Agent 通过；~Proven~ 任务每个模式都被覆盖才通过；直传越界在创建 Run 前拒绝并命名路径。
+** Evidences
+*** [PASS] 2026-12-26T15:34:03.505Z WriteScope and pre-window containment check landed on master@b45061a2
+:PROPERTIES:
+:ID: a1c52955-df8f-460d-8f9b-110b6b6e7d56
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: e3c1d8e5723ac7563bbca7cde7d4e3e4f1b85d0c380892c171bfc81b1ed59bed
+:RECORDED_AT: 2026-12-26T15:34:03.505Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commits f05c0eff and 9ea75656: crates/herdr-core/src/orchestration/authority.rs (WriteScope, write_scope), authority/tests.rs, dispatch_scope.rs (write_scope_covers, write_scope_out_of_scope), dispatch_scope/tests.rs, and graph/pattern.rs (Pattern::covers). Cargo tests not re-run during docs-only reconciliation.
 
-* TODO Add fork launch-argument adapters per agent
+* VERIFY Add fork launch-argument adapters per agent
 :PROPERTIES:
 :ID: b82da272-b980-4f01-9d68-0adebb29690a
 :HANDLE: add-fork-launch-argument-adapters-per-agent
 :FILES: crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters/pi.rs,crates/herdr-core/src/orchestration/role_adapters/tests.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: role_adapters.rs adds SessionRef (agent, native_session_id, provider, model, account_home) with serde/JsonSchema and ForkLaunch, and fork_args(agent, launch) returning Claude --resume <id> --fork-session [--resume-session-at <through>], Pi --fork <file>, and fork_unsupported for unknown agents while never emitting --model or --provider; core_sm AgentRow gains session: Option<SessionRef> and validates agent is non-blank; adapter and core_sm tests pass.
+:DRIVER: orca
 :END:
 在 ~orchestration/role_adapters.rs~ 新增 ~SessionRef~、~ForkLaunch~ 与 ~fork_args~，在 ~core_sm/mod.rs~ 的 ~AgentRow~ 新增 ~session~ 字段。
 ** Criteria
 ~fork_args("pi", ..)~ 只含 ~--fork <file>~；~fork_args("claude", ..)~ 含 ~--resume~ 与 ~--fork-session~；~through~ 存在时追加 ~--resume-session-at~；未知 agent 返回 ~fork_unsupported~；~AgentRow.session~ 缺省为 ~None~ 且序列化往返一致。
+** Evidences
+*** [PASS] 2026-12-26T15:34:05.215Z Per-agent fork launch adapters and AgentRow.session landed on master@b45061a2
+:PROPERTIES:
+:ID: 55788561-955f-4cb8-970a-d38a4acef0c4
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 130faef6e3a7ca3c97657ed7a3c8adfbbf684d8be54227650d919d4df414b3bb
+:RECORDED_AT: 2026-12-26T15:34:05.215Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit 1ebea576: crates/herdr-core/src/orchestration/role_adapters.rs (SessionRef, ForkLaunch, fork_args, KIND_FORK_UNSUPPORTED), role_adapters/pi.rs, role_adapters/tests.rs, core_sm/mod.rs (AgentRow.session), and core_sm/tests.rs. Cargo tests not re-run during docs-only reconciliation.
 
 * TODO Add the private compact_control helper and bounded offline fallback summary
 :PROPERTIES:

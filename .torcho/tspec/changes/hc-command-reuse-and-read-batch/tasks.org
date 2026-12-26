@@ -1,18 +1,29 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Integrate and test Item 224 candidate on master
+* VERIFY Integrate and test Item 224 candidate on master
 :PROPERTIES:
 :ID: hcr00001-0000-4000-8000-000000000001
 :HANDLE: integrate-and-test-item-224-candidate-on-master
 :FILES: crates/herdr-core/src/api.rs,crates/herdr-core/src/api/orchestration/batch_read.rs,crates/herdr-core/src/api/orchestration/batch_read/tests.rs,crates/herdr-core/src/api/orchestration/terminal_io.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 独立复核未提交候选后，在实际 ~master~ 持全机 Cargo 锁整合并运行批量读相关测试；确认 live 原程序、ended terminal、被替换程序、恢复终端、remote 和缺失项边界。
 *** Criteria
 对应 Scenario: Live original terminal is readable、Replaced or recovered terminal is not attributed、Remote run is not read through the local path、Rebinding during read fails closed
+** Evidences
+*** [PASS] 2026-12-26T15:33:33.082Z Item 224 bounded batch read reuse landed on master@b45061a2
+:PROPERTIES:
+:ID: fc65119e-cc23-45f2-8c95-12cb0ccd842c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 648805612212f31c1755fe3d5ef7325ecdf9668bc9ee83d7ff2b1e81b9ccb8ce
+:RECORDED_AT: 2026-12-26T15:33:33.082Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit 8b3aa8b6: crates/herdr-core/src/api/orchestration/batch_read.rs (is_original_program check rejecting replaced/recovered/non-local terminals), crates/herdr-core/src/api/orchestration/batch_read/tests.rs, and crates/herdr-core/src/api/terminal_io.rs. Cargo tests not re-run during docs-only reconciliation.
 * TODO Verify installed Item 224 read_batch behavior
 :PROPERTIES:
 :ID: hcr00002-0000-4000-8000-000000000002

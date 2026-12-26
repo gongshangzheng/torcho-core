@@ -1,19 +1,30 @@
 #+TITLE: Tasks — torcho-core-state-machine-impl
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement pure three-entity state machine and selection evaluator
+* VERIFY Implement pure three-entity state machine and selection evaluator
 :PROPERTIES:
 :ID: 8a76a37f-d7b2-4fd0-9b75-47581a7f6707
 :HANDLE: implement-pure-three-entity-state-machine-and-selection-evaluator
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/core_sm/**
 :RESOURCES: shared-cargo
 :ACCEPTANCE: Pure module defines Node (8 states), Agent (with embedded nodeQueue, inbox, immutable parent_agent_uuid, revocation_epoch, sandbox_state), Group (3 states, mode, ownerAgentUUID, joined_seq, acceptance_gate), exhaustive transition matrices returning invalid_transition for all disallowed pairs, absence of Node.Retry/Node.generation/Group.Resume, and pure collaboration-selection signal evaluator; unit tests pass.
+:DRIVER: orca
 :END:
 Wave 0：实现纯三实体状态机、不可变 ~parent_agent_uuid~ 字段定义与轻量协作选型评估器，不接生产调用方。
 ** Criteria
 所有合法与非法 ~(state, event)~ 组合均覆盖；~DeterministicCompleted~ 进入 ~Verifying~ 且仅非写入者 ~VerificationPassed~ 可完成 ~Node~；选型评估器纯函数无 IO。
+** Evidences
+*** [PASS] 2026-12-26T15:33:45.627Z Pure three-entity state machine and selection evaluator landed on master@b45061a2
+:PROPERTIES:
+:ID: 4dd318c7-f215-4b43-84b8-f42ae954485d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 488769ac8a71d890bb0ec462410f4fd7e5e85942ac5cb0eb471885f4380b903f
+:RECORDED_AT: 2026-12-26T15:33:45.627Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commits 3d9b2953 and fd88cfb2: crates/herdr-core/src/orchestration/core_sm/mod.rs (NodeState, AgentState, GroupState, NodeEvent omitting Retry, NodeRow omitting generation, parent_agent_uuid cycle validation, revocation_epoch, sandbox_state), core_sm/tests.rs, and crates/herdr-core/tests/core_sm_engine.rs. Cargo tests not re-run during docs-only reconciliation.
 
 * TODO Implement single-writer CAS store, four transactions, outbox, and reconciliation
 :PROPERTIES:

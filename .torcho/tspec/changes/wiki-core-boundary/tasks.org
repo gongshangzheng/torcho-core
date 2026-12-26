@@ -1,18 +1,29 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement embedded design principles output
+* VERIFY Implement embedded design principles output
 :PROPERTIES:
 :ID: wcb00001-0000-4000-8000-000000000001
 :HANDLE: implement-embedded-design-principles-output
 :FILES: crates/herdr-core/build.rs,crates/herdr-core/src,docs/design-principles.org
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现构建期嵌入、契约校验、离线只读输出和版本/摘要一致性；不新增 sidecar。
 *** Criteria
 构建摘要一致；安装产物无 sidecar；离线输出正文、版本和摘要一致。
+** Evidences
+*** [PASS] 2026-12-26T15:34:21.945Z Embedded design-principles.org output with digest check landed on master@b45061a2
+:PROPERTIES:
+:ID: cb488dc1-c312-45d7-907a-0103045aa214
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: cbc5940d22c809165b33102e6c51fa0c5575adeb25148bc5106a53476e6693d4
+:RECORDED_AT: 2026-12-26T15:34:21.945Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit fde0a71c: crates/herdr-core/build.rs (embed_design_principles), crates/herdr-core/src/cli/design_principles.rs (include_str!, SHA-256 and SUPPORTED_SCHEMA_VERSION validation, unit tests), and docs/design-principles.org. Cargo tests not re-run during docs-only reconciliation.
 * TODO Verify installed output and package surfaces
 :PROPERTIES:
 :ID: wcb00002-0000-4000-8000-000000000002

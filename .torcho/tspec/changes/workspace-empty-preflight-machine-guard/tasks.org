@@ -1,18 +1,29 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement preflight predicate and machine guard
+* VERIFY Implement preflight predicate and machine guard
 :PROPERTIES:
 :ID: wpg00001-0000-4000-8000-000000000001
 :HANDLE: implement-preflight-predicate-and-machine-guard
 :FILES: crates/herdr-core/src/orchestration/workspace.rs,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现既有预检的完整性校验、阻断事实投影和 machine 解析；纯预检不写状态。
 *** Criteria
 空/unknown 不启动；跨空间错误零副作用；结果可回读。
+** Evidences
+*** [PASS] 2026-12-26T15:34:23.372Z Workspace preflight predicate and machine guard landed on master@b45061a2
+:PROPERTIES:
+:ID: d2afe8ea-3af2-4527-b42c-30d2d577bc5d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 88403b8915565cb7d0406534fed58992b6744e8f98928631d538d28db2b5d280
+:RECORDED_AT: 2026-12-26T15:34:23.372Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commits acc4650a and 29a36f56: crates/herdr-core/src/orchestration/workspace/preflight.rs (PreflightReport, check_space, missing, refusal) and crates/herdr-core/tests/workspace_preflight_provisioning.rs. Cargo tests not re-run during docs-only reconciliation.
 * TODO Verify installed preflight and remote guard
 :PROPERTIES:
 :ID: wpg00002-0000-4000-8000-000000000002

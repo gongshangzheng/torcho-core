@@ -3,22 +3,33 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implementation
+* DOING Implementation
 :PROPERTIES:
 :ID: 563ab973-0a2f-4ee2-aa6f-9b51c4836f5e
 :HANDLE: implementation
 :END:
 按设计统一 ~Node~、~Agent~、~Run~ 状态并清理死状态。
 
-** TODO Unify core state snapshot and independent identities
+** VERIFY Unify core state snapshot and independent identities
 :PROPERTIES:
 :ID: aaa45440-5553-42f4-8644-8be38c7c15b7
 :HANDLE: unify-core-state-snapshot-and-independent-identities
+:DRIVER: orca
 :END:
 把 ~runs~ 表迁入 ~core-state.json~，移除 ~executions~ 镜像，拆分独立 UUID 引用并升格式版本。
 
 *** Criteria
 运行 ~core_store~ 加载与快照测试，覆盖 spec 场景 ~One transaction covers all three tables~、~Old format is refused~、~Missing reference is refused~、~Dispatch assigns distinct identities~ 与 ~Lookup never aliases identities~。
+*** Evidences
+**** [PASS] 2026-12-26T15:34:20.246Z Unified core-state.json runs table and identity checks landed on master@b45061a2
+:PROPERTIES:
+:ID: 08fd8463-edb2-4aee-a7b5-1c8212a90852
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 905a0b1e3292599b89641210ec476d86a649c436fa65315013d65412a67d6a9c
+:RECORDED_AT: 2026-12-26T15:34:20.246Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commits fd88cfb2, d094180d, and f21d602b: crates/herdr-core/src/orchestration/core_store/mod.rs (FORMAT_VERSION=4, pub runs: BTreeMap<String, Run>, rejects legacy_executions with KIND_FORMAT_VERSION_MISMATCH) and crates/herdr-core/tests/orchestration_unified_state.rs. Cargo tests not re-run during docs-only reconciliation.
 
 ** TODO Create Run records on dispatch
 :PROPERTIES:

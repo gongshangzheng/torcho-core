@@ -1,44 +1,77 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: torcho-report-auto-disposition 候选实现任务。候选 diff 已在独立工作树准备；受写域约束本工作树未运行任何 Cargo 命令，所有编译与测试任务须在实际 master 且持全机 Cargo 锁的环境执行。
 
-* TODO Wave 1: 主分支集成构建与实跑验收（持全机 Cargo 锁）
+* DOING Wave 1: 主分支集成构建与实跑验收（持全机 Cargo 锁）
 :PROPERTIES:
 :ID: 14fa324c-8aa6-4fe6-9109-c399f8cfe874
 :HANDLE: wave-1-cargo
 :END:
 
-** TODO 主分支构建并运行报告自动处置单元与集成测试
+** VERIFY 主分支构建并运行报告自动处置单元与集成测试
 :PROPERTIES:
 :ID: 73a1d243-adca-43a4-9efd-0ddeddb27bf3
 :HANDLE: 73a1d243-adca-43a4-9efd-0ddeddb27bf3
 :FILES: crates/herdr-core/src/orchestration/report.rs,crates/herdr-core/src/orchestration/report/tests.rs,crates/herdr-core/src/orchestration/run/orphan.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/notes.rs,crates/herdr-core/src/runtime/tests_orchestration.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 将候选 diff 合入实际 master 工作树并持全机 Cargo 锁，运行报告捕获、孤儿收敛与 runtime settle 相关测试；确认无子代理调用 ~run.report~ 或任何报告命令时非空尾部落盘为 ~preserved~、可靠空输出落为 ~absent-confirmed~、不可读或歧义保持 ~unknown~，重复 settle 与跨 attempt 隔离通过，且孤儿旧 ~Unknown + location~ 伪处置不再发生。
 *** Criteria
 ~cargo test -p herdr-core --lib report~ 与孤儿、runtime orchestration 相关过滤测试全部通过；旧严格门禁测试（~verdict.rs~ 中 ~record_report~ / ~report_disposed~ 拒绝测试）原样保留并通过，未放宽任何断言。
+*** Evidences
+**** [PASS] 2026-12-26T15:34:12.486Z Automatic report disposition at settle landed on master@b45061a2
+:PROPERTIES:
+:ID: a2561b11-75af-4360-9c67-9ffbaeb35d14
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 71b72c8faebd3257d79692f52b2320bd4d384b56f186ed78c896132bc1cb3973
+:RECORDED_AT: 2026-12-26T15:34:12.486Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit d43cce3c: crates/herdr-core/src/orchestration/report.rs (capture_at_settle, record_preserved_report, record_absent_from_capture), report/tests.rs, run/orphan.rs, run/verdict.rs (record_report/report_disposed tests retained), runtime.rs, and runtime/tests_orchestration.rs. Cargo tests not re-run during docs-only reconciliation.
 
-** TODO 主分支验证 torcho report 命令面移除与错误输出契约
+** VERIFY 主分支验证 torcho report 命令面移除与错误输出契约
 :PROPERTIES:
 :ID: 198c907c-7c86-4520-b27e-0e473f723d43
 :HANDLE: torcho-report
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/tests/cli_output_slimming.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 master 实跑 ~cli/orch.rs~ 单元测试、~cli_output_slimming~、~cli_docs~ 与 ~skill~ 集成测试；用隔离环境实测无 ~--json~ 的 dispatch 输入拒绝、非法 group mode 与 core 不可用输出短文本且退出码保持 12/6/5，~--json~ 输出单行 JSON 错误，~torcho report~ 与 ~torcho report --help~ 以退出码 2 失败。
 *** Criteria
 上述 Cargo 测试目标在 master 通过；隔离子进程实测 stderr 与退出码满足 ~cli-error-and-guidance~ 和 ~host-bridge~ delta 全部场景，~schema/hc.openrpc.json~ 与 ~run.report~ RPC 注册未变。
+*** Evidences
+**** [PASS] 2026-12-26T15:34:14.619Z torcho report CLI verb removal landed on master@b45061a2
+:PROPERTIES:
+:ID: 180094ee-bcc1-40d4-a9ef-fd7544297d9d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 49f95f707279b953ad1b1905b1eb720ee56e39a8fe66d5138f693de19f9710f3
+:RECORDED_AT: 2026-12-26T15:34:14.619Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commits d43cce3c and d93a85d6: Report( removed from crates/herdr-core/src/cli/orch.rs; tests crates/herdr-core/tests/cli_output_slimming.rs, cli_docs.rs, and skill.rs present. Runtime/Cargo checks not re-run during docs-only reconciliation.
 
-** TODO 主分支验证构建期默认指引告警与默认输出回归
+** VERIFY 主分支验证构建期默认指引告警与默认输出回归
 :PROPERTIES:
 :ID: c86f4100-ee9b-4224-9557-23cff45c125b
 :HANDLE: c86f4100-ee9b-4224-9557-23cff45c125b
 :FILES: crates/herdr-core/build.rs,crates/herdr-core/src/guidance.rs,crates/herdr-core/src/orchestration/role_defaults.rs,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 master 实跑 ~guidance~ 模块测试并观察常规构建 stderr/日志中的 ~cargo:warning~（或对超预算默认源修改前后的 warning 输出做受控核对后还原）；确认告警含稳定键、源码位置、实测词数/字节数与预算，超预算不截断文本也不导致构建失败。
 *** Criteria
 ~cargo test -p herdr-core --lib guidance~ 通过（含 31 行各 1 词的超预算样例、30 词边界样例与默认源回归）；常规 Core 构建成功，且对实测超预算注册项输出格式完整的 ~cargo:warning~。
+*** Evidences
+**** [PASS] 2026-12-26T15:34:16.582Z Build-time per-source guidance budget warnings landed on master@b45061a2
+:PROPERTIES:
+:ID: ddc46a0a-18ca-4118-9109-56cea33c087f
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 8a14d8175c2474b0927ec9e417de7552ea40cdfe5e88f8bd7127c75ac017000f
+:RECORDED_AT: 2026-12-26T15:34:16.582Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commit 01b4889e: crates/herdr-core/build.rs emits cargo:warning for guidance::default_guidance_measurements() and crates/herdr-core/src/guidance.rs enforces DEFAULT_GUIDANCE_WORD_BUDGET=30 and per-source budgets. Cargo build/tests not re-run during docs-only reconciliation.

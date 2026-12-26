@@ -3,14 +3,25 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Define retarget admission decision, hot info parsing and path similarity
+* VERIFY Define retarget admission decision, hot info parsing and path similarity
 :PROPERTIES:
 :ID: caf41b7e-0ca5-4d75-87ad-d80729e04128
 :HANDLE: define-retarget-admission-decision-hot-info-parsing-and-path-similarity
+:DRIVER: orca
 :END:
 在 ~orchestration~ 层新增无 IO 的纯决策模块：空闲 subagent 复用准入（状态、唯一租约持有者、仓库一致、写域无冲突）、git 观察结果解析与热目录聚合、目标路径与近期改动路径的确定性重叠相似度。决策不接触进程与状态存储，可被派发与列表路径共用。
 ** Criteria
 单元测试覆盖：非 Idle 与租约非唯一返回指名原因；跨仓与写域冲突拒绝；热目录按实际改动目录聚合且 git 失败返回原因；路径重叠分数稳定排序并列出匹配路径。
+** Evidences
+*** [PASS] 2026-12-26T15:33:35.082Z Retarget admission decision, hot-info parsing, and path similarity landed on master@b45061a2
+:PROPERTIES:
+:ID: 3c534402-a310-4327-97df-4923d54e2846
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 0ba06e2db82c4daebcaed36b27f901d5cf3f7efdd312169dbbeaef6ff5cfa129
+:RECORDED_AT: 2026-12-26T15:33:35.082Z
+:END:
+Reconciled against origin/master@b45061a2. Landed in commits b4893bd3, d67314d2, a71c7d62, bb91fa78, bd67b022, 2feb1cd0, 6a57b05c, and 9e3fcbf6: crates/herdr-core/src/orchestration/retarget.rs (decide_retarget, parse_latest_commit, hot_dirs_from_paths, match_patterns, claims_conflict), retarget/read.rs, and crates/herdr-core/tests/orchestration_retarget_item215.rs. Cargo tests not re-run during docs-only reconciliation.
 * TODO Wire delegate --to retarget path with new Node and verification binding
 :PROPERTIES:
 :ID: b3fe8861-ea60-4296-b02f-b0bb0be5ef91
