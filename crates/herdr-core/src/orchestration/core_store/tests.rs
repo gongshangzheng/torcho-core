@@ -1446,6 +1446,14 @@ fn launch_store() -> (CoreStore, BatchScopeKey, BatchTaskIdentity) {
     let mut store = CoreStore::empty();
     store.insert_node(node("n1", NodeState::Ready)).unwrap();
     store.insert_agent(agent("a1", AgentState::Ready, None, None)).unwrap();
+    let mut run = crate::orchestration::run::sample_record(NodeState::Ready);
+    run.node_uuid = "n1".into();
+    run.agent_uuid = "a1".into();
+    run.attempt = 0;
+    run.terminal = None;
+    run.workspace_id = Some("wt-1".into());
+    run.repo_id = Some("repo-1".into());
+    store.put_run(run).unwrap();
     let scope = BatchScopeKey::new("core", "store", "req");
     let task = BatchTaskIdentity::Direct { task_key: "direct_1".into() };
     store
