@@ -2,23 +2,22 @@
 //!
 //! Only guidance delivered by default belongs here. User content, run data,
 //! `--help` text, and on-demand detail (`torcho --skill`, `hc --skill`,
-//! `references/*`) are excluded. The word budget is the unfrozen candidate
-//! from `cli-instruction-registry`; exceeding it only warns and never
+//! `references/*`) are excluded. Budgets are unfrozen candidates from
+//! `cli-instruction-registry`; exceeding one only warns and never
 //! truncates guidance or fails the build.
 
 pub const DEFAULT_GUIDANCE_WORD_BUDGET: usize = 30;
+pub const TORCHO_STUB_WORD_BUDGET: usize = 390;
 
 const REPORT_CONTRACT_LINE: u32 = line!() + 1;
 pub const REPORT_CONTRACT: &str = "\
 ## Report contract
 
-End the final reply with these three labeled lines in order, each label on its own line:
+Final reply, in order (trailing output: report):
 
 Conclusion: <one-sentence conclusion>
-Evidence: <commands actually run and their observed results, or an absolute report path>
-Uncovered: <what was not covered; write none when complete>
-
-Evidence must state commands that were actually run and their observed results. When blocked, record the problem under Uncovered and report observed facts. The runtime captures the final trailing output as the run report; no reporting command is required, and this contract does not change acceptance or verification.";
+Evidence: <commands run and observed results, or report path>
+Uncovered: <what was not covered; none when complete>";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GuidanceSource<'a> {
@@ -27,6 +26,7 @@ pub struct GuidanceSource<'a> {
     pub line: u32,
     pub cargo_input: &'static str,
     pub text: &'a str,
+    pub budget_words: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,14 +56,14 @@ pub fn word_count(text: &str) -> usize {
     text.split_whitespace().count()
 }
 
-pub fn measure(source: &GuidanceSource<'_>, budget_words: usize) -> GuidanceMeasurement {
+pub fn measure(source: &GuidanceSource<'_>) -> GuidanceMeasurement {
     GuidanceMeasurement {
         key: source.key,
         path: source.path,
         line: source.line,
         words: word_count(source.text),
         bytes: source.text.len(),
-        budget_words,
+        budget_words: source.budget_words,
     }
 }
 
@@ -75,6 +75,7 @@ pub fn default_guidance_sources() -> Vec<GuidanceSource<'static>> {
             line: REPORT_CONTRACT_LINE,
             cargo_input: "src/guidance.rs",
             text: REPORT_CONTRACT,
+            budget_words: DEFAULT_GUIDANCE_WORD_BUDGET,
         },
         GuidanceSource {
             key: "skill.torcho_stub",
@@ -82,12 +83,13 @@ pub fn default_guidance_sources() -> Vec<GuidanceSource<'static>> {
             line: 1,
             cargo_input: "../../skills/torcho/SKILL.md",
             text: include_str!("../../../skills/torcho/SKILL.md"),
+            budget_words: TORCHO_STUB_WORD_BUDGET,
         },
     ]
 }
 
-pub fn default_guidance_measurements(budget_words: usize) -> Vec<GuidanceMeasurement> {
-    default_guidance_sources().iter().map(|source| measure(source, budget_words)).collect()
+pub fn default_guidance_measurements() -> Vec<GuidanceMeasurement> {
+    default_guidance_sources().iter().map(measure).collect()
 }
 
 #[cfg(test)]
@@ -103,8 +105,9 @@ mod tests {
             line: 7,
             cargo_input: "test/guidance.md",
             text: &text,
+            budget_words: 30,
         };
-        let m = measure(&source, 30);
+        let m = measure(&source);
         assert_eq!((m.words, m.bytes, m.budget_words), (31, 155, 30));
         assert!(m.exceeds_budget(), "31 lines of one word must exceed the 30-word budget: {m:?}");
         let warning = m.warning_message();
@@ -114,7 +117,7 @@ mod tests {
 
         let line = "word ".repeat(31);
         let one_line = GuidanceSource { text: line.trim_end(), ..source };
-        assert_eq!(measure(&one_line, 30).words, 31, "one long line is measured the same way");
+        assert_eq!(measure(&one_line).words, 31, "one long line is measured the same way");
     }
 
     #[test]
@@ -126,8 +129,9 @@ mod tests {
             line: 1,
             cargo_input: "test/guidance.md",
             text: &text,
+            budget_words: 30,
         };
-        let m = measure(&source, 30);
+        let m = measure(&source);
         assert_eq!(m.words, 30);
         assert!(!m.exceeds_budget());
     }
@@ -138,13 +142,14 @@ mod tests {
         let sources = default_guidance_sources();
         let keys: Vec<&str> = sources.iter().map(|source| source.key).collect();
         assert_eq!(keys, ["role.report_contract", "skill.torcho_stub"]);
-        let measurements = default_guidance_measurements(DEFAULT_GUIDANCE_WORD_BUDGET);
+        let measurements = default_guidance_measurements();
         assert_eq!(measurements.len(), sources.len());
         for (source, m) in sources.iter().zip(&measurements) {
             assert!(!source.text.is_empty());
             assert_eq!(m.key, source.key);
             assert_eq!(m.words, source.text.split_whitespace().count());
             assert_eq!(m.bytes, source.text.len());
+            assert!(m.words <= m.budget_words);
             if m.exceeds_budget() {
                 let warning = m.warning_message();
                 assert!(warning.contains(source.key) && warning.contains(source.path));
