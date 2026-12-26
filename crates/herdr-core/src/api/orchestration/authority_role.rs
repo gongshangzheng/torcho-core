@@ -469,3 +469,62 @@ pub(in crate::api) async fn authority_self(
     };
     authority_self_at(&run, run_state, &authority_dir, &checkout, p)
 }
+
+pub(in crate::api) async fn authority_migrate_legacy(
+    core: Ctx<'_>,
+    p: AuthorityMigrateLegacyParams,
+) -> Result<AuthorityMigrateLegacyResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::AuthorityIssue,
+    )?;
+    let candidates = {
+        let mut st = core.lock();
+        st.orchestration.hydrate_runs()?;
+        let mut rows = Vec::new();
+        for run in st.orchestration.core.runs().values() {
+            if st.orchestration.core.run_state(run).is_terminal() {
+                continue;
+            }
+            if let Some(only) = p.agent_uuid.as_deref()
+                && run.agent_uuid != only
+            {
+                continue;
+            }
+            let work_role = crate::orchestration::roles::recorded_work_role(run)?;
+            let permission = crate::orchestration::roles::recorded_role(run)?;
+            rows.push((run.run_id.clone(), run.agent_uuid.clone(), work_role, permission));
+        }
+        rows
+    };
+    let dir = orch_dir(core);
+    let now = now_ms();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut migrated = Vec::new();
+    let mut skipped = 0usize;
+    for (run_id, agent_uuid, work_role, permission) in candidates {
+        if !seen.insert(agent_uuid.clone()) {
+            continue;
+        }
+        let file = crate::orchestration::persistence::load_authority(&dir)?;
+        let store = authority_store_from_file(&file)?;
+        if !store.snapshot_for(&Principal::Agent(agent_uuid.clone()), now).active_grant_ids.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let contract = crate::orchestration::role_defaults::built_in_body(work_role);
+        let grant_id = seed_admission_grant(&dir, &agent_uuid, work_role, permission, &contract, None, now)?;
+        migrated.push(MigratedLegacyGrant {
+            run_id,
+            agent_uuid,
+            grant_id,
+            work_role: work_role.name().into(),
+            permission: permission.name().into(),
+        });
+    }
+    Ok(AuthorityMigrateLegacyResult { migrated, skipped })
+}

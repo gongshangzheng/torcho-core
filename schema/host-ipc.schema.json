@@ -1,0 +1,172 @@
+{
+  "$defs": {
+    "AgentTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "HostEndpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "transport": {
+          "$ref": "#/$defs/Transport"
+        },
+        "version": {
+          "format": "uint32",
+          "maximum": 1,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "transport",
+        "address"
+      ],
+      "type": "object"
+    },
+    "HostError": {
+      "additionalProperties": false,
+      "properties": {
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "type": "object"
+    },
+    "RoleSwitchReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "new_grant_id": {
+          "type": "string"
+        },
+        "notification_delivered": {
+          "type": "boolean"
+        },
+        "notification_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role_name": {
+          "type": "string"
+        },
+        "work_role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role_name",
+        "work_role",
+        "new_grant_id",
+        "notification_delivered",
+        "labels"
+      ],
+      "type": "object"
+    },
+    "RoleSwitchRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "role_name": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "target",
+        "role_name"
+      ],
+      "type": "object"
+    },
+    "Target": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TerminalTarget"
+        },
+        {
+          "$ref": "#/$defs/AgentTarget"
+        }
+      ]
+    },
+    "TerminalTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "terminal": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal"
+      ],
+      "type": "object"
+    },
+    "Transport": {
+      "enum": [
+        "unix_socket",
+        "windows_named_pipe"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "endpoint": {
+      "$ref": "#/$defs/HostEndpoint"
+    },
+    "error": {
+      "$ref": "#/$defs/HostError"
+    },
+    "role_switch_receipt": {
+      "$ref": "#/$defs/RoleSwitchReceipt"
+    },
+    "role_switch_request": {
+      "$ref": "#/$defs/RoleSwitchRequest"
+    }
+  },
+  "required": [
+    "endpoint",
+    "role_switch_request",
+    "role_switch_receipt",
+    "error"
+  ],
+  "title": "HostContract",
+  "type": "object"
+}

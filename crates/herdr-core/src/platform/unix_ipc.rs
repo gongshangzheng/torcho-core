@@ -228,6 +228,21 @@ enum AsyncListenerInner {
 pub struct AsyncListener(AsyncListenerInner);
 
 impl AsyncListener {
+    pub(crate) fn bind_host(path: &Path) -> io::Result<BoundListener> {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket()) {
+            match std::os::unix::net::UnixStream::connect(path) {
+                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => std::fs::remove_file(path)?,
+                Err(error) => return Err(error),
+                Ok(_) => return Err(io::Error::new(io::ErrorKind::AddrInUse, "host endpoint is already listening")),
+            }
+        }
+        let listener = std::os::unix::net::UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        listener.set_nonblocking(true)?;
+        Ok(BoundListener(BoundListenerInner::Unix(listener)))
+    }
+
     /// Bind before the runtime runs (the core binds, then adopts, then serves).
     pub fn bind(path: &Path) -> io::Result<BoundListener> {
         if tcp::force_tcp() {

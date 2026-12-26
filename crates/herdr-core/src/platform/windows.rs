@@ -364,6 +364,10 @@ pub struct AsyncListener {
 }
 
 impl AsyncListener {
+    pub(crate) fn bind_host(path: &Path) -> io::Result<PathBuf> {
+        Self::bind(path)
+    }
+
     /// Pipes are made inside the runtime; this only names it.
     pub fn bind(path: &Path) -> io::Result<PathBuf> {
         Ok(path.to_path_buf())
@@ -410,6 +414,14 @@ pub fn endpoints(_state: &Path) -> (PathBuf, String) {
         std::env::var("USERNAME").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     (PathBuf::from(r"\\.\pipe\"), format!("herdr-core-{user}-"))
 }
+
+pub(crate) fn host_metadata_dir(state: &Path, _runtime: &Path) -> PathBuf {
+    state.to_path_buf()
+}
+
+pub(crate) const HOST_ENDPOINT_SUFFIX: &str = ".host";
+pub(crate) const HOST_TRANSPORT: crate::orchestration::host_ipc::Transport =
+    crate::orchestration::host_ipc::Transport::WindowsNamedPipe;
 
 pub(crate) fn open_secret_temp(path: &Path) -> io::Result<File> {
     use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};

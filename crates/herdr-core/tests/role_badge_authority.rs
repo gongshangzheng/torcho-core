@@ -363,6 +363,68 @@ fn role_switch_updates_labels_emits_event_and_queues_reminder_for_next_send() {
 }
 
 #[test]
+fn owner_can_migrate_legacy_grantless_run_idempotently() {
+    let s = session_stopped();
+    seed(&s, "active", &[]);
+    s.json(&["server", "stop"]);
+    let agent_uuid = rewrite_run(&s);
+    start(&s);
+
+    let mut conn = s.connect();
+    let repo = s.root.join("repo");
+    let refused = conn.call(
+        1,
+        "workspace.create",
+        json!({
+            "checkout": repo.display().to_string(),
+            "name": "legacy-before-migrate",
+            "branch": "legacy/before",
+            "base": "HEAD",
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(refused["error"]["data"]["kind"], "permission_denied", "{refused}");
+
+    let non_owner = conn.call(
+        2,
+        "authority.migrate_legacy",
+        json!({
+            "agent_uuid": agent_uuid,
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(non_owner["error"]["data"]["kind"], "permission_denied", "{non_owner}");
+
+    let migrated = conn.call(
+        3,
+        "authority.migrate_legacy",
+        json!({
+            "agent_uuid": agent_uuid,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(migrated["result"]["migrated"].as_array().map(Vec::len), Some(1), "{migrated}");
+    assert_eq!(migrated["result"]["migrated"][0]["agent_uuid"], agent_uuid);
+
+    let self_view = conn.call(4, "authority.self", json!({"run_capability": TOKEN, "run_generation": 1}));
+    assert_eq!(self_view["result"]["agent_uuid"], agent_uuid, "{self_view}");
+    assert_eq!(self_view["result"]["work_role"], "planner", "{self_view}");
+
+    let again = conn.call(
+        5,
+        "authority.migrate_legacy",
+        json!({
+            "agent_uuid": agent_uuid,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(again["result"]["migrated"], json!([]), "{again}");
+    assert_eq!(again["result"]["skipped"], json!(1), "{again}");
+}
+
+#[test]
 fn role_self_runs_in_the_dispatched_terminal_and_reports_the_same_identity() {
     let (s, agent_uuid) = prepare_self_session();
     let token_file = s.root.join("lease-token");

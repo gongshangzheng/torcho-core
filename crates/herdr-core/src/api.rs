@@ -326,6 +326,9 @@ methods! { Ctx<'_>;
     "authority.self" => orchestration::authority_self, AuthoritySelfParams => AuthoritySelfResult,
         "Resolve the caller's run from its capability token and return its effective snapshot and grant-bound role. Read-only; never falls back to another principal.",
         errors ["ambiguous_target_grant", "permission_denied", "invalid_params", "unavailable", "internal"];
+    "authority.migrate_legacy" => orchestration::authority_migrate_legacy, AuthorityMigrateLegacyParams => AuthorityMigrateLegacyResult,
+        "Issue initial effective authority grants for active legacy runs that lack one. Requires coordinator credentials.",
+        errors ["role_denied", "permission_denied", "invalid_params", "internal"];
     "decision.tree_put" => orchestration::decision_tree_put, DecisionTreePutParams => DecisionTreePutResult,
         "Register a static DecisionTree after the four validation rules (acyclic, max_depth <= 3, no dangling references, leaf action whitelist). Requires coordinator credentials.",
         errors ["role_denied", "decision_tree_cycle", "decision_tree_depth_exceeded", "decision_tree_dangling_ref", "decision_tree_invalid_definition", "decision_tree_invalid_action", "invalid_params", "internal"];
