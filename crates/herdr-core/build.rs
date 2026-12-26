@@ -6,7 +6,7 @@ fn main() {
     for source in guidance::default_guidance_sources() {
         println!("cargo:rerun-if-changed={}", source.cargo_input);
     }
-    for measurement in guidance::default_guidance_measurements(guidance::DEFAULT_GUIDANCE_WORD_BUDGET) {
+    for measurement in guidance::default_guidance_measurements() {
         if measurement.exceeds_budget() {
             println!("cargo:warning={}", measurement.warning_message());
         }
