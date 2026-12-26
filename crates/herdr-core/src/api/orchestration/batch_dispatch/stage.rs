@@ -313,6 +313,7 @@ pub(super) fn stage_dispatch_run(
         rounds: Vec::new(),
         chain: None,
         last_exit: Default::default(),
+        stop_evidence: None,
         outcome: None,
         created_ms: now,
         updated_ms: now,

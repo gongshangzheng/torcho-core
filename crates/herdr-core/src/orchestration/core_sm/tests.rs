@@ -250,6 +250,12 @@ fn kill_effect_keeps_the_three_targets_disjoint_and_fails_closed() {
     assert_eq!(kill_effect(true, false), Some(StopEffect::CancelRun));
     assert_eq!(kill_effect(false, true), Some(StopEffect::StopTerminal));
     assert_eq!(kill_effect(false, false), None, "terminal access alone never becomes the Run operation");
+    assert_eq!(
+        ResolvedKillTarget::Run { run_id: "r1".into(), attempt: 1 }.effect(),
+        StopEffect::CancelRun
+    );
+    assert_eq!(ResolvedKillTarget::Agent { agent_uuid: "a1".into() }.effect(), StopEffect::RetireAgent);
+    assert_eq!(ResolvedKillTarget::Terminal { address: "t1".into() }.effect(), StopEffect::StopTerminal);
 }
 
 #[test]

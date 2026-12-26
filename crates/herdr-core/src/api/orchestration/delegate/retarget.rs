@@ -352,6 +352,7 @@ pub(super) async fn run_retarget(
             verify: None,
             report: Default::default(),
             last_exit: Default::default(),
+            stop_evidence: None,
             outcome: None,
             rounds: Vec::new(),
             chain: None,

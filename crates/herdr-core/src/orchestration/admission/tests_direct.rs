@@ -35,6 +35,7 @@ pub(super) fn sample_run(change: &str, leaf: &str) -> crate::orchestration::run:
         verify: None,
         report: Default::default(),
         last_exit: Default::default(),
+        stop_evidence: None,
         rounds: Vec::new(),
         chain: None,
         outcome: None,

@@ -347,29 +347,37 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
         p.caller.as_deref(),
         Operation::RunKill,
     )?;
+    let target = crate::orchestration::core_sm::ResolvedKillTarget::Run {
+        run_id: p.run_id.clone(),
+        attempt: p.attempt,
+    };
     // A terminal run answers with its current view: the cancel is idempotent
     // and repeats no signal and no state write.
-    {
+    let (id, address) = {
         let st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
         if st.orchestration.core.run_state(&record).is_terminal() {
             return Ok(run_view_in_state(Some(&st), &record));
         }
-        if record.terminal.is_none() {
+        let Some(address) = record.terminal.clone() else {
             return Err(RpcError::invalid_params(format!("run {} has no terminal bound", p.run_id)));
-        }
-    }
-    let id = {
-        let st = core.lock();
-        let address = get_run(&st, &p.run_id, p.attempt)?.terminal.expect("checked above");
-        resolve_local_id(core, &st, &address)?
+        };
+        let id = resolve_local_id(core, &st, &address).map_err(|error| {
+            let machine = record.machine.as_deref().unwrap_or_else(|| address.split('/').next().unwrap_or("unknown"));
+            RpcError::new(
+                &error.kind,
+                format!("cannot stop remote run {} on machine {machine} at {address}: {}", p.run_id, error.message),
+                error.hint,
+            )
+        })?;
+        (id, address)
     };
     // The terminal effect runs first; the finish observation it triggers parks
     // the attempt with the observed exit, and only then does the state machine
     // commit the cancel. Chain runs keep the chain machinery as their owner and
-    // stay parked for it. A remote address fails closed in `resolve` before any
-    // intent: this core cannot observe that stop, so nothing is signalled or
-    // written and the machine and address come back in the error.
+    // stay parked for it. A remote address fails closed before any intent: this
+    // core cannot observe that stop, so nothing is signalled or written and the
+    // machine and address come back in the error.
     {
         let mut st = core.lock();
         if st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
@@ -377,28 +385,62 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
         }
     }
     core.kill(&[id]).await;
-    {
+    let stop_unobserved = {
         let mut st = core.lock();
-        if let Ok(record) = get_run(&st, &p.run_id, p.attempt)
-            && !st.orchestration.core.run_state(&record).is_terminal()
-            && !record.is_chain()
-        {
-            let observed = crate::orchestration::run::transition::Observed::cancel(
-                now_ms(),
-                crate::orchestration::run::Outcome::Aborted,
-                "cancelled by run.kill",
-            );
-            let _ = crate::orchestration::run::transition::apply(
-                &mut st.orchestration.core,
-                &p.run_id,
-                p.attempt,
-                crate::orchestration::core_sm::NodeEvent::Cancel,
-                &observed,
-            );
+        let still_live = st.reg.terminals.get(&id).is_some_and(|t| t.is_live());
+        if still_live {
+            if let Ok(mut record) = get_run(&st, &p.run_id, p.attempt) {
+                record.stop_evidence = Some(crate::orchestration::core_sm::StopEvidence {
+                    effect: target.effect(),
+                    stopped: None,
+                    observed_ms: None,
+                    machine: None,
+                    address: Some(address.clone()),
+                    error: Some("terminal remained live after stop signal".into()),
+                });
+                let _ = st.orchestration.core.put(record);
+            }
+            true
+        } else {
+            if let Ok(mut record) = get_run(&st, &p.run_id, p.attempt) {
+                let is_terminal = st.orchestration.core.run_state(&record).is_terminal();
+                let is_chain = record.is_chain();
+                record.stop_evidence = Some(crate::orchestration::core_sm::StopEvidence {
+                    effect: target.effect(),
+                    stopped: Some(true),
+                    observed_ms: Some(now_ms()),
+                    machine: None,
+                    address: Some(address.clone()),
+                    error: None,
+                });
+                let _ = st.orchestration.core.put(record);
+                if !is_terminal && !is_chain {
+                    let observed = crate::orchestration::run::transition::Observed::cancel(
+                        now_ms(),
+                        crate::orchestration::run::Outcome::Aborted,
+                        "cancelled by run.kill",
+                    );
+                    let _ = crate::orchestration::run::transition::apply(
+                        &mut st.orchestration.core,
+                        &p.run_id,
+                        p.attempt,
+                        crate::orchestration::core_sm::NodeEvent::Cancel,
+                        &observed,
+                    );
+                }
+            }
+            false
         }
-    }
+    };
     save(core).await?;
     core.changed.notify_waiters();
+    if stop_unobserved {
+        return Err(RpcError::new(
+            "stop_unobserved",
+            format!("run {} terminal {address} remained live after stop signal", p.run_id),
+            "inspect the terminal state before retrying cancellation",
+        ));
+    }
     let st = core.lock();
     Ok(run_view_in_state(Some(&st), &get_run(&st, &p.run_id, p.attempt)?))
 }
@@ -736,7 +778,7 @@ mod kill_tests {
         .await
         .expect_err("remote bound terminal fails closed");
         assert_eq!(error.kind, "machine_unknown", "{error:?}");
-        assert!(error.message.contains("box"), "{error:?}");
+        assert!(error.message.contains("box") && error.message.contains("box/t7"), "{error:?}");
         let st = core.lock();
         let record = st.orchestration.core.get("0123456789abcdef01234503", 1).unwrap();
         assert_eq!(st.orchestration.core.run_state(record), NodeState::Active, "no state write");
@@ -782,6 +824,51 @@ mod kill_tests {
         assert_eq!(row.state, AgentState::Idle, "the child was not retired");
         let node = &st.orchestration.core.state().nodes[&node];
         assert_eq!(node.state, NodeState::Cancelled);
+        let record = st.orchestration.core.get(run_id, 1).unwrap();
+        let evidence = record.stop_evidence.as_ref().expect("stop evidence recorded");
+        assert_eq!(evidence.effect, crate::orchestration::core_sm::StopEffect::CancelRun);
+        assert_eq!(evidence.stopped, Some(true));
+        assert!(evidence.observed_ms.is_some());
+        assert_eq!(evidence.address.as_deref(), Some(live.as_str()));
+        drop(st);
+        drop(core);
+        remove_root(&root);
+    }
+
+    #[tokio::test]
+    async fn run_kill_refuses_unauthorized_caller_without_signal_or_write() {
+        let (mut core, root) = test_core();
+        let token = "55".repeat(32);
+        Arc::get_mut(&mut core).unwrap().coordinator_digest =
+            Some(crate::orchestration::identity::digest(&token).expect("digest"));
+        let run_id = "0123456789abcdef01234505";
+        let (agent, node) = seed_active_run_on_dead_terminal(&core, run_id, AgentState::Active, 1);
+        let live = {
+            let mut st = core.lock();
+            let id = st
+                .reg
+                .create(
+                    crate::terminals::NewTerminal { argv: vec!["sleep".into(), "30".into()], ..Default::default() },
+                    now_ms(),
+                )
+                .expect("live terminal");
+            let address = st.reg.terminals[&id].address.clone();
+            let mut bound = st.orchestration.core.get(run_id, 1).unwrap().clone();
+            bound.terminal = Some(address.clone());
+            st.orchestration.core.put(bound).expect("rebind");
+            address
+        };
+        let error = call(&core, "run.kill", json!({"run_id": run_id, "attempt": 1}))
+            .await
+            .expect_err("unauthorized caller must be refused");
+        assert_eq!(error.kind, "role_denied", "{error:?}");
+        let st = core.lock();
+        let id = st.reg.resolve(&live).expect("terminal present");
+        assert!(st.reg.terminals[&id].is_live(), "unauthorized kill must not signal the terminal");
+        assert_eq!(st.orchestration.core.state().nodes[&node].state, NodeState::Active);
+        assert_eq!(st.orchestration.core.state().agents[&agent].state, AgentState::Active);
+        assert_eq!(st.orchestration.core.state().agents[&agent].node_queue.len(), 1);
+        assert!(st.orchestration.core.get(run_id, 1).unwrap().stop_evidence.is_none());
         drop(st);
         drop(core);
         remove_root(&root);

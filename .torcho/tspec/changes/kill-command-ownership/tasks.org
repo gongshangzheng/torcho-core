@@ -1,18 +1,29 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement typed kill targets and effects
+* VERIFY Implement typed kill targets and effects
 :PROPERTIES:
 :ID: kco00001-0000-4000-8000-000000000001
 :HANDLE: implement-typed-kill-targets-and-effects
 :FILES: crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/orchestration/core_sm
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现目标解析、状态机事件、终端 effect 与 unknown 证据。
 *** Criteria
 三类目标不混淆；未授权零信号；终态幂等；远端不可观察不伪造退出。
+** Evidences
+*** [PASS] 2026-12-26T16:33:26.015Z Typed kill targets, stop_evidence, retire_proven_idle guard, unobserved stop fail-closed, and unmocked tests pass on 785bf380
+:PROPERTIES:
+:ID: 1b83b590-a399-407f-bcaf-d9b3984a252c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 27bff6545d4b274ae8190130f7e33eb7bd874ff3053202ee7ec6f812fffbabc4
+:RECORDED_AT: 2026-12-26T16:33:26.015Z
+:END:
+Base commit: 785bf380 (origin/master). Added ResolvedKillTarget (Run/Agent/Terminal -> StopEffect) in core_sm/mod.rs; enforced retire_proven_idle for AgentEvent::Retire in core_store/transactions.rs; added persisted Run.stop_evidence in orchestration/run.rs; updated api/orchestration/run.rs run_kill to construct ResolvedKillTarget::Run, include both machine and address on remote machine_unknown errors with zero signal/state write, record StopEvidence on observed stops, and fail closed with stop_unobserved (stopped: None, no Cancelled transition) when a terminal remains live after signaling. Added/strengthened unmocked tests in api/orchestration/run.rs, core_sm/tests.rs, and core_store/tests.rs. Verified: cargo check --locked -p herdr-core --tests; orchestration::core_sm (11/11); orchestration::core_store (29/29); api::orchestration::run (5/5); api::tests::kill_guard_reads_and_never_writes (1/1); run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly (1/1); orchestration_run_provisioning (5/5); tspec change validate --all --strict --no-cache (61/61).
 * TODO Verify installed kill paths
 :PROPERTIES:
 :ID: kco00002-0000-4000-8000-000000000002

@@ -421,6 +421,8 @@ pub struct Run {
     pub chain: Option<TaskChain>,
     pub last_exit: LastExit,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_evidence: Option<crate::orchestration::core_sm::StopEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
     pub created_ms: u64,
     pub updated_ms: u64,
@@ -526,6 +528,7 @@ pub(crate) fn sample_record(_state: NodeState) -> Run {
         verify: None,
         report: Report::default(),
         last_exit: LastExit::default(),
+        stop_evidence: None,
         outcome: None,
         rounds: Vec::new(),
         chain: None,
