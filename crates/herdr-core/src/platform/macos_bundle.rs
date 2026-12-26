@@ -389,6 +389,14 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
 }
 
 pub fn core_executable(exe: &Path) -> PathBuf {
+    // `torcho` ships beside the core in the same bundle: a client that starts a
+    // core must run `herdr-core`, or its `serve` and `--hc-launchd` are usage errors.
+    if is_torcho(exe)
+        && let Some(core) = exe.parent().map(|macos| macos.join("herdr-core"))
+        && core.is_file()
+    {
+        return core;
+    }
     if let Some(root) = bundle(exe) {
         let base = base_directory(root);
         let current = base.join("current").join(EXECUTABLE);
@@ -397,6 +405,10 @@ pub fn core_executable(exe: &Path) -> PathBuf {
         }
     }
     exe.to_path_buf()
+}
+
+fn is_torcho(exe: &Path) -> bool {
+    exe.file_name() == Some(std::ffi::OsStr::new("torcho"))
 }
 
 pub fn installer_startup() -> bool {
@@ -439,6 +451,20 @@ mod tests {
         ] {
             assert!(bundle(Path::new(path)).is_none(), "{path}");
         }
+    }
+
+    #[test]
+    fn a_bundled_torcho_starts_the_core_beside_it() {
+        let dir = crate::test_tmp().join(format!("bundle-core-exe-{}", std::process::id()));
+        let macos = dir.join("Torcho Core.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::write(macos.join("torcho"), b"not run here").unwrap();
+        std::fs::write(macos.join("herdr-core"), b"not run here").unwrap();
+        assert_eq!(core_executable(&macos.join("torcho")), macos.join("herdr-core"));
+        std::fs::remove_file(macos.join("herdr-core")).unwrap();
+        // A lone copy of torcho keeps running itself: there is no core beside it to start.
+        assert_eq!(core_executable(&macos.join("torcho")), macos.join("torcho"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn only_missing_processes_or_executables_are_safe_to_skip() {
@@ -553,3 +579,4 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
