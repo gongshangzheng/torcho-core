@@ -123,6 +123,12 @@ UUID 是内部主键。模型面对的 Child（Agent/CMD 共享名称空间）�
 - *THEN* 显式任务项经任务前置与权限重验后可并行提交；查询输出不作为输入契约；任一权限、资源、沙箱或写域冲突未解决则整批拒绝且不启动任何子代理
 - *AND* 写域失败列出可见双方、Worktree 与路径，资源失败列出双方与资源；调用者显式缩窄写域或改用独占树后可用原键重试，Core 不自动改派
 
+*** Scenario: Dispatch resolves a task node and its declared parameters
+- *GIVEN* 一个可启动 Task 声明了 ~fork~、~worktree~ 和项级配置
+- *WHEN* 调用者在单项或结构化派发中选定该任务，并显式覆盖某项参数
+- *THEN* 有效配置按显式项、Task、批次默认、产品默认的顺序解析；Core 按同一互斥组、权限与写域规则准入，返回实际绑定；任务属性与既有运行快照保持不变
+- *AND* 无写域且无显式工作树目标的执行 Task 返回专用检出句柄；不兼容的 ~to~ 绑定或试图通过 Task 属性持久化并写确认均拒绝
+
 *** Scenario: A child requests additional paths without granting itself access
 - *WHEN* 下游重复使用 ~--write~ 申请两个路径，上游从 ~authority list~ 取回请求标识并执行 ~authority approve <request_id>~
 - *THEN* 两路径在 Core 确认整组生效后才出现在当前任务的有效写域中，待批和仅获批时均不能写入；申请者不能自行批准
