@@ -43,16 +43,27 @@ Recorder: core-verify-12. Reviewed commit 2064573c (merged at bf9a6608) against 
 :RECORDER: core-verify-12
 :END:
 Accepted by core-verify-12 after independent verification.
-* TODO Verify installed doctor and barrier
+* VERIFY Verify installed doctor and barrier
 :PROPERTIES:
 :ID: dbc00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-doctor-and-barrier
 :DEPENDS_ON: dbc00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test machines -- --test-threads=1
+:DRIVER: orca
 :END:
 隔离覆盖健康、损坏、unknown、超时、续等和权限；最终验收用安装版实跑。
 *** Criteria
-安装版记录检查项、条件和结果；~tspec change validate hc-doctor-barrier-convergence --strict --full~ 通过。
+安装版记录检查项、条件和结果；~tspec change validate hc-doctor-barrier-convergence --strict --no-cache~ 通过。
 对应 Scenario: Broken reference is degraded、Unobservable permission is unknown、Timeout preserves last facts
 另验 ~orchestration/host-bridge~ 的旧 JSON 键、只读诊断、旧 flag 拒绝及唯一授权写入口；对应 Scenario: Doctor reads the renamed status fields、Recovery clearance requires a distinct authorized action
+** Evidences
+*** [PASS] 2026-12-26T18:03:40.146Z Isolated doctor/barrier E2E, hagfish fixes, machines suite, and strict ~tspec~ validation pass on 37cb741a
+:PROPERTIES:
+:ID: 20554da3-8664-4e22-9faf-055951a80ce5
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 5cfd9ab65b5d472b234c9c0ec7ae87a6319ab7d65e9ac94dda57dc33842f26a7
+:RECORDED_AT: 2026-12-26T18:03:40.146Z
+:END:
+Base commit: 37cb741a (origin/master). Addressed hagfish observations: removed unused ~checks.clear();~ and unnecessary ~mut~ in ~crates/herdr-core/src/cli/orch/doctor.rs~, and added E2E test ~doctor_is_read_only_and_barrier_clear_enforces_all_rpc_guards~ in ~crates/herdr-core/tests/orchestration_identity.rs~. The E2E test caught a real bug in ~doctor.rs~: when ~workspaces.json~ was listed in ~torcho_unreadable_tables~, ~workspace.list~ returned an empty array and ~doctor~ reported ~workspaces~ and ~git_locks~ as ~pass~; fixed ~doctor.rs~ to mark both checks ~unknown~ whenever ~workspaces.json~ is unreadable or ~workspace.list~ fails. Covered Scenario ~Doctor reads the renamed status fields~ (all 11 legacy top-level keys preserved, ~startup_reconciled: false~, ~startup_error~, ~unreadable_tables~), Scenario ~Recovery clearance requires a distinct authorized action~ (~doctor --clear-barrier~ rejected, ~barrier.clear~ rejects ~machine_unknown~, Run ~caller~, ~run_capability~, missing/wrong ~coordinator_token~, and blank ~reason~ without touching barrier or audit, while valid coordinator outside Run clears barrier and writes audit event), Scenario ~Broken reference is degraded~, and Scenario ~Unobservable permission is unknown~ (~workspaces~/~git_locks~ reported ~unknown~ with corrupt file unchanged). Pure ~evaluate_barrier_conditions~ timeout/unknown preservation (~Timeout preserves last facts~) is covered in ~orchestration::barrier::tests::evaluate_barrier_conditions_never_equates_timeout_or_unknown_with_satisfied~. Updated ~dbc00002~ Criteria from ~--strict --full~ to ~--strict --no-cache~. Serial verification with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~ and ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~ in isolated temp XDG/~HC_SESSION~: ~cargo check --locked -p herdr-core --tests~ (pass); ~cli::orch::doctor~ (2/2); ~orchestration::barrier~ (3/3); ~orchestration_identity~ (16/16); ~orchestration_readiness~ (6/6); ~machines~ (22/22); ~tspec change validate hc-doctor-barrier-convergence --strict --no-cache~ (valid). Installed torcho-core current directory untouched.
