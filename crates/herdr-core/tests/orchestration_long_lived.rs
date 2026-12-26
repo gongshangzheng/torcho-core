@@ -369,6 +369,7 @@ fn batch_dispatch_child_done_reaches_parent_and_untrusted_turns_do_not() {
             "request_id": "batch-child-result",
             "batch_id": "child-result-batch",
             "items": [{
+                "prompt": "wait for the child round",
                 "overrides": {
                     "program": format!("sh -c {}", shell_quote(&STATE_CHILD)),
                     "worktree_uuid": workspace,
@@ -411,7 +412,8 @@ fn batch_dispatch_child_done_reaches_parent_and_untrusted_turns_do_not() {
     wait_until_for("trusted batch round marked delivered", Duration::from_secs(30), || {
         stored_row(&s, &run_id)["rounds"][0]["delivered_ms"].is_number()
     });
-    assert_eq!(text(&s, &parent).matches("FINAL-done").count(), 1);
+    let parent_text = text(&s, &parent);
+    assert_eq!(parent_text.matches("parent-got:FINAL-done").count(), 1, "{parent_text:?}");
     assert!(!text(&s, &unrelated).contains("FINAL-done"), "an unrelated parent received the child result");
 }
 
