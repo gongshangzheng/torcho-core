@@ -17,6 +17,7 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         default_prompt,
         task,
         to,
+        independent_acceptance,
         fork,
         cmd,
         task_id,
@@ -34,6 +35,7 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     } = p;
     let single_marker = task.is_some()
         || to.is_some()
+        || independent_acceptance
         || fork.is_some()
         || cmd.is_some()
         || task_id.is_some()
@@ -141,6 +143,9 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         }
         if let Some(to) = to {
             item["to"] = json!(to);
+        }
+        if independent_acceptance {
+            item["independent_acceptance"] = json!(true);
         }
         if let Some(fork) = fork {
             item["fork"] = json!(fork);

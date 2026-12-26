@@ -32,7 +32,11 @@ fn canonical_or_self(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn authoritative_facts(st: &crate::runtime::State, workspace_id: &str, generation: u64) -> AuthoritativeFacts {
+pub(super) fn authoritative_facts(
+    st: &crate::runtime::State,
+    workspace_id: &str,
+    generation: u64,
+) -> AuthoritativeFacts {
     let core = st.orchestration.core.state();
     let mut agent_bindings = Vec::new();
     let mut seen_bindings = std::collections::BTreeSet::new();

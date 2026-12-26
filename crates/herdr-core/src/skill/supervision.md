@@ -40,7 +40,7 @@ Use `hc --skill` for ordinary terminals and `torcho --skill` for this guide.
 - `torcho dispatch <checkout> <request-id>` admits one task or a batch through
   one `batch.dispatch` request; the retired `delegate` verb is gone. Its three
   input forms are exclusive: single-task flags (task fields plus `--to`,
-  `--fork`, `--cmd <shell>`, `--harness <codex|pi>`, `--model`, `--effort`,
+  `--fork`, `--cmd <shell>`, `--independent-acceptance`, `--harness <codex|pi>`, `--model`, `--effort`,
   and program argv after `--`), inline `--items '<json>'`, or `--items-file
   <path|->`. Mixing forms, invalid JSON, an empty array, an item without
   task/prompt/cmd, or more than one of `to`/`fork`/`cmd` refuses before RPC
@@ -88,12 +88,23 @@ Use `hc --skill` for ordinary terminals and `torcho --skill` for this guide.
   `verifying`, `failed`) as compact one-line rows
   `<handle> · <state> · <work_role> · <title>`; it reports how many hidden
   runs `--all` expands, while `--full` prints the full records.
-  `--path <path>` and `--prompt <text>` add deterministic reuse candidates
-  ranked by path overlap with git-observed recent changes, and
-  `--independent-acceptance` marks every candidate must-new; reuse always
-  requires an explicit `--to`, and tasks that need independent acceptance,
-  blind review, a different repository or a fresh context must open a new agent
-  instead of retargeting.
+  `--checkout <repo> --change <change> --leaf-id <leaf>` selects an existing
+  structured Task for read-only reuse recommendations. Only the leaf's
+  `:FILES:` supplies target patterns; omission disables file matching and the
+  deprecated `--path`/`--prompt` inputs never contribute. Attributable
+  successful Pi reads take precedence, even if none matches the task. If
+  Read evidence is unavailable, Git compares the candidate worktree branch
+  against its merge base with the dispatcher's worktree branch. A coordinator
+  uses `--checkout` for that worktree; an Agent uses its capability-bound
+  worktree. Candidate roles do not filter recommendations. The default output
+  gives handles, evidence sources, matched pattern counts, up to three sample
+  paths, and a Git file count when applicable. Use `--full` for matched paths.
+  Confirm the candidate before dispatching with an explicit `--to <handle>`.
+  `--independent-acceptance` excludes every candidate and explicit `--to`
+  refuses; reuse always requires an explicit `--to`, and tasks that need
+  independent acceptance, blind review, a different repository, an occupied
+  or dirty worktree, or a fresh context must open a new agent instead of
+  retargeting.
   `torcho get <id...> [--full]` is the sole detail query verb: it reads one id as an object and
   many ids as an array through `run.get_batch`, or reads one persisted batch
   audit record through `torcho get --batch <batch_id> [--store-id <store>]`

@@ -122,7 +122,7 @@ pub(super) fn claims_conflict(left: &ClaimSnapshot, right: &ClaimSnapshot) -> Op
         ) => Some("whole repository".into()),
         (crate::orchestration::run::ClaimScope::WholeRepository, _)
         | (_, crate::orchestration::run::ClaimScope::WholeRepository) => Some("whole repository".into()),
-        _ if crate::orchestration::retarget::claims_overlap(&left.files, &right.files) => Some("files".into()),
+        _ if crate::orchestration::retarget::claims_conflict(left, right) => Some("files".into()),
         _ => None,
     }
 }

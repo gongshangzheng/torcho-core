@@ -5,7 +5,7 @@ use crate::orchestration::roles::{
     delegation_verdict,
 };
 mod modes;
-mod retarget;
+pub(super) mod retarget;
 
 use modes::{DelegateMode, ParsedMode, parse_mode, resolve_direct_chain, resolve_leaf, resolve_openspec_chain};
 

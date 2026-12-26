@@ -785,8 +785,25 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     if let Some(space) = desktop_space {
         labels.push(crate::api::types::Label(window::SPACE_LABEL.into(), space));
     }
+    let mut argv = p.program.clone();
+    let pi_session = if fork.is_none() && sandbox_plan.is_none() {
+        match crate::orchestration::retarget::prepare_pi_session(
+            &core.paths.state,
+            &agent_uuid,
+            Path::new(&workspace.path),
+            &mut argv,
+        ) {
+            Ok(session) => session,
+            Err(err) => {
+                park_step(core, &run_id, attempt, "Pi session preparation", &err).await;
+                return Err(err);
+            }
+        }
+    } else {
+        None
+    };
     let run_params = RunParams {
-        argv: p.program.clone(),
+        argv,
         line: None,
         prompt: if matches!(mode, DelegateMode::Chain { .. }) { None } else { p.prompt.clone() },
         size: None,
@@ -936,6 +953,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(&agent_uuid) {
             agent.terminal_address = Some(address.clone());
             agent.worktree_uuid = Some(workspace.workspace_id.clone());
+            if let Some(session) = pi_session {
+                agent.session = Some(session);
+            }
             agent.state = crate::orchestration::core_sm::AgentState::Ready;
             agent.revision = agent.revision.saturating_add(1);
         }

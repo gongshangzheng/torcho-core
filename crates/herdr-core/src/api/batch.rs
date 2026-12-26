@@ -252,6 +252,13 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
         return Err(RpcError::invalid_params("batch.dispatch requires at least one item"));
     }
     for item in &p.items {
+        if item.independent_acceptance && item.to.is_some() {
+            return Err(RpcError::new(
+                "precondition_unmet",
+                "independent acceptance requires fresh context",
+                "dispatch without --to to use a new Agent",
+            ));
+        }
         if let Some(role) = item.overrides.role.as_deref().or(p.defaults.role.as_deref()) {
             WorkRole::parse(role)?;
         }

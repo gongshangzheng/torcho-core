@@ -557,6 +557,9 @@ struct DispatchArgs {
     /// Single-task target: reuse the existing agent handle instead of creating one.
     #[arg(long = "to", value_name = "HANDLE")]
     to: Option<String>,
+    /// Require fresh context for independent acceptance; incompatible with --to.
+    #[arg(long)]
+    independent_acceptance: bool,
     /// Single-task target: fork a new agent and worktree from the source handle.
     #[arg(long = "fork", value_name = "HANDLE")]
     fork: Option<String>,
@@ -714,6 +717,40 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
             let result = call(&paths, "run.list", with_caller(&paths, to(&args.params)))?;
             if full {
                 Out { human: pretty_json(&result), json: result }
+            } else if let Some(target) = result.get("reuse_target") {
+                let mut human = format!(
+                    "Reuse candidates for {}/{}:",
+                    target["change"].as_str().unwrap_or_default(),
+                    target["leaf_id"].as_str().unwrap_or_default()
+                );
+                let candidates = result["reuse_candidates"].as_array().map(Vec::as_slice).unwrap_or_default();
+                for candidate in candidates {
+                    human.push_str(&format!(
+                        "\n{} · {} · {} matched",
+                        candidate["agent_handle"].as_str().unwrap_or_default(),
+                        candidate["source"].as_str().unwrap_or_default(),
+                        candidate["score"]
+                    ));
+                    if let Some(status @ ("missing" | "unsupported" | "error")) = candidate["read_status"].as_str() {
+                        human.push_str(&format!(" · Read {status}"));
+                    }
+                    if let Some(paths) = candidate["representative_paths"].as_array().filter(|paths| !paths.is_empty())
+                    {
+                        human.push_str(&format!(
+                            " · {}",
+                            paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+                        ));
+                    }
+                    if let Some(count) = candidate["git"]["changed_files"].as_u64() {
+                        human.push_str(&format!(" · {count} files differ from merge base"));
+                    }
+                }
+                if candidates.is_empty() {
+                    human.push_str(" none eligible");
+                } else {
+                    human.push_str("\nConfirm a candidate before dispatching with --to <handle>.");
+                }
+                Out { human, json: json!({"reuse_target": target, "reuse_candidates": candidates}) }
             } else {
                 let (selected, hidden) = select_ls_runs(&result, !args.all && !explicit);
                 let handles = node_handles(&paths);

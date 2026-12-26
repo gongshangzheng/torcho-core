@@ -471,6 +471,10 @@
               "null"
             ]
           },
+          "independent_acceptance": {
+            "description": "Require fresh context for independent acceptance.",
+            "type": "boolean"
+          },
           "overrides": {
             "$ref": "#/components/schemas/BatchItemOverride",
             "default": {}
@@ -1885,6 +1889,37 @@
           "name",
           "argv",
           "cwd"
+        ],
+        "type": "object"
+      },
+      "GitEvidenceView": {
+        "properties": {
+          "candidate_branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changed_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dispatcher_branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ],
         "type": "object"
       },
@@ -4476,6 +4511,9 @@
       },
       "ReuseCandidateView": {
         "properties": {
+          "agent_handle": {
+            "type": "string"
+          },
           "agent_uuid": {
             "type": "string"
           },
@@ -4484,38 +4522,72 @@
             "minimum": 0,
             "type": "integer"
           },
-          "hot_dirs": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+          "git": {
+            "$ref": "#/components/schemas/GitEvidenceView"
           },
           "matched_paths": {
             "items": {
               "type": "string"
             },
-            "type": "array"
-          },
-          "must_new": {
             "type": [
-              "string",
+              "array",
               "null"
             ]
+          },
+          "read_status": {
+            "type": "string"
+          },
+          "representative_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "run_id": {
             "type": "string"
           },
           "score": {
-            "format": "uint32",
+            "format": "uint",
             "minimum": 0,
             "type": "integer"
+          },
+          "source": {
+            "type": "string"
           }
         },
         "required": [
           "run_id",
-          "agent_uuid",
           "attempt",
-          "score"
+          "agent_uuid",
+          "agent_handle",
+          "source",
+          "score",
+          "representative_paths",
+          "git",
+          "read_status"
+        ],
+        "type": "object"
+      },
+      "ReuseTargetView": {
+        "properties": {
+          "change": {
+            "type": "string"
+          },
+          "files_declared": {
+            "type": "boolean"
+          },
+          "independent_acceptance": {
+            "type": "boolean"
+          },
+          "leaf_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "change",
+          "leaf_id",
+          "files_declared",
+          "independent_acceptance"
         ],
         "type": "object"
       },
@@ -4724,6 +4796,16 @@
               "$ref": "#/components/schemas/ReuseCandidateView"
             },
             "type": "array"
+          },
+          "reuse_target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReuseTargetView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "runs": {
             "items": {
@@ -11288,6 +11370,16 @@
           }
         },
         {
+          "description": "Require fresh context for independent acceptance; incompatible with --to.",
+          "name": "independent_acceptance",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Require fresh context for independent acceptance; incompatible with --to.",
+            "type": "boolean"
+          }
+        },
+        {
           "description": "The leaf to delegate (OpenSpec mode): a full leaf id, its position, or a unique id prefix of at least 4 characters.",
           "name": "leaf_id",
           "required": false,
@@ -11798,11 +11890,43 @@
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "Restrict reuse candidates to subagents whose worktree belongs to this checkout's repository.",
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Planning change containing the structured target Task.",
+          "name": "change",
+          "required": false,
+          "schema": {
+            "description": "Planning change containing the structured target Task.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Repository checkout containing the Task; also the dispatcher worktree for coordinator calls.",
           "name": "checkout",
           "required": false,
           "schema": {
-            "description": "Restrict reuse candidates to subagents whose worktree belongs to this checkout's repository.",
+            "description": "Repository checkout containing the Task; also the dispatcher worktree for coordinator calls.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
             "type": [
               "string",
               "null"
@@ -11830,21 +11954,33 @@
           }
         },
         {
-          "description": "The task needs independent acceptance or blind review, so reuse is marked must-new.",
+          "description": "The task needs independent acceptance or blind review, so reuse is refused.",
           "name": "independent_acceptance",
           "required": false,
           "schema": {
             "default": false,
-            "description": "The task needs independent acceptance or blind review, so reuse is marked must-new.",
+            "description": "The task needs independent acceptance or blind review, so reuse is refused.",
             "type": "boolean"
           }
         },
         {
-          "description": "Target task paths or patterns to rank reusable idle subagents against (repeatable).",
+          "description": "Structured target leaf selector in the selected change.",
+          "name": "leaf_id",
+          "required": false,
+          "schema": {
+            "description": "Structured target leaf selector in the selected change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Deprecated; reuse evidence uses only the selected Task's :FILES:.",
           "name": "paths",
           "required": false,
           "schema": {
-            "description": "Target task paths or patterns to rank reusable idle subagents against (repeatable).",
+            "description": "Deprecated; reuse evidence uses only the selected Task's :FILES:.",
             "items": {
               "type": "string"
             },
@@ -11852,13 +11988,35 @@
           }
         },
         {
-          "description": "Task prompt whose path tokens join the reuse ranking target.",
+          "description": "Deprecated; prompt text never supplies reuse evidence.",
           "name": "prompt",
           "required": false,
           "schema": {
-            "description": "Task prompt whose path tokens join the reuse ranking target.",
+            "description": "Deprecated; prompt text never supplies reuse evidence.",
             "type": [
               "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           }

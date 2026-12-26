@@ -462,6 +462,10 @@ pub struct DelegateParams {
     #[arg(long, value_name = "AGENT")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+    /// Require fresh context for independent acceptance; incompatible with --to.
+    #[arg(long)]
+    #[serde(default)]
+    pub independent_acceptance: bool,
     /// Fork from this source Agent (handle or UUID) instead of a cold start.
     #[arg(long, value_name = "SOURCE")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -750,22 +754,42 @@ pub struct RunListParams {
     #[arg(long)]
     #[serde(default)]
     pub handover: bool,
-    /// Target task paths or patterns to rank reusable idle subagents against (repeatable).
-    #[arg(long = "path", value_name = "PATH")]
+    /// Deprecated; reuse evidence uses only the selected Task's :FILES:.
+    #[arg(long = "path", hide = true, value_name = "PATH")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
-    /// Task prompt whose path tokens join the reuse ranking target.
-    #[arg(long)]
+    /// Deprecated; prompt text never supplies reuse evidence.
+    #[arg(long, hide = true)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
-    /// Restrict reuse candidates to subagents whose worktree belongs to this checkout's repository.
+    /// Repository checkout containing the Task; also the dispatcher worktree for coordinator calls.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout: Option<String>,
-    /// The task needs independent acceptance or blind review, so reuse is marked must-new.
+    /// Planning change containing the structured target Task.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    /// Structured target leaf selector in the selected change.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_id: Option<String>,
+    /// The task needs independent acceptance or blind review, so reuse is refused.
     #[arg(long)]
     #[serde(default)]
     pub independent_acceptance: bool,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
     /// Print the full structure instead of the compact one-line listing.
     #[arg(long)]
     #[serde(default)]
@@ -779,20 +803,43 @@ pub struct RunListResult {
     pub pending_handover: Vec<RunView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reuse_candidates: Vec<ReuseCandidateView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse_target: Option<ReuseTargetView>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+pub struct ReuseTargetView {
+    pub change: String,
+    pub leaf_id: String,
+    pub files_declared: bool,
+    pub independent_acceptance: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 pub struct ReuseCandidateView {
     pub run_id: String,
-    pub agent_uuid: String,
     pub attempt: u32,
-    pub score: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub matched_paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hot_dirs: Vec<String>,
+    pub agent_uuid: String,
+    pub agent_handle: String,
+    pub source: String,
+    pub score: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub representative_paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_paths: Option<Vec<String>>,
+    pub git: GitEvidenceView,
+    pub read_status: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq, JsonSchema)]
+pub struct GitEvidenceView {
+    pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub must_new: Option<String>,
+    pub dispatcher_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_files: Option<usize>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -1098,6 +1145,9 @@ pub struct BatchDispatchItemParams {
     /// Reuse an existing agent handle and worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+    /// Require fresh context for independent acceptance.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub independent_acceptance: bool,
     /// Fork a new agent and worktree from this source agent handle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork: Option<String>,

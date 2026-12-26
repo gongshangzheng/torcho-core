@@ -1,26 +1,82 @@
+use super::delegate::retarget as reuse;
 use super::*;
-
-struct IdleRun {
-    run_id: String,
-    agent_uuid: String,
-    attempt: u32,
-    workspace_path: String,
-    common_dir: String,
-    rounds: usize,
-    lease_unique: bool,
-    write_domain_clear: bool,
-}
+use crate::orchestration::retarget::{observe_branch_difference, observe_pi_session, observe_worktree};
 
 pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<RunListResult, RpcError> {
     hydrate_runs(core)?;
     let state = p.state.as_deref();
     let run_id = p.run_id.as_deref();
-    let mut requested = p.paths.clone();
-    if let Some(prompt) = p.prompt.as_deref() {
-        requested.extend(crate::orchestration::retarget::extract_prompt_paths(prompt));
-    }
-    let target_paths: Vec<String> =
-        requested.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let target = match (p.change.as_deref(), p.leaf_id.as_deref(), p.checkout.as_deref()) {
+        (None, None, _) => None,
+        (Some(change), Some(selector), Some(checkout)) => {
+            let caller_role = gate(
+                core,
+                p.coordinator_token.as_deref(),
+                p.run_capability.as_deref(),
+                p.run_generation,
+                p.caller.as_deref(),
+                Operation::Delegate,
+            )?;
+            let (caller_agent, caller_workspace) = {
+                let st = core.lock();
+                let caller_run = invoking_run(&st, p.run_capability.as_deref(), p.run_generation);
+                if let Some(permission) = caller_role {
+                    let work_role = caller_run.map(crate::orchestration::roles::recorded_work_role).transpose()?;
+                    if !work_role.is_some_and(|work_role| {
+                        crate::orchestration::roles::caller_delegation_keys(work_role, permission).0
+                    }) {
+                        return Err(RpcError::new(
+                            "permission_denied",
+                            "reuse recommendations require can_delegate",
+                            "ask a caller with delegation permission to inspect candidates",
+                        ));
+                    }
+                }
+                (
+                    caller_run.map(|run| run.agent_uuid.clone()),
+                    caller_run.and_then(|run| {
+                        st.orchestration
+                            .core
+                            .state()
+                            .agents
+                            .get(&run.agent_uuid)?
+                            .worktree_uuid
+                            .as_ref()
+                            .filter(|workspace_id| run.workspace_id.as_ref() == Some(*workspace_id))
+                            .and_then(|workspace_id| st.orchestration.workspaces.workspaces.get(workspace_id))
+                            .cloned()
+                    }),
+                )
+            };
+            let checkout = Path::new(checkout);
+            let leaf = reuse::task_leaf(checkout, change, selector).await?;
+            let claim = crate::orchestration::run::ClaimSnapshot::from_graph(&graph::Claim::of(&leaf));
+            let authority = load_authority_store(&orch_dir(core))?;
+            let caller_write_ok = caller_agent
+                .as_deref()
+                .is_none_or(|caller_agent| reuse::check_write_scope(&authority, caller_agent, &claim).is_ok());
+            let common = crate::orchestration::git::common_dir(checkout).await?;
+            let allowed = core.startup_reconciled() && caller_write_ok && !p.independent_acceptance;
+            let dispatcher = if !allowed || claim.files.is_empty() {
+                None
+            } else if let Some(workspace) = caller_workspace {
+                let path = PathBuf::from(workspace.path);
+                dispatcher_branch(&path, &common, Some(&workspace.branch)).await
+            } else if caller_agent.is_none() {
+                dispatcher_branch(checkout, &common, None).await
+            } else {
+                None
+            };
+            let view = ReuseTargetView {
+                change: change.to_string(),
+                leaf_id: leaf.id.clone(),
+                files_declared: !leaf.files.is_empty(),
+                independent_acceptance: p.independent_acceptance,
+            };
+            Some((view, claim, authority, common, allowed, dispatcher))
+        }
+        _ => return Err(RpcError::invalid_params("reuse recommendations require --checkout, --change and --leaf-id")),
+    };
     let (pending_handover, mut runs, idle_runs) = {
         let st = core.lock();
         let mut pending_runs: Vec<&Run> = st
@@ -73,126 +129,146 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             views.push(super::batch_read::node_run_snapshot(&st, node).full);
         }
 
-        let mut idle_runs = Vec::new();
+        let mut latest: BTreeMap<&str, &Run> = BTreeMap::new();
         for record in st.orchestration.core.runs().values() {
-            let idle = st
-                .orchestration
-                .core
-                .state()
-                .agents
-                .get(&record.agent_uuid)
-                .is_some_and(|agent| agent.state == crate::orchestration::core_sm::AgentState::Idle);
-            if !idle
-                || !st.orchestration.core.is_current_attempt(record)
+            let previous = latest.entry(record.agent_uuid.as_str()).or_insert(record);
+            if previous.attempt < record.attempt {
+                *previous = record;
+            }
+        }
+        let mut idle_runs = Vec::new();
+        for record in latest.into_values() {
+            let Some(agent) = st.orchestration.core.state().agents.get(&record.agent_uuid) else {
+                continue;
+            };
+            if agent.state != crate::orchestration::core_sm::AgentState::Idle
                 || !st.orchestration.core.run_state(record).is_terminal()
             {
                 continue;
             }
-            let Some(workspace) =
-                record.workspace_id.as_deref().and_then(|id| st.orchestration.workspaces.workspaces.get(id))
+            let Some(workspace) = agent
+                .worktree_uuid
+                .as_deref()
+                .filter(|id| record.workspace_id.as_deref() == Some(*id))
+                .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
             else {
                 continue;
             };
-            let lease_holder =
-                record.workspace_id.as_deref().and_then(|id| st.orchestration.core.state().worktree_bindings.get(id));
-            let other_holder = st.orchestration.core.state().agents.values().any(|other| {
-                other.agent_uuid != record.agent_uuid
-                    && record.workspace_id.is_some()
-                    && other.worktree_uuid == record.workspace_id
-            });
-            let lease_unique = lease_holder.is_some_and(|holder| holder == &record.agent_uuid) && !other_holder;
-            let write_domain_clear = !st.orchestration.core.runs().values().any(|active| {
-                if !st.orchestration.core.is_current_attempt(active)
-                    || st.orchestration.core.run_state(active).is_terminal()
-                    || active.run_id == record.run_id
-                {
-                    return false;
-                }
-                let candidate_claim_conflict = match (&active.claim, &record.claim) {
-                    (Some(left), Some(right)) => {
-                        crate::orchestration::retarget::claims_overlap(&left.files, &right.files)
-                            || left.resources.iter().any(|resource| right.resources.contains(resource))
-                    }
-                    _ => false,
-                };
-                let requested_claim_conflict = !target_paths.is_empty()
-                    && active.claim.as_ref().is_some_and(|claim| {
-                        crate::orchestration::retarget::claims_overlap(&claim.files, &target_paths)
-                    });
-                active.workspace_id == record.workspace_id || candidate_claim_conflict || requested_claim_conflict
-            });
-            idle_runs.push(IdleRun {
-                run_id: record.run_id.clone(),
-                agent_uuid: record.agent_uuid.clone(),
-                attempt: record.attempt,
-                workspace_path: workspace.path.clone(),
-                common_dir: workspace.common_dir.clone(),
-                rounds: record.rounds.len(),
-                lease_unique,
-                write_domain_clear,
-            });
+            idle_runs.push((agent.clone(), workspace.clone(), record.run_id.clone(), record.attempt));
         }
         (pending_handover, views, idle_runs)
     };
 
-    let mut observed = Vec::with_capacity(idle_runs.len());
-    for candidate in idle_runs {
-        let observation = crate::orchestration::retarget::observe_worktree(&candidate.workspace_path).await;
-        observed.push((candidate, observation));
-    }
-    for view in &mut runs {
-        if let Some((_, observation)) =
-            observed.iter().find(|(candidate, _)| candidate.run_id == view.run_id && candidate.attempt == view.attempt)
+    let mut reuse_candidates: Vec<ReuseCandidateView> = Vec::new();
+    for (agent, workspace, run_id, attempt) in idle_runs {
+        if (target.is_none() || p.full)
+            && let Some(view) = runs.iter_mut().find(|view| view.run_id == run_id && view.attempt == attempt)
         {
-            view.latest_commit = observation.latest_commit.as_ref().map(|commit| crate::api::types::LatestCommitView {
-                short: commit.short.clone(),
-                subject: commit.subject.clone(),
-            });
-            view.hot_dirs = observation.hot_dirs.clone();
-            view.hot_info_error = observation.error.clone();
+            let observation = observe_worktree(&workspace.path).await;
+            view.latest_commit = observation
+                .latest_commit
+                .map(|commit| crate::api::types::LatestCommitView { short: commit.short, subject: commit.subject });
+            view.hot_dirs = observation.hot_dirs;
+            view.hot_info_error = observation.error;
         }
-    }
-
-    let mut reuse_candidates = Vec::new();
-    if !target_paths.is_empty() || p.independent_acceptance || p.checkout.is_some() {
-        let checkout_common = match p.checkout.as_deref() {
-            Some(path) => crate::orchestration::git::common_dir(Path::new(path)).await.ok(),
-            None => None,
+        let Some((_, claim, authority, common, true, dispatcher)) = target.as_ref() else {
+            continue;
         };
-        let facts: Vec<crate::orchestration::retarget::CandidateFacts> = observed
-            .iter()
-            .filter(|(candidate, _)| candidate.lease_unique && candidate.write_domain_clear)
-            .filter(|(_, observation)| observation.error.is_none())
-            .filter(|(candidate, _)| {
-                checkout_common.as_ref().is_none_or(|common| {
-                    crate::orchestration::workspace::canonical_or_self(Path::new(&candidate.common_dir))
-                        == crate::orchestration::workspace::canonical_or_self(common)
-                })
+        if reuse::check_write_scope(authority, &agent.agent_uuid, claim).is_err() {
+            continue;
+        }
+        let Ok(dirty) = reuse::worktree_dirty(&workspace).await else { continue };
+        let admitted = {
+            let st = core.lock();
+            st.orchestration.core.state().agents.get(&agent.agent_uuid).is_some_and(|current| {
+                current.revision == agent.revision
+                    && st
+                        .orchestration
+                        .workspaces
+                        .workspaces
+                        .get(&workspace.workspace_id)
+                        .is_some_and(|current| current.generation == workspace.generation)
+                    && reuse::admit(&st, current, &workspace, common, claim, &dirty, false).is_ok()
             })
-            .map(|(candidate, observation)| crate::orchestration::retarget::CandidateFacts {
-                run_id: candidate.run_id.clone(),
-                agent_uuid: candidate.agent_uuid.clone(),
-                attempt: candidate.attempt,
-                changed_paths: observation.changed_paths.clone(),
-                hot_dirs: observation.hot_dirs.clone(),
-                rounds: candidate.rounds,
+        };
+        if !admitted {
+            continue;
+        }
+        let paths = &claim.files;
+        let session = agent.session.clone();
+        let read = if paths.is_empty() {
+            crate::orchestration::retarget::ReadEvidence { status: "not_requested".into(), ..Default::default() }
+        } else {
+            let path = PathBuf::from(&workspace.path);
+            let targets = paths.to_vec();
+            let directory = core.paths.state.clone();
+            let agent_uuid = agent.agent_uuid.clone();
+            tokio::task::spawn_blocking(move || {
+                observe_pi_session(session.as_ref(), &directory, &agent_uuid, &path, &targets)
             })
-            .collect();
-        let task_must_new = p.independent_acceptance.then_some("independent_acceptance");
-        reuse_candidates = crate::orchestration::retarget::rank_reuse_candidates(&target_paths, &facts, task_must_new)
-            .into_iter()
-            .map(|candidate| crate::api::types::ReuseCandidateView {
-                run_id: candidate.run_id,
-                agent_uuid: candidate.agent_uuid,
-                attempt: candidate.attempt,
-                score: candidate.score,
-                matched_paths: candidate.matched_paths,
-                hot_dirs: candidate.hot_dirs,
-                must_new: candidate.must_new.map(str::to_string),
-            })
-            .collect();
+            .await
+            .map_err(|_| RpcError::internal("read evidence observer failed"))?
+        };
+        let mut git = GitEvidenceView { status: "not_requested".into(), ..Default::default() };
+        let (source, score, mut representative_paths) = if read.status == "observed" {
+            git.status = "read_available".into();
+            ("read", read.matched_targets.len(), read.matched_paths)
+        } else if paths.is_empty() {
+            ("none", 0, Vec::new())
+        } else if let Some((branch, commit)) = dispatcher {
+            git.dispatcher_branch = Some(branch.clone());
+            git.candidate_branch = Some(workspace.branch.clone());
+            match observe_branch_difference(Path::new(&workspace.path), &workspace.branch, commit).await {
+                Ok(changed) => {
+                    git.status = "observed".into();
+                    git.changed_files = Some(changed.len());
+                    let (score, _, matched) = crate::orchestration::retarget::match_patterns(paths, &changed);
+                    ("git", score, matched)
+                }
+                Err(_) => {
+                    git.status = "error".into();
+                    ("none", 0, Vec::new())
+                }
+            }
+        } else {
+            git.status = "missing_base".into();
+            ("none", 0, Vec::new())
+        };
+        let matched_paths = p.full.then(|| representative_paths.clone());
+        representative_paths.truncate(3);
+        reuse_candidates.push(ReuseCandidateView {
+            run_id,
+            attempt,
+            agent_uuid: agent.agent_uuid,
+            agent_handle: agent.handle,
+            source: source.into(),
+            score,
+            representative_paths,
+            matched_paths,
+            git,
+            read_status: read.status,
+        });
     }
-    Ok(RunListResult { runs, pending_handover, reuse_candidates })
+    reuse_candidates.sort_by(|left, right| {
+        (right.score > 0 && right.source == "read")
+            .cmp(&(left.score > 0 && left.source == "read"))
+            .then_with(|| right.score.cmp(&left.score))
+            .then_with(|| left.run_id.cmp(&right.run_id))
+    });
+    Ok(RunListResult { runs, pending_handover, reuse_candidates, reuse_target: target.map(|(view, ..)| view) })
+}
+
+async fn dispatcher_branch(path: &Path, common: &Path, expected: Option<&str>) -> Option<(String, String)> {
+    use crate::orchestration::git;
+    if git::common_dir(path).await.ok()?.canonicalize().ok()? != common.canonicalize().ok()? {
+        return None;
+    }
+    let branch = git::current_branch(path).await.ok()?;
+    if branch.is_empty() || expected.is_some_and(|expected| expected != branch) {
+        return None;
+    }
+    let commit = git::verify_commit(path, &format!("refs/heads/{branch}")).await.ok()?;
+    Some((branch, commit))
 }
 
 pub(super) fn get_run(st: &crate::runtime::State, run_id: &str, attempt: u32) -> Result<Run, RpcError> {
