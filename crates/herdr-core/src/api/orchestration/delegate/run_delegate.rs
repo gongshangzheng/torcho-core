@@ -883,6 +883,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 backend: crate::platform::sandbox::backend_name().into(),
                 max_revocation_epoch: plan.max_revocation_epoch,
                 active_grant_ids: plan.active_grant_ids.clone(),
+                plan: Some(plan.clone()),
             },
         );
     }

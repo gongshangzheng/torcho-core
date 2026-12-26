@@ -29,6 +29,82 @@ fn snapshot(grant_ids: Vec<&str>, epoch: u64, rules: Vec<PermissionRule>) -> Rea
 }
 
 #[test]
+fn role_transition_requires_restart_for_unknown_or_stricter_os_plan() {
+    let paths = runtime_paths();
+    let options = SandboxOptions { mode: SandboxMode::WorkspaceWriteOffline, ..Default::default() };
+    let write = SandboxPlan::project(
+        &snapshot(vec!["write"], 1, vec![PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Allow)]),
+        &options,
+        &paths,
+    )
+    .unwrap();
+    let readonly = SandboxPlan::project(&snapshot(vec!["read"], 2, vec![]), &options, &paths).unwrap();
+    let enforced = |plan: Option<SandboxPlan>| EnforcementState::Enforced {
+        backend: "seatbelt".into(),
+        max_revocation_epoch: 1,
+        active_grant_ids: vec!["write".into()],
+        plan,
+    };
+    assert_eq!(
+        role_sandbox_transition(&enforced(Some(write.clone())), &readonly, false),
+        RoleSandboxTransition::RestartRequired
+    );
+    assert_eq!(
+        decide_sandbox_transition(&enforced(Some(write.clone())), &readonly, false),
+        SandboxTransitionAction::StopAndRestart { next_plan: readonly.clone() }
+    );
+    assert_eq!(
+        role_sandbox_transition(&enforced(Some(readonly.clone())), &write, false),
+        RoleSandboxTransition::WidenOnRestart
+    );
+    assert_eq!(
+        decide_sandbox_transition(&enforced(Some(readonly.clone())), &write, false),
+        SandboxTransitionAction::DeferWidening { next_plan: write.clone() }
+    );
+    assert_eq!(role_sandbox_transition(&enforced(Some(write.clone())), &write, false), RoleSandboxTransition::InPlace);
+    assert_eq!(
+        decide_sandbox_transition(&enforced(Some(write.clone())), &write, false),
+        SandboxTransitionAction::KeepRunning
+    );
+    let mut write_newer_epoch = write.clone();
+    write_newer_epoch.max_revocation_epoch = 99;
+    write_newer_epoch.active_grant_ids = vec!["other".into()];
+    assert_eq!(
+        role_sandbox_transition(&enforced(Some(write.clone())), &write_newer_epoch, false),
+        RoleSandboxTransition::InPlace
+    );
+    assert_eq!(role_sandbox_transition(&enforced(None), &readonly, false), RoleSandboxTransition::RestartRequired);
+    assert_eq!(
+        role_sandbox_transition(&EnforcementState::FailedClosed { reason: "boom".into() }, &readonly, false),
+        RoleSandboxTransition::RestartRequired
+    );
+    assert_eq!(
+        role_sandbox_transition(&EnforcementState::Disabled, &readonly, false),
+        RoleSandboxTransition::RestartRequired
+    );
+    let disabled = SandboxPlan::project(&snapshot(vec![], 0, vec![]), &SandboxOptions::default(), &paths).unwrap();
+    assert_eq!(
+        role_sandbox_transition(&EnforcementState::Disabled, &disabled, false),
+        RoleSandboxTransition::RestartRequired
+    );
+    assert_eq!(role_sandbox_transition(&EnforcementState::Disabled, &disabled, true), RoleSandboxTransition::InPlace);
+    assert_eq!(
+        role_sandbox_transition(&enforced(Some(readonly)), &disabled, true),
+        RoleSandboxTransition::WidenOnRestart
+    );
+    let mut with_git = write.clone();
+    with_git.git_commit_enabled = true;
+    assert_eq!(
+        role_sandbox_transition(&enforced(Some(with_git.clone())), &write, false),
+        RoleSandboxTransition::RestartRequired
+    );
+    assert_eq!(
+        role_sandbox_transition(&enforced(Some(write)), &with_git, false),
+        RoleSandboxTransition::WidenOnRestart
+    );
+}
+
+#[test]
 fn workspace_write_projects_bounded_scope_denies_git_and_packed_refs_and_enforces_global_redlines() {
     let paths = runtime_paths();
     let snap = snapshot(

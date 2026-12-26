@@ -162,8 +162,16 @@ impl SandboxRuntimePaths {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum EnforcementState {
     Disabled,
-    Enforced { backend: String, max_revocation_epoch: u64, active_grant_ids: Vec<String> },
-    FailedClosed { reason: String },
+    Enforced {
+        backend: String,
+        max_revocation_epoch: u64,
+        active_grant_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<SandboxPlan>,
+    },
+    FailedClosed {
+        reason: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
@@ -184,6 +192,80 @@ pub struct SandboxPlan {
     pub git_commit_enabled: bool,
     /// D3: `packed-refs` and `packed-refs.lock` stay denied even with `git_commit`.
     pub packed_refs_denied: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoleSandboxTransition {
+    InPlace,
+    WidenOnRestart,
+    RestartRequired,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SandboxTransitionAction {
+    KeepRunning,
+    DeferWidening { next_plan: SandboxPlan },
+    StopAndRestart { next_plan: SandboxPlan },
+}
+
+pub fn role_sandbox_transition(
+    current: &EnforcementState,
+    next: &SandboxPlan,
+    disabled_explicitly_allowed: bool,
+) -> RoleSandboxTransition {
+    let disabled = |plan: &SandboxPlan| plan.effective_mode == SandboxMode::Disabled;
+    if disabled(next) {
+        return if disabled_explicitly_allowed {
+            if matches!(current, EnforcementState::Disabled) {
+                RoleSandboxTransition::InPlace
+            } else {
+                RoleSandboxTransition::WidenOnRestart
+            }
+        } else {
+            RoleSandboxTransition::RestartRequired
+        };
+    }
+    let EnforcementState::Enforced { plan: Some(current), .. } = current else {
+        return RoleSandboxTransition::RestartRequired;
+    };
+    if disabled(current) {
+        return RoleSandboxTransition::RestartRequired;
+    }
+    let mut current = current.clone();
+    let mut next = next.clone();
+    current.max_revocation_epoch = 0;
+    current.active_grant_ids.clear();
+    next.max_revocation_epoch = 0;
+    next.active_grant_ids.clear();
+    if current == next {
+        return RoleSandboxTransition::InPlace;
+    }
+    let mut next_with_current_write = next.clone();
+    next_with_current_write.allow_write.clone_from(&current.allow_write);
+    next_with_current_write.effective_mode = current.effective_mode;
+    next_with_current_write.git_commit_enabled = current.git_commit_enabled;
+    next_with_current_write.allow_outbound_network = current.allow_outbound_network;
+    if current == next_with_current_write
+        && current.allow_write.iter().all(|path| next.allow_write.contains(path))
+        && (!current.git_commit_enabled || next.git_commit_enabled)
+        && (!current.allow_outbound_network || next.allow_outbound_network)
+    {
+        RoleSandboxTransition::WidenOnRestart
+    } else {
+        RoleSandboxTransition::RestartRequired
+    }
+}
+
+pub fn decide_sandbox_transition(
+    current: &EnforcementState,
+    next: &SandboxPlan,
+    disabled_explicitly_allowed: bool,
+) -> SandboxTransitionAction {
+    match role_sandbox_transition(current, next, disabled_explicitly_allowed) {
+        RoleSandboxTransition::InPlace => SandboxTransitionAction::KeepRunning,
+        RoleSandboxTransition::WidenOnRestart => SandboxTransitionAction::DeferWidening { next_plan: next.clone() },
+        RoleSandboxTransition::RestartRequired => SandboxTransitionAction::StopAndRestart { next_plan: next.clone() },
+    }
 }
 
 fn push_unique(target: &mut Vec<PathBuf>, path: PathBuf) {
