@@ -47,13 +47,16 @@ fn reference() -> Reference {
 }
 
 fn flag_value(help: &str, name: &str) -> Option<bool> {
-    help.lines().find_map(|line| {
-        let declaration = line.trim_start();
-        let rest = declaration.strip_prefix(name)?;
-        if !(rest.is_empty() || rest.starts_with([' ', ','])) {
+    help.lines().filter(|line| line.starts_with("  ") && !line.starts_with("        ")).find_map(|line| {
+        let declaration = line.trim().split("  ").next().unwrap();
+        let mut words = declaration.split_whitespace();
+        let first = words.next()?;
+        if !first.starts_with('-') {
             return None;
         }
-        Some(declaration.contains(['<', '[']))
+        let matches = first.trim_end_matches(',') == name
+            || (first.ends_with(',') && words.next().is_some_and(|word| word.trim_end_matches(',') == name));
+        matches.then(|| declaration.contains(['<', '[']))
     })
 }
 

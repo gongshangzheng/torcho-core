@@ -23,7 +23,7 @@ fn scratch() -> PathBuf {
     for dir in ["home", "xdg", "checkout"] {
         fs::create_dir_all(root.join(dir)).expect("scratch dir");
     }
-    root
+    root.canonicalize().expect("canonical scratch dir")
 }
 
 fn run(root: &Path, cwd: &Path, args: &[&str]) -> Output {
