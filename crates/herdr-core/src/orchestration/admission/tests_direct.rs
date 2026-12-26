@@ -594,3 +594,38 @@ fn partial_scope_authority_isolates_allow_ask_and_deny_and_switches_roles_atomic
     assert!(receipt.derived_prompt.contains("切换到验收角色"));
     assert!(receipt.derived_prompt.contains("VerificationPassed (crates/herdr-core)"));
 }
+
+#[test]
+fn self_switch_reparents_to_active_ancestor_and_failure_preserves_old_grant() {
+    use crate::orchestration::authority::{AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, Principal};
+    use crate::orchestration::role_config::templates::{builtin_templates, expand_against_parent};
+
+    let templates = builtin_templates();
+    let owner = Principal::Human("owner".into());
+    let agent = Principal::Agent("agent".into());
+    let mut store = AuthorityStore::new();
+    let root = PermissionGrant {
+        grant_id: "root".into(), parent_grant_id: None, issuer: owner.clone(), grantee: owner,
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: templates["Architect"].rules.iter().map(|(action, tier)| PermissionRule::new(action.clone(), "*", *tier)).collect(),
+        expires_at_ms: Some(10_000), budget_limit: Some(100), revocation_epoch: 0,
+        one_time: false, consumed: false, status: GrantStatus::Active, bound_params_digest: None,
+        preset: Some("Architect".into()), source: Some("builtin".into()), content_digest: None,
+    };
+    store.insert_root_grant(root).unwrap();
+    let current = expand_against_parent(&templates["Architect"], store.grant("root").unwrap(), "current", agent.clone(), "crates", Some(8_000), Some(80), 100).unwrap();
+    store.issue_derived_grant(current, 100).unwrap();
+    let request = RoleSwitchRequest {
+        actor: &agent, target_agent: &agent, parent_grant_id: "current", new_grant_id: "current",
+        template: &templates["Verifier"], scope: "crates/core", expires_at_ms: Some(7_000), budget_limit: Some(50),
+        identity_prompt_override: None, worktree_uuid: None, node_attempt: None, now_ms: 200,
+    };
+    assert!(switch_agent_role_atomic(&mut store, &request).is_err());
+    assert_eq!(store.grant("current").unwrap().status, GrantStatus::Active);
+    let receipt = switch_agent_role_atomic(&mut store, &RoleSwitchRequest { new_grant_id: "next", ..request }).unwrap();
+    assert_eq!(receipt.revoked_grants, vec!["current"]);
+    assert_eq!(store.grant("next").unwrap().parent_grant_id.as_deref(), Some("root"));
+    assert_eq!(store.grant("next").unwrap().status, GrantStatus::Active);
+    store.revoke_grant("root").unwrap();
+    assert_eq!(store.grant("next").unwrap().status, GrantStatus::Revoked);
+}

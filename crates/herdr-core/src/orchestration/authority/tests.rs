@@ -76,6 +76,48 @@ fn tier_ordering_is_deny_gt_ask_gt_allow() {
 }
 
 #[test]
+fn restored_child_requires_an_effective_valid_parent_chain() {
+    let parent = architect_root("parent", agent("parent"));
+    let child = planner_child("parent", "child", agent("parent"), agent("child"));
+    let mut store = AuthorityStore::new();
+    store.restore_grant(child.clone()).unwrap();
+    assert!(store.snapshot_for(&agent("child"), 1).active_grant_ids.is_empty());
+    assert!(matches!(
+        store.evaluate(
+            &agent("child"),
+            ACTION_CODE_WRITE,
+            "crates/herdr-core",
+            AuthorityDomain::ProjectAuthority,
+            None,
+            1
+        ),
+        GateDecision::Deny { .. }
+    ));
+    let mut invalid_parent = parent.clone();
+    invalid_parent.status = GrantStatus::Revoked;
+    store.restore_grant(invalid_parent).unwrap();
+    assert!(store.snapshot_for(&agent("child"), 1).active_grant_ids.is_empty());
+    store.restore_grant(parent).unwrap();
+    assert_eq!(store.snapshot_for(&agent("child"), 1).active_grant_ids, vec!["child"]);
+    assert!(matches!(
+        store.evaluate(
+            &agent("child"),
+            ACTION_CODE_WRITE,
+            "crates/herdr-core",
+            AuthorityDomain::ProjectAuthority,
+            None,
+            1
+        ),
+        GateDecision::Allow { .. }
+    ));
+    let mut cyclic_parent = child;
+    cyclic_parent.parent_grant_id = Some("child".into());
+    cyclic_parent.issuer = cyclic_parent.grantee.clone();
+    store.restore_grant(cyclic_parent).unwrap();
+    assert!(store.snapshot_for(&agent("child"), 1).active_grant_ids.is_empty());
+}
+
+#[test]
 fn attenuation_allows_strict_proper_subset_and_rejects_equal_or_wider() {
     let mut store = AuthorityStore::new();
     let arch = architect_root("g-arch", agent("arch-1"));

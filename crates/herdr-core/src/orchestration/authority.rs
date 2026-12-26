@@ -518,6 +518,56 @@ impl AuthorityStore {
         self.grants.get(grant_id)
     }
 
+    pub fn grant_is_effective(&self, grant_id: &str, now_ms: u64) -> bool {
+        let mut current = grant_id;
+        let mut seen = BTreeSet::new();
+        loop {
+            if !seen.insert(current) {
+                return false;
+            }
+            let Some(grant) = self.grants.get(current).filter(|grant| grant.is_effective_at(now_ms)) else {
+                return false;
+            };
+            let Some(parent_id) = grant.parent_grant_id.as_deref() else {
+                return true;
+            };
+            let Some(parent) = self.grants.get(parent_id) else {
+                return false;
+            };
+            let valid_child = if grant.one_time {
+                grant.issuer == parent.grantee
+                    && grant.revocation_epoch == parent.revocation_epoch
+                    && grant.domain <= parent.domain
+                    && grant
+                        .expires_at_ms
+                        .is_some_and(|expiry| parent.expires_at_ms.is_none_or(|limit| expiry <= limit))
+                    && parent.budget_limit.is_none_or(|limit| grant.budget_limit.is_some_and(|budget| budget <= limit))
+                    && grant.bound_params_digest.is_some()
+                    && grant.rules.len() == 1
+                    && grant.rules.iter().all(|rule| {
+                        rule.tier == PermissionTier::Allow
+                            && !is_global_deny_action(&rule.action)
+                            && parent.rules.iter().any(|parent_rule| {
+                                parent_rule.action == rule.action
+                                    && parent_rule.tier == PermissionTier::Allow
+                                    && scope_covers(&parent_rule.scope, &rule.scope)
+                            })
+                            && !parent.rules.iter().any(|parent_rule| {
+                                parent_rule.action == rule.action
+                                    && parent_rule.tier != PermissionTier::Allow
+                                    && scope_covers(&parent_rule.scope, &rule.scope)
+                            })
+                    })
+            } else {
+                validate_attenuation(parent, grant, now_ms).is_ok()
+            };
+            if parent.one_time || !valid_child {
+                return false;
+            }
+            current = parent_id;
+        }
+    }
+
     pub fn request(&self, request_id: &str) -> Option<&OneTimeGrantRequest> {
         self.pending_requests.get(request_id)
     }
@@ -552,6 +602,13 @@ impl AuthorityStore {
         let Some(parent_id) = child.parent_grant_id.clone() else {
             return Err(RpcError::invalid_params("derived grant requires parent_grant_id"));
         };
+        if !self.grant_is_effective(&parent_id, now_ms) {
+            return Err(RpcError::new(
+                KIND_ATTENUATION_VIOLATION,
+                "parent grant chain is not effective",
+                "use a valid active parent grant chain",
+            ));
+        }
         let Some(parent) = self.grants.get(&parent_id) else {
             return Err(RpcError::new(
                 KIND_ATTENUATION_VIOLATION,
@@ -634,7 +691,7 @@ impl AuthorityStore {
         }
         self.grants
             .values()
-            .filter(|g| g.is_effective_at(now_ms) && !g.one_time && g.domain >= domain)
+            .filter(|g| self.grant_is_effective(&g.grant_id, now_ms) && !g.one_time && g.domain >= domain)
             .filter(|g| {
                 g.rules
                     .iter()
@@ -671,7 +728,7 @@ impl AuthorityStore {
         if let Some(digest) = params_digest {
             if let Some(grant) = self.grants.values().find(|g| {
                 g.one_time
-                    && g.is_effective_at(now_ms)
+                    && self.grant_is_effective(&g.grant_id, now_ms)
                     && &g.grantee == grantee
                     && g.domain >= domain
                     && g.bound_params_digest.as_deref() == Some(digest)
@@ -687,7 +744,11 @@ impl AuthorityStore {
 
         let mut matched: Option<(PermissionTier, String)> = None;
         for grant in self.grants.values() {
-            if grant.one_time || !grant.is_effective_at(now_ms) || &grant.grantee != grantee || grant.domain < domain {
+            if grant.one_time
+                || !self.grant_is_effective(&grant.grant_id, now_ms)
+                || &grant.grantee != grantee
+                || grant.domain < domain
+            {
                 continue;
             }
             for rule in &grant.rules {
@@ -768,7 +829,7 @@ impl AuthorityStore {
         let Some(approver_grant) = self.grants.get(approver_grant_id) else {
             return Err(permission_denied_error(format!("approver grant {approver_grant_id:?} not found")));
         };
-        if !approver_grant.is_effective_at(now_ms)
+        if !self.grant_is_effective(approver_grant_id, now_ms)
             || &approver_grant.grantee != approver
             || approver_grant.one_time
             || approver_grant.domain < req.domain
@@ -817,6 +878,9 @@ impl AuthorityStore {
         now_ms: u64,
     ) -> Result<(), RpcError> {
         let norm_scope = normalize_scope(scope)?;
+        if !self.grant_is_effective(grant_id, now_ms) {
+            return Err(permission_denied_error(format!("one-time grant {grant_id:?} is no longer active")));
+        }
         let Some(grant) = self.grants.get_mut(grant_id) else {
             return Err(permission_denied_error(format!("one-time grant {grant_id:?} not found")));
         };
@@ -882,7 +946,7 @@ impl AuthorityStore {
         let mut folded: BTreeMap<(String, String), PermissionTier> = BTreeMap::new();
 
         for grant in self.grants.values() {
-            if grant.one_time || !grant.is_effective_at(now_ms) || &grant.grantee != principal {
+            if grant.one_time || !self.grant_is_effective(&grant.grant_id, now_ms) || &grant.grantee != principal {
                 continue;
             }
             active_grant_ids.push(grant.grant_id.clone());

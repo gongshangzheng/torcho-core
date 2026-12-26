@@ -18,5 +18,6 @@ Core state-machine actions:
 - Decisions: `torcho decision tree-put/start/answer/escalate/tick/status`.
 - Handoffs: `torcho handoff request ... --mode full_session|compact|portable` and `torcho handoff conversation ...` (agy conversation to a new pi session), plus `torcho handoff launch/get/ls/cancel`.
 - Groups: `torcho group create`, `torcho group claim`, `torcho group send`, `torcho group join`, `torcho group roster`, `torcho group state`, `torcho group wait`, `torcho group monitor`. Runs are addressed by `run_uuid`; independent `node_uuid` and `agent_uuid` references are reported in get and wait output.
+- Self check: `torcho role self` inside a run terminal reports the grants in effect; `torcho role catalog` lists resolved role templates.
 
 Keep actions inside the recorded role and write scope, keep parent-child links immutable, and use the decision and group state machines rather than side channels.

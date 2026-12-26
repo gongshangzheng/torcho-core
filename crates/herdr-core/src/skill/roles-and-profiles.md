@@ -41,6 +41,17 @@ roles; `--checkout <path>` reads the profiles of another checkout and `--json`
 emits the same facts structured. A missing profile still shows the built-in
 contract body with profile source `none`.
 
+`torcho role self` is the self-check for a run: it reads the caller's
+`TORCHO_LEASE_TOKEN`/`TORCHO_LEASE_GENERATION`, finds the matching non-terminal
+run, and returns the effective snapshot, the role name, work role and permission
+bound to its effective role grant, the role contract, delegation targets, and an
+executable `--checkout` command. It never accepts a principal string and never
+falls back to the coordinator; outside a run terminal it returns
+`permission_denied`.
+`torcho role catalog --checkout <path>` lists built-in templates and user and
+checkout `roles.json` entries without `identity_prompt` or `roles/*.md` profiles.
+Labels and prompt text are display data.
+
 A bare skill entry resolves in the fixed order
 `<checkout>/.agents/skills/<name>`, `<checkout>/.pi/skills/<name>`,
 `$HOME/.pi/agent/skills/<name>`, and `$HOME/.agents/skills/<name>`; the first
@@ -137,7 +148,9 @@ grant or expand authority. Permissions follow three tiers: `allow` proceeds,
 temporary grant upon approval, and `deny` returns `permission_denied`
 immediately and cannot be requested. Use `torcho authority` (`list`, `revoke`, `approve`, `role-switch`, `snapshot`),
 `torcho authority roles --role-file <path>`, and `torcho authority roles --role-json <json>` to inspect
-or manage grants and templates. `.torcho/` is gitignored by default (users who track planning specs may add `!.torcho/tspec/` to their own `.gitignore`; torcho itself never edits `.gitignore`);
+or manage grants and templates. Use `torcho role catalog` to list every resolved role and
+`torcho role self` inside a run to read the grants actually in effect.
+`.torcho/` is gitignored by default (users who track planning specs may add `!.torcho/tspec/` to their own `.gitignore`; torcho itself never edits `.gitignore`);
 `.torcho/groups/` holds readable message history only, while runtime cursors,
 locks, inboxes, and credentials stay in `~/.local/state/herdr-core/`.
 Cross-peer commands compare logical digests of `roles.json` and

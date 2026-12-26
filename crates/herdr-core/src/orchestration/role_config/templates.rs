@@ -9,7 +9,7 @@ use crate::orchestration::authority::{
     validate_attenuation,
 };
 use crate::orchestration::role_config::{KIND_INVALID_ROLE_PROFILE, Roots};
-use crate::orchestration::roles::WorkRole;
+use crate::orchestration::roles::{Operation, WorkRole, holds};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -51,11 +51,20 @@ pub struct RoleTemplateJson {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedRoleTemplate {
     pub name: String,
+    pub work_roles: std::collections::BTreeSet<String>,
     pub rules: BTreeMap<String, PermissionTier>,
     pub identity_prompt: Option<String>,
     pub source: &'static str,
     pub content_digest: String,
     pub preset: Option<String>,
+}
+
+impl ResolvedRoleTemplate {
+    pub fn work_role(&self) -> Option<WorkRole> {
+        let mut roles = self.work_roles.iter();
+        let role = WorkRole::parse(roles.next()?).ok()?;
+        roles.next().is_none().then_some(role)
+    }
 }
 
 pub enum DispatchRoleInput<'a> {
@@ -190,7 +199,14 @@ fn preset_rules(name: &str) -> Option<(BTreeMap<String, PermissionTier>, &'stati
         ),
         _ => return None,
     };
-    let map = rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    let mut map: BTreeMap<String, PermissionTier> = rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    let work_role = WorkRole::parse(&name.to_ascii_lowercase()).expect("built-in role is valid");
+    for operation in Operation::ALL {
+        map.insert(
+            operation.grant_action().into(),
+            if holds(work_role.default_permission(), operation) { Allow } else { Deny },
+        );
+    }
     Some((map, prompt))
 }
 
@@ -226,6 +242,7 @@ pub fn builtin_templates() -> BTreeMap<String, ResolvedRoleTemplate> {
             name.into(),
             ResolvedRoleTemplate {
                 name: name.into(),
+                work_roles: [name.to_ascii_lowercase()].into_iter().collect(),
                 rules,
                 identity_prompt: Some(prompt.into()),
                 source: SOURCE_BUILTIN,
@@ -235,6 +252,20 @@ pub fn builtin_templates() -> BTreeMap<String, ResolvedRoleTemplate> {
         );
     }
     out
+}
+
+pub fn role_catalog(roots: &Roots) -> Result<BTreeMap<String, ResolvedRoleTemplate>, RpcError> {
+    let mut catalog = builtin_templates();
+    if let Some(user_path) = user_roles_json_path(roots) {
+        for tpl in parse_roles_file(&user_path, &catalog, SOURCE_USER_ROLES_JSON)? {
+            catalog.insert(tpl.name.clone(), tpl);
+        }
+    }
+    let repo_path = repo_roles_json_path(roots);
+    for tpl in parse_roles_file(&repo_path, &catalog, SOURCE_REPO_ROLES_JSON)? {
+        catalog.insert(tpl.name.clone(), tpl);
+    }
+    Ok(catalog)
 }
 
 pub fn fold_template_rules(layers: &[&BTreeMap<String, PermissionTier>]) -> BTreeMap<String, PermissionTier> {
@@ -285,6 +316,7 @@ fn compile_entry(
     let digest = canonical_digest(&entry);
     let mut base_maps: Vec<BTreeMap<String, PermissionTier>> = Vec::new();
     let mut has_preset = false;
+    let mut work_roles = std::collections::BTreeSet::new();
     let mut refs = Vec::new();
     if let Some(base) = &entry.permissions.base {
         refs.push(base.as_str());
@@ -297,6 +329,7 @@ fn compile_entry(
             return Err(template_error(label, format!("unknown base preset {r:?}")));
         };
         has_preset = true;
+        work_roles.extend(found.work_roles.iter().cloned());
         base_maps.push(found.rules.clone());
     }
     base_maps.push(entry.permissions.rules);
@@ -305,6 +338,7 @@ fn compile_entry(
     let preset = if has_preset { Some(entry.name.clone()) } else { None };
     Ok(ResolvedRoleTemplate {
         name: entry.name,
+        work_roles,
         rules,
         identity_prompt: entry.identity_prompt,
         source,
@@ -350,16 +384,7 @@ pub fn resolve_role_template(
     roots: &Roots,
     dispatch: Option<DispatchRoleInput<'_>>,
 ) -> Result<ResolvedRoleTemplate, RpcError> {
-    let mut catalog = builtin_templates();
-    if let Some(user_path) = user_roles_json_path(roots) {
-        for tpl in parse_roles_file(&user_path, &catalog, SOURCE_USER_ROLES_JSON)? {
-            catalog.insert(tpl.name.clone(), tpl);
-        }
-    }
-    let repo_path = repo_roles_json_path(roots);
-    for tpl in parse_roles_file(&repo_path, &catalog, SOURCE_REPO_ROLES_JSON)? {
-        catalog.insert(tpl.name.clone(), tpl);
-    }
+    let mut catalog = role_catalog(roots)?;
     if let Some(input) = dispatch {
         return match input {
             DispatchRoleInput::RoleFile(path) => {

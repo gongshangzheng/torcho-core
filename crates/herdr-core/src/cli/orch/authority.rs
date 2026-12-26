@@ -166,7 +166,9 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
             }
             let actor = parse_principal(&args.actor)?;
             let target_agent = parse_principal(&args.target_agent)?;
-            let checkout = args.checkout.unwrap_or_else(|| PathBuf::from("."));
+            let requested_checkout = args.checkout.unwrap_or_else(|| PathBuf::from("."));
+            let checkout = crate::orchestration::role_config::absolute_checkout(&requested_checkout)?;
+            let self_check_command = crate::orchestration::role_config::self_check_command(&checkout);
             if paths.socket.exists() {
                 let mut params = json!({
                     "actor": actor,
@@ -196,7 +198,13 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
                 let summary = human.clone();
                 return Ok(Out {
                     human,
-                    json: json!({"ok": true, "summary": summary, "new_grant_id": value["new_grant_id"]}),
+                    json: json!({
+                        "ok": true,
+                        "summary": summary,
+                        "role_name": value["role_name"],
+                        "new_grant_id": value["new_grant_id"],
+                        "self_check_command": value["self_check_command"],
+                    }),
                 });
             }
             let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
@@ -206,6 +214,10 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
                 _ => None,
             };
             let template = resolve_role_template(&args.role_name, &roots, dispatch)?;
+            let Some(work_role) = template.work_role() else {
+                return Err(RpcError::invalid_params("role template must resolve to exactly one built-in work role"));
+            };
+            let profile = crate::orchestration::role_config::resolve(work_role, &roots)?;
             let (mut file, mut store) = load_local_authority_store(&dir)?;
             let receipt = crate::orchestration::admission::switch_agent_role_atomic(
                 &mut store,
@@ -232,6 +244,16 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
             if let Some(new_grant) = store.grant(&receipt.new_grant_id).cloned() {
                 file.grants.insert(receipt.new_grant_id.clone(), new_grant);
             }
+            file.role_grants.insert(
+                receipt.new_grant_id.clone(),
+                crate::orchestration::types::RoleGrant {
+                    role_name: template.name.clone(),
+                    work_role: work_role.name().into(),
+                    permission: profile.permission,
+                    scope: crate::orchestration::authority::normalize_scope(&args.scope)?,
+                    role_contract: profile.body,
+                },
+            );
             let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir)
                 .map_err(|e| RpcError::internal(format!("cannot open authority writer: {e}")))?;
             persistence.save_deferred(file);
@@ -257,11 +279,16 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
                 &args.role_name,
                 false,
                 Some(error),
+                &self_check_command,
             );
             let value = json!({
+                "role_name": template.name,
+                "work_role": work_role.name(),
+                "permission": profile.permission.name(),
                 "revoked_grants": receipt.revoked_grants,
                 "new_grant_id": receipt.new_grant_id,
                 "derived_prompt": receipt.derived_prompt,
+                "self_check_command": self_check_command.clone(),
                 "worktree_uuid_preserved": receipt.worktree_uuid_preserved,
                 "node_attempt_preserved": receipt.node_attempt_preserved,
                 "notification_delivered": false,
@@ -275,6 +302,8 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
             let compact = json!({
                 "ok": true,
                 "summary": summary,
+                "role_name": value["role_name"],
+                "self_check_command": self_check_command,
                 "new_grant_id": value["new_grant_id"],
                 "uncertain_in_flight": value["uncertain_in_flight"],
             });

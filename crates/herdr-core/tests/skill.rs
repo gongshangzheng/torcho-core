@@ -79,6 +79,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho group create",
         "torcho group send",
         "torcho group roster",
+        "torcho role self",
     ] {
         assert!(stub.contains(needle), "the stub misses {needle:?}");
     }
@@ -90,7 +91,6 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho agent list",
         "torcho id",
         "torcho swarm",
-        "torcho role",
         "torcho decide",
         "torcho report",
         "torcho board",
@@ -199,6 +199,7 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "torcho group state",
         "torcho group wait",
         "torcho group monitor",
+        "torcho role self",
         "decision pending:",
         "needs_authority",
         "Conclusion:",
@@ -207,7 +208,7 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
     ] {
         assert!(SKILL.contains(needle), "model-facing manual misses {needle:?}");
     }
-    for forbidden in ["torcho recover", "torcho agent list", "torcho swarm", "torcho role", "torcho report"] {
+    for forbidden in ["torcho recover", "torcho agent list", "torcho swarm", "torcho report"] {
         assert!(!SKILL.contains(forbidden), "model-facing manual leaks {forbidden:?}");
     }
     for needle in ["--all", "--lines all", "--max-width 0", "--full"] {
@@ -286,6 +287,9 @@ fn swarm_reference_documents_native_board_semantics() {
 #[test]
 fn role_reference_skill_search_order_matches_the_code_order() {
     let reference = ROLES_AND_PROFILES;
+    for needle in ["torcho role self", "torcho role catalog", "role grant"] {
+        assert!(reference.contains(needle), "role reference misses self-check text {needle:?}");
+    }
     let ordered = [
         "<checkout>/.agents/skills/<name>",
         "<checkout>/.pi/skills/<name>",
@@ -311,7 +315,6 @@ fn model_facing_manuals_omit_operator_commands() {
             "torcho recover",
             "torcho agent list",
             "torcho swarm",
-            "torcho role",
             "torcho decide",
             "torcho id",
             "torcho board",

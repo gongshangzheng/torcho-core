@@ -114,6 +114,20 @@ pub fn switch_agent_role_atomic(
     let Some(parent) = store.grant(req.parent_grant_id).cloned() else {
         return Err(permission_denied_error(format!("parent grant {:?} not found", req.parent_grant_id)));
     };
+    if !store.grant_is_effective(req.parent_grant_id, req.now_ms) {
+        return Err(permission_denied_error("the selected parent grant chain is not effective"));
+    }
+    if parent.grantee != *req.actor || parent.one_time {
+        return Err(permission_denied_error("the actor must hold the selected durable parent grant"));
+    }
+    let target_grants = store.snapshot_for(req.target_agent, req.now_ms).active_grant_ids;
+    if target_grants.len() > 1 || (parent.grantee == *req.target_agent && target_grants != [parent.grant_id.clone()]) {
+        return Err(RpcError::new(
+            "ambiguous_target_grant",
+            "the target does not have one unambiguous current role grant",
+            "resolve the target grant before switching roles",
+        ));
+    }
     match store.evaluate(req.actor, "role:switch_child", req.scope, parent.domain, None, req.now_ms) {
         GateDecision::Allow { .. } => {}
         GateDecision::Ask { wait_owner, .. } => {
@@ -126,7 +140,7 @@ pub fn switch_agent_role_atomic(
         GateDecision::Deny { reason, .. } => return Err(permission_denied_error(reason)),
     }
 
-    let new_grant = expand_against_parent(
+    let mut new_grant = expand_against_parent(
         req.template,
         &parent,
         req.new_grant_id,
@@ -137,22 +151,36 @@ pub fn switch_agent_role_atomic(
         req.now_ms,
     )?;
 
-    let old_grant_ids: Vec<String> = store.snapshot_for(req.target_agent, req.now_ms).active_grant_ids;
+    if parent.grantee == *req.target_agent {
+        let ancestor_id = parent
+            .parent_grant_id
+            .as_deref()
+            .ok_or_else(|| permission_denied_error("self-switch requires an active parent above the current grant"))?;
+        let ancestor = store
+            .grant(ancestor_id)
+            .ok_or_else(|| permission_denied_error("self-switch ancestor grant was not found"))?;
+        new_grant.parent_grant_id = Some(ancestor.grant_id.clone());
+        new_grant.issuer = ancestor.grantee.clone();
+        new_grant.revocation_epoch = ancestor.revocation_epoch;
+        validate_attenuation(ancestor, &new_grant, req.now_ms)?;
+    }
+
+    let mut next_store = store.clone();
     let mut revoked_grants = Vec::new();
-    for old_id in old_grant_ids {
-        if let Ok(outcome) = store.revoke_grant(&old_id) {
-            for id in outcome.revoked_grants {
-                if !revoked_grants.contains(&id) {
-                    revoked_grants.push(id);
-                }
+    for old_id in target_grants {
+        let outcome = next_store.revoke_grant(&old_id)?;
+        for id in outcome.revoked_grants {
+            if !revoked_grants.contains(&id) {
+                revoked_grants.push(id);
             }
         }
     }
 
-    store.issue_derived_grant(new_grant, req.now_ms)?;
-    let snapshot = store.snapshot_for(req.target_agent, req.now_ms);
+    next_store.issue_derived_grant(new_grant, req.now_ms)?;
+    let snapshot = next_store.snapshot_for(req.target_agent, req.now_ms);
     let prompt_framing = req.identity_prompt_override.or(req.template.identity_prompt.as_deref());
     let derived_prompt = render_permission_prompt(&snapshot, prompt_framing);
+    *store = next_store;
 
     Ok(RoleSwitchReceipt {
         revoked_grants,
@@ -168,19 +196,28 @@ pub fn role_switch_notification(
     new_grant_id: &str,
     revoked_count: usize,
     derived_prompt: &str,
+    self_check_command: &str,
 ) -> String {
     format!(
-        "[torcho] role switched to {role_name} (new grant {new_grant_id}, revoked {revoked_count} old grant(s)). Keep your existing context and follow the updated role prompt and permissions:\n{derived_prompt}"
+        "[torcho] role switched to {role_name} (new grant {new_grant_id}, revoked {revoked_count} old grant(s)). Keep your existing context and follow the updated role prompt and permissions:\n{derived_prompt}\n\nRun self-check: {self_check_command}"
     )
 }
 
-pub fn role_switch_confirmation(target: &str, role_name: &str, delivered: bool, error: Option<&str>) -> String {
-    if delivered {
+pub fn role_switch_confirmation(
+    target: &str,
+    role_name: &str,
+    delivered: bool,
+    error: Option<&str>,
+    self_check_command: &str,
+) -> String {
+    let mut text = if delivered {
         format!("Role switched to {role_name}; new role prompt and role-switch notification sent to {target}.")
     } else {
         let reason = error.unwrap_or("unknown delivery error");
         format!(
             "Role switched to {role_name}, permissions are active, but role-switch notification was not delivered to {target}: {reason}."
         )
-    }
+    };
+    text.push_str(&format!("\nRun self-check: {self_check_command}"));
+    text
 }

@@ -336,6 +336,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
 }
 
 pub mod agent_list;
+mod authority_role;
 pub(in crate::api) mod batch_dispatch;
 pub(in crate::api) mod batch_read;
 mod core_sm_api;
@@ -351,6 +352,7 @@ mod window;
 mod workspace;
 
 pub(in crate::api) use agent_list::agent_list;
+pub(in crate::api) use authority_role::*;
 pub(in crate::api) use core_sm_api::{
     decision_answer, decision_escalate, decision_start, decision_status, decision_tick, decision_tree_put, group_claim,
     group_create,
@@ -443,19 +445,7 @@ pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<grap
 
 fn load_authority_store(dir: &Path) -> Result<crate::orchestration::authority::AuthorityStore, RpcError> {
     let file = crate::orchestration::persistence::load_authority(dir)?;
-    let mut store = crate::orchestration::authority::AuthorityStore::new();
-    for grant in file.grants.into_values() {
-        store.restore_grant(grant)?;
-    }
-    for req in file.pending_requests.into_values() {
-        let _ = store.submit_request(req);
-    }
-    for (node_id, writers) in file.node_writers {
-        for writer in writers {
-            store.record_code_write(&node_id, &crate::orchestration::authority::Principal::Agent(writer));
-        }
-    }
-    Ok(store)
+    authority_store_from_file(&file)
 }
 
 fn save_authority_file(dir: &Path, file: crate::orchestration::types::AuthorityFile) -> Result<(), RpcError> {
@@ -701,87 +691,6 @@ pub(super) fn authority_approve_at(dir: &Path, p: AuthorityApproveParams) -> Res
     Ok(AuthorityApproveResult { grant })
 }
 
-pub(super) fn authority_role_switch_at(
-    dir: &Path,
-    p: AuthorityRoleSwitchParams,
-) -> Result<AuthorityRoleSwitchResult, RpcError> {
-    use crate::orchestration::role_config::templates::{DispatchRoleInput, resolve_role_template};
-    if p.role_file.is_some() && p.role_json.is_some() {
-        return Err(RpcError::invalid_params("pass either role_file or role_json, not both"));
-    }
-    let checkout = p.checkout.as_deref().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
-    let dispatch = match (p.role_file.as_deref(), p.role_json.as_deref()) {
-        (Some(path), None) => Some(DispatchRoleInput::RoleFile(Path::new(path))),
-        (None, Some(json)) => Some(DispatchRoleInput::InlineJson(json)),
-        _ => None,
-    };
-    let template = resolve_role_template(&p.role_name, &roots, dispatch)?;
-    let mut file = crate::orchestration::persistence::load_authority(dir)?;
-    let mut store = load_authority_store(dir)?;
-    let now = p.now_ms.unwrap_or_else(now_ms);
-    let receipt = crate::orchestration::admission::switch_agent_role_atomic(
-        &mut store,
-        &crate::orchestration::admission::RoleSwitchRequest {
-            actor: &p.actor,
-            target_agent: &p.target_agent,
-            parent_grant_id: &p.parent_grant_id,
-            new_grant_id: &p.new_grant_id,
-            template: &template,
-            scope: &p.scope,
-            expires_at_ms: p.expires_at_ms,
-            budget_limit: p.budget_limit,
-            identity_prompt_override: p.identity_prompt.as_deref(),
-            worktree_uuid: p.worktree_uuid.as_deref(),
-            node_attempt: p.node_attempt,
-            now_ms: now,
-        },
-    )?;
-    for id in &receipt.revoked_grants {
-        if let Some(updated) = store.grant(id).cloned() {
-            file.grants.insert(id.clone(), updated);
-        }
-    }
-    if let Some(new_grant) = store.grant(&receipt.new_grant_id).cloned() {
-        file.grants.insert(receipt.new_grant_id.clone(), new_grant);
-    }
-    save_authority_file(dir, file)?;
-    append_authority_audit(
-        dir,
-        &crate::orchestration::audit::AuthorityAuditEvent::RoleSwitched {
-            agent_uuid: p.target_agent.agent_uuid().unwrap_or_default().into(),
-            actor: p.actor,
-            from_preset: None,
-            to_preset: template.preset.clone(),
-            source: template.source.into(),
-            content_digest: Some(template.content_digest),
-            revoked_grants: receipt.revoked_grants.clone(),
-            new_grant_ids: vec![receipt.new_grant_id.clone()],
-            ms: now,
-        },
-    )?;
-    let target_label = match &p.target_agent {
-        crate::orchestration::authority::Principal::Agent(id) => format!("agent:{id}"),
-        crate::orchestration::authority::Principal::Human(id) => format!("human:{id}"),
-    };
-    let message = crate::orchestration::admission::role_switch_confirmation(
-        &target_label,
-        &p.role_name,
-        false,
-        Some("notification pending runtime delivery"),
-    );
-    Ok(AuthorityRoleSwitchResult {
-        revoked_grants: receipt.revoked_grants,
-        new_grant_id: receipt.new_grant_id,
-        derived_prompt: receipt.derived_prompt,
-        worktree_uuid_preserved: receipt.worktree_uuid_preserved,
-        node_attempt_preserved: receipt.node_attempt_preserved,
-        notification_delivered: false,
-        notification_error: None,
-        message,
-    })
-}
-
 pub(super) fn authority_snapshot_at(
     dir: &Path,
     p: AuthoritySnapshotParams,
@@ -856,99 +765,6 @@ pub(in crate::api) async fn authority_approve(
         Operation::AuthorityApprove,
     )?;
     authority_approve_at(&orch_dir(core), p)
-}
-
-async fn deliver_role_switch_notification(
-    core: &Core,
-    target_agent: &crate::orchestration::authority::Principal,
-    role_name: &str,
-    new_grant_id: &str,
-    revoked_count: usize,
-    derived_prompt: &str,
-) -> (bool, Option<String>) {
-    let crate::orchestration::authority::Principal::Agent(target_id) = target_agent else {
-        return (false, Some("target principal is human, not a running subagent".into()));
-    };
-    let resolved = {
-        let st = core.lock();
-        let run_terminal = st
-            .orchestration
-            .core
-            .runs()
-            .values()
-            .filter(|r| r.run_id == *target_id && !st.orchestration.core.run_state(r).is_terminal())
-            .max_by_key(|r| r.attempt)
-            .and_then(|r| r.terminal.as_deref());
-        let addr_candidate = run_terminal.unwrap_or(target_id.as_str());
-        let id =
-            crate::addr::local(addr_candidate, &core.info.id, &core.info.name).and_then(|local| st.reg.resolve(local));
-        match id {
-            Ok(id) => {
-                if st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
-                    Ok(id)
-                } else {
-                    Err(format!("target subagent {target_id} terminal is not live"))
-                }
-            }
-            Err(_) => Err(format!("target subagent {target_id} has no live terminal")),
-        }
-    };
-    let id = match resolved {
-        Ok(id) => id,
-        Err(reason) => return (false, Some(reason)),
-    };
-    let notice = crate::orchestration::admission::role_switch_notification(
-        role_name,
-        new_grant_id,
-        revoked_count,
-        derived_prompt,
-    );
-    match core.send(id, &notice, false, None).await {
-        Ok(sent) if sent.started == Some(false) => {
-            (false, Some("the send landed but the terminal did not report a new turn or working status".into()))
-        }
-        Ok(_) => (true, None),
-        Err(err) => (false, Some(err.message)),
-    }
-}
-
-pub(in crate::api) async fn authority_role_switch(
-    core: Ctx<'_>,
-    p: AuthorityRoleSwitchParams,
-) -> Result<AuthorityRoleSwitchResult, RpcError> {
-    gate(
-        core,
-        p.coordinator_token.as_deref(),
-        p.run_capability.as_deref(),
-        p.run_generation,
-        p.caller.as_deref(),
-        Operation::AuthorityRoleSwitch,
-    )?;
-    let target_agent = p.target_agent.clone();
-    let role_name = p.role_name.clone();
-    let mut res = authority_role_switch_at(&orch_dir(core), p)?;
-    let (delivered, error) = deliver_role_switch_notification(
-        core,
-        &target_agent,
-        &role_name,
-        &res.new_grant_id,
-        res.revoked_grants.len(),
-        &res.derived_prompt,
-    )
-    .await;
-    let target_label = match &target_agent {
-        crate::orchestration::authority::Principal::Agent(id) => format!("agent:{id}"),
-        crate::orchestration::authority::Principal::Human(id) => format!("human:{id}"),
-    };
-    res.notification_delivered = delivered;
-    res.notification_error = error.clone();
-    res.message = crate::orchestration::admission::role_switch_confirmation(
-        &target_label,
-        &role_name,
-        delivered,
-        error.as_deref(),
-    );
-    Ok(res)
 }
 
 pub(in crate::api) async fn authority_snapshot(

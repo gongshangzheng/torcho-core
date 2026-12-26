@@ -378,6 +378,16 @@ fn a_role_change_after_admission_is_refused() {
     assert_eq!(underway.role, "worker", "the stated role stands");
 }
 
+#[test]
+fn every_operation_has_a_distinct_explicit_grant_action() {
+    let actions = Operation::ALL.into_iter().map(Operation::grant_action).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(actions.len(), Operation::ALL.len());
+    assert!(actions.iter().all(|action| action.starts_with("operation:")));
+    for template in crate::orchestration::role_config::templates::builtin_templates().values() {
+        assert!(actions.iter().all(|action| template.rules.contains_key(*action)), "{}", template.name);
+    }
+}
+
 fn run_record(survival: crate::orchestration::run::Survival) -> Run {
     let mut record = sample_record(NodeState::Pending);
     record.survival = survival;
