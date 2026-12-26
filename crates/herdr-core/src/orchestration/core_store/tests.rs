@@ -781,6 +781,22 @@ fn agent_row_cas_commits_revocation_epoch_and_sandbox_state_and_persists_round_t
         backend: "seatbelt".into(),
         max_revocation_epoch: 2,
         active_grant_ids: vec!["g-1".into()],
+        plan: Some(crate::orchestration::sandbox::SandboxPlan {
+            effective_mode: crate::orchestration::sandbox::SandboxMode::ReadOnly,
+            allow_read: vec![],
+            deny_read: vec![],
+            reallow_read_files: vec![],
+            reallow_read_dirs: vec![],
+            allow_write: vec!["/dev/null".into()],
+            deny_write: vec![],
+            deny_write_regexes: vec![],
+            allow_outbound_network: false,
+            global_deny_enforced: vec![],
+            max_revocation_epoch: 2,
+            active_grant_ids: vec!["g-1".into()],
+            git_commit_enabled: false,
+            packed_refs_denied: true,
+        }),
     };
     let rev2 = store.update_agent_sandbox_state("root", rev1, enforced.clone()).unwrap();
     assert_eq!(rev2, 2);

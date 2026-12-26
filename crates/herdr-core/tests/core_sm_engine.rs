@@ -499,6 +499,22 @@ fn revocation_epoch_and_sandbox_state_cas_commits_persist() {
         backend: "seatbelt".into(),
         max_revocation_epoch: 3,
         active_grant_ids: vec!["grant-1".into()],
+        plan: Some(herdr_core::orchestration::sandbox::SandboxPlan {
+            effective_mode: herdr_core::orchestration::sandbox::SandboxMode::ReadOnly,
+            allow_read: vec![],
+            deny_read: vec![],
+            reallow_read_files: vec![],
+            reallow_read_dirs: vec![],
+            allow_write: vec!["/dev/null".into()],
+            deny_write: vec![],
+            deny_write_regexes: vec![],
+            allow_outbound_network: false,
+            global_deny_enforced: vec![],
+            max_revocation_epoch: 3,
+            active_grant_ids: vec!["grant-1".into()],
+            git_commit_enabled: false,
+            packed_refs_denied: true,
+        }),
     };
     assert_eq!(store.update_agent_sandbox_state("root", 0, enforced.clone()).unwrap_err().kind, KIND_REVISION_CONFLICT);
     let rev2 = store.update_agent_sandbox_state("root", rev1, enforced.clone()).unwrap();
