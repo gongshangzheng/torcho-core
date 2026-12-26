@@ -28,7 +28,7 @@ fn batch_repo(root: &Path) -> PathBuf {
     let repo = common::orchestration::scratch_repo_with_tspec(root);
     std::fs::write(
         repo.join(".torcho/tspec/changes/demo/tasks.org"),
-        "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf A\n:PROPERTIES:\n:ID: leaf-a\n:END:\nDo A.\n** TODO Demo leaf B\n:PROPERTIES:\n:ID: leaf-b\n:END:\nDo B.\n** TODO Demo leaf C\n:PROPERTIES:\n:ID: leaf-c\n:END:\nDo C.\n",
+        "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: workflow-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf A\n:PROPERTIES:\n:ID: leaf-a\n:END:\nDo A.\n** TODO Demo leaf B\n:PROPERTIES:\n:ID: leaf-b\n:END:\nDo B.\n** TODO Demo leaf C\n:PROPERTIES:\n:ID: leaf-c\n:END:\nDo C.\n",
     )
     .expect("write two-leaf tasks");
     git(&repo, &["add", "."]);

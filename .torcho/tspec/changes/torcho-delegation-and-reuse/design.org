@@ -14,7 +14,7 @@
 - 把 compact 严格限定为 ~handoff --mode compact~ 内部调用的私有 helper ~compact_control~，不暴露顶层 CLI 或 RPC；日常压缩继续用既有 ~send "~/compact"~。
 - Handoff 新增 ~mode~ 与 ~source_session~，Mode A 内部走 ~--fork~ 派发路径，Mode B 内部调用 ~compact_control~。
 - 把“写域对齐复用 idle Agent”限定为默认关闭的实验开关。
-- 为实施提供 ~:FILES:~ 互斥、~:DEPENDS_ON:~ 清晰、带 ~:ACCEPTANCE:~ 的 ~leaf-v1~ 任务图。
+- 为实施提供 ~:FILES:~ 互斥、~:DEPENDS_ON:~ 清晰、带 ~:ACCEPTANCE:~ 的 ~workflow-v1~ 任务图。
 
 ** Non-Goals
 

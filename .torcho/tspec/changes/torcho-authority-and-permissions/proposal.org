@@ -27,4 +27,4 @@
 
 * Impact
 
-本阶段为纯 Org 规划文档落盘，不修改生产代码、OpenRPC 快照、Cargo 构建产物或运行态数据。后续实施阶段由 ~tasks.org~ 中 ~:FILES:~ 严格互斥的 8 个 ~leaf-v1~ 叶子按 5 个波次（Wave 0..4）推进；涉及 Rust 编译与测试的验证须遵守共享 Cargo target 串行执行约定。
+本阶段为纯 Org 规划文档落盘，不修改生产代码、OpenRPC 快照、Cargo 构建产物或运行态数据。后续实施阶段由 ~tasks.org~ 中 ~:FILES:~ 严格互斥的 8 个 ~workflow-v1~ 叶子按 5 个波次（Wave 0..4）推进；涉及 Rust 编译与测试的验证须遵守共享 Cargo target 串行执行约定。

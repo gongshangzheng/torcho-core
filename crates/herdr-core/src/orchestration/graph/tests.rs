@@ -21,7 +21,7 @@ const SHA: &str = "509cdc987f23286acb27696605ab8e40e57f2369fdcf3de7446fda60627f2
 
 fn document(change: &str, nodes: &str) -> String {
     format!(
-        r#"{{"change":"{change}","graph":{{"taskModel":"leaf-v1","sourcePath":"tasks.org","sourceSha256":"{SHA}","nodes":[{nodes}],"diagnostics":[]}},"root":{{"path":"/tmp","source":"nearest"}}}}"#
+        r#"{{"change":"{change}","graph":{{"taskModel":"workflow-v1","sourcePath":"tasks.org","sourceSha256":"{SHA}","nodes":[{nodes}],"diagnostics":[]}},"root":{{"path":"/tmp","source":"nearest"}}}}"#
     )
 }
 

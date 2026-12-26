@@ -5,7 +5,7 @@
 
 本设计重写 item 188 的范围。所有者已正式拍板：仅修改用户可见 Brand 展示与文档，保持 ~crates/herdr-core~、包/库/二进制名 ~herdr-core~、~hc~、~HC_*~、~Herdr Core.app~（~dev.herdr.core~）、~/~/.config/herdr-core~ 以及内部协议名不变。架构前提：~herdr-core~ 在 ~torcho-core~ 内部，~torcho-core~（外露命令 ~torcho~，运行时短命令 ~hc~）是外层壳；内层运行时是 ~herdr-core~。6ca9d6d 的旧规划（crate/二进制/bundle/TCC 全量改名）已被所有者否决并由本设计替换，本地实施分支不进入主干。
 
-本变更不修改任何生产代码、脚本、Schema、已安装应用或系统权限，只交付可审阅的 proposal、design、delta specs 与 leaf-v1 任务图。
+本变更不修改任何生产代码、脚本、Schema、已安装应用或系统权限，只交付可审阅的 proposal、design、delta specs 与 workflow-v1 任务图。
 
 * Goals / Non-Goals
 
@@ -87,7 +87,7 @@
 
 ** 6. 任务分波与文件互斥
 
-~tasks.org~ 用 ~leaf-v1~ 定义 6 个叶子，~:FILES:~ 全局严格互斥：
+~tasks.org~ 用 ~workflow-v1~ 定义 6 个叶子，~:FILES:~ 全局严格互斥：
 - Wave 0（4 个可并行叶子）：叶子 A 负责 ~README.md~；叶子 B 负责 5 个外层文档/权限文案文件；叶子 C 负责 2 个技能存根、~help.txt~ 与 10 个内嵌手册；叶子 D 负责 12 个源码提示语文件。
 - Wave 1（依赖叶子 D 与 C 的文案变更）：叶子 E 更新 2 个测试断言文件。
 - Wave 2（依赖 A、B、C、D、E）：叶子 V 重新生成 ~docs/commands.md~ 与 ~schema/hc.openrpc.json~，新增 ~crates/herdr-core/tests/brand_surface.rs~ 并运行门禁测试。

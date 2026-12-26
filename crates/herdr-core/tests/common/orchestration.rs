@@ -205,7 +205,7 @@ pub fn scratch_repo_with_tspec(root: &Path) -> PathBuf {
     std::fs::write(
         change.join("tasks.org"),
         format!(
-            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {LEAF_ID}\n:END:\nDo the thing.\n"
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: workflow-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {LEAF_ID}\n:END:\nDo the thing.\n"
         ),
     )
     .expect("tasks");

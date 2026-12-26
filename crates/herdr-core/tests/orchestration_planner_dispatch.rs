@@ -52,7 +52,7 @@ fn repo_with_leaf(s: &Session, name: &str, n: u32, hint: Option<&str>) -> (PathB
     std::fs::write(
         change.join("tasks.org"),
         format!(
-            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Leaf {n}\n:PROPERTIES:\n:ID: {id}\n{role_line}:END:\nDo leaf {n}.\n"
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: workflow-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Leaf {n}\n:PROPERTIES:\n:ID: {id}\n{role_line}:END:\nDo leaf {n}.\n"
         ),
     )
     .expect("tasks");

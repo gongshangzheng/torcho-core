@@ -45,7 +45,7 @@ fn scratch_repo_with_two_leaves_sharing_a_prefix(root: &Path) -> std::path::Path
     std::fs::write(
         &tasks,
         format!(
-            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:END:\nDo the thing.\n** TODO Other leaf\n:PROPERTIES:\n:ID: 22222222-3333-4222-8222-222222222222\n:END:\nDo the other thing.\n",
+            "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: workflow-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:END:\nDo the thing.\n** TODO Other leaf\n:PROPERTIES:\n:ID: 22222222-3333-4222-8222-222222222222\n:END:\nDo the other thing.\n",
             common::orchestration::LEAF_ID
         ),
     )
@@ -122,7 +122,7 @@ fn delegate_admits_finished_run_keys_after_verified_and_reaped() {
         std::fs::write(
             &tasks,
             format!(
-                "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: leaf-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:FILES: frontend/src/a.ts\n:END:\nDo the thing.\n",
+                "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: workflow-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n** TODO Demo leaf\n:PROPERTIES:\n:ID: {}\n:FILES: frontend/src/a.ts\n:END:\nDo the thing.\n",
                 common::orchestration::LEAF_ID
             ),
         )

@@ -18,7 +18,7 @@
 - 将角色严格定位于权限模板组合抽象层，使运行时门禁只认授权记录、短提示词只做单向派生，并支持受控的运行时角色切换。
 - 落地 ~allow~ / ~ask~ / ~deny~ 三档分级，区分可挂起申请的一次性精确作用域临时授权与不可申请的 ~permission_denied~ 硬拒绝。
 - 明确与 ~torcho-role-system-overhaul~、~torcho-dispatch-scope~（~6332c0b~）及 ~torcho-os-sandbox~（~item 84~）的消费边界。
-- 给出 ~:FILES:~ 严格互斥、带 ~:DEPENDS_ON:~ 与 ~:ACCEPTANCE:~ 的 ~leaf-v1~ 可并行实施任务图。
+- 给出 ~:FILES:~ 严格互斥、带 ~:DEPENDS_ON:~ 与 ~:ACCEPTANCE:~ 的 ~workflow-v1~ 可并行实施任务图。
 
 ** Non-Goals
 

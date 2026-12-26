@@ -11,7 +11,7 @@
 - 定义统一的 ~DispatchScope~ 准入输入模型（~change~、~task~、~task_set~），不引入第二套任务状态机、资源租约或权限真源。
 - 严格执行 Worktree 与 Agent 双向一对一独占，明确串行同工作树队列与并行多独立工作树两种派发拓扑。
 - 落地三项经主人批准的新增契约增量（含 C9 安全默认值）：~needs_authority~ 替代 ~needs_human~、~GroupMember.joined_seq~ 水位禁读加入前历史、~Group.title~ 与 ~Group.description~ 展示属性。
-- 为后续实施提供 ~:FILES:~ 互斥、~:DEPENDS_ON:~ 清晰、带 ~:ACCEPTANCE:~ 的 ~leaf-v1~ 任务图。
+- 为后续实施提供 ~:FILES:~ 互斥、~:DEPENDS_ON:~ 清晰、带 ~:ACCEPTANCE:~ 的 ~workflow-v1~ 任务图。
 
 ** Non-Goals
 
