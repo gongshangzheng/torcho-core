@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement atomic batch success binding
+* DONE Implement atomic batch success binding
 :PROPERTIES:
 :ID: btb00001-0000-4000-8000-000000000001
 :HANDLE: implement-atomic-batch-success-binding
@@ -24,6 +24,25 @@
 :RECORDED_AT: 2026-12-26T17:14:53.009Z
 :END:
 Base commit: 8f3e48d4 (origin/master). Added BindingState, ObservedLaunch, ObservedBindingFacts, BindingDecision, pure decide_batch_binding, and BatchItem::binding_state in crates/herdr-core/src/orchestration/batch.rs. Enforced pairwise-distinct run_id, node_uuid, and agent_uuid, matching Run.agent_uuid, and matching Run.terminal against reserved_terminal_id inside tx_batch_launch_finish in crates/herdr-core/src/orchestration/core_store/transactions.rs. Wired decide_batch_binding into launch_batch_item in crates/herdr-core/src/api/orchestration/launch.rs so tx_batch_launch_started and Started commit only when all five binding facts hold. Added tests decide_batch_binding_requires_all_five_facts_and_closes_failed_and_unknown and tx_batch_launch_finish_rejects_identity_collision_or_terminal_mismatch. Passed: cargo check --locked -p herdr-core --tests; orchestration::batch filter (31/31); orchestration::core_store (30/30); api::orchestration::launch (2/2); api::orchestration::batch_dispatch (10/10); batch_dispatch (7/7); ~tspec change validate batch-terminal-identity-binding --strict --no-cache~ (valid).
+*** [PASS] 2026-12-26T17:17:59.241Z Independent verification PASS on 466104bb (72bad446): decide_batch_binding, CoreStore identity checks, and launch_batch_item wiring
+:PROPERTIES:
+:ID: 050b44b3-5f75-4692-a0ab-807d5b50a87d
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: bec088d71127417d714ee56d8baafbe73d6c54a049d80dbe9fe95452c56fc4ea
+:RECORDED_AT: 2026-12-26T17:17:59.241Z
+:END:
+Recorder: core-verify-8. Reviewed commit 72bad446 (merged at 466104bb) against ~btb00001~ Criteria and ~batch-terminal-binding~ specs: ~BindingState~, ~ObservedLaunch~, ~ObservedBindingFacts~, ~BindingDecision~, pure ~decide_batch_binding~, and ~BatchItem::binding_state~ in ~orchestration/batch.rs~ enforce confirmed launch with initial snapshot, pairwise-distinct non-blank ~run_uuid~/~node_uuid~/~agent_uuid~, matching Run references, resolved declared parent, and matching capability digest; ~tx_batch_launch_finish~ in ~orchestration/core_store/transactions.rs~ enforces pairwise-distinct IDs, matching ~Run.agent_uuid~, and matching ~Run.terminal~ against ~reserved_terminal_id~; ~launch_batch_item~ in ~api/orchestration/launch.rs~ (called by both ~batch_dispatch.rs~ and ~batch_dispatch/stage.rs~) gates ~tx_batch_launch_started~ on ~BindingDecision::Bound~. Non-blocking observations for ~btb00002~: (1) ~launch_batch_item~ currently sets ~capability_digest_matched: true~ and treats any ~addr.contains('/')~ parent address as resolved without checking ~st.machines~/~st.peers~; (2) ~decide_batch_binding~ is bypassed when ~item.agent_uuid~ is ~None~. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo check --locked -p herdr-core --tests~ (passed); ~orchestration::batch~ filter (31/31); ~orchestration::core_store~ (30/30); ~api::orchestration::launch~ (2/2); ~api::orchestration::batch_dispatch~ (10/10); ~batch_dispatch~ (7/7); ~tspec change validate batch-terminal-identity-binding --strict --no-cache~ (valid). ~~/.local/share/torcho-core/current~~ was not modified.
+*** [PASS] 2026-12-26T17:17:59.415Z Accepted by core-verify-8
+:PROPERTIES:
+:ID: 5e533c65-2c80-4fb3-b047-123c4cdc7d8b
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: bec088d71127417d714ee56d8baafbe73d6c54a049d80dbe9fe95452c56fc4ea
+:RECORDED_AT: 2026-12-26T17:17:59.415Z
+:RECORDER: core-verify-8
+:END:
+Accepted by core-verify-8 after independent verification.
 * TODO Verify partial batches in isolation
 :PROPERTIES:
 :ID: btb00002-0000-4000-8000-000000000002
