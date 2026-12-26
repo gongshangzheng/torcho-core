@@ -231,6 +231,19 @@ fn probe_executable(path: PathBuf, source: ExecutableSource) -> ExecutableProbe 
     }
 }
 
+fn probe_executable_version(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    if name != "herdr-core" && name != "herdr-core.exe" {
+        return None;
+    }
+    let out = std::process::Command::new(path).arg("--version").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.split_whitespace().last().map(str::to_string)
+}
+
 /// Resolve and verify the Core executable to launch for autostart.
 pub fn resolve_core_executable(
     running_exe: &Path,
@@ -261,8 +274,13 @@ pub fn resolve_core_executable(
             (running_exe.to_path_buf(), ExecutableSource::RunningExe)
         }
     };
-    let probe = probe_executable(candidate, source);
-    decide_executable(&probe, expected_version)
+    let mut probe = probe_executable(candidate, source);
+    let initial = decide_executable(&probe, expected_version)?;
+    if probe.version.is_none() {
+        probe.version = probe_executable_version(&initial.path);
+        return decide_executable(&probe, expected_version);
+    }
+    Ok(initial)
 }
 
 #[cfg(test)]

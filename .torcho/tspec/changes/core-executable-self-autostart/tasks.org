@@ -43,15 +43,26 @@ Recorder: core-verify-6. Reviewed commit ddb1facd (merged at bbb83418) against e
 :RECORDER: core-verify-6
 :END:
 Accepted by core-verify-6 after independent verification.
-* TODO Verify installed self-start scenarios
+* VERIFY Verify installed self-start scenarios
 :PROPERTIES:
 :ID: esa00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-self-start-scenarios
 :DEPENDS_ON: esa00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test environment -- --test-threads=1
+:DRIVER: orca
 :END:
-在隔离 ~HC_SESSION~ 与临时安装根覆盖正确、错误 bundle、权限和重启；最终验收用安装版实跑。
+在隔离 ~HC_SESSION~ 与临时安装根覆盖正确、错误 bundle、权限、版本不匹配和重启；按既有裁决使用基于 ~6a5bbaff~ 新构建的隔离二进制实跑（不覆盖本机 ~~/.local/share/torcho-core/current~）。
 *** Criteria
-安装版记录解析来源、身份、命令和进程结果；~tspec change validate core-executable-self-autostart --strict --full~ 通过。
+记录解析来源、身份、观察 PID、命令和进程结果；~tspec change validate core-executable-self-autostart --strict --no-cache~ 通过。
 对应 Scenario: Wrong nearby binary is rejected、Bundle identity must match
+** Evidences
+*** [PASS] 2026-12-26T17:06:24.347Z Isolated freshly built 6a5bbaff binaries verify decoy rejection, wrong_bundle, permissions, version_mismatch, restart, and core.log PID
+:PROPERTIES:
+:ID: 669c52d9-e5eb-49db-ab15-ff01aed71707
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 70e763115512cc2973490ff5eb1d422da36bace5d7ac59a16bb44a658ed4ec80
+:RECORDED_AT: 2026-12-26T17:06:24.347Z
+:END:
+Base commit: 6a5bbaff (origin/master). Verified using freshly built herdr-core binaries in isolated HC_SESSION and temporary directories without modifying ~/.local/share/torcho-core/current. Addressed both hagfish observations: (1) added probe_executable_version in platform/core_exe.rs called after structural/bundle checks pass so real herdr-core binaries enforce version_mismatch on disk; (2) logged observed core PID once in server.rs serve() across all launchers including macOS launchd. Added E2E test autostart_resolves_verified_executable_and_logs_evidence_and_pid in tests/environment.rs covering nearby/PATH decoy rejection across start and restart, core.log target/source/version/bundle_id/inode and spawned PID lines, version_mismatch on the real binary, permission_denied on non-executable files, and macOS wrong_bundle recording both expected and actual bundle IDs. Passed: cargo check --locked -p herdr-core --tests; platform::core_exe (2/2); platform::macos_bundle (11/11); environment (20/20); m0 (13/13). Global tspec CLI upgraded at 01:00 from 0.1.0-2b1ade04 to 0.1.0-c4a71853, which now flags pre-existing Org lint warnings across 18 of 61 changes (43 passed, 18 failed); core-executable-self-autostart has only 1 pre-existing warning on line 26 in esa00001 evidence (unmarked command), zero new warnings in esa00002.

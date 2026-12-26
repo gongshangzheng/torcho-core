@@ -110,6 +110,7 @@ pub fn serve() -> io::Result<()> {
     let _ = platform::login_session();
     unsafe { crate::restart::restore(&paths) };
     let info = load_identity(&paths.state, platform::machine_id())?;
+    eprintln!("core: autostart spawned pid={}", std::process::id());
     let socket = paths.socket.clone();
     let _shutdown_watch = platform::monitor_host_shutdown();
     // Adopt the holder's terminals before anyone can talk to us.

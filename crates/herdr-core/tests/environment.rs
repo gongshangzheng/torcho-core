@@ -452,3 +452,98 @@ fn a_display_on_another_machine_stays() {
     let out = s.hc(&["exec", "echo \"[${DISPLAY-unset}]\""]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "[otherhost:0]\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn autostart_resolves_verified_executable_and_logs_evidence_and_pid() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut s = Session::new();
+    let decoy_dir = s.root.join("decoy");
+    std::fs::create_dir_all(&decoy_dir).unwrap();
+    let decoy_marker = s.root.join("decoy-ran");
+    let decoy = decoy_dir.join("herdr-core");
+    std::fs::write(&decoy, format!("#!/bin/sh\necho ran > {}\nexit 99\n", decoy_marker.display())).unwrap();
+    std::fs::set_permissions(&decoy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let path_env = format!("{}:{}", decoy_dir.display(), std::env::var("PATH").unwrap_or_default());
+    s.env.push(("PATH".into(), path_env));
+
+    let started = s.program(common::binary::test_bin()).current_dir(&decoy_dir).args(["--json", "server", "start"]).output().unwrap();
+    assert!(started.status.success(), "server start failed: {}", String::from_utf8_lossy(&started.stderr));
+    assert!(!decoy_marker.exists(), "autostart must never invoke nearby/PATH decoy");
+
+    s.json(&["server", "stop"]);
+    let restarted = s.program(common::binary::test_bin()).current_dir(&decoy_dir).args(["--json", "server", "start"]).output().unwrap();
+    assert!(restarted.status.success(), "server restart failed: {}", String::from_utf8_lossy(&restarted.stderr));
+    assert!(!decoy_marker.exists(), "restart must never invoke nearby/PATH decoy");
+
+    let log_path = s.root.join("state/herdr-core/test/core.log");
+    let log = std::fs::read_to_string(&log_path).expect("core.log exists");
+    let evidence_lines: Vec<&str> = log.lines().filter(|l| l.starts_with("core: autostart target=")).collect();
+    assert!(evidence_lines.len() >= 2, "expected start + restart evidence lines in core.log:\n{log}");
+    for line in evidence_lines {
+        assert!(line.contains("source=running_exe"), "{line}");
+        assert!(line.contains(&format!("version={}", env!("CARGO_PKG_VERSION"))), "{line}");
+        assert!(line.contains("bundle_id="), "{line}");
+        assert!(line.contains("inode="), "{line}");
+    }
+    let pid_lines: Vec<&str> = log.lines().filter(|l| l.starts_with("core: autostart spawned pid=")).collect();
+    assert!(pid_lines.len() >= 2, "expected start + restart spawned pid lines in core.log:\n{log}");
+    for line in pid_lines {
+        let pid: u32 = line.split("pid=").nth(1).unwrap().parse().expect("numeric spawned pid");
+        assert!(pid > 0, "{line}");
+    }
+
+    // Real binary version probe rejects mismatched version cleanly.
+    let bin = common::binary::test_bin();
+    let version_err = herdr_core::platform::resolve_core_executable(bin, None, "9.9.9").unwrap_err();
+    assert_eq!(version_err.kind(), "version_mismatch");
+    assert!(version_err.to_string().contains(env!("CARGO_PKG_VERSION")), "{version_err}");
+
+    // Non-executable target fails with permission_denied.
+    let noexec = s.root.join("herdr-core-noexec");
+    std::fs::write(&noexec, b"\x7fELFnot-run").unwrap();
+    std::fs::set_permissions(&noexec, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        herdr_core::platform::resolve_core_executable(&noexec, None, env!("CARGO_PKG_VERSION")).unwrap_err().kind(),
+        "permission_denied"
+    );
+
+    // On macOS, a bundle with a mismatched bundle identifier fails with wrong_bundle
+    // recording both expected and actual identifiers.
+    #[cfg(target_os = "macos")]
+    {
+        let bundle = s.root.join("wrong-root/Torcho Core.app");
+        let macos = bundle.join("Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let exe = macos.join("herdr-core");
+        std::fs::copy(bin, &exe).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let info = bundle.join("Contents/Info.plist");
+        std::fs::write(
+            &info,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>com.example.wrong</string><key>CFBundleExecutable</key><string>herdr-core</string></dict></plist>",
+        )
+        .unwrap();
+        let signed = std::process::Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-", "--identifier", "com.example.wrong"])
+            .arg(&bundle)
+            .output()
+            .expect("codesign");
+        assert!(signed.status.success(), "codesign: {}", String::from_utf8_lossy(&signed.stderr));
+        let err = herdr_core::platform::resolve_core_executable(&exe, None, env!("CARGO_PKG_VERSION")).unwrap_err();
+        assert_eq!(err.kind(), "wrong_bundle", "{err:?}");
+        match err {
+            herdr_core::platform::ResolveExecutableError::WrongBundle {
+                expected_bundle_id,
+                actual_bundle_id,
+                ..
+            } => {
+                assert_eq!(expected_bundle_id, "dev.herdr.core");
+                assert_eq!(actual_bundle_id.as_deref(), Some("com.example.wrong"));
+            }
+            other => panic!("expected WrongBundle, got {other:?}"),
+        }
+    }
+}
