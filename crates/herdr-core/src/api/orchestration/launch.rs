@@ -5,6 +5,7 @@ use crate::api::run::{
 use crate::api::types::RunParams;
 use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey};
 use crate::rpc::RpcError;
+use crate::templates::FirstMessage;
 
 #[allow(dead_code)]
 pub(in crate::api) struct BatchLaunchItem {
@@ -24,6 +25,17 @@ fn launch_outcome(check: PreallocatedSpawnCheck, error: &RpcError) -> (BatchItem
         PreallocatedSpawnCheck::ReadyToSpawn | PreallocatedSpawnCheck::Ambiguous => {
             (BatchItemState::Unknown, Some(error.message.clone()))
         }
+    }
+}
+
+fn first_message_outcome(failed: &FirstMessage, terminal_finished: bool) -> (BatchItemState, Option<String>) {
+    if terminal_finished {
+        (BatchItemState::Started, None)
+    } else {
+        (
+            BatchItemState::Failed,
+            Some(format!("first message was not sent: {}", failed.reason.as_deref().unwrap_or("unknown reason"))),
+        )
     }
 }
 
@@ -47,14 +59,10 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
     let mut st = core.lock();
     let (outcome, reason) = match spawned {
         Ok(result) => {
+            let terminal_finished =
+                st.reg.terminals.get(&reserved_id).is_some_and(|terminal| terminal.state == "finished");
             let (outcome, reason) = match result.first_message.as_ref().filter(|message| !message.sent) {
-                Some(failed) => (
-                    BatchItemState::Failed,
-                    Some(format!(
-                        "first message was not sent: {}",
-                        failed.reason.as_deref().unwrap_or("unknown reason")
-                    )),
-                ),
+                Some(failed) => first_message_outcome(failed, terminal_finished),
                 None => (BatchItemState::Started, None),
             };
             if outcome == BatchItemState::Started {

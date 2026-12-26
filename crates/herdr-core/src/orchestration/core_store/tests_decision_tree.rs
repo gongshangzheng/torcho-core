@@ -1,7 +1,9 @@
-use super::*;
 use super::tests::{agent, node, scratch};
+use super::*;
 use crate::orchestration::authority::Principal;
-use crate::orchestration::core_sm::{KIND_DECISION_PENDING, NodeTransitionContext, NodeWaitInfo, apply_node_event};
+use crate::orchestration::core_sm::{
+    KIND_DECISION_PENDING, NodeEvent, NodeTransitionContext, NodeWaitInfo, apply_node_event,
+};
 use crate::orchestration::core_store::decision_tree::{DecisionStatus, DecisionTickOutcome};
 use crate::orchestration::decision_tree::{
     DecisionCursor, DecisionTree, KIND_DECISION_TREE_CYCLE, LeafAction, NextTarget, QuestionNode,
@@ -716,6 +718,50 @@ fn failed_cmd_launch_records_failed_deterministic_result() {
     assert_eq!(result.failure_reason.as_deref(), Some("spawn failed"));
     assert!(result.exit_code.is_none());
     assert_eq!(result.duration_ms, None);
+}
+
+#[test]
+fn started_cmd_launch_settles_after_observed_finish_without_invalid_transition() {
+    let (mut store, scope, _task) = launch_store();
+    use crate::orchestration::batch::BatchExecutionTarget;
+    let batch = store.state_mut().batches.get_mut(&scope).unwrap();
+    batch.items[0].target = BatchExecutionTarget::Cmd { shell: "true".into() };
+
+    store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t7", 1001).unwrap();
+    store.tx_batch_launch_started(&scope, "n1", 1, "t7", Some("t1"), 1002).unwrap();
+
+    store
+        .tx_node_event(
+            "n1",
+            NodeEvent::DeterministicCompleted,
+            &NodeTransitionContext {
+                deterministic_receipt: Some("exit_code=0 duration_ms=1".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.state_mut().deterministic_results.insert(
+        "n1".into(),
+        crate::orchestration::run::DeterministicResult {
+            ended: true,
+            outcome: "succeeded".into(),
+            exit_code: Some(0),
+            duration_ms: Some(1),
+            output_summary: None,
+            failure_reason: None,
+        },
+    );
+
+    let record = store
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Started, Some(1), None, 1003)
+        .expect("an observed finish owns the Node, so late launch settlement succeeds");
+
+    assert_eq!(record.items[0].state, BatchItemState::Started);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Verifying);
+    assert_eq!(store.state().nodes["n1"].deterministic_receipt.as_deref(), Some("exit_code=0 duration_ms=1"));
+    let result = &store.state().deterministic_results["n1"];
+    assert_eq!(result.outcome, "succeeded");
+    assert_eq!(result.exit_code, Some(0));
 }
 
 #[test]
