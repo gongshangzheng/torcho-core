@@ -52,7 +52,7 @@ Recorder: core-verify-2. Independently reviewed commit 86460904: batch_read_fail
 :RECORDER: core-verify-2
 :END:
 Accepted by core-verify-2 after independent verification.
-* VERIFY Verify installed Item 224 read_batch behavior
+* DONE Verify installed Item 224 read_batch behavior
 :PROPERTIES:
 :ID: hcr00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-item-224-read-batch-behavior
@@ -75,8 +75,27 @@ Accepted by core-verify-2 after independent verification.
 :RECORDED_AT: 2026-12-26T16:18:05.700Z
 :END:
 Base commit: a79d60e7 (origin/master). Per coordinator Option A, verified using freshly built herdr-core/torcho binaries in isolated HC_SESSION/XDG directories without modifying ~/.local/share/torcho-core/current (dated Dec 23 11:15). Commands passed: cargo test --locked -p herdr-core --lib api::orchestration::batch_read -- --test-threads=1 (13 passed, 0 failed); cargo test --locked -p herdr-core --test batch_dispatch -- --test-threads=1 (7 passed, 0 failed); cargo test --locked -p herdr-core --test cli_output_slimming -- --test-threads=1 (5 passed, 0 failed); TSPEC_DIR=.torcho/tspec tspec change validate --all --strict --no-cache (61 passed, 0 failed). Covers Scenarios: Live original terminal is readable, Replaced or recovered terminal is not attributed, Remote run is not read through the local path, Rebinding during read fails closed. Note: pre-existing tests/orchestration_terminal_io.rs drift remains (it strips TORCHO_COORDINATOR_TOKEN on torcho read and asserts screen[how]==screen, which run.read_batch never returned).
+*** [PASS] 2026-12-26T16:27:06.590Z Independent verification PASS on 0243e5e5 (c683e2fd): batch_read binding, replacement/recovery rejection, remote fail-closed, rebind guard, and orchestration_terminal_io drift fix
+:PROPERTIES:
+:ID: ab98fe06-a2bc-4492-81ec-33d10ae8debb
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: d1abe43a2751df485d6e59209252676d87a83fac49538ed519a1bc4e742344e3
+:RECORDED_AT: 2026-12-26T16:27:06.590Z
+:END:
+Recorder: core-verify-3. Verified commit 0243e5e5 (merging c683e2fd) against hcr00002 Criteria and hc-command-read-batch scenarios (Live original terminal is readable, Replaced or recovered terminal is not attributed, Remote run is not read through the local path, Rebinding during read fails closed). Executed serially: cargo check --locked -p herdr-core --tests (passed); api::orchestration::batch_read (13 passed, 0 failed); batch_dispatch (7 passed, 0 failed); cli_output_slimming (5 passed, 0 failed); cli::orch::tests (16 passed, 0 failed); role_cli (7 passed, 0 failed); cli_docs (3 passed, 0 failed); orchestration_authority (4 passed, 0 failed). Fixed stale test drift in crates/herdr-core/tests/orchestration_terminal_io.rs (verifying unauth torcho read returns ok=false/permission_denied, authorized torcho read returns ok=true, and run.read RPC returns how=screen/history); re-ran orchestration_terminal_io (1 passed, 0 failed). TSPEC_DIR=.torcho/tspec tspec change validate --all --strict --no-cache (61 passed, 0 failed). ~/.local/share/torcho-core/current was not modified.
+*** [PASS] 2026-12-26T16:27:06.827Z Accepted by core-verify-3
+:PROPERTIES:
+:ID: fe570e89-df70-4c14-8c4a-a78f0b4278d4
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: d1abe43a2751df485d6e59209252676d87a83fac49538ed519a1bc4e742344e3
+:RECORDED_AT: 2026-12-26T16:27:06.827Z
+:RECORDER: core-verify-3
+:END:
+Accepted by core-verify-3 after independent verification.
 
-* VERIFY Verify approved per-target authorization and remote reads
+* DONE Verify approved per-target authorization and remote reads
 :PROPERTIES:
 :ID: hcr00003-0000-4000-8000-000000000003
 :HANDLE: verify-approved-per-target-authorization-and-remote-reads
@@ -98,3 +117,22 @@ Base commit: a79d60e7 (origin/master). Per coordinator Option A, verified using 
 :RECORDED_AT: 2026-12-26T16:18:05.852Z
 :END:
 Base commit: a79d60e7 (origin/master). Implemented coordinator-approved contract and recorded decisions in proposal.org, design.org, spec.org, and tasks.org: MAX_READ_BATCH_ITEMS=64 and MAX_READ_BATCH_BYTES=1 MiB fail closed upfront (invalid_params/response_too_large, no silent truncation); per-item { id, ok: true, text, complete, truncated } | { id, ok: false, error } matching input order with zero unauthorized text leakage; Operation::RunRead (operation:run_read) evaluated per ResolvedTarget scope (run/<id> or machine/<machine_id>/run/<id>); remote reads route via remote::forward to terminal.read_bound verifying is_original_program at the target with no local fallback. Regenerated schema/hc.openrpc.json via HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0 (13 passed, 0 failed). Commands passed: cargo check --locked -p herdr-core --tests; batch_read (13/13); orchestration::roles (21/21); batch_dispatch (7/7); cli_output_slimming (5/5); cli::orch::tests (16/16); role_cli (7/7); cli_docs (3/3); orchestration_authority (4/4); TSPEC_DIR=.torcho/tspec tspec change validate --all --strict --no-cache (61/61).
+*** [PASS] 2026-12-26T16:27:07.048Z Independent verification PASS on 0243e5e5 (c683e2fd): 64-item/1 MiB limits, per-item ok/error union, Operation::RunRead grants, remote::forward to terminal.read_bound
+:PROPERTIES:
+:ID: 2bb25a77-ea91-4f6f-9291-1ac6014e1067
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 0047e8faedcc3f57d556012b4ce68c40d892e9c48a713ebbbb0cbf8fa3b7345e
+:RECORDED_AT: 2026-12-26T16:27:07.048Z
+:END:
+Recorder: core-verify-3. Reviewed commit c683e2fd (merged at 0243e5e5) against hcr00003 Criteria and scenarios (Mixed-authority batch never returns unauthorized text, Remote binding is checked at the target): MAX_READ_BATCH_ITEMS=64 and MAX_READ_BATCH_BYTES=1 MiB fail closed upfront (invalid_params/response_too_large); per-item { id, ok: true, text, complete, truncated } | { id, ok: false, error } preserves input order with no unauthorized text leakage; Operation::RunRead (operation:run_read) evaluated per ResolvedTarget scope (run/<id> or machine/<machine_id>/run/<id>) before and after read; remote reads call remote::forward to terminal.read_bound with target-side original-program binding check and zero local fallback. Non-blocking observation: remote truncated=true sets local complete=false, while truncate_utf8_tail on the already-truncated remote payload sets truncated=false when max_bytes matches the remote cap. Executed serially: cargo check --locked -p herdr-core --tests (passed); api::orchestration::batch_read (13/13); orchestration::roles (21/21); batch_dispatch (7/7); cli_output_slimming (5/5); cli::orch::tests (16/16); role_cli (7/7); cli_docs (3/3); orchestration_authority (4/4); orchestration_terminal_io after drift fix (1/1); tspec change validate --all --strict --no-cache (61/61).
+*** [PASS] 2026-12-26T16:27:07.316Z Accepted by core-verify-3
+:PROPERTIES:
+:ID: f5b90097-16c4-4571-9a7a-056130082b06
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 0047e8faedcc3f57d556012b4ce68c40d892e9c48a713ebbbb0cbf8fa3b7345e
+:RECORDED_AT: 2026-12-26T16:27:07.316Z
+:RECORDER: core-verify-3
+:END:
+Accepted by core-verify-3 after independent verification.

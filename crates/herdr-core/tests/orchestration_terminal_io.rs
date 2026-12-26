@@ -48,24 +48,32 @@ fn run_terminal_io_uses_the_original_live_terminal_and_requires_send_authority()
     let terminal = reply["result"]["terminal"].as_str().unwrap();
     common::wait_until("worker reports blocked", || common::get(&s, terminal)["status"]["state"] == "blocked");
 
+    let call = |conn: &mut common::Conn, method, params| conn.call(2, method, params);
     let torcho = |args: &[&str]| -> Value {
-        let mut command = s.program(torcho_bin());
-        if args[0] == "read" {
-            command.env_remove("TORCHO_COORDINATOR_TOKEN");
-        }
-        let output = command.args(args).output().unwrap();
+        let output = s.program(torcho_bin()).args(args).output().unwrap();
         assert!(output.status.success(), "torcho {args:?}: {output:?}");
         serde_json::from_slice(&output.stdout).unwrap()
     };
-    let screen = torcho(&["read", run_id]);
+    let unauth_out = s.program(torcho_bin()).env_remove("TORCHO_COORDINATOR_TOKEN").args(["read", run_id]).output().unwrap();
+    assert!(unauth_out.status.success(), "torcho read without token: {unauth_out:?}");
+    let unauth: Value = serde_json::from_slice(&unauth_out.stdout).unwrap();
+    assert_eq!(unauth["id"], run_id, "{unauth}");
+    assert_eq!(unauth["ok"], false, "{unauth}");
+    assert!(unauth.get("text").is_none(), "{unauth}");
+    assert_eq!(unauth["error"]["kind"], "permission_denied", "{unauth}");
+
+    let batch_read = torcho(&["read", run_id, "--lines", "all"]);
+    assert_eq!(batch_read["id"], run_id, "{batch_read}");
+    assert_eq!(batch_read["ok"], true, "{batch_read}");
+    assert!(batch_read["text"].as_str().unwrap().contains("ready-for-input"), "{batch_read}");
+
+    let screen = call(&mut conn, "run.read", json!({"run_id": run_id, "lines": 0}))["result"].clone();
     assert_eq!(screen["how"], "screen", "{screen}");
     let text = screen["text"].as_str().unwrap();
     assert!(text.contains("ready-for-input") && !text.contains("old-history-marker"), "{screen}");
-    let history = torcho(&["read", run_id, "--attempt", "1", "--lines", "250"]);
+    let history = call(&mut conn, "run.read", json!({"run_id": run_id, "attempt": 1, "lines": 250}))["result"].clone();
     assert_eq!(history["how"], "history", "{history}");
     assert!(history["text"].as_str().unwrap().contains("old-history-marker"), "{history}");
-
-    let call = |conn: &mut common::Conn, method, params| conn.call(2, method, params);
     let mut peer = s.connect();
     let hello = call(
         &mut peer,
