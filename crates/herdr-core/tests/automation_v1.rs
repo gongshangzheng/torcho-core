@@ -3,7 +3,9 @@
 
 mod common;
 
-use common::orchestration::{attach_tspec_bin, session_stopped, start, torcho_bin};
+use common::orchestration::{
+    attach_tspec_bin, session_stopped, session_stopped_without_coordinator, start, torcho_bin, write_token_file,
+};
 use serde_json::Value;
 
 fn torcho(s: &common::Session, args: &[&str]) -> std::process::Output {
@@ -314,4 +316,237 @@ fn an_invalid_definition_reports_path_and_line() {
     assert_eq!(shown.status.code(), Some(1), "{}", String::from_utf8_lossy(&shown.stderr));
     let stderr = String::from_utf8_lossy(&shown.stderr);
     assert!(stderr.contains("auto.org") && stderr.contains(':'), "names path and line: {stderr}");
+}
+
+#[test]
+fn cron_trigger_fires_and_records_last_cron_dedup() {
+    let mut s = session_stopped();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    start(&s);
+    let repo = repo_with_automations(
+        &s,
+        "repo-cron",
+        &[(
+            "every-minute",
+            "cron * * * * *",
+            "** Tick\n:PROPERTIES:\n:ID: tick-cmd\n:KIND: command\n:CMD: printf fired > fired.txt\n:END:\n",
+        )],
+    );
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    let repo_s = std::fs::canonicalize(&repo).expect("canonical repo").display().to_string();
+
+    let minute_before = chrono_minute();
+    let first = torcho_json(&s, &["--json", "automation", "tick", "--checkout", &repo_s]);
+    let minute_after = chrono_minute();
+    let runs = first["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{first}");
+    assert_eq!(runs[0]["status"], "succeeded", "{first}");
+    assert_eq!(runs[0]["trigger"], "cron * * * * *", "{first}");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("tspec/automations/every-minute/fired.txt")).expect("fired.txt"),
+        "fired"
+    );
+
+    let state = s.root.join("state/herdr-core/test/orchestration/automation.json");
+    let doc: Value = serde_json::from_slice(&std::fs::read(&state).expect("automation.json")).expect("json");
+    let key = format!("{repo_s}|every-minute");
+    assert!(doc["last_cron"].get(&key).is_some(), "expected last_cron entry for {key}: {doc}");
+
+    if minute_before == minute_after && chrono_minute() == minute_before {
+        let second = torcho_json(&s, &["--json", "automation", "tick", "--checkout", &repo_s]);
+        assert!(second["runs"].as_array().is_none_or(Vec::is_empty), "duplicate cron tick ran twice: {second}");
+    }
+}
+
+fn chrono_minute() -> String {
+    let out = std::process::Command::new("date").args(["-u", "+%Y-%m-%dT%H:%MZ"]).output().expect("date");
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn unauthorized_event_trigger_fails_without_side_effects_and_preserves_dedup() {
+    let mut s = session_stopped_without_coordinator();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    let repo = repo_with_automations(
+        &s,
+        "repo-unauth-event",
+        &[(
+            "guarded",
+            "event change.archived",
+            "** Write\n:PROPERTIES:\n:ID: guarded-cmd\n:KIND: command\n:CMD: printf bad > side-effect.txt\n:END:\n",
+        )],
+    );
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    let repo_s = std::fs::canonicalize(&repo).expect("canonical repo").display().to_string();
+
+    let out =
+        torcho(&s, &["--json", "automation", "emit", "--checkout", &repo_s, "change.archived", "--payload", "p1"]);
+    assert!(
+        !out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("permission_denied"), "{stderr}");
+    assert!(
+        !repo.join("tspec/automations/guarded/side-effect.txt").exists(),
+        "unauthorized command created side effect"
+    );
+
+    let shown = torcho_json(&s, &["--json", "automation", "show", "--checkout", &repo_s, "guarded"]);
+    let runs = shown["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{shown}");
+    assert_eq!(runs[0]["status"], "failed", "{shown}");
+    assert_eq!(runs[0]["skip_reason"], "unauthorized", "{shown}");
+
+    let again =
+        torcho_json(&s, &["--json", "automation", "emit", "--checkout", &repo_s, "change.archived", "--payload", "p1"]);
+    assert_eq!(again["duplicate"], true, "{again}");
+}
+
+#[test]
+fn unauthorized_cron_trigger_records_failed_run_without_side_effects() {
+    let mut s = session_stopped_without_coordinator();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    let expected = "aa".repeat(32);
+    write_token_file(&s, format!("{expected}\n").as_bytes(), 0o600);
+    s.env.push(("TORCHO_COORDINATOR_TOKEN".into(), "bb".repeat(32)));
+    let repo = repo_with_automations(
+        &s,
+        "repo-unauth-cron",
+        &[(
+            "guarded-cron",
+            "cron * * * * *",
+            "** Write\n:PROPERTIES:\n:ID: guarded-cron-cmd\n:KIND: command\n:CMD: printf bad > side-effect.txt\n:END:\n",
+        )],
+    );
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    let repo_s = std::fs::canonicalize(&repo).expect("canonical repo").display().to_string();
+
+    let ticked = torcho_json(&s, &["--json", "automation", "tick", "--checkout", &repo_s]);
+    assert!(ticked["runs"].as_array().is_none_or(Vec::is_empty), "{ticked}");
+    let issues = ticked["issues"].as_array().expect("issues");
+    assert!(issues.iter().any(|issue| issue["kind"] == "permission_denied"), "{ticked}");
+    assert!(
+        !repo.join("tspec/automations/guarded-cron/side-effect.txt").exists(),
+        "unauthorized cron created side effect"
+    );
+
+    let shown = torcho_json(&s, &["--json", "automation", "show", "--checkout", &repo_s, "guarded-cron"]);
+    let runs = shown["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{shown}");
+    assert_eq!(runs[0]["status"], "failed", "{shown}");
+    assert_eq!(runs[0]["skip_reason"], "unauthorized", "{shown}");
+}
+
+#[test]
+fn unauthorized_agent_trigger_records_failed_run_and_preserves_dedup() {
+    let mut s = session_stopped();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    start(&s);
+    let repo = repo_with_automations(
+        &s,
+        "repo-unauth-agent",
+        &[(
+            "agent-job",
+            "event change.archived",
+            "** Agent\n:PROPERTIES:\n:ID: agent-node\n:KIND: agent\n:PROGRAM: true\n:ROLE: executor\n:END:\n",
+        )],
+    );
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    let repo_s = std::fs::canonicalize(&repo).expect("canonical repo").display().to_string();
+
+    let wrong = "ff".repeat(32);
+    let out = s
+        .program(torcho_bin())
+        .env("TORCHO_COORDINATOR_TOKEN", &wrong)
+        .args(["--json", "automation", "emit", "--checkout", &repo_s, "change.archived", "--payload", "agent-p1"])
+        .output()
+        .expect("torcho runs");
+    assert!(
+        !out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("permission_denied"), "{stderr}");
+
+    let shown = torcho_json(&s, &["--json", "automation", "show", "--checkout", &repo_s, "agent-job"]);
+    let runs = shown["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{shown}");
+    assert_eq!(runs[0]["status"], "failed", "{shown}");
+    assert_eq!(runs[0]["skip_reason"], "unauthorized", "{shown}");
+
+    let again = torcho_json(
+        &s,
+        &["--json", "automation", "emit", "--checkout", &repo_s, "change.archived", "--payload", "agent-p1"],
+    );
+    assert_eq!(again["duplicate"], true, "dedup key must survive agent auth failure: {again}");
+}
+
+#[test]
+fn orphan_trigger_recovers_as_failed_without_replaying() {
+    use sha2::{Digest, Sha256};
+
+    let mut s = session_stopped();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and node are required");
+    let repo = repo_with_automations(
+        &s,
+        "repo-orphan",
+        &[(
+            "recover-me",
+            "event change.archived",
+            "** Run\n:PROPERTIES:\n:ID: run-cmd\n:KIND: command\n:CMD: printf replayed > replayed.txt\n:END:\n",
+        )],
+    );
+    git(&repo, &["init", "-q", "-b", "main", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-qm", "init"]);
+    let repo_s = std::fs::canonicalize(&repo).expect("canonical repo").display().to_string();
+
+    let payload_digest: String = Sha256::digest(b"orphan-1").iter().map(|b| format!("{b:02x}")).collect();
+    let event_key = format!("{repo_s}|change.archived|{payload_digest}");
+    let run_key = format!("{repo_s}|recover-me|*");
+    let state_path = s.root.join("state/herdr-core/test/orchestration/automation.json");
+    write(
+        &state_path,
+        &serde_json::to_string_pretty(&serde_json::json!({
+            "format_version": 1,
+            "checkouts": [repo_s],
+            "last_cron": {},
+            "events": { event_key: 1 },
+            "runs": {
+                run_key: {
+                    "automation_id": "recover-me",
+                    "node_id": "*",
+                    "checkout": repo_s,
+                    "trigger": "event change.archived",
+                    "status": "running",
+                    "started_ms": 1,
+                    "timed_out": false
+                }
+            }
+        }))
+        .expect("encode"),
+    );
+
+    let reemitted = torcho_json(
+        &s,
+        &["--json", "automation", "emit", "--checkout", &repo_s, "change.archived", "--payload", "orphan-1"],
+    );
+    assert_eq!(reemitted["duplicate"], true, "{reemitted}");
+    assert!(!repo.join("tspec/automations/recover-me/replayed.txt").exists(), "orphan trigger must not replay");
+
+    let shown = torcho_json(&s, &["--json", "automation", "show", "--checkout", &repo_s, "recover-me"]);
+    let runs = shown["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{shown}");
+    assert_eq!(runs[0]["status"], "failed", "{shown}");
+    assert!(runs[0]["ended_ms"].is_number(), "{shown}");
+    assert!(runs[0]["stderr_summary"].as_str().is_some_and(|text| text.contains("orphan trigger")), "{shown}");
 }

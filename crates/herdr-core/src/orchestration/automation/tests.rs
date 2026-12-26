@@ -235,12 +235,117 @@ fn a_command_node_records_exit_and_bounded_output() {
         },
     };
     let mut file = AutomationFile { format_version: 1, ..Default::default() };
-    let run =
-        execute_command(&root, &auto.definition.nodes[0], &root.to_string_lossy(), &auto, "event change.archived")
-            .unwrap();
+    let token = "ab".repeat(32);
+    let run = execute_command(
+        &root,
+        &auto.definition.nodes[0],
+        &root.to_string_lossy(),
+        &auto,
+        "event change.archived",
+        &token,
+    )
+    .unwrap();
     record_run(&mut file, run.clone());
     assert_eq!(run.status, "succeeded");
     assert_eq!(run.exit_code, Some(0));
     assert!(run.output_summary.as_deref().is_some_and(|text| text.contains("ok-output")));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn command_node_rejects_invalid_coordinator_token_without_executing() {
+    let root = crate::test_tmp().join(format!("hc-automation-auth-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let marker = root.join("ran.txt");
+    let auto = LoadedAutomation {
+        id: "demo".into(),
+        dir: root.to_string_lossy().into_owned(),
+        file_path: root.join("auto.org").to_string_lossy().into_owned(),
+        relative_path: "auto.org".into(),
+        definition: AutomationDefinition {
+            definition_id: "demo".into(),
+            title: "Demo".into(),
+            trigger: Some(AutomationTrigger::Event { event: "change.archived".into() }),
+            enabled: true,
+            properties: BTreeMap::new(),
+            nodes: vec![AutomationNode {
+                id: "check".into(),
+                title: "Check".into(),
+                properties: BTreeMap::from([
+                    ("KIND".into(), "command".into()),
+                    ("CMD".into(), "printf bad > ran.txt".into()),
+                ]),
+            }],
+        },
+    };
+    let error = execute_command(
+        &root,
+        &auto.definition.nodes[0],
+        &root.to_string_lossy(),
+        &auto,
+        "event change.archived",
+        "not-a-valid-token",
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, KIND_PERMISSION_DENIED);
+    assert!(!marker.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn orphan_placeholder_transitions_to_failed_without_run_uuid() {
+    let root = crate::test_tmp().join(format!("hc-automation-orphan-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = test_paths(&root);
+    let auto = LoadedAutomation {
+        id: "demo".into(),
+        dir: root.to_string_lossy().into_owned(),
+        file_path: root.join("auto.org").to_string_lossy().into_owned(),
+        relative_path: "auto.org".into(),
+        definition: AutomationDefinition {
+            definition_id: "demo".into(),
+            title: "Demo".into(),
+            trigger: Some(AutomationTrigger::Event { event: "change.archived".into() }),
+            enabled: true,
+            properties: BTreeMap::new(),
+            nodes: Vec::new(),
+        },
+    };
+    let mut file = AutomationFile { format_version: 1, ..Default::default() };
+    record_placeholder(&mut file, "/repo", &auto, "event change.archived");
+    assert!(is_running(&file, "/repo", "demo"));
+    save(&paths, &file).unwrap();
+
+    reconcile_running_state(&paths).unwrap();
+    let loaded = load(&paths).unwrap();
+    let run = loaded.runs.values().next().unwrap();
+    assert_eq!(run.status, "failed");
+    assert!(run.ended_ms.is_some());
+    assert!(run.stderr_summary.as_deref().is_some_and(|text| text.contains("orphan trigger")));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn record_failed_marks_authorization_denials_as_unauthorized() {
+    let mut file = AutomationFile { format_version: 1, ..Default::default() };
+    let auto = LoadedAutomation {
+        id: "demo".into(),
+        dir: "/repo".into(),
+        file_path: "/repo/auto.org".into(),
+        relative_path: "auto.org".into(),
+        definition: AutomationDefinition {
+            definition_id: "demo".into(),
+            title: "Demo".into(),
+            trigger: Some(AutomationTrigger::Cron { expression: "* * * * *".into() }),
+            enabled: true,
+            properties: BTreeMap::new(),
+            nodes: Vec::new(),
+        },
+    };
+    let auth_err = err(KIND_PERMISSION_DENIED, "denied".into(), "supply token");
+    record_failed(&mut file, "/repo", &auto, "cron * * * * *", &auth_err);
+    let run = file.runs.values().next().unwrap();
+    assert_eq!(run.status, "failed");
+    assert_eq!(run.skip_reason.as_deref(), Some("unauthorized"));
+    assert_eq!(run.stderr_summary.as_deref(), Some("denied"));
 }

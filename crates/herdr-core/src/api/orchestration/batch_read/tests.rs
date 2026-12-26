@@ -533,3 +533,70 @@ async fn batch_read_returns_bound_terminals_in_request_order() {
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+struct NoopWaker;
+
+impl std::task::Wake for NoopWaker {
+    fn wake(self: std::sync::Arc<Self>) {}
+}
+
+fn poll_once<F: std::future::Future>(mut future: std::pin::Pin<&mut F>) -> std::task::Poll<F::Output> {
+    let waker = std::task::Waker::from(std::sync::Arc::new(NoopWaker));
+    let mut context = std::task::Context::from_waker(&waker);
+    future.as_mut().poll(&mut context)
+}
+
+#[tokio::test]
+async fn batch_read_fails_closed_when_run_disappears_or_rebinds_during_read() {
+    let (core, root) = read_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        let original = terminal(&mut st, 8, 1000);
+        original.pid = Some(4242);
+        original.program_started_ms = Some(1000);
+        let mut alt = ghostty_vt::Terminal::new(80, 24, 10 << 20);
+        alt.write(b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2;3Horiginal-secret");
+        assert!(!alt.wheel(true).is_empty(), "alternate screen must accept wheel events to await stitch queue");
+        st.screens.insert(8, alt);
+
+        let replacement = terminal(&mut st, 9, 2000);
+        replacement.pid = Some(5555);
+        replacement.program_started_ms = Some(2000);
+        screen(&mut st, 9, "replacement-secret\r\n");
+
+        st.orchestration.core.put_run(bound_run("rebind", "t8", Some(4242), Some(1000))).unwrap();
+        st.orchestration.core.put_run(bound_run("gone", "t8", Some(4242), Some(1000))).unwrap();
+    }
+
+    let queue = core.lock().queues.entry(8).or_default().clone();
+    {
+        let guard = queue.clone().lock_owned().await;
+        let rebind_requests = [ReadRequest { id: "rebind".into(), max_bytes: 4096 }];
+        let mut rebind_fut = std::pin::pin!(run_read_batch_from_core(&call, &rebind_requests));
+        assert!(poll_once(rebind_fut.as_mut()).is_pending(), "read must suspend inside stitch_guarded");
+        core.lock().orchestration.core.put_run(bound_run("rebind", "t9", Some(5555), Some(2000))).unwrap();
+        drop(guard);
+        let rebind_err = rebind_fut.await.unwrap_err();
+        assert_eq!(rebind_err.kind, "not_found");
+        assert!(rebind_err.message.contains("rebind"), "{rebind_err:?}");
+        assert!(!format!("{rebind_err:?}").contains("secret"), "rebinding leaked terminal text: {rebind_err:?}");
+    }
+
+    {
+        let guard = queue.lock_owned().await;
+        let gone_requests = [ReadRequest { id: "gone".into(), max_bytes: 4096 }];
+        let mut gone_fut = std::pin::pin!(run_read_batch_from_core(&call, &gone_requests));
+        assert!(poll_once(gone_fut.as_mut()).is_pending(), "read must suspend inside stitch_guarded");
+        core.lock().orchestration.core.state_mut().runs.retain(|_, run| run.run_id != "gone");
+        drop(guard);
+        let gone_err = gone_fut.await.unwrap_err();
+        assert_eq!(gone_err.kind, "not_found");
+        assert!(gone_err.message.contains("gone"), "{gone_err:?}");
+        assert!(!format!("{gone_err:?}").contains("secret"), "removed run leaked terminal text: {gone_err:?}");
+    }
+
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}

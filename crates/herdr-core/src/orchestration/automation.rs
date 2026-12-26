@@ -11,6 +11,8 @@ use confinement::validate_automation_dir;
 pub use confinement::{validate_command_paths, validate_command_paths_in};
 
 use crate::client;
+use crate::orchestration::authority::KIND_PERMISSION_DENIED;
+use crate::orchestration::identity;
 use crate::paths::Paths;
 use crate::rpc::RpcError;
 use serde::{Deserialize, Serialize};
@@ -381,13 +383,116 @@ fn command_timeout(node: &AutomationNode) -> Result<Duration, RpcError> {
     Ok(Duration::from_secs(seconds))
 }
 
+fn resolve_coordinator_token(paths: &Paths, action: &str) -> Result<String, RpcError> {
+    let file_token = identity::coordinator_token_from_file(&paths.coordinator_token_path);
+    match std::env::var(identity::COORDINATOR_TOKEN) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            let env_digest = identity::digest(trimmed).map_err(|error| {
+                err(
+                    KIND_PERMISSION_DENIED,
+                    format!("invalid coordinator token for {action}: {}", error.message),
+                    "set TORCHO_COORDINATOR_TOKEN to a valid 64-character hex coordinator token",
+                )
+            })?;
+            if let Some(ref expected_token) = file_token {
+                let file_digest = identity::digest(expected_token).map_err(|error| {
+                    err(
+                        KIND_PERMISSION_DENIED,
+                        format!("invalid coordinator.token file for {action}: {}", error.message),
+                        "repair or rewrite coordinator.token",
+                    )
+                })?;
+                if !identity::digest_eq(&env_digest, &file_digest) {
+                    return Err(err(
+                        KIND_PERMISSION_DENIED,
+                        format!("coordinator token does not match coordinator.token for {action}"),
+                        "pass TORCHO_COORDINATOR_TOKEN matching coordinator.token",
+                    ));
+                }
+            }
+            Ok(trimmed.to_string())
+        }
+        Err(std::env::VarError::NotPresent) => file_token.ok_or_else(|| {
+            err(
+                KIND_PERMISSION_DENIED,
+                format!("coordinator token is required for {action}"),
+                "run as the coordinator with TORCHO_COORDINATOR_TOKEN or a private coordinator.token file",
+            )
+        }),
+        Err(std::env::VarError::NotUnicode(_)) => Err(err(
+            KIND_PERMISSION_DENIED,
+            format!("coordinator token environment variable is not valid UTF-8 for {action}"),
+            "set TORCHO_COORDINATOR_TOKEN to a valid 64-character hex coordinator token",
+        )),
+    }
+}
+
+fn is_auth_error(error: &RpcError) -> bool {
+    error.kind == KIND_PERMISSION_DENIED || error.kind == crate::orchestration::roles::KIND_ROLE_DENIED
+}
+
+fn record_placeholder(file: &mut AutomationFile, checkout: &str, auto: &LoadedAutomation, trigger: &str) {
+    record_run(
+        file,
+        AutomationRun {
+            automation_id: auto.id.clone(),
+            node_id: "*".into(),
+            checkout: checkout.into(),
+            trigger: trigger.into(),
+            status: "running".into(),
+            started_ms: now(),
+            ended_ms: None,
+            exit_code: None,
+            timed_out: false,
+            output_summary: None,
+            stderr_summary: None,
+            skip_reason: None,
+            run_uuid: None,
+            attempt: None,
+        },
+    );
+}
+
+fn record_failed(file: &mut AutomationFile, checkout: &str, auto: &LoadedAutomation, trigger: &str, error: &RpcError) {
+    let finished = now();
+    let skip_reason = is_auth_error(error).then(|| "unauthorized".to_string());
+    record_run(
+        file,
+        AutomationRun {
+            automation_id: auto.id.clone(),
+            node_id: "*".into(),
+            checkout: checkout.into(),
+            trigger: trigger.into(),
+            status: "failed".into(),
+            started_ms: finished,
+            ended_ms: Some(finished),
+            exit_code: None,
+            timed_out: false,
+            output_summary: None,
+            stderr_summary: Some(error.message.clone()),
+            skip_reason,
+            run_uuid: None,
+            attempt: None,
+        },
+    );
+}
+
 fn execute_command(
     dir: &Path,
     node: &AutomationNode,
     checkout: &str,
     auto: &LoadedAutomation,
     trigger: &str,
+    coordinator_token: &str,
 ) -> Result<AutomationRun, RpcError> {
+    identity::digest(coordinator_token).map_err(|error| {
+        err(
+            KIND_PERMISSION_DENIED,
+            format!("command node {} requires a valid coordinator token: {}", node.id, error.message),
+            "run as the coordinator with TORCHO_COORDINATOR_TOKEN or a private coordinator.token file",
+        )
+    })?;
     let command = property(node, "CMD")
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| err(KIND_INVALID, format!("command node {} has no :CMD:", node.id), "add a :CMD: property"))?;
@@ -467,6 +572,7 @@ fn dispatch_agent(
     auto: &LoadedAutomation,
     node: &AutomationNode,
     trigger: &str,
+    token: &str,
 ) -> Result<AutomationRun, RpcError> {
     let program = property(node, "PROGRAM").filter(|value| !value.trim().is_empty()).ok_or_else(|| {
         err(KIND_AGENT, format!("agent node {} has no :PROGRAM:", node.id), "add a :PROGRAM: property")
@@ -476,13 +582,6 @@ fn dispatch_agent(
         .ok_or_else(|| err(KIND_AGENT, format!("agent node {} has no :ROLE:", node.id), "add a :ROLE: property"))?;
     let role = crate::orchestration::roles::WorkRole::parse(raw_role.trim())
         .map_err(|e| err(KIND_AGENT, format!("agent node {} has invalid :ROLE:: {}", node.id, e.message), e.hint))?;
-    let token = std::env::var(crate::orchestration::identity::COORDINATOR_TOKEN)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| crate::orchestration::identity::coordinator_token_from_file(&paths.coordinator_token_path))
-        .ok_or_else(|| {
-            err(KIND_AGENT, "coordinator token is required to dispatch an agent node".into(), "run as the coordinator")
-        })?;
     let argv: Vec<String> = program.split_whitespace().map(str::to_string).collect();
     let params = serde_json::json!({
         "checkout": checkout_text(checkout),
@@ -499,7 +598,15 @@ fn dispatch_agent(
         err(KIND_AGENT, format!("cannot connect to core for agent node {}: {}", node.id, e.message), "start the core")
     })?;
     let result = client::call(&stream, "run.delegate", params).map_err(|e| {
-        err(KIND_AGENT, format!("agent node {} dispatch failed: {}", node.id, e.message), "inspect the run")
+        if is_auth_error(&e) {
+            err(
+                KIND_PERMISSION_DENIED,
+                format!("agent node {} authorization failed ({}): {}", node.id, e.kind, e.message),
+                e.hint,
+            )
+        } else {
+            err(KIND_AGENT, format!("agent node {} dispatch failed: {}", node.id, e.message), "inspect the run")
+        }
     })?;
     let run_uuid = result["run"]["run_uuid"]
         .as_str()
@@ -552,13 +659,29 @@ fn execute_nodes(
     trigger: &str,
 ) -> Result<Vec<AutomationRun>, RpcError> {
     let canonical_dir = validate_automation_dir(checkout, auto)?;
-    let checkout_text = checkout_text(checkout);
-    let mut runs = Vec::new();
+    let mut prepared = Vec::with_capacity(auto.definition.nodes.len());
     for node in &auto.definition.nodes {
         let kind = property(node, "KIND").unwrap_or("command").to_ascii_lowercase();
-        let run = match kind.as_str() {
-            "command" => execute_command(&canonical_dir, node, &checkout_text, auto, trigger)?,
-            "agent" => dispatch_agent(paths, checkout, auto, node, trigger)?,
+        let token = resolve_coordinator_token(paths, &format!("{kind} node {}", node.id))?;
+        match kind.as_str() {
+            "command" => {
+                let command = property(node, "CMD").filter(|value| !value.trim().is_empty()).ok_or_else(|| {
+                    err(KIND_INVALID, format!("command node {} has no :CMD:", node.id), "add a :CMD: property")
+                })?;
+                validate_command_paths_in(&canonical_dir, command)?;
+                command_timeout(node)?;
+            }
+            "agent" => {
+                let _ = property(node, "PROGRAM").filter(|value| !value.trim().is_empty()).ok_or_else(|| {
+                    err(KIND_AGENT, format!("agent node {} has no :PROGRAM:", node.id), "add a :PROGRAM: property")
+                })?;
+                let raw_role = property(node, "ROLE").filter(|value| !value.trim().is_empty()).ok_or_else(|| {
+                    err(KIND_AGENT, format!("agent node {} has no :ROLE:", node.id), "add a :ROLE: property")
+                })?;
+                crate::orchestration::roles::WorkRole::parse(raw_role.trim()).map_err(|e| {
+                    err(KIND_AGENT, format!("agent node {} has invalid :ROLE:: {}", node.id, e.message), e.hint)
+                })?;
+            }
             other => {
                 return Err(err(
                     KIND_INVALID,
@@ -566,6 +689,16 @@ fn execute_nodes(
                     "use command or agent",
                 ));
             }
+        }
+        prepared.push((kind, node, token));
+    }
+    let checkout_text = checkout_text(checkout);
+    let mut runs = Vec::with_capacity(prepared.len());
+    for (kind, node, token) in prepared {
+        let run = match kind.as_str() {
+            "command" => execute_command(&canonical_dir, node, &checkout_text, auto, trigger, &token)?,
+            "agent" => dispatch_agent(paths, checkout, auto, node, trigger, &token)?,
+            _ => unreachable!("validated above"),
         };
         runs.push(run);
     }
@@ -578,7 +711,7 @@ fn observe_run(paths: &Paths, run: &AutomationRun) -> ObservedRunStatus {
             Ok(true) => ObservedRunStatus::Running,
             Ok(false) => ObservedRunStatus::Terminal {
                 status: "failed",
-                detail: Some("running entry has no run_uuid to track".into()),
+                detail: Some("orphan trigger: running entry has no run_uuid to track".into()),
             },
             Err(error) => {
                 eprintln!("core: automation lock probe failed: {}", error.message);
@@ -822,6 +955,87 @@ pub fn show(paths: &Paths, checkout: &str, auto_id: &str) -> Result<serde_json::
     }))
 }
 
+enum TriggerClaim<'a> {
+    Cron { key: &'a str, minute: &'a str },
+    Event,
+}
+
+enum ClaimState {
+    AlreadyFired,
+    Skipped,
+    Admitted,
+}
+
+enum AdmissionOutcome {
+    AlreadyFired,
+    Skipped,
+    Executed(Vec<AutomationRun>),
+    Failed(RpcError),
+}
+
+fn admit_and_execute(
+    paths: &Paths,
+    checkout: &Path,
+    auto: &LoadedAutomation,
+    trigger: &str,
+    claim: TriggerClaim<'_>,
+) -> Result<AdmissionOutcome, RpcError> {
+    let checkout_text = checkout_text(checkout);
+    let auto_lock = try_lock_automation(paths, &checkout_text, &auto.id)?;
+    let state = with_state_lock(paths, || {
+        let mut file = load(paths)?;
+        if let TriggerClaim::Cron { key, minute } = claim {
+            if file.last_cron.get(key).map(String::as_str) == Some(minute) {
+                return Ok(ClaimState::AlreadyFired);
+            }
+            file.last_cron.insert(key.to_string(), minute.to_string());
+        }
+        if !auto.definition.enabled {
+            skipped(&mut file, &checkout_text, auto, trigger, "disabled");
+            save(paths, &file)?;
+            return Ok(ClaimState::Skipped);
+        }
+        if auto_lock.is_none() || is_running(&file, &checkout_text, &auto.id) {
+            skipped(&mut file, &checkout_text, auto, trigger, "running");
+            save(paths, &file)?;
+            return Ok(ClaimState::Skipped);
+        }
+        record_placeholder(&mut file, &checkout_text, auto, trigger);
+        save(paths, &file)?;
+        Ok(ClaimState::Admitted)
+    })?;
+    match state {
+        ClaimState::AlreadyFired => return Ok(AdmissionOutcome::AlreadyFired),
+        ClaimState::Skipped => return Ok(AdmissionOutcome::Skipped),
+        ClaimState::Admitted => {}
+    }
+    let outcome = match execute_nodes(paths, checkout, auto, trigger) {
+        Ok(executed) => {
+            with_state_lock(paths, || {
+                let mut file = load(paths)?;
+                file.runs.remove(&run_key(&checkout_text, &auto.id, "*"));
+                for run in &executed {
+                    record_run(&mut file, run.clone());
+                }
+                save(paths, &file)?;
+                Ok(())
+            })?;
+            AdmissionOutcome::Executed(executed)
+        }
+        Err(error) => {
+            with_state_lock(paths, || {
+                let mut file = load(paths)?;
+                record_failed(&mut file, &checkout_text, auto, trigger, &error);
+                save(paths, &file)?;
+                Ok(())
+            })?;
+            AdmissionOutcome::Failed(error)
+        }
+    };
+    drop(auto_lock);
+    Ok(outcome)
+}
+
 pub fn tick(paths: &Paths, checkout: Option<&str>) -> Result<serde_json::Value, RpcError> {
     let explicit = match checkout {
         Some(raw) => Some(canonical_checkout(raw)?),
@@ -865,46 +1079,19 @@ pub fn tick(paths: &Paths, checkout: Option<&str>) -> Result<serde_json::Value, 
             let trigger = trigger_text(&auto.definition.trigger);
             let key = auto_key(&checkout_text, &auto.id);
             let minute = current_minute().0;
-            let auto_lock = try_lock_automation(paths, &checkout_text, &auto.id)?;
-            let should_run = with_state_lock(paths, || {
-                let mut file = load(paths)?;
-                if file.last_cron.get(&key) == Some(&minute) {
-                    return Ok(false);
-                }
-                file.last_cron.insert(key.clone(), minute.clone());
-                if !auto.definition.enabled {
-                    skipped(&mut file, &checkout_text, &auto, &trigger, "disabled");
-                    save(paths, &file)?;
-                    return Ok(false);
-                }
-                if auto_lock.is_none() || is_running(&file, &checkout_text, &auto.id) {
-                    skipped(&mut file, &checkout_text, &auto, &trigger, "running");
-                    save(paths, &file)?;
-                    return Ok(false);
-                }
-                save(paths, &file)?;
-                Ok(true)
-            })?;
-            if !should_run {
-                continue;
-            }
-            match execute_nodes(paths, &checkout, &auto, &trigger) {
-                Ok(executed) => {
-                    with_state_lock(paths, || {
-                        let mut file = load(paths)?;
-                        for run in &executed {
-                            record_run(&mut file, run.clone());
-                        }
-                        save(paths, &file)?;
-                        Ok(())
-                    })?;
-                    runs.extend(executed);
-                }
-                Err(error) => {
+            match admit_and_execute(
+                paths,
+                &checkout,
+                &auto,
+                &trigger,
+                TriggerClaim::Cron { key: &key, minute: &minute },
+            )? {
+                AdmissionOutcome::Executed(executed) => runs.extend(executed),
+                AdmissionOutcome::Failed(error) => {
                     issues.push(serde_json::json!({"automation_id": auto.id, "checkout": checkout_text, "kind": error.kind, "error": error.message}));
                 }
+                AdmissionOutcome::AlreadyFired | AdmissionOutcome::Skipped => {}
             }
-            drop(auto_lock);
         }
     }
     let checkouts = load(paths)?.checkouts;
@@ -945,50 +1132,11 @@ pub fn emit(paths: &Paths, checkout: &str, event: &str, payload: Option<&str>) -
         }
         matched = true;
         let trigger = trigger_text(&auto.definition.trigger);
-        if !auto.definition.enabled {
-            with_state_lock(paths, || {
-                let mut file = load(paths)?;
-                skipped(&mut file, &checkout_text, &auto, &trigger, "disabled");
-                save(paths, &file)?;
-                Ok(())
-            })?;
-            continue;
+        match admit_and_execute(paths, &checkout, &auto, &trigger, TriggerClaim::Event)? {
+            AdmissionOutcome::Executed(executed) => runs.extend(executed),
+            AdmissionOutcome::Failed(error) => return Err(error),
+            AdmissionOutcome::AlreadyFired | AdmissionOutcome::Skipped => {}
         }
-        let auto_lock = try_lock_automation(paths, &checkout_text, &auto.id)?;
-        let busy = with_state_lock(paths, || {
-            let mut file = load(paths)?;
-            if auto_lock.is_none() || is_running(&file, &checkout_text, &auto.id) {
-                skipped(&mut file, &checkout_text, &auto, &trigger, "running");
-                save(paths, &file)?;
-                return Ok(true);
-            }
-            Ok(false)
-        })?;
-        if busy {
-            continue;
-        }
-        let executed = match execute_nodes(paths, &checkout, &auto, &trigger) {
-            Ok(executed) => executed,
-            Err(error) => {
-                let _ = with_state_lock(paths, || {
-                    let mut file = load(paths)?;
-                    file.events.remove(&key);
-                    save(paths, &file)?;
-                    Ok(())
-                });
-                return Err(error);
-            }
-        };
-        with_state_lock(paths, || {
-            let mut file = load(paths)?;
-            for run in &executed {
-                record_run(&mut file, run.clone());
-            }
-            save(paths, &file)?;
-            Ok(())
-        })?;
-        runs.extend(executed);
-        drop(auto_lock);
     }
     Ok(serde_json::json!({"duplicate": false, "event": event, "runs": runs, "issues": issues, "matched": matched}))
 }
