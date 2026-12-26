@@ -81,7 +81,7 @@ Recorder: core-verify-20. Reviewed commit a1bad13f (merged at 4ac8a4f3) against 
 :RECORDER: core-verify-20
 :END:
 Accepted by core-verify-20 after independent verification.
-* VERIFY Verify installed CLI diagnostics
+* DONE Verify installed CLI diagnostics
 :PROPERTIES:
 :ID: cjd00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-cli-diagnostics
@@ -104,3 +104,22 @@ Accepted by core-verify-20 after independent verification.
 :RECORDED_AT: 2026-12-26T18:56:47.151Z
 :END:
 Added ~isolated_diagnostics_cover_settled_registry_and_keep_hc_and_config_list~ in ~crates/herdr-core/tests/cli_output_slimming.rs~ and executed freshly built ~torcho~ and ~herdr-core~ binaries in isolated temp XDG and ~HC_SESSION=cjd00002probe~ (leaving the installed binary untouched). Serial Cargo tests: ~cargo test --locked -p herdr-core --test cli_output_slimming -- --test-threads=1~ (6/6), ~cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1~ (3/3), ~cargo test --locked -p herdr-core --lib cli::orch::tests -- --test-threads=1~ (17/17), ~cargo test --locked -p herdr-core --lib orchestration::role_adapters::tests -- --test-threads=1~ (15/15). Isolated probes (empty stdout on all errors; single-line JSON stderr with ~--json~; <=2-line plain stderr): ~usage_json~ exit 2 (~kind="usage"~); ~unknown_harness_json~ exit 2 (~status="refused"~, ~kind="unknown_harness"~, ~field="harness"~) and ~unknown_harness_plain~ exit 2 (2 lines); ~dispatch_refusal_json~ exit 12 (~status="refused"~, ~kind="invalid_params"~) and ~dispatch_refusal_plain~ exit 12 (2 lines); ~invalid_params_json~ exit 6 (~kind="invalid_params"~) and ~invalid_params_plain~ exit 6 (2 lines); ~role_denied_json~ exit 1 (~kind="role_denied"~) and ~role_denied_plain~ exit 1 (2 lines); ~unavailable_json~ exit 5 (~kind="unavailable"~) and ~unavailable_plain~ exit 5 (2 lines); ~not_found_json~ exit 3 (~kind="not_found"~) and ~not_found_plain~ exit 3 (2 lines); ~hc_usage_piped~ exit 2 (piped JSON ~kind="usage"~ unchanged); ~config_list_piped~ and ~config_list_json~ exit 0 (byte-identical compact JSON). Note: ~cjd00002~ verified with freshly built isolated binaries rather than overwriting the installed runtime directory.
+*** [PASS] 2026-12-26T18:58:23.390Z Independent verification PASS on 0e4d5f3f (9ffd4be3): isolated CLI diagnostics, hc/config list unchanged, 41/41 tests, strict tspec valid
+:PROPERTIES:
+:ID: e3b0f4a0-1ebc-4815-9980-90f9e1228c48
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 4a46184f10e88432d799056bd7cb59556389abba3c8d6b98b62046648a2abe43
+:RECORDED_AT: 2026-12-26T18:58:23.390Z
+:END:
+Recorder: core-verify-21. Reviewed commit 9ffd4be3 (merged at 0e4d5f3f) against ~cjd00002~ Criteria and settled ~cjd00000~/~cjd00001~ contract: new ~isolated_diagnostics_cover_settled_registry_and_keep_hc_and_config_list~ in ~crates/herdr-core/tests/cli_output_slimming.rs~ covers ~not_found~ (exit 3), ~role_denied~ (exit 1), ~hc~ piped JSON ~usage~ (exit 2), and ~config list~ piped vs ~--json~ parity and ~--full~ ~policy_digest~ output. Executed serially with ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~, ~RUSTUP_HOME=/Volumes/LEGION_PSSD/toolchain/rustup~, Zig 0.16.0: ~cargo test --locked -p herdr-core --test cli_output_slimming -- --test-threads=1~ (6/6); ~cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1~ (3/3); ~cargo test --locked -p herdr-core --lib cli::orch::tests -- --test-threads=1~ (17/17); ~cargo test --locked -p herdr-core --lib orchestration::role_adapters::tests -- --test-threads=1~ (15/15); ~tspec change validate cli-json-diagnostic-convergence --strict --no-cache~ (valid). Note: verified with freshly built isolated binaries (~HC_SESSION=cjd00002probe~ / test harness) rather than overwriting the installed runtime directory (~/.local/share/torcho-core/current).
+*** [PASS] 2026-12-26T18:58:23.565Z Accepted by core-verify-21
+:PROPERTIES:
+:ID: e4ad9e6c-13ef-465d-ade2-0459165fcb8f
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 4a46184f10e88432d799056bd7cb59556389abba3c8d6b98b62046648a2abe43
+:RECORDED_AT: 2026-12-26T18:58:23.565Z
+:RECORDER: core-verify-21
+:END:
+Accepted by core-verify-21 after independent verification.
