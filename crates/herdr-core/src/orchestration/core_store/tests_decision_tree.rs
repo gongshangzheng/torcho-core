@@ -765,6 +765,60 @@ fn started_cmd_launch_settles_after_observed_finish_without_invalid_transition()
 }
 
 #[test]
+fn tx_batch_launch_finish_rejects_identity_collision_or_terminal_mismatch() {
+    // Mismatched agent reference on Run fails closed.
+    let (mut store, scope, _task) = launch_store();
+    store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t7", 1001).unwrap();
+    store.tx_batch_launch_started(&scope, "n1", 1, "t7", None, 1002).unwrap();
+    let run_key = store
+        .state()
+        .runs
+        .iter()
+        .find(|(_, run)| run.node_uuid == "n1" && run.attempt == 1)
+        .map(|(k, _)| k.clone())
+        .unwrap();
+    store.state_mut().runs.get_mut(&run_key).unwrap().agent_uuid = "wrong-agent".into();
+    let err = store
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Started, Some(1), None, 1003)
+        .unwrap_err();
+    assert_eq!(err.kind, KIND_RESERVATION_CONFLICT);
+
+    // Colliding run_id == node_uuid fails closed.
+    let (mut store, scope, _task) = launch_store();
+    store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t7", 1001).unwrap();
+    store.tx_batch_launch_started(&scope, "n1", 1, "t7", None, 1002).unwrap();
+    let run_key = store
+        .state()
+        .runs
+        .iter()
+        .find(|(_, run)| run.node_uuid == "n1" && run.attempt == 1)
+        .map(|(k, _)| k.clone())
+        .unwrap();
+    store.state_mut().runs.get_mut(&run_key).unwrap().run_id = "n1".into();
+    let err = store
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Started, Some(1), None, 1003)
+        .unwrap_err();
+    assert_eq!(err.kind, KIND_RESERVATION_CONFLICT);
+
+    // Terminal mismatch between Run and reserved address fails closed.
+    let (mut store, scope, _task) = launch_store();
+    store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t7", 1001).unwrap();
+    store.tx_batch_launch_started(&scope, "n1", 1, "t7", None, 1002).unwrap();
+    let run_key = store
+        .state()
+        .runs
+        .iter()
+        .find(|(_, run)| run.node_uuid == "n1" && run.attempt == 1)
+        .map(|(k, _)| k.clone())
+        .unwrap();
+    store.state_mut().runs.get_mut(&run_key).unwrap().terminal = Some("t99".into());
+    let err = store
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Started, Some(1), None, 1003)
+        .unwrap_err();
+    assert_eq!(err.kind, KIND_RESERVATION_CONFLICT);
+}
+
+#[test]
 fn run_table_references_acceptance_immutability_and_retry_identity() {
     let dir = scratch("runs-v4");
     let mut store = CoreStore::empty();

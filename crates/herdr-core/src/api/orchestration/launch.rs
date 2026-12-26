@@ -65,7 +65,58 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                 Some(failed) => first_message_outcome(failed, terminal_finished),
                 None => (BatchItemState::Started, None),
             };
-            if outcome == BatchItemState::Started {
+            if outcome == BatchItemState::Started
+                && let Some(expected_agent) = item.agent_uuid.as_deref()
+            {
+                let terminal = st.reg.terminals.get(&reserved_id);
+                let initial_snapshot_observed = terminal.is_some_and(|t| t.address == address);
+                let parent_terminal = terminal.and_then(|t| t.parent.clone());
+                let parent_resolved = match parent_terminal.as_deref() {
+                    None => true,
+                    Some(addr) => st.reg.resolve(addr).is_ok() || addr.contains('/'),
+                };
+                let run = st
+                    .orchestration
+                    .core
+                    .state()
+                    .runs
+                    .values()
+                    .find(|run| run.node_uuid == item.node_uuid && run.attempt == item.attempt);
+                let facts = crate::orchestration::batch::ObservedBindingFacts {
+                    run_uuid: run.map(|r| r.run_id.clone()),
+                    node_uuid: Some(item.node_uuid.clone()),
+                    agent_uuid: Some(expected_agent.to_string()),
+                    run_node_uuid: run.map(|r| r.node_uuid.clone()),
+                    run_agent_uuid: run.map(|r| r.agent_uuid.clone()),
+                    parent_declared: parent_terminal.is_some(),
+                    parent_resolved,
+                    capability_digest: run.and_then(|r| r.capability_digest.clone()),
+                    capability_digest_matched: true,
+                    launch: crate::orchestration::batch::ObservedLaunch::Confirmed {
+                        terminal_address: address.clone(),
+                        initial_snapshot_observed,
+                    },
+                };
+                match crate::orchestration::batch::decide_batch_binding(&facts) {
+                    crate::orchestration::batch::BindingDecision::Bound { .. } => {
+                        st.orchestration.core.tx_batch_launch_started(
+                            &item.scope,
+                            &item.node_uuid,
+                            item.attempt,
+                            &address,
+                            parent_terminal.as_deref(),
+                            item.now_ms,
+                        )?;
+                        (BatchItemState::Started, None)
+                    }
+                    crate::orchestration::batch::BindingDecision::Failed { reason } => {
+                        (BatchItemState::Failed, Some(reason))
+                    }
+                    crate::orchestration::batch::BindingDecision::Unknown { reason } => {
+                        (BatchItemState::Unknown, Some(reason))
+                    }
+                }
+            } else if outcome == BatchItemState::Started {
                 let parent_terminal = st.reg.terminals.get(&reserved_id).and_then(|terminal| terminal.parent.clone());
                 st.orchestration.core.tx_batch_launch_started(
                     &item.scope,
@@ -75,8 +126,10 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                     parent_terminal.as_deref(),
                     item.now_ms,
                 )?;
+                (outcome, reason)
+            } else {
+                (outcome, reason)
             }
-            (outcome, reason)
         }
         Err(error) => {
             let terminal = st.reg.terminals.get(&reserved_id);

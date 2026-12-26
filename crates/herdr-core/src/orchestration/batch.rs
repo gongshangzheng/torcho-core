@@ -484,6 +484,102 @@ pub enum BatchItemState {
     Unknown,
 }
 
+/// Atomic binding state exposed for batch-item reconciliation.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BindingState {
+    Bound,
+    Failed,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObservedLaunch {
+    Confirmed { terminal_address: String, initial_snapshot_observed: bool },
+    Failed { reason: String },
+    Unknown { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObservedBindingFacts {
+    pub run_uuid: Option<String>,
+    pub node_uuid: Option<String>,
+    pub agent_uuid: Option<String>,
+    pub run_node_uuid: Option<String>,
+    pub run_agent_uuid: Option<String>,
+    pub parent_declared: bool,
+    pub parent_resolved: bool,
+    pub capability_digest: Option<String>,
+    pub capability_digest_matched: bool,
+    pub launch: ObservedLaunch,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BindingDecision {
+    Bound {
+        terminal_address: String,
+        run_uuid: String,
+        node_uuid: String,
+        agent_uuid: String,
+        capability_digest: Option<String>,
+    },
+    Failed {
+        reason: String,
+    },
+    Unknown {
+        reason: String,
+    },
+}
+
+/// Pure atomic success predicate: `Bound` is returned only when launch is
+/// confirmed with a readable initial snapshot, all three UUIDs are distinct
+/// and mutually consistent, any declared parent resolves, and any capability
+/// digest matches.
+pub fn decide_batch_binding(facts: &ObservedBindingFacts) -> BindingDecision {
+    let (terminal_address, initial_snapshot_observed) = match &facts.launch {
+        ObservedLaunch::Failed { reason } => return BindingDecision::Failed { reason: reason.clone() },
+        ObservedLaunch::Unknown { reason } => return BindingDecision::Unknown { reason: reason.clone() },
+        ObservedLaunch::Confirmed { terminal_address, initial_snapshot_observed } => {
+            (terminal_address, *initial_snapshot_observed)
+        }
+    };
+    if terminal_address.trim().is_empty() || !initial_snapshot_observed {
+        return BindingDecision::Failed {
+            reason: "terminal address is blank or initial snapshot was not observed".into(),
+        };
+    }
+    let (Some(run_uuid), Some(node_uuid), Some(agent_uuid)) = (
+        facts.run_uuid.as_deref().filter(|s| !s.trim().is_empty()),
+        facts.node_uuid.as_deref().filter(|s| !s.trim().is_empty()),
+        facts.agent_uuid.as_deref().filter(|s| !s.trim().is_empty()),
+    ) else {
+        return BindingDecision::Failed { reason: "run_uuid, node_uuid, and agent_uuid are required".into() };
+    };
+    if run_uuid == node_uuid || run_uuid == agent_uuid || node_uuid == agent_uuid {
+        return BindingDecision::Failed { reason: "run_uuid, node_uuid, and agent_uuid must be distinct".into() };
+    }
+    if facts.run_node_uuid.as_deref() != Some(node_uuid) || facts.run_agent_uuid.as_deref() != Some(agent_uuid) {
+        return BindingDecision::Failed {
+            reason: "run references do not match the committed node and agent identities".into(),
+        };
+    }
+    if facts.parent_declared && !facts.parent_resolved {
+        return BindingDecision::Failed { reason: "declared parent could not be resolved".into() };
+    }
+    if let Some(digest) = &facts.capability_digest
+        && (digest.trim().is_empty() || !facts.capability_digest_matched)
+    {
+        return BindingDecision::Failed { reason: "capability digest is blank or did not match".into() };
+    }
+    BindingDecision::Bound {
+        terminal_address: terminal_address.clone(),
+        run_uuid: run_uuid.to_string(),
+        node_uuid: node_uuid.to_string(),
+        agent_uuid: agent_uuid.to_string(),
+        capability_digest: facts.capability_digest.clone(),
+    }
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BatchItem {
@@ -507,6 +603,17 @@ pub struct BatchItem {
     pub stage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+impl BatchItem {
+    pub fn binding_state(&self) -> Option<BindingState> {
+        match self.state {
+            BatchItemState::Pending => None,
+            BatchItemState::Started => Some(BindingState::Bound),
+            BatchItemState::Failed => Some(BindingState::Failed),
+            BatchItemState::Unknown => Some(BindingState::Unknown),
+        }
+    }
 }
 
 /// Committed batch audit record. `content_fingerprint` is private so callers

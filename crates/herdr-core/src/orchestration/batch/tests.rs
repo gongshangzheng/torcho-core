@@ -452,3 +452,57 @@ fn runtime_items_allow_optional_task_and_targets_change_the_fingerprint() {
     empty.items[0].overrides.prompt = None;
     assert!(compute_content_fingerprint(&empty).unwrap_err().message.contains("task, prompt or cmd"));
 }
+
+#[test]
+fn decide_batch_binding_requires_all_five_facts_and_closes_failed_and_unknown() {
+    let valid = ObservedBindingFacts {
+        run_uuid: Some("run-1".into()),
+        node_uuid: Some("node-1".into()),
+        agent_uuid: Some("agent-1".into()),
+        run_node_uuid: Some("node-1".into()),
+        run_agent_uuid: Some("agent-1".into()),
+        parent_declared: true,
+        parent_resolved: true,
+        capability_digest: Some("sha256:abc".into()),
+        capability_digest_matched: true,
+        launch: ObservedLaunch::Confirmed { terminal_address: "t7".into(), initial_snapshot_observed: true },
+    };
+    assert_eq!(
+        decide_batch_binding(&valid),
+        BindingDecision::Bound {
+            terminal_address: "t7".into(),
+            run_uuid: "run-1".into(),
+            node_uuid: "node-1".into(),
+            agent_uuid: "agent-1".into(),
+            capability_digest: Some("sha256:abc".into()),
+        }
+    );
+
+    let mut colliding = valid.clone();
+    colliding.run_uuid = Some("node-1".into());
+    assert!(matches!(decide_batch_binding(&colliding), BindingDecision::Failed { .. }));
+
+    let mut bad_ref = valid.clone();
+    bad_ref.run_agent_uuid = Some("agent-other".into());
+    assert!(matches!(decide_batch_binding(&bad_ref), BindingDecision::Failed { .. }));
+
+    let mut no_snapshot = valid.clone();
+    no_snapshot.launch = ObservedLaunch::Confirmed { terminal_address: "t7".into(), initial_snapshot_observed: false };
+    assert!(matches!(decide_batch_binding(&no_snapshot), BindingDecision::Failed { .. }));
+
+    let mut bad_parent = valid.clone();
+    bad_parent.parent_resolved = false;
+    assert!(matches!(decide_batch_binding(&bad_parent), BindingDecision::Failed { .. }));
+
+    let mut bad_cap = valid.clone();
+    bad_cap.capability_digest_matched = false;
+    assert!(matches!(decide_batch_binding(&bad_cap), BindingDecision::Failed { .. }));
+
+    let mut unknown = valid.clone();
+    unknown.launch = ObservedLaunch::Unknown { reason: "timeout".into() };
+    assert_eq!(decide_batch_binding(&unknown), BindingDecision::Unknown { reason: "timeout".into() });
+
+    let mut failed = valid;
+    failed.launch = ObservedLaunch::Failed { reason: "spawn error".into() };
+    assert_eq!(decide_batch_binding(&failed), BindingDecision::Failed { reason: "spawn error".into() });
+}
