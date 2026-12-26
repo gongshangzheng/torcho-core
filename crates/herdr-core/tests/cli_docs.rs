@@ -47,12 +47,13 @@ fn reference() -> Reference {
 }
 
 fn flag_value(help: &str, name: &str) -> Option<bool> {
-    help.lines().filter(|line| line.starts_with("  ")).find_map(|line| {
-        let declaration = line.trim().split("  ").next().unwrap();
-        declaration
-            .split_whitespace()
-            .any(|word| word.trim_end_matches(',') == name)
-            .then(|| declaration.contains(['<', '[']))
+    help.lines().find_map(|line| {
+        let declaration = line.trim_start();
+        let rest = declaration.strip_prefix(name)?;
+        if !(rest.is_empty() || rest.starts_with([' ', ','])) {
+            return None;
+        }
+        Some(declaration.contains(['<', '[']))
     })
 }
 
@@ -292,7 +293,9 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let reference = torcho_reference();
     for example in ["torcho decision answer --node node-1 --slug proceed"] {
-        assert!(check_torcho_span(example, &reference).is_ok(), "{example}");
+        if let Err(error) = check_torcho_span(example, &reference) {
+            panic!("{example}: {error}");
+        }
     }
     for path in [
         "config",
