@@ -781,7 +781,23 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     if let Some(tmpdir) = &sandbox_tmpdir {
         env.insert("TMPDIR".into(), tmpdir.display().to_string());
     }
-    let mut labels = role_mount.labels(work_role, profile.permission, &run_id);
+    let delegator_agent_uuid = {
+        let st = core.lock();
+        invoking_run(&st, p.run_capability.as_deref(), p.run_generation).map(|run| run.agent_uuid.clone())
+    };
+    if let Err(err) = seed_admission_grant(
+        &orch_dir(core),
+        &agent_uuid,
+        work_role,
+        profile.permission,
+        &profile.body,
+        delegator_agent_uuid.as_deref(),
+        now_ms(),
+    ) {
+        park_step(core, &run_id, attempt, "admission grant", &err).await;
+        return Err(err);
+    }
+    let mut labels = role_mount.labels(work_role, profile.permission, permission_role_name(work_role), &run_id);
     if let Some(space) = desktop_space {
         labels.push(crate::api::types::Label(window::SPACE_LABEL.into(), space));
     }

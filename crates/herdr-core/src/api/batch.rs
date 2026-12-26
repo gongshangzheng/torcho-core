@@ -1,23 +1,5 @@
 use super::*;
 
-pub(super) fn batch_run_role_from_capability(
-    st: &crate::runtime::State,
-    token: Option<&str>,
-    generation: Option<u64>,
-) -> Result<Option<crate::orchestration::roles::Role>, RpcError> {
-    let Some(token) = token else { return Ok(None) };
-    st.orchestration
-        .core
-        .runs()
-        .values()
-        .find(|record| {
-            !st.orchestration.core.run_state(record).is_terminal()
-                && crate::orchestration::identity::owns(record, Some(token), generation)
-        })
-        .map(crate::orchestration::roles::recorded_role)
-        .transpose()
-}
-
 pub(super) fn batch_run_work_role_from_capability(
     st: &crate::runtime::State,
     token: Option<&str>,
@@ -44,26 +26,18 @@ pub(super) fn batch_gate(
     caller: Option<&str>,
     operation: crate::orchestration::roles::Operation,
 ) -> Result<Option<crate::orchestration::roles::Role>, RpcError> {
-    let (bound_role, suppressed) = {
+    let (bound_run, suppressed) = {
         let st = core.lock();
-        let bound = batch_run_role_from_capability(&st, run_capability, run_generation)?;
+        let bound = orchestration::bound_run_identity(&st, run_capability, run_generation)?;
         let suppressed = bound.is_none()
             && caller.is_some_and(|caller| {
                 crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, caller).is_some()
             });
         (bound, suppressed)
     };
-    let (coordinator_authorized, effective_role) = if let Some(role) = bound_role {
-        (false, Some(role))
-    } else if suppressed {
-        (false, Some(crate::orchestration::roles::Role::Worker))
-    } else if crate::orchestration::identity::coordinator(core, coordinator_token) {
-        (true, None)
-    } else {
-        (false, Some(crate::orchestration::roles::Role::Worker))
-    };
-    crate::orchestration::roles::decide_with_credential(coordinator_authorized, effective_role, operation)?;
-    Ok(effective_role)
+    let coordinator_authorized =
+        bound_run.is_none() && !suppressed && crate::orchestration::identity::coordinator(core, coordinator_token);
+    orchestration::check_effective_authority(core, bound_run, coordinator_authorized, operation)
 }
 
 pub(super) async fn run_get_batch(core: Ctx<'_>, p: RunGetBatchParams) -> Result<RunGetBatchResult, RpcError> {

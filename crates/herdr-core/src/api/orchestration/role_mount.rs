@@ -38,9 +38,16 @@ pub(super) fn terminal_name(work_role: WorkRole, run_id: &str) -> String {
     format!("{}-{}", work_role.name(), run_id.get(..12).unwrap_or(run_id))
 }
 
-pub(super) fn labels(work_role: WorkRole, permission: Role, title: &str, run_id: &str) -> Vec<Label> {
+pub(super) fn labels(
+    work_role: WorkRole,
+    permission: Role,
+    permission_role: &str,
+    title: &str,
+    run_id: &str,
+) -> Vec<Label> {
     vec![
         Label("torcho.role".into(), work_role.name().into()),
+        Label("torcho.permission_role".into(), permission_role.into()),
         Label("torcho.perm".into(), permission.name().into()),
         Label("torcho.title".into(), title.into()),
         Label("torcho.run".into(), run_id.into()),
@@ -88,8 +95,8 @@ impl RoleMount {
         );
     }
 
-    pub fn labels(&self, work_role: WorkRole, permission: Role, run_id: &str) -> Vec<Label> {
-        labels(work_role, permission, &self.title, run_id)
+    pub fn labels(&self, work_role: WorkRole, permission: Role, permission_role: &str, run_id: &str) -> Vec<Label> {
+        labels(work_role, permission, permission_role, &self.title, run_id)
     }
 }
 

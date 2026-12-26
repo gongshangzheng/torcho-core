@@ -623,7 +623,16 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
     let mut guard = super::role_mount::RoleFileGuard::new(mount.role_file.as_deref());
     let mut env = BTreeMap::new();
     mount.insert_env(&mut env, work_role, profile.permission, agent_uuid, &profile);
-    let labels = mount.labels(work_role, profile.permission, agent_uuid);
+    let labels = mount.labels(work_role, profile.permission, super::permission_role_name(work_role), agent_uuid);
+    let _ = super::seed_admission_grant(
+        &call.paths.state.join(crate::orchestration::DIR),
+        agent_uuid,
+        work_role,
+        profile.permission,
+        &profile.body,
+        None,
+        crate::runtime::now_ms(),
+    )?;
     let run_params = RunParams {
         argv: Vec::new(),
         line: item.effective.program.clone(),

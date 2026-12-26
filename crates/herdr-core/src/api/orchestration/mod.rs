@@ -265,14 +265,6 @@ pub(in crate::api) fn invoking_run<'a>(
     })
 }
 
-fn run_role_from_capability(
-    st: &crate::runtime::State,
-    token: Option<&str>,
-    generation: Option<u64>,
-) -> Result<Option<Role>, RpcError> {
-    invoking_run(st, token, generation).map(crate::orchestration::roles::recorded_role).transpose()
-}
-
 fn run_work_role_from_capability(
     st: &crate::runtime::State,
     token: Option<&str>,
@@ -296,23 +288,15 @@ fn gate(
     caller: Option<&str>,
     operation: Operation,
 ) -> Result<Option<Role>, RpcError> {
-    let (bound_role, suppressed) = {
+    let (bound_run, suppressed) = {
         let st = core.lock();
-        let bound = run_role_from_capability(&st, run_capability, run_generation)?;
+        let bound = bound_run_identity(&st, run_capability, run_generation)?;
         let suppressed = bound.is_none() && caller_suppresses_coordinator(&st, caller)?;
         (bound, suppressed)
     };
-    let (coordinator_authorized, effective_role) = if let Some(role) = bound_role {
-        (false, Some(role))
-    } else if suppressed {
-        (false, Some(Role::Worker))
-    } else if crate::orchestration::identity::coordinator(core, coordinator_token) {
-        (true, None)
-    } else {
-        (false, Some(Role::Worker))
-    };
-    crate::orchestration::roles::decide_with_credential(coordinator_authorized, effective_role, operation)?;
-    Ok(effective_role)
+    let coordinator_authorized =
+        bound_run.is_none() && !suppressed && crate::orchestration::identity::coordinator(core, coordinator_token);
+    check_effective_authority(core, bound_run, coordinator_authorized, operation)
 }
 
 /// Persist what the handler changed and publish the documents for it: the
@@ -335,6 +319,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
     )
 }
 
+mod admission_grant;
 pub mod agent_list;
 mod authority_role;
 pub(in crate::api) mod batch_dispatch;
@@ -351,6 +336,7 @@ mod terminal_io;
 mod window;
 mod workspace;
 
+pub(in crate::api) use admission_grant::*;
 pub(in crate::api) use agent_list::agent_list;
 pub(in crate::api) use authority_role::*;
 pub(in crate::api) use core_sm_api::{
