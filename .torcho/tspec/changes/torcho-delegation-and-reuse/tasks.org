@@ -205,6 +205,7 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且�
 :DEPENDS_ON: ca9c4949-f924-400e-a599-7efb19994864
 :FILES: crates/herdr-core/tests/orchestration_delegation_and_reuse.rs,crates/herdr-core/tests/orchestration_handoff.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/common/orchestration.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :ACCEPTANCE: Isolated end-to-end tests pass for Planner-delegates-Planner denial without suspension, Architect-delegates-Planner success, write_scope_out_of_scope hold before the window and separate graph count, direct claim refusal outside write_scope, delegate --fork five-step ordering with no partial state and source untouched, compact_control native path via a scripted PTY peer inside Mode B and offline fallback bounds, and no compact method in the OpenRPC table, Mode A exact-match --fork delegate and Mode B Compacting phase, experimental switch off and on, plus the regenerated schema check.
 :END:
 在隔离会话（~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG 路径）中编写并运行端到端集成测试，核验 item 187 全部新增契约。
