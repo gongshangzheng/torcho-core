@@ -620,6 +620,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             })?;
         }
         st.orchestration.core.put_run(record)?;
+        st.orchestration.sync_workspaces_to_core();
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);
         (reused_ws, guard)

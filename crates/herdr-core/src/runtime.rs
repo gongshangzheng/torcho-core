@@ -299,7 +299,8 @@ impl Core {
             Default::default()
         });
         std::fs::create_dir_all(paths.state.join("screens"))?;
-        let orchestration = crate::orchestration::Tables::load(&paths.state)?;
+        let mut orchestration = crate::orchestration::Tables::load(&paths.state)?;
+        orchestration.set_machine_id(&info.id);
         let mut machines: Vec<crate::machines::Machine> = read_state(&paths.state.join("machines.json"))?;
         machines.retain(|machine| !machine.is_network());
         let peers = read_state(&paths.state.join("peers.json"))?;

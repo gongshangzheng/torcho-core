@@ -120,6 +120,59 @@ impl Table {
         self.receipts_path = Some(path);
     }
 
+    /// Projects the in-memory workspace cache exclusively from `CoreStore`
+    /// (`core-state.json` v5) without reading `workspaces.json`.
+    pub fn from_core_store(store: &crate::orchestration::core_store::CoreStore, receipts_path: PathBuf) -> Table {
+        let workspaces = store
+            .worktrees()
+            .iter()
+            .map(|(id, wt)| {
+                (
+                    id.clone(),
+                    WorkspaceRecord {
+                        workspace_id: wt.worktree_uuid.clone(),
+                        generation: wt.generation,
+                        repo_id: wt.repo_id.clone(),
+                        path: wt.path.clone(),
+                        branch: wt.branch.clone(),
+                        created_ms: wt.created_ms,
+                        common_dir: wt.common_dir.clone(),
+                        name: wt.name.clone(),
+                    },
+                )
+            })
+            .collect();
+        let (receipts, retained_outputs, failure_evidence, receipts_unreadable) = load_receipt_file(&receipts_path);
+        Table {
+            repos: store.repos().clone(),
+            workspaces,
+            receipts,
+            retained_outputs,
+            failure_evidence,
+            unreadable: None,
+            receipts_unreadable,
+            receipts_path: Some(receipts_path),
+            ..Default::default()
+        }
+    }
+
+    /// Constructs a fail-closed empty cache when `CoreStore` startup failed or
+    /// refused a legacy table, blocking all mutations with `unavailable`.
+    pub fn unreadable_with(reason: String, receipts_path: PathBuf) -> Table {
+        let (receipts, retained_outputs, failure_evidence, receipts_unreadable) = load_receipt_file(&receipts_path);
+        Table {
+            repos: Default::default(),
+            workspaces: Default::default(),
+            receipts,
+            retained_outputs,
+            failure_evidence,
+            unreadable: Some(reason),
+            receipts_unreadable,
+            receipts_path: Some(receipts_path),
+            ..Default::default()
+        }
+    }
+
     pub fn receipts_snapshot(&self) -> ProvisioningReceiptFile {
         ProvisioningReceiptFile {
             receipts: self.receipts.clone(),

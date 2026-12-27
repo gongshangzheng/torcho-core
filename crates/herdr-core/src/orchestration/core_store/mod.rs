@@ -35,7 +35,7 @@ pub use handoff::{
 
 pub const CORE_STATE_FILE: &str = "core-state.json";
 pub const FORMAT_VERSION: u32 = 5;
-pub const LEGACY_FILES: [&str; 2] = ["runs.json", "leases.json"];
+pub const LEGACY_FILES: [&str; 3] = ["runs.json", "leases.json", "workspaces.json"];
 
 pub const KIND_LEGACY_FORMAT_REFUSED: &str = "legacy_format_refused";
 pub const KIND_FORMAT_VERSION_MISMATCH: &str = "format_version_mismatch";
@@ -132,6 +132,9 @@ pub struct CoreStateFile {
     pub write_scope_requests: BTreeMap<String, session_scope::WriteScopeRequestRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub worktrees: BTreeMap<String, worktree::WorktreeRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub repos: BTreeMap<String, crate::orchestration::types::RepoRecord>,
 
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
@@ -164,6 +167,7 @@ impl Default for CoreStateFile {
             sessions: BTreeMap::new(),
             write_scope_requests: BTreeMap::new(),
             worktrees: BTreeMap::new(),
+            repos: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
             batches: crate::orchestration::batch::BatchTable::default(),
             deterministic_results: BTreeMap::new(),
@@ -596,6 +600,7 @@ impl CoreStore {
         store.validate_runs()?;
         store.validate_sessions()?;
         store.validate_write_scope_requests()?;
+        store.validate_repos()?;
         store.validate_worktrees()?;
         Ok(store)
     }
@@ -604,6 +609,7 @@ impl CoreStore {
         self.state.batches.check_integrity()?;
         self.validate_sessions()?;
         self.validate_write_scope_requests()?;
+        self.validate_repos()?;
         self.validate_worktrees()?;
         std::fs::create_dir_all(dir)
             .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;

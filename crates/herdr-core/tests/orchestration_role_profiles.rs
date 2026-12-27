@@ -100,9 +100,9 @@ fn stored_run(s: &Session, run_id: &str) -> Value {
 }
 
 fn workspace_path(s: &Session, workspace_id: &str) -> PathBuf {
-    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/workspaces.json")).expect("ws file");
-    let doc: Value = serde_json::from_slice(&file).expect("ws json");
-    PathBuf::from(doc["workspaces"][workspace_id]["path"].as_str().expect("workspace path"))
+    let file = std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state file");
+    let doc: Value = serde_json::from_slice(&file).expect("core-state json");
+    PathBuf::from(doc["worktrees"][workspace_id]["path"].as_str().expect("worktree path"))
 }
 
 fn kill_and_settle(conn: &mut Conn, run_id: &str) {

@@ -16,7 +16,7 @@ pub const AUTHORITY_FILE: &str = "authorities.json";
 /// Random ids are 24 hex characters, the length the daemon mints.
 pub const ID_LEN: usize = 24;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct RepoRecord {
     pub repo_id: String,
     pub name: String,
