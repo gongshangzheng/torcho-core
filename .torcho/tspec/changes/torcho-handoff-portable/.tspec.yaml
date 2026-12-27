@@ -5,3 +5,5 @@ state: active
 created: 2026-12-22
 goal: Portable agy conversation to new pi session handoff for managed and
   offline sources
+depends_on:
+  - a9c99aaf-5b27-464e-82fd-1393f5a15d4e # torcho-handoff

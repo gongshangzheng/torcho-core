@@ -3,3 +3,15 @@ id: b74b3834-f703-427e-98a5-56436315fea9
 slug: torcho-cli-entity-discovery
 state: active
 created: 2026-12-23
+depends_on:
+  - 02b34a13-0482-4eeb-b9ca-c392e9147ca8 # baseline-specs-sync
+  - cbaef4ac-9a4e-4177-abbb-bdaf90ab9c57 # design-principles-runtime-boundary
+  - 6ce27033-b5ec-4256-ae1f-ae8fcf87294d # torcho-cli-convergence
+  - 32b967ed-919d-4dff-a899-301daf071c39 # torcho-cli-output-slimming
+  - 74b15654-75ef-49c2-ade6-ee17cd1acad6 # unify-run-node-agent-state
+  - 903640f8-178f-43a0-a454-416bab972db4 # child-result-and-run-log
+  - 381a0d51-eeb4-4069-9fad-b93caba2006f # session-worktree-execution-root
+  - 0ea5cf01-6184-41dd-90f3-ec63d75da284 # agent-work-role-convergence
+  - 91f42ec9-9298-40db-b896-a16fc013af63 # task-submit-verifier-runtime
+  - 614bbba7-17b3-4a21-88b1-388d8998cca6 # torcho-semantic-handles
+  - 4e6fdfe7-9cd8-4714-a9c3-39597b53c868 # dispatch-harness-options

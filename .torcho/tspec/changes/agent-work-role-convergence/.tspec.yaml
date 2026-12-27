@@ -3,3 +3,7 @@ id: 0ea5cf01-6184-41dd-90f3-ec63d75da284
 slug: agent-work-role-convergence
 state: active
 created: 2026-12-24
+depends_on:
+  - 02b34a13-0482-4eeb-b9ca-c392e9147ca8 # baseline-specs-sync
+  - 381a0d51-eeb4-4069-9fad-b93caba2006f # session-worktree-execution-root
+  - 91f42ec9-9298-40db-b896-a16fc013af63 # task-submit-verifier-runtime

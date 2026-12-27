@@ -3,3 +3,5 @@ id: 903640f8-178f-43a0-a454-416bab972db4
 slug: child-result-and-run-log
 state: active
 created: 2026-12-23
+depends_on:
+  - 02b34a13-0482-4eeb-b9ca-c392e9147ca8 # baseline-specs-sync

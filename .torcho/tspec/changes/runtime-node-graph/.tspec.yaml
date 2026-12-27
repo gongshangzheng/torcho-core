@@ -3,3 +3,6 @@ id: 8e802c0a-9659-4d1f-a323-b28575c16277
 slug: runtime-node-graph
 state: active
 created: 2026-12-21
+depends_on:
+  - 903640f8-178f-43a0-a454-416bab972db4 # child-result-and-run-log
+  - 91f42ec9-9298-40db-b896-a16fc013af63 # task-submit-verifier-runtime

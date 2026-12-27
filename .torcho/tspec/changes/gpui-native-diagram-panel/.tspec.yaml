@@ -3,3 +3,6 @@ id: 29fb4c7b-e25f-445a-b46f-b1813efea717
 slug: gpui-native-diagram-panel
 state: active
 created: 2026-12-21
+depends_on:
+  - 16c513ed-afa2-45e8-bd74-0e8971089405 # task-graph-ui-package
+  - 00842e87-aa93-42f6-8317-2d59a959a9b5 # torcho-app-fork
