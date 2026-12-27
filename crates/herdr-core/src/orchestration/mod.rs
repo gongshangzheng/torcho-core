@@ -13,6 +13,7 @@ pub mod batch_finish;
 pub mod chain;
 pub mod collab;
 pub mod config;
+pub mod conversation;
 pub mod core_sm;
 pub mod core_store;
 pub mod decision_tree;
@@ -124,10 +125,12 @@ impl Tables {
             Some(err) => workspace::Table::unreadable_with(err.message.clone(), receipts_path),
         };
         let startup_error = core_error.as_ref().map(|e| e.message.clone());
+        let mut swarm = swarm::Table::load(&dir.join(swarm::FILE));
+        swarm.attach_groups(&core.state().groups);
         Ok(Tables {
             workspaces,
             core,
-            swarm: swarm::Table::load(&dir.join(swarm::FILE)),
+            swarm,
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
             docs_published: Default::default(),
             reconciled: false,
@@ -162,6 +165,10 @@ impl Tables {
         self.core_error.as_ref()
     }
 
+    pub fn sync_group_boards(&mut self) {
+        self.swarm.attach_groups(&self.core.state().groups);
+    }
+
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
     }
@@ -171,6 +178,7 @@ impl Tables {
             return Err(err.clone());
         }
         self.sync_workspaces_to_core();
+        self.sync_group_boards();
         let Some(dir) = self.dir.clone() else {
             return Ok(());
         };

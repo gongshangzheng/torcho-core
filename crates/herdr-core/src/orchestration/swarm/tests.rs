@@ -1,6 +1,18 @@
 use super::*;
 
+fn board_id(name: &str) -> BoardId {
+    BoardId::parse(name).unwrap()
+}
+
+fn ensure_board(table: &mut Table, name: &str, now: u64) {
+    let id = board_id(name);
+    if !table.boards.contains_key(&id) {
+        table.create_group(name, &id, "owner", name, None, now).unwrap();
+    }
+}
+
 fn join(table: &mut Table, board: &str, name: &str, terminal: Option<&str>, now: u64) -> Member {
+    ensure_board(table, board, now);
     table
         .join(
             board,
@@ -18,6 +30,7 @@ fn join(table: &mut Table, board: &str, name: &str, terminal: Option<&str>, now:
 }
 
 fn post(table: &mut Table, board: &str, author: &str, body: &str, now: u64) -> Message {
+    ensure_board(table, board, now);
     table
         .post(
             board,
@@ -77,13 +90,14 @@ fn mentions_ignore_quoted_and_code_text_and_escapes() {
 #[test]
 fn wake_targets_expand_all_without_author_or_killed_and_keep_explicit_flags() {
     let mut table = Table::default();
+    table.create_group("b", &board_id("b"), "owner", "b", None, 0).unwrap();
     join(&mut table, "b", "writer", Some("t1"), 1);
     join(&mut table, "b", "verifier", Some("t2"), 2);
     join(&mut table, "b", "stopped", Some("t3"), 3);
     join(&mut table, "b", "dead", Some("t4"), 4);
     table.set_state("b", "stopped", MemberState::Stopped, 5).unwrap();
     table.set_state("b", "dead", MemberState::Killed, 6).unwrap();
-    let members = &table.boards["b"].members;
+    let members = &table.boards[&board_id("b")].members;
 
     let targets = resolve_wake_targets(&["all".into(), "verifier".into(), "ghost".into()], "writer", 10, members);
     assert!(targets.broadcast);
@@ -113,6 +127,7 @@ fn wake_targets_expand_all_without_author_or_killed_and_keep_explicit_flags() {
 #[test]
 fn join_state_and_killed_terminal_rules_hold() {
     let mut table = Table::default();
+    ensure_board(&mut table, "b", 0);
     let member = table
         .join(
             "b",
@@ -253,6 +268,7 @@ fn wait_scan_respects_since_self_and_mention_mode() {
 #[test]
 fn monitor_is_read_only_and_picks_one_deterministic_target() {
     let mut table = Table::default();
+    table.create_group("b", &board_id("b"), "owner", "b", None, 0).unwrap();
     join(&mut table, "b", "coordinator", Some("t1"), 1);
     join(&mut table, "b", "verifier", Some("t2"), 2);
     table.begin_wait("b", "verifier", 0, true, 3).unwrap();
@@ -276,6 +292,7 @@ fn monitor_is_read_only_and_picks_one_deterministic_target() {
     assert_eq!(table.board("b").unwrap().unwrap(), &before);
 
     let mut quiet = Table::default();
+    quiet.create_group("q", &board_id("q"), "owner", "q", None, 0).unwrap();
     join(&mut quiet, "q", "coordinator", Some("t1"), 1);
     join(&mut quiet, "q", "verifier", Some("t2"), 2);
     quiet.set_state("q", "coordinator", MemberState::Waiting, 3).unwrap();
@@ -301,6 +318,7 @@ fn monitor_is_read_only_and_picks_one_deterministic_target() {
 #[test]
 fn monitor_observation_corrects_declared_liveness_without_rewriting_members() {
     let mut table = Table::default();
+    table.create_group("b", &board_id("b"), "owner", "b", None, 0).unwrap();
     join(&mut table, "b", "writer", Some("t1"), 1);
     join(&mut table, "b", "verifier", Some("t2"), 2);
     join(&mut table, "b", "gone", Some("t3"), 3);
@@ -345,10 +363,10 @@ fn nudge_body_targets_exactly_one_member_and_never_all() {
 #[test]
 fn group_requires_owner_title_and_gates_metadata_updates() {
     let mut table = Table::default();
-    assert_eq!(table.create_group("g1", "   ", "Scope", None, 1).unwrap_err().kind, "invalid_params");
-    assert_eq!(table.create_group("g1", "owner-a", "   ", None, 1).unwrap_err().kind, "invalid_params");
+    assert_eq!(table.create_group("g1", &board_id("g1"), "   ", "Scope", None, 1).unwrap_err().kind, "invalid_params");
+    assert_eq!(table.create_group("g1", &board_id("g1"), "owner-a", "   ", None, 1).unwrap_err().kind, "invalid_params");
 
-    let created = table.create_group("g1", "owner-a", "Item 128", Some("Dispatch scope board"), 10).unwrap();
+    let created = table.create_group("g1", &board_id("g1"), "owner-a", "Item 128", Some("Dispatch scope board"), 10).unwrap();
     assert_eq!(created.group_state, GroupState::Active);
     assert_eq!(created.owner_agent_uuid.as_deref(), Some("owner-a"));
     assert_eq!(created.revision, 1);
@@ -378,7 +396,7 @@ fn group_requires_owner_title_and_gates_metadata_updates() {
 #[test]
 fn group_waiting_is_history_only_and_owner_wake_with_non_sender_broadcast() {
     let mut table = Table::default();
-    table.create_group("g2", "owner", "Coord", None, 1).unwrap();
+    table.create_group("g2", &board_id("g2"), "owner", "Coord", None, 1).unwrap();
     join(&mut table, "g2", "owner", Some("t1"), 2);
     join(&mut table, "g2", "alpha", Some("t2"), 3);
     join(&mut table, "g2", "beta", Some("t3"), 4);
@@ -426,7 +444,7 @@ fn group_waiting_is_history_only_and_owner_wake_with_non_sender_broadcast() {
 #[test]
 fn group_fanout_uses_mentions_and_keeps_watermark() {
     let mut table = Table::default();
-    table.create_group("g4", "owner", "Mentions", None, 1).unwrap();
+    table.create_group("g4", &board_id("g4"), "owner", "Mentions", None, 1).unwrap();
     join(&mut table, "g4", "owner", Some("t1"), 2);
     join(&mut table, "g4", "alpha", Some("t2"), 3);
     join(&mut table, "g4", "beta", Some("t3"), 4);
@@ -475,14 +493,14 @@ fn group_fanout_uses_mentions_and_keeps_watermark() {
 #[test]
 fn group_fanout_excludes_killed_and_post_watermark_members() {
     let mut table = Table::default();
-    table.create_group("g5", "owner", "Delivery Guard", None, 1).unwrap();
+    table.create_group("g5", &board_id("g5"), "owner", "Delivery Guard", None, 1).unwrap();
     join(&mut table, "g5", "owner", Some("t1"), 2);
     join(&mut table, "g5", "alpha", Some("t2"), 3);
     join(&mut table, "g5", "beta", Some("t3"), 4);
     join(&mut table, "g5", "dead", Some("t4"), 5);
     table.set_state("g5", "dead", MemberState::Killed, 6).unwrap();
     join(&mut table, "g5", "late", Some("t5"), 7);
-    for member in &mut table.boards.get_mut("g5").unwrap().members {
+    for member in &mut table.boards.get_mut(&board_id("g5")).unwrap().members {
         if member.name == "late" {
             member.joined_seq = 99;
         }
@@ -512,7 +530,7 @@ fn group_fanout_excludes_killed_and_post_watermark_members() {
 #[test]
 fn joined_seq_blocks_pre_join_history_and_resets_on_rejoin() {
     let mut table = Table::default();
-    table.create_group("g3", "owner", "History Guard", None, 1).unwrap();
+    table.create_group("g3", &board_id("g3"), "owner", "History Guard", None, 1).unwrap();
     join(&mut table, "g3", "owner", None, 2);
     for seq in 1..=5 {
         post(&mut table, "g3", "owner", &format!("pre-{seq}"), 10 + seq);
@@ -551,4 +569,78 @@ fn joined_seq_blocks_pre_join_history_and_resets_on_rejoin() {
         KIND_HISTORICAL_READ_DENIED
     );
     assert!(table.read_history_for_member("g3", "newcomer", None, false).unwrap().is_empty());
+}
+
+fn group_row(group_uuid: &str, board_uuid: Option<&str>) -> crate::orchestration::core_sm::GroupRow {
+    crate::orchestration::core_sm::GroupRow {
+        group_uuid: group_uuid.to_string(),
+        board_id: board_uuid.map(board_id),
+        revision: 0,
+        state: crate::orchestration::core_sm::GroupState::Active,
+        mode: crate::orchestration::core_sm::GroupMode::Hierarchical,
+        owner_agent_uuid: "owner".to_string(),
+        member_agent_uuids: Default::default(),
+        joined_seq: Default::default(),
+        acceptance_gate: None,
+        history_ref: None,
+    }
+}
+
+#[test]
+fn orphan_and_legacy_group_links_fail_closed_for_reads_and_writes() {
+    let mut table = Table::default();
+    table.create_group("g1", &board_id("b1"), "owner", "Team", None, 1).unwrap();
+    table.attach_groups(&BTreeMap::new());
+    assert_eq!(table.board("b1").unwrap_err().kind, KIND_INVALID_BINDING);
+    assert_eq!(table.board_for_group("g1").unwrap_err().kind, KIND_UNRESOLVED);
+    let write = table
+        .post(
+            "b1",
+            PostInput { author: "writer".into(), body: "hidden".into(), kind: None, worktree: None },
+            2,
+        )
+        .unwrap_err();
+    assert_eq!(write.kind, KIND_INVALID_BINDING);
+    assert!(table.boards[&board_id("b1")].messages.is_empty());
+    assert!(table.boards[&board_id("b1")].members.is_empty());
+
+    let legacy: BTreeMap<String, crate::orchestration::core_sm::GroupRow> =
+        [("g1".to_string(), group_row("g1", None))].into_iter().collect();
+    table.attach_groups(&legacy);
+    assert_eq!(table.board_for_group("g1").unwrap_err().kind, KIND_UNRESOLVED);
+    assert_eq!(table.board("b1").unwrap_err().kind, KIND_INVALID_BINDING);
+}
+
+#[test]
+fn duplicate_and_mismatched_group_links_fail_closed_and_rebinding_is_refused() {
+    let mut table = Table::default();
+    table.create_group("g1", &board_id("b1"), "owner", "One", None, 1).unwrap();
+    table.create_group("g2", &board_id("b2"), "owner", "Two", None, 1).unwrap();
+    let duplicate: BTreeMap<String, crate::orchestration::core_sm::GroupRow> = [
+        ("g1".to_string(), group_row("g1", Some("b1"))),
+        ("g2".to_string(), group_row("g2", Some("b1"))),
+    ]
+    .into_iter()
+    .collect();
+    table.attach_groups(&duplicate);
+    assert_eq!(table.board_for_group("g1").unwrap_err().kind, KIND_UNRESOLVED);
+    assert_eq!(table.board_for_group("g2").unwrap_err().kind, KIND_UNRESOLVED);
+    assert_eq!(table.board("b1").unwrap_err().kind, KIND_INVALID_BINDING);
+
+    let mismatched: BTreeMap<String, crate::orchestration::core_sm::GroupRow> = [
+        ("g1".to_string(), group_row("g1", Some("b1"))),
+        ("g2".to_string(), group_row("g2", Some("b2"))),
+    ]
+    .into_iter()
+    .collect();
+    table.attach_groups(&mismatched);
+    table.boards.get_mut(&board_id("b2")).unwrap().group_uuid = Some("g1".to_string());
+    assert_eq!(table.board_for_group("g2").unwrap_err().kind, KIND_INVALID_BINDING);
+    assert_eq!(table.board("b2").unwrap_err().kind, KIND_INVALID_BINDING);
+
+    assert_eq!(table.bind_group_board("g1", &board_id("b2")).unwrap_err().kind, KIND_INVALID_BINDING);
+    assert_eq!(
+        table.create_group("g2", &board_id("b1"), "owner", "Rebind", None, 2).unwrap_err().kind,
+        KIND_INVALID_BINDING
+    );
 }

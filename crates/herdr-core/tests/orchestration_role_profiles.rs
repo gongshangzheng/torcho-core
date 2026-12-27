@@ -413,10 +413,10 @@ fn pi_no_skills_deduplicates_skills_and_leaves_unknown_agents_unchanged() {
     let mut conn = long_conn(&s);
     let skill = write_skill(&s, "probe-skill");
     let pi = s.root.join("bin/pi");
-    let codex = s.root.join("bin/codex");
+    let unknown = s.root.join("bin/unknown-agent");
     let obs = s.root.join("obs-adapter.txt");
     write_script(&pi, &observer_script(&obs, false));
-    write_script(&codex, &observer_script(&obs, false));
+    write_script(&unknown, &observer_script(&obs, false));
     write_profile(&s, "executor", "---\nskills: probe-skill\n---\nExecutor role body.\n");
 
     let (repo_one, leaf_one) = repo_with_leaf_title(&s, "repo-adapter-one", 1, "Adapter one");
@@ -471,7 +471,8 @@ fn pi_no_skills_deduplicates_skills_and_leaves_unknown_agents_unchanged() {
 
     std::fs::remove_file(&obs).expect("reset obs");
     let (repo_three, leaf_three) = repo_with_leaf_title(&s, "repo-adapter-three", 3, "Adapter three");
-    let three = delegate(&mut conn, 52, &repo_three, &leaf_three, "executor", json!([codex, "--model", "x"]), &[]);
+    let three =
+        delegate(&mut conn, 52, &repo_three, &leaf_three, "executor", json!([unknown, "--model", "x"]), &[]);
     let three_id = three["run"]["run_id"].as_str().expect("run id").to_string();
     wait_observed(&obs, "ARG=x");
     let observed = read_observed(&obs);

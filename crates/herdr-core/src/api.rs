@@ -365,6 +365,12 @@ methods! { Ctx<'_>;
     "group.create" => orchestration::group_create, GroupCreateParams => GroupView,
         "Create a mode-bound Group; claim_board and best_of_n require an objective acceptance_gate. Requires coordinator credentials.",
         errors ["role_denied", "owner_required", "acceptance_required", "invalid_transition", "internal"];
+    "orchestration.conversation.search" => orchestration::conversation_search, ConversationSearchParams => ConversationSearchResult,
+        "Search a group Board or a verified Codex subagent conversation. Read-only, scope-specific filters, compact summaries, stable locators and bound cursors.",
+        errors ["role_denied", "invalid_params", "not_found", "unresolved", "invalid_binding", "unsupported", "historical_read_denied", "stale_cursor", "incomplete", "unavailable", "internal"];
+    "orchestration.conversation.show" => orchestration::conversation_show, ConversationShowParams => ConversationShowResult,
+        "Read one conversation locator's original body with optional bounded before/after context. Read-only and scope-specific.",
+        errors ["role_denied", "invalid_params", "not_found", "unresolved", "invalid_binding", "unsupported", "historical_read_denied", "invalid_locator", "incomplete", "unavailable", "internal"];
     "group.claim" => orchestration::group_claim, GroupClaimParams => GroupClaimResult,
         "Claim a Ready claim_board leaf after affinity and permission checks via atomic Admission CAS. Requires coordinator credentials.",
         errors ["role_denied", "not_found", "affinity_mismatch", "acceptance_required", "reservation_conflict", "revision_conflict", "invalid_transition", "internal"];

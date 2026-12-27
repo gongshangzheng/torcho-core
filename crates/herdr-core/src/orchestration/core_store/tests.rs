@@ -166,6 +166,42 @@ fn handoff_transactions_preserve_exclusivity_across_restart_and_retries() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn group_with_board(group_uuid: &str, board_id: Option<&str>) -> GroupRow {
+    GroupRow {
+        group_uuid: group_uuid.to_string(),
+        board_id: board_id.map(|name| crate::orchestration::swarm::BoardId::parse(name).unwrap()),
+        revision: 0,
+        state: crate::orchestration::core_sm::GroupState::Active,
+        mode: crate::orchestration::core_sm::GroupMode::Hierarchical,
+        owner_agent_uuid: "owner".to_string(),
+        member_agent_uuids: Default::default(),
+        joined_seq: Default::default(),
+        acceptance_gate: None,
+        history_ref: None,
+    }
+}
+
+#[test]
+fn group_rows_require_a_unique_immutable_board_link() {
+    let invalid = crate::orchestration::swarm::KIND_INVALID_BINDING;
+    let mut store = CoreStore::empty();
+    assert_eq!(store.insert_group(group_with_board("g1", None)).unwrap_err().kind, invalid);
+    store.insert_group(group_with_board("g1", Some("b1"))).unwrap();
+    assert_eq!(
+        store.insert_group(group_with_board("g2", Some("b1"))).unwrap_err().kind,
+        invalid
+    );
+    assert_eq!(
+        store.update_group(group_with_board("g1", Some("b2"))).unwrap_err().kind,
+        invalid
+    );
+    let mut updated = group_with_board("g1", Some("b1"));
+    updated.revision = 1;
+    store.update_group(updated).unwrap();
+    assert_eq!(store.group_board_id("g1").unwrap(), "b1");
+    assert_eq!(store.group_board_id("absent").unwrap_err().kind, "not_found");
+}
+
 #[test]
 fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec() {
     use crate::orchestration::authority::{

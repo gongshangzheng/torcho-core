@@ -1410,12 +1410,14 @@ pub struct BarrierClearResult {
 }
 
 mod authority_role;
+mod conversation;
 mod handoff_decision;
 mod shared_scope;
 mod swarm;
 mod worktree_file;
 
 pub use authority_role::*;
+pub use conversation::*;
 pub use handoff_decision::*;
 pub use shared_scope::*;
 pub use swarm::*;

@@ -46,6 +46,7 @@ fn group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n() {
     assert_eq!(
         create_group(CreateGroupSpec {
             group_uuid: "g1".into(),
+            board_id: crate::orchestration::swarm::BoardId::parse("board-g1").unwrap(),
             mode: GroupMode::ClaimBoard,
             owner_agent_uuid: "owner".into(),
             initial_members: BTreeSet::new(),
@@ -59,6 +60,7 @@ fn group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n() {
     assert_eq!(
         create_group(CreateGroupSpec {
             group_uuid: "g2".into(),
+            board_id: crate::orchestration::swarm::BoardId::parse("board-g2").unwrap(),
             mode: GroupMode::BestOfN,
             owner_agent_uuid: "owner".into(),
             initial_members: BTreeSet::new(),
@@ -71,6 +73,7 @@ fn group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n() {
     );
     let hier = create_group(CreateGroupSpec {
         group_uuid: "g3".into(),
+        board_id: crate::orchestration::swarm::BoardId::parse("board-g3").unwrap(),
         mode: GroupMode::Hierarchical,
         owner_agent_uuid: "owner".into(),
         initial_members: BTreeSet::new(),
@@ -86,6 +89,7 @@ fn group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n() {
 fn active_delivery_respects_joined_seq_and_sender() {
     let mut group = create_group(CreateGroupSpec {
         group_uuid: "g1".into(),
+        board_id: crate::orchestration::swarm::BoardId::parse("board-g1").unwrap(),
         mode: GroupMode::ClaimBoard,
         owner_agent_uuid: "owner".into(),
         initial_members: ["w1".to_string()].into_iter().collect(),
@@ -115,6 +119,7 @@ fn active_delivery_respects_joined_seq_and_sender() {
 fn claim_board_and_best_of_n_mode_guards_reject_conflicts_and_invalid_candidates() {
     let cb = create_group(CreateGroupSpec {
         group_uuid: "g-cb".into(),
+        board_id: crate::orchestration::swarm::BoardId::parse("board-g-cb").unwrap(),
         mode: GroupMode::ClaimBoard,
         owner_agent_uuid: "owner".into(),
         initial_members: ["w1".to_string()].into_iter().collect(),
@@ -134,6 +139,7 @@ fn claim_board_and_best_of_n_mode_guards_reject_conflicts_and_invalid_candidates
 
     let bon = create_group(CreateGroupSpec {
         group_uuid: "g-bon".into(),
+        board_id: crate::orchestration::swarm::BoardId::parse("board-g-bon").unwrap(),
         mode: GroupMode::BestOfN,
         owner_agent_uuid: "owner".into(),
         initial_members: BTreeSet::new(),

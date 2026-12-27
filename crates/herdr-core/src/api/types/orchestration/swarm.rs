@@ -31,15 +31,15 @@ pub struct SwarmJoinParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
-    /// Group owner agent UUID (required when creating a new Group).
+    /// Refused on join: group.create is the only Board creation entry point.
     #[arg(long = "owner-agent-uuid")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_agent_uuid: Option<String>,
-    /// Non-empty display title (required when creating a new Group).
+    /// Refused on join: group.create is the only Board creation entry point.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Optional display description for the Group.
+    /// Refused on join: group.create is the only Board creation entry point.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

@@ -256,7 +256,8 @@ fn adapt_appends_fork_arguments_for_claude_and_pi_without_model_flags() {
 
 #[test]
 fn fork_args_leaves_protocol_agents_without_argv_and_refuses_unknown_agents() {
-    let protocol = ForkLaunch { source: session_ref("codex", "thread-1"), through: None };
+    let protocol =
+        ForkLaunch { source: session_ref("codex", "0199b3c0-0000-7000-8000-000000000001"), through: None };
     for agent in ["codex", "opencode", "acp"] {
         assert_eq!(fork_args(agent, &protocol).expect("protocol fork has no argv"), Vec::<String>::new());
     }

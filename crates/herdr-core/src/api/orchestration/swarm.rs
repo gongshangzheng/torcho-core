@@ -53,7 +53,7 @@ fn observe_terminal(st: &crate::runtime::State, info: &crate::api::CoreInfo, add
 fn probe_board(
     st: &crate::runtime::State,
     info: &crate::api::CoreInfo,
-    board: Option<&swarm::BoardRecord>,
+    board: Option<&swarm::Board>,
 ) -> (BTreeMap<String, ObservedStatus>, Vec<SwarmProbeView>) {
     let mut map = BTreeMap::new();
     let mut views = Vec::new();
@@ -95,14 +95,20 @@ fn undelivered(base: DeliveryBase<'_>, reason: SwarmDeliveryReason, detail: Opti
 /// Each target is observed through the core's terminal registry and sent one
 /// notice through the ordinary send path; unreachable explicit targets surface
 /// as an undelivered delivery and never lose the message.
-async fn deliver_targets(core: &crate::runtime::Core, message: &Message, targets: &[WakeTarget]) -> Vec<SwarmDelivery> {
+async fn deliver_targets(
+    core: &crate::runtime::Core,
+    message: &Message,
+    targets: &[WakeTarget],
+) -> Result<Vec<SwarmDelivery>, RpcError> {
     let mut deliveries = Vec::new();
     for target in targets {
-        let member = core.lock().orchestration.swarm.boards[&message.board_id]
-            .members
-            .iter()
-            .find(|member| member.name == target.name)
-            .cloned();
+        let member = {
+            let st = core.lock();
+            st.orchestration
+                .swarm
+                .board(&message.board_id)?
+                .and_then(|board| board.members.iter().find(|member| member.name == target.name).cloned())
+        };
         let Some(member) = member else {
             deliveries.push(SwarmDelivery {
                 member: target.name.clone(),
@@ -195,7 +201,7 @@ async fn deliver_targets(core: &crate::runtime::Core, message: &Message, targets
             }
         }
     }
-    deliveries
+    Ok(deliveries)
 }
 
 fn needs_authority(deliveries: &[SwarmDelivery]) -> (bool, Option<AuthorityDomain>) {
@@ -240,16 +246,12 @@ pub(in crate::api) async fn swarm_join(core: Ctx<'_>, p: SwarmJoinParams) -> Res
     let (member, version) = {
         let mut st = core.lock();
         let now = now_ms();
-        let exists = st.orchestration.swarm.board(&p.board_id)?.is_some();
-        if !exists && (p.owner_agent_uuid.is_some() || p.title.is_some() || p.description.is_some()) {
-            let owner = p.owner_agent_uuid.as_deref().ok_or_else(|| {
-                RpcError::invalid_params("creating a Group requires owner_agent_uuid (--owner-agent-uuid)")
-            })?;
-            let title = p
-                .title
-                .as_deref()
-                .ok_or_else(|| RpcError::invalid_params("creating a Group requires a non-empty title (--title)"))?;
-            st.orchestration.swarm.create_group(&p.board_id, owner, title, p.description.as_deref(), now)?;
+        if p.owner_agent_uuid.is_some() || p.title.is_some() || p.description.is_some() {
+            return Err(RpcError::new(
+                swarm::KIND_INVALID_BINDING,
+                "swarm.join cannot create or bind a Board; group.create is the only Board creation entry point",
+                "create the Group with `torcho group create`, then join its generated board_id",
+            ));
         }
         let input = JoinInput {
             name: p.name,
@@ -328,7 +330,12 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
     let broadcast = mentions.iter().any(|mention| mention == swarm::MENTION_ALL);
     let (group_state, members) = {
         let st = core.lock();
-        let board = &st.orchestration.swarm.boards[&p.board_id];
+        let board = st
+            .orchestration
+            .swarm
+            .board(&p.board_id)?
+            .cloned()
+            .ok_or_else(|| swarm::group_not_found(&p.board_id))?;
         (board.group_state, board.members.clone())
     };
     if group_state != swarm::GroupState::Active {
@@ -341,7 +348,7 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
     }
     let message_seq = message.seq;
     let resolved = swarm::resolve_wake_targets(&mentions, &message.author, message_seq, &members);
-    let deliveries = deliver_targets(core, &message, &resolved.targets).await;
+    let deliveries = deliver_targets(core, &message, &resolved.targets).await?;
     Ok(wake_result(&p.board_id, true, resolved.broadcast, message, &resolved.targets, deliveries))
 }
 
@@ -529,7 +536,7 @@ pub(in crate::api) async fn swarm_monitor(
         };
         commit(&writer, version).await?;
         let targets = [WakeTarget { name: target.clone(), explicit: true }];
-        let deliveries = deliver_targets(core, &message, &targets).await;
+        let deliveries = deliver_targets(core, &message, &targets).await?;
         let (needs_authority, authority_domain) = needs_authority(&deliveries);
         result.nudge = Some(SwarmMonitorNudge {
             message,

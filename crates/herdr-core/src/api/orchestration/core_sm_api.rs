@@ -178,21 +178,178 @@ pub(in crate::api) async fn decision_status(
 
 pub(in crate::api) async fn group_create(core: Ctx<'_>, p: GroupCreateParams) -> Result<GroupView, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
-    let mut st = core.lock();
-    check_core_ready(&st)?;
-    let owner = resolve_agent(&st.orchestration.core, &p.owner_agent_uuid)?;
-    let initial_members: BTreeSet<String> =
-        p.initial_members.iter().map(|id| resolve_agent(&st.orchestration.core, id)).collect::<Result<_, _>>()?;
-    let group = create_group(CreateGroupSpec {
-        group_uuid: p.group_uuid,
-        mode: p.mode,
-        owner_agent_uuid: owner,
-        initial_members,
-        acceptance_gate: p.acceptance_gate,
-        history_ref: p.history_ref,
-    })?;
-    st.orchestration.core.insert_group(group.clone())?;
-    st.orchestration.save_core_state()?;
+    let group = {
+        let mut st = core.lock();
+        check_core_ready(&st)?;
+        st.orchestration.sync_group_boards();
+        let owner = resolve_agent(&st.orchestration.core, &p.owner_agent_uuid)?;
+        let initial_members: BTreeSet<String> =
+            p.initial_members.iter().map(|id| resolve_agent(&st.orchestration.core, id)).collect::<Result<_, _>>()?;
+        if let Some(existing) = st.orchestration.core.state().groups.get(&p.group_uuid).cloned() {
+            let board_id = existing.board_id.clone().ok_or_else(|| {
+                RpcError::new(
+                    crate::orchestration::swarm::KIND_UNRESOLVED,
+                    format!("group {} exists without a persisted board_id", p.group_uuid),
+                    "legacy groups without a board link are not guessed; create a new group",
+                )
+            })?;
+            board_id.validate()?;
+            let mut requested_members = initial_members;
+            requested_members.insert(owner.clone());
+            let same_request = existing.mode == p.mode
+                && existing.owner_agent_uuid == owner
+                && existing.acceptance_gate == p.acceptance_gate
+                && existing.history_ref == p.history_ref
+                && existing.member_agent_uuids == requested_members;
+            if !same_request {
+                return Err(RpcError::new(
+                    crate::orchestration::swarm::KIND_INVALID_TRANSITION,
+                    format!("group {} already exists with different parameters", p.group_uuid),
+                    "use a fresh group_uuid or retry the exact same group.create request",
+                ));
+            }
+            if st
+                .orchestration
+                .core
+                .state()
+                .groups
+                .values()
+                .any(|other| other.group_uuid != p.group_uuid && other.board_id.as_ref() == Some(&board_id))
+            {
+                return Err(RpcError::new(
+                    crate::orchestration::swarm::KIND_INVALID_BINDING,
+                    format!("board {board_id} is claimed by another group"),
+                    "each Group and Board form one immutable correspondence",
+                ));
+            }
+            if st
+                .orchestration
+                .swarm
+                .boards_naming_group(&p.group_uuid)
+                .iter()
+                .any(|naming| naming != &board_id)
+            {
+                return Err(RpcError::new(
+                    crate::orchestration::swarm::KIND_INVALID_BINDING,
+                    format!("group {} has more than one subordinate board", p.group_uuid),
+                    "one Group has exactly one subordinate Board",
+                ));
+            }
+            let existing_owner =
+                st.orchestration.swarm.raw_board(&board_id)?.map(|board| board.group_uuid.clone());
+            match existing_owner {
+                Some(owner) if owner.as_deref() == Some(p.group_uuid.as_str()) => {}
+                Some(_) => {
+                    return Err(RpcError::new(
+                        crate::orchestration::swarm::KIND_INVALID_BINDING,
+                        format!("board {board_id} belongs to another group"),
+                        "Group to Board correspondence is immutable",
+                    ));
+                }
+                None => {
+                    st.orchestration.swarm.create_group(
+                        &p.group_uuid,
+                        &board_id,
+                        &existing.owner_agent_uuid,
+                        &p.group_uuid,
+                        None,
+                        crate::runtime::now_ms(),
+                    )?;
+                }
+            }
+            st.orchestration.swarm.bind_group_board(&p.group_uuid, &board_id)?;
+            existing
+        } else {
+            let board_id = match st.orchestration.swarm.boards_naming_group(&p.group_uuid).as_slice() {
+                [] => (0..8)
+                    .map(|_| crate::platform::random_hex())
+                    .filter_map(|raw| crate::orchestration::swarm::BoardId::parse(&raw).ok())
+                    .find(|candidate| {
+                        !st.orchestration.swarm.board_key_taken(candidate)
+                            && !st
+                                .orchestration
+                                .core
+                                .state()
+                                .groups
+                                .values()
+                                .any(|group| group.board_id.as_ref() == Some(candidate))
+                    })
+                    .ok_or_else(|| {
+                        RpcError::new(
+                            "unavailable",
+                            "could not allocate an unused board_id",
+                            "retry group.create",
+                        )
+                    })?,
+                [single] => {
+                    let Some(raw) = st
+                        .orchestration
+                        .swarm
+                        .raw_board(single)?
+                        .map(|board| (board.group_uuid.clone(), board.owner_agent_uuid.clone()))
+                    else {
+                        return Err(RpcError::new(
+                            crate::orchestration::swarm::KIND_UNRESOLVED,
+                            format!("board {single} disappeared from the swarm table"),
+                            "retry group.create",
+                        ));
+                    };
+                    let recoverable = raw.0.as_deref() == Some(p.group_uuid.as_str())
+                        && raw.1.as_deref() == Some(owner.as_str());
+                    let claimed_elsewhere = st
+                        .orchestration
+                        .core
+                        .state()
+                        .groups
+                        .values()
+                        .any(|other| other.board_id.as_ref() == Some(single));
+                    if !recoverable || claimed_elsewhere {
+                        return Err(RpcError::new(
+                            crate::orchestration::swarm::KIND_INVALID_BINDING,
+                            format!("board {single} conflicts with group {}", p.group_uuid),
+                            "a Board cannot be adopted or rebound by another Group",
+                        ));
+                    }
+                    single.clone()
+                }
+                _ => {
+                    return Err(RpcError::new(
+                        crate::orchestration::swarm::KIND_INVALID_BINDING,
+                        format!("multiple boards name group {}", p.group_uuid),
+                        "one Group has exactly one subordinate Board",
+                    ));
+                }
+            };
+            let group = create_group(CreateGroupSpec {
+                group_uuid: p.group_uuid.clone(),
+                board_id: board_id.clone(),
+                mode: p.mode,
+                owner_agent_uuid: owner.clone(),
+                initial_members,
+                acceptance_gate: p.acceptance_gate,
+                history_ref: p.history_ref,
+            })?;
+            if st.orchestration.swarm.raw_board(&board_id)?.is_none() {
+                st.orchestration.swarm.create_group(
+                    &p.group_uuid,
+                    &board_id,
+                    &owner,
+                    &p.group_uuid,
+                    None,
+                    crate::runtime::now_ms(),
+                )?;
+            }
+            st.orchestration.core.insert_group(group.clone())?;
+            st.orchestration.sync_group_boards();
+            group
+        }
+    };
+    {
+        let mut st = core.lock();
+        st.orchestration.save_core_state()?;
+        st.orchestration.save_swarm();
+    }
+    core.flush_saved().await?;
     Ok(GroupView { group })
 }
 
