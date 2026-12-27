@@ -60,6 +60,38 @@ fn ls_defaults_to_attention_rows_and_compact_fields() {
     let (all, all_hidden) = select_ls_runs(&all_states, false);
     assert_eq!(all.len(), 8);
     assert_eq!(all_hidden, 0);
+
+    let hot = json!({
+        "runs": [
+            {
+                "run_id": "hot12345",
+                "state": "completed",
+                "work_role": "executor",
+                "title": "done work",
+                "latest_commit": {"short": "abc1234", "subject": "line one\nline two"},
+                "hot_dirs": ["crates/a", "docs"]
+            },
+            {
+                "run_id": "err12345",
+                "state": "completed",
+                "work_role": "executor",
+                "title": "missing wt",
+                "hot_info_error": "worktree missing"
+            }
+        ]
+    });
+    let (hot_selected, hot_hidden) = select_ls_runs(&hot, false);
+    let hot_text = describe_ls(&hot_selected, hot_hidden, &Default::default());
+    let hot_lines: Vec<&str> = hot_text.lines().collect();
+    assert_eq!(hot_lines[0], "hot12345 · completed · executor · done work · abc1234 line one line two · [crates/a, docs]");
+    assert_eq!(hot_lines[1], "err12345 · completed · executor · missing wt · hot_info_error=worktree missing");
+    let hot_json = compact_ls_json(&hot_selected, hot_hidden, &Default::default());
+    assert_eq!(hot_json["runs"][0]["latest_commit"], json!({"short": "abc1234", "subject": "line one\nline two"}));
+    assert_eq!(hot_json["runs"][0]["hot_dirs"], json!(["crates/a", "docs"]));
+    assert!(hot_json["runs"][0].get("hot_info_error").is_none());
+    assert_eq!(hot_json["runs"][1]["hot_info_error"], json!("worktree missing"));
+    assert!(hot_json["runs"][1].get("latest_commit").is_none());
+    assert!(hot_json["runs"][1].get("hot_dirs").is_none());
 }
 
 /// The verb-to-method map the acceptance check proves: every verb names

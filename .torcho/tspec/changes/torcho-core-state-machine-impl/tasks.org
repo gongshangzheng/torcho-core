@@ -45,7 +45,7 @@ Recorder: core-audit-verifier. Verified commits 3d9b2953 and fd88cfb2 are ancest
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* TODO Implement single-writer CAS store, four transactions, outbox, and reconciliation
+* VERIFY Implement single-writer CAS store, four transactions, outbox, and reconciliation
 :PROPERTIES:
 :ID: db38dc25-1248-4685-acf5-d35f94728ea8
 :HANDLE: implement-single-writer-cas-store-four-transactions-outbox-and-reconciliation
@@ -68,8 +68,17 @@ Wave 1（与 ~e460c982~ 文件完全互斥并行）：实现单写者 CAS 存储
 :RECORDED_AT: 2026-12-27T03:19:07.046Z
 :END:
 Alignment note (origin/master@38c6c5b7, docs-only, no Cargo run): core_store/mod.rs:44 now sets FORMAT_VERSION = 5 (superseding the format_version=1 wording in :ACCEPTANCE:), and core_store/mod.rs:45 defines LEGACY_FILES = ["runs.json", "leases.json", "workspaces.json"] after session-worktree-execution-root Slices 2-4 (bf3b24a5, 62af47ff, 99667d66). Remaining implementation and verification scope on db38dc25 is unchanged; status remains TODO.
+*** [PASS] 2026-12-27T03:46:10.944Z Single-writer CAS core_store v5, four transactions, outbox, and reconciliation verified (37/37 lib; core_sm_engine 6/7)
+:PROPERTIES:
+:ID: 1c3391fd-1200-4a22-8fdb-c46e2aabf390
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c0c22c0eeccea3d2067f43a4b765f21841d88358e1168f7d0d6d2892e6b1b00a
+:RECORDED_AT: 2026-12-27T03:46:10.944Z
+:END:
+Serial verification passed on 9e40798e (FORMAT_VERSION=5, LEGACY_FILES=[runs.json, leases.json, workspaces.json]): orchestration::core_store (37/37) and orchestration::core_sm (11/11). tests/core_sm_engine passed 6/7 (same pre-existing agent_exit_retention_dedup_and_executor_lost_delivery failure at core_sm_engine.rs:342 from ac96b5f5 retire_proven_idle guard).
 
-* TODO Implement Group modes, atomic claim_board reservation, and short prompt renderer
+* VERIFY Implement Group modes, atomic claim_board reservation, and short prompt renderer
 :PROPERTIES:
 :ID: e460c982-47d9-43a2-ad47-6e3da8bfdc23
 :HANDLE: implement-group-modes-atomic-claim-board-reservation-and-short-prompt-renderer
@@ -82,6 +91,16 @@ Alignment note (origin/master@38c6c5b7, docs-only, no Cargo run): core_store/mod
 Wave 1（与 ~db38dc25~ 文件完全互斥并行）：实现 ~Group~ 三模式约束、~claim_board~ 原子认领与验收前置门禁、精简默认载荷投影及 CLI 单句短提示词渲染器。
 ** Criteria
 缺失客观验收标准时拒绝创建 ~claim_board~ / ~best_of_n~；~Waiting~ 消息不触发唤醒；单句提示词不倾倒协作手册且不超过 120 字符。
+** Evidences
+*** [PASS] 2026-12-27T03:46:14.731Z Group modes, claim_board acceptance gate, and short prompt renderer verified 4/4
+:PROPERTIES:
+:ID: 6178e4bf-6ff5-4b97-83a2-43135ec178cc
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: e90b33efeedde639eac2402f84f162202b9f2b3c85ff0dfb760153ed1895bab0
+:RECORDED_AT: 2026-12-27T03:46:14.731Z
+:END:
+Serial verification passed on 9e40798e: orchestration::collab (4/4, covering active_delivery_respects_joined_seq_and_sender, claim_board_and_best_of_n_mode_guards_reject_conflicts_and_invalid_candidates, compact_projections_and_selection_hints_stay_single_line_and_bounded, and group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n).
 
 * TODO Verify core-engine conformance matrices, atomicity, and crash recovery
 :PROPERTIES:

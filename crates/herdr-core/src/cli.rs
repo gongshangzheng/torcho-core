@@ -845,6 +845,9 @@ pub const API_ONLY: &[&str] = &[
     "terminal.put_chunk",
     "terminal.put_finish",
     "terminal.put_abort",
+    "terminal.label_assign",
+    "terminal.label_resolve",
+    "terminal.read_bound",
 ];
 
 #[cfg(test)]

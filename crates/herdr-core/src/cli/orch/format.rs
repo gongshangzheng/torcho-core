@@ -145,13 +145,36 @@ pub(super) fn describe_ls(
     let mut lines: Vec<String> = selected
         .iter()
         .map(|run| {
-            format!(
+            let mut line = format!(
                 "{} · {} · {} · {}",
                 ls_handle(run, handles),
                 run["state"].as_str().unwrap_or("?"),
                 run["work_role"].as_str().unwrap_or("?"),
                 ls_title(run)
-            )
+            );
+            if let Some(commit) = run["latest_commit"].as_object() {
+                let short = commit.get("short").and_then(Value::as_str).unwrap_or("?");
+                let subject = commit
+                    .get("subject")
+                    .and_then(Value::as_str)
+                    .map(super::super::output::clip_title)
+                    .unwrap_or_default();
+                if subject.is_empty() {
+                    line.push_str(&format!(" · {short}"));
+                } else {
+                    line.push_str(&format!(" · {short} {subject}"));
+                }
+            }
+            if let Some(dirs) = run["hot_dirs"].as_array().filter(|dirs| !dirs.is_empty()) {
+                let joined: Vec<&str> = dirs.iter().filter_map(Value::as_str).collect();
+                if !joined.is_empty() {
+                    line.push_str(&format!(" · [{}]", joined.join(", ")));
+                }
+            }
+            if let Some(err) = run["hot_info_error"].as_str().filter(|err| !err.trim().is_empty()) {
+                line.push_str(&format!(" · hot_info_error={}", super::super::output::clip_title(err)));
+            }
+            line
         })
         .collect();
     if hidden > 0 {
@@ -168,13 +191,25 @@ pub(super) fn compact_ls_json(
     let runs: Vec<Value> = selected
         .iter()
         .map(|run| {
-            json!({
+            let mut row = json!({
                 "handle": ls_handle(run, handles),
                 "run_id": run["run_id"],
                 "state": run["state"],
                 "type": run["work_role"],
                 "title": ls_title(run),
-            })
+            });
+            if let Some(obj) = row.as_object_mut() {
+                if run["latest_commit"].is_object() {
+                    obj.insert("latest_commit".into(), run["latest_commit"].clone());
+                }
+                if run["hot_dirs"].as_array().is_some_and(|dirs| !dirs.is_empty()) {
+                    obj.insert("hot_dirs".into(), run["hot_dirs"].clone());
+                }
+                if run["hot_info_error"].as_str().is_some_and(|err| !err.trim().is_empty()) {
+                    obj.insert("hot_info_error".into(), run["hot_info_error"].clone());
+                }
+            }
+            row
         })
         .collect();
     let mut value = json!({"runs": runs});
