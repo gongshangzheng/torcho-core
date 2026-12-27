@@ -280,6 +280,14 @@ fn launch_argv_builds_native_codex_and_pi_flags_and_validates_effort_vocabulary(
         argv(&["pi", "--model", "openai/gpt-5.5", "--thinking", "medium"])
     );
     assert_eq!(launch_argv("codex", None, None).unwrap(), argv(&["codex"]));
+    assert_eq!(
+        launch_argv("codex", None, Some("high")).unwrap(),
+        argv(&["codex", "-c", "model_reasoning_effort=\"high\""])
+    );
+    assert_eq!(
+        launch_argv("codex", Some("custom-provider/codex-exp-99"), None).unwrap(),
+        argv(&["codex", "--model", "custom-provider/codex-exp-99"])
+    );
     assert_eq!(launch_argv("pi", None, Some("low")).unwrap(), argv(&["pi", "--thinking", "low"]));
     assert_eq!(
         launch_argv("pi", Some("custom-provider/model-rev-42"), None).unwrap(),
@@ -299,5 +307,9 @@ fn launch_argv_builds_native_codex_and_pi_flags_and_validates_effort_vocabulary(
     for bad_harness in ["claude", "", "Codex"] {
         assert_eq!(launch_argv(bad_harness, None, None).unwrap_err().kind, "unknown_harness");
     }
-    assert_eq!(launch_argv("pi", Some("  "), None).unwrap_err().kind, "invalid_params");
+    for blank_model in ["", "  "] {
+        let err = launch_argv("pi", Some(blank_model), None).unwrap_err();
+        assert_eq!(err.kind, "invalid_params");
+        assert!(err.message.contains("--model"), "blank model error names --model: {}", err.message);
+    }
 }
