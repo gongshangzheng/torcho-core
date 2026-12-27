@@ -3,8 +3,12 @@ use crate::api::types::{GraphListParams, RunView};
 use crate::orchestration::batch::{BatchItemState, BatchScopeKey, BatchStatus, BatchTable, BatchTaskIdentity};
 use crate::orchestration::core_sm::AgentRow;
 use crate::orchestration::core_store::OutboxIntentKind;
+use crate::orchestration::git;
 use crate::orchestration::graph;
+use crate::orchestration::occupancy::AuthoritativeFacts;
 use crate::orchestration::run::Run;
+use crate::orchestration::types::{ProvisioningReceipt, WorkspaceRecord};
+use crate::orchestration::workspace::{MANDATORY_ITEMS, PreflightReport};
 use crate::rpc::RpcError;
 use crate::runtime::State;
 use schemars::JsonSchema;
@@ -1156,7 +1160,37 @@ pub async fn run_read_batch_from_core(
     run_read_batch(&results, requests)
 }
 
-fn worktree_snapshot(st: &State, worktree_uuid: &str) -> Option<WorktreeSnapshot> {
+struct WorktreeMetadata {
+    worktree_uuid: String,
+    state: String,
+    retention_intents: Vec<String>,
+    active_agents: Vec<String>,
+}
+
+impl WorktreeMetadata {
+    fn snapshot(self, preflight: Vec<PreflightGate>) -> WorktreeSnapshot {
+        WorktreeSnapshot {
+            worktree_uuid: self.worktree_uuid,
+            state: self.state,
+            retention_intents: self.retention_intents,
+            active_agents: self.active_agents,
+            preflight,
+        }
+    }
+}
+
+struct WorkspacePreflightInput {
+    record: WorkspaceRecord,
+    receipt: Option<ProvisioningReceipt>,
+    authoritative: AuthoritativeFacts,
+}
+
+struct WorktreePreflightInput {
+    metadata: WorktreeMetadata,
+    workspace: Option<WorkspacePreflightInput>,
+}
+
+fn worktree_metadata(st: &State, worktree_uuid: &str) -> Option<WorktreeMetadata> {
     let state = st.orchestration.core.state();
     let workspace_exists = st.orchestration.workspaces.workspaces.contains_key(worktree_uuid);
     let bound = state.worktree_bindings.get(worktree_uuid).cloned();
@@ -1197,26 +1231,103 @@ fn worktree_snapshot(st: &State, worktree_uuid: &str) -> Option<WorktreeSnapshot
     } else {
         "ready"
     };
-    Some(WorktreeSnapshot {
+    Some(WorktreeMetadata {
         worktree_uuid: worktree_uuid.to_string(),
         state: state_name.to_string(),
         retention_intents: retention.into_iter().collect(),
         active_agents: active.into_iter().collect(),
-        preflight: Vec::new(),
     })
 }
 
-#[allow(dead_code)]
-pub fn workspace_preflight_batch_from_core(core: Ctx<'_>, ids: &[String]) -> Result<Items<WorktreeSnapshot>, RpcError> {
-    let st = core.lock();
+async fn preflight_target(common_dir: &str) -> Result<String, String> {
+    let main_checkout = git::main_worktree(Path::new(common_dir))
+        .await
+        .map_err(|error| format!("cannot resolve the main checkout from {common_dir}: {}", error.message))?;
+    let branch = git::current_branch(&main_checkout).await.map_err(|error| error.message)?;
+    if branch.is_empty() {
+        return Err(format!("main checkout at {} is detached; no target branch can be named", main_checkout.display()));
+    }
+    Ok(branch)
+}
+
+fn blocked_workspace_gates(workspace_id: &str) -> Vec<PreflightGate> {
+    let fact = format!("workspace {workspace_id} has no registered workspace record; preflight cannot be evaluated");
+    MANDATORY_ITEMS
+        .iter()
+        .map(|name| PreflightGate { name: (*name).to_string(), blocked: true, fact: fact.clone() })
+        .collect()
+}
+
+pub async fn workspace_preflight_batch_from_core(
+    core: Ctx<'_>,
+    ids: &[String],
+) -> Result<Items<WorktreeSnapshot>, RpcError> {
+    let (plans, exclude_pids) = {
+        let st = core.lock();
+        st.orchestration.workspaces.ensure_readable()?;
+        st.orchestration.workspaces.ensure_receipts_readable()?;
+        let exclude_pids: Vec<u32> =
+            std::iter::once(std::process::id()).chain(st.holders.iter().map(|holder| holder.pid)).collect();
+        let mut plans = BTreeMap::new();
+        for id in ids {
+            if plans.contains_key(id) {
+                continue;
+            }
+            let Some(metadata) = worktree_metadata(&st, id) else {
+                continue;
+            };
+            let workspace = st.orchestration.workspaces.workspaces.get(id).cloned().map(|record| {
+                let receipt = st.orchestration.workspaces.receipt_for(id).cloned();
+                let authoritative = super::workspace::authoritative_facts(&st, &record.workspace_id, record.generation);
+                WorkspacePreflightInput { record, receipt, authoritative }
+            });
+            plans.insert(id.clone(), WorktreePreflightInput { metadata, workspace });
+        }
+        let missing: Vec<&str> = ids.iter().filter(|id| !plans.contains_key(id.as_str())).map(String::as_str).collect();
+        if !missing.is_empty() {
+            return Err(RpcError::new("not_found", format!("unknown IDs: {missing:?}"), "check all requested IDs"));
+        }
+        (plans, exclude_pids)
+    };
+    let barrier_path = super::barrier(core.core.as_ref()).path().to_path_buf();
+    crate::orchestration::workspace::ensure_no_barrier(&barrier_path)?;
     let mut snapshots = BTreeMap::new();
-    for id in ids {
-        if snapshots.contains_key(id) {
-            continue;
-        }
-        if let Some(snapshot) = worktree_snapshot(&st, id) {
-            snapshots.insert(id.clone(), snapshot);
-        }
+    for (worktree_uuid, plan) in plans {
+        let preflight = match plan.workspace {
+            Some(workspace) => {
+                let report = match preflight_target(&workspace.record.common_dir).await {
+                    Ok(target) => {
+                        PreflightReport::evaluate(
+                            &workspace.record,
+                            workspace.receipt.as_ref(),
+                            &workspace.authoritative,
+                            &barrier_path,
+                            &target,
+                            &exclude_pids,
+                        )
+                        .await?
+                    }
+                    Err(target_error) => {
+                        PreflightReport::evaluate_with_unresolved_target(
+                            &workspace.record,
+                            workspace.receipt.as_ref(),
+                            &workspace.authoritative,
+                            &barrier_path,
+                            target_error,
+                            &exclude_pids,
+                        )
+                        .await?
+                    }
+                };
+                report
+                    .items
+                    .into_iter()
+                    .map(|item| PreflightGate { name: item.name.to_string(), blocked: item.blocked, fact: item.fact })
+                    .collect()
+            }
+            None => blocked_workspace_gates(&worktree_uuid),
+        };
+        snapshots.insert(worktree_uuid, plan.metadata.snapshot(preflight));
     }
     workspace_preflight_batch(&snapshots, ids)
 }

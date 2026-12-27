@@ -1063,8 +1063,8 @@ pub use cleanup::{
 };
 pub use merge::{KIND_MERGE_CONFLICT, KIND_MERGE_TARGET, MergeLocks, MergeOutcome, merge_workspace};
 pub use preflight::{
-    KIND_MISSING_CHECKS, KIND_SPACE_MISMATCH, MANDATORY_ITEMS, PreflightItem, PreflightReport, check_space, preflight,
-    preflight_facts,
+    KIND_MISSING_CHECKS, KIND_SPACE_MISMATCH, MANDATORY_ITEMS, PreflightItem, PreflightReport, check_space,
+    ensure_no_barrier, preflight, preflight_facts,
 };
 
 /// Runs the six-item preflight using the workspace's stored

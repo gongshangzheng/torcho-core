@@ -299,15 +299,14 @@ fn worktree_snapshots_read_state_retention_and_active_bindings() {
         OutboxIntentKind::WorktreeRetain { agent_uuid: "a3".into(), worktree_uuid: "wt-1".into() },
     ));
 
-    let leased = worktree_snapshot(&st, "wt-1").unwrap();
+    let leased = worktree_metadata(&st, "wt-1").unwrap();
     assert_eq!(leased.state, "leased");
     assert_eq!(leased.active_agents, ["a1"]);
     assert_eq!(leased.retention_intents, ["a1", "a3"]);
-    assert!(leased.preflight.is_empty());
-    let retained = worktree_snapshot(&st, "wt-2").unwrap();
+    let retained = worktree_metadata(&st, "wt-2").unwrap();
     assert_eq!(retained.state, "retained");
     assert!(retained.active_agents.is_empty());
-    assert!(worktree_snapshot(&st, "missing").is_none());
+    assert!(worktree_metadata(&st, "missing").is_none());
 }
 
 #[test]
@@ -913,4 +912,47 @@ fn all_orchestration_views_project_the_same_bound_terminal_label_and_clear_on_fi
     assert_eq!(st.reg.terminal_label_view(tid), None);
     assert_eq!(st.reg.resolve_terminal_label_by_address(&addr), None);
     assert_eq!(st.reg.resolve_by_label("ws-1", "worker-1").unwrap_err().kind, "not_found");
+}
+
+#[tokio::test]
+async fn workspace_preflight_batch_blocks_referenced_workspace_without_record() {
+    let (core, root) = read_core();
+    {
+        let mut st = core.lock();
+        st.orchestration.core.state_mut().worktree_bindings.insert("wt-orphan".into(), "agent-orphan".into());
+    }
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let result = workspace_preflight_batch_from_core(&call, &["wt-orphan".into()]).await.expect("preflight snapshot");
+    assert_eq!(result.items.len(), 1);
+    let snapshot = &result.items[0];
+    assert_eq!(snapshot.worktree_uuid, "wt-orphan");
+    assert_eq!(snapshot.preflight.len(), 6);
+    assert!(snapshot.preflight.iter().all(|gate| gate.blocked), "{snapshot:?}");
+    assert!(snapshot.preflight.iter().all(|gate| gate.fact.contains("no registered workspace record")), "{snapshot:?}");
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn workspace_preflight_batch_rejects_remote_connection_before_state_probe() {
+    let (mut core, root) = read_core();
+    let token = "44".repeat(32);
+    std::sync::Arc::get_mut(&mut core).unwrap().coordinator_digest =
+        Some(crate::orchestration::identity::digest(&token).expect("digest"));
+    let conn = std::sync::Arc::new(crate::wire::Conn::for_network());
+    let call = crate::api::Call { core: &core, conn: Some(&conn), peer: None, plain: None, can_wait: true };
+    let error = crate::api::dispatch(
+        &call,
+        "workspace.preflight_batch",
+        serde_json::json!({"worktree_uuids": ["missing"], "coordinator_token": token}),
+    )
+    .await
+    .expect_err("remote workspace preflight must be rejected");
+    assert_eq!(error.kind, "space_mismatch", "{error:?}");
+    assert!(error.message.contains("machine"), "{error:?}");
+    drop(call);
+    drop(conn);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
 }

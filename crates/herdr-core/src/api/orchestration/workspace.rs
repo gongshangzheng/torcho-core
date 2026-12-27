@@ -20,7 +20,11 @@ fn foreign_machine(core: Ctx<'_>) -> Option<String> {
 
 /// Refuses before any probe or side effect when the authenticated machine
 /// cannot be matched to this core's workspace space.
-fn space_guard(core: Ctx<'_>, run_capability: Option<&str>, run_generation: Option<u64>) -> Result<(), RpcError> {
+pub(in crate::api) fn space_guard(
+    core: Ctx<'_>,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+) -> Result<(), RpcError> {
     let credential_machine = {
         let st = core.lock();
         invoking_run(&st, run_capability, run_generation).and_then(|run| run.machine.clone())
@@ -347,6 +351,7 @@ pub(in crate::api) async fn workspace_preflight(
     let barrier_path = barrier(core).path().to_path_buf();
     let (record, receipt, exclude_pids, authoritative) = {
         let st = core.lock();
+        st.orchestration.workspaces.ensure_readable()?;
         st.orchestration.workspaces.ensure_receipts_readable()?;
         let record = st
             .orchestration
@@ -440,6 +445,7 @@ pub(in crate::api) async fn workspace_remove(
     let barrier_path = barrier(core).path().to_path_buf();
     let (record, receipt, exclude_pids, authoritative, guard) = {
         let mut st = core.lock();
+        st.orchestration.workspaces.ensure_readable()?;
         st.orchestration.workspaces.ensure_receipts_readable()?;
         if st.orchestration.workspaces.removing_workspaces.contains(&p.workspace_id) {
             return Err(RpcError::new(

@@ -46,6 +46,18 @@ pub struct PreflightReport {
     pub advisory_diagnostics: Vec<AdvisoryDiagnostic>,
 }
 
+pub fn ensure_no_barrier(barrier_path: &Path) -> Result<(), RpcError> {
+    match std::fs::symlink_metadata(barrier_path) {
+        Ok(_) => Err(crate::orchestration::barrier::barrier_error(barrier_path, "workspace preflight")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(err(
+            PreflightItem::KIND_RECOVERY_REQUIRED,
+            format!("cannot establish the recovery barrier state at {}: {e}", barrier_path.display()),
+            "inspect the directory that holds the barrier, then run `torcho workspace preflight` again".into(),
+        )),
+    }
+}
+
 impl PreflightReport {
     /// The mandatory items this report holds no observation for.
     pub fn missing(&self) -> Vec<&'static str> {
@@ -100,12 +112,12 @@ impl PreflightReport {
         target: &str,
         exclude_pids: &[u32],
     ) -> Result<PreflightReport, RpcError> {
-        Self::evaluate_with_advisory(
+        Self::evaluate_target(
             record,
             receipt,
             authoritative,
             barrier_path,
-            target,
+            Ok(target),
             AdvisoryProbe::Live { exclude_pids },
         )
         .await
@@ -121,22 +133,52 @@ impl PreflightReport {
         target: &str,
         advisory: AdvisoryProbe<'_>,
     ) -> Result<PreflightReport, RpcError> {
-        match std::fs::symlink_metadata(barrier_path) {
-            Ok(_) => return Err(crate::orchestration::barrier::barrier_error(barrier_path, "workspace preflight")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(err(
-                    PreflightItem::KIND_RECOVERY_REQUIRED,
-                    format!("cannot establish the recovery barrier state at {}: {e}", barrier_path.display()),
-                    "inspect the directory that holds the barrier, then run `torcho workspace preflight` again".into(),
-                ));
-            }
-        }
+        Self::evaluate_target(record, receipt, authoritative, barrier_path, Ok(target), advisory).await
+    }
+
+    pub async fn evaluate_with_unresolved_target(
+        record: &WorkspaceRecord,
+        receipt: Option<&ProvisioningReceipt>,
+        authoritative: &AuthoritativeFacts,
+        barrier_path: &Path,
+        target_error: String,
+        exclude_pids: &[u32],
+    ) -> Result<PreflightReport, RpcError> {
+        Self::evaluate_target(
+            record,
+            receipt,
+            authoritative,
+            barrier_path,
+            Err(target_error),
+            AdvisoryProbe::Live { exclude_pids },
+        )
+        .await
+    }
+
+    async fn evaluate_target(
+        record: &WorkspaceRecord,
+        receipt: Option<&ProvisioningReceipt>,
+        authoritative: &AuthoritativeFacts,
+        barrier_path: &Path,
+        target: Result<&str, String>,
+        advisory: AdvisoryProbe<'_>,
+    ) -> Result<PreflightReport, RpcError> {
+        ensure_no_barrier(barrier_path)?;
         let path = Path::new(&record.path);
 
         let uncommitted = check_uncommitted(record, path, receipt).await;
         let (ignored, preserved) = check_ignored_whitelist(record, path, receipt).await;
-        let unmerged = check_unmerged(record, path, target).await;
+        let unmerged = match target {
+            Ok(target) => check_unmerged(record, path, target).await,
+            Err(fact) => PreflightItem {
+                name: "unmerged",
+                kind: git::KIND_GIT,
+                hint: "switch the main checkout to the target branch, then run `torcho workspace preflight` again"
+                    .into(),
+                blocked: true,
+                fact,
+            },
+        };
         let locks = check_git_locks(record, path, authoritative).await;
         let (occupancy, advisory_diagnostics) =
             check_occupancy_and_advisory(record, path, receipt, authoritative, advisory).await;
