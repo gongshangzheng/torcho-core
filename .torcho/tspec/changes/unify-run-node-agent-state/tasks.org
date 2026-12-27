@@ -55,6 +55,7 @@ Accepted by core-audit-verifier after independent verification.
 :ID: 536a30ee-a593-4a1b-b7aa-ded04dedae3a
 :HANDLE: create-run-records-on-dispatch
 :DEPENDS_ON: aaa45440-5553-42f4-8644-8be38c7c15b7
+:DRIVER: orca
 :END:
 让 ~dispatch~ 与 ~delegate~ 准入事务创建独立 ~Node~、~Agent~、~Run~ 记录并让 ~get~、~wait~、~kill~ 按 ~run_uuid~ 工作。
 
@@ -77,6 +78,7 @@ Accepted by core-audit-verifier after independent verification.
 :ID: fa14862f-3d1f-4e60-8891-23c236f05a21
 :HANDLE: surface-pending-decisions-in-get-and-wait
 :DEPENDS_ON: aaa45440-5553-42f4-8644-8be38c7c15b7
+:DRIVER: orca
 :END:
 让 ~get~ 与 ~wait~ 读取 ~Node~ 未决 ~decision_cursor~ 并输出待决问题与等待原因。
 
@@ -87,6 +89,7 @@ Accepted by core-audit-verifier after independent verification.
 :PROPERTIES:
 :ID: 461f6e4b-91ef-4a5b-ba70-571f477e59d2
 :HANDLE: trim-dead-core-sm-states-and-wire-direct-state-writes
+:DRIVER: orca
 :END:
 删除 ~core_sm~ 中无生产调用者的状态、事件与转换，并把 handoff 与 ~run_kill~ 的直接状态写入迁移到状态机转换。
 
