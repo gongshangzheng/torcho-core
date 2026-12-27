@@ -40,6 +40,7 @@ Audited design-principles-runtime-boundary/dpr00001 on origin/master 72a37b1b wi
 :DEPENDS_ON: dpr00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1
+:DRIVER: orca
 :END:
 用离线 Help、Skill 样稿、受限主体和底层 API 对照覆盖发现、授权、缺信息与恢复路径；最终验收用目标安装版实跑。
 *** Criteria
