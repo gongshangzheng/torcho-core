@@ -127,23 +127,45 @@ Recorder: batch1-final-verifier. Verified Criteria for atomic handoff store tran
 :RECORDER: batch1-final-verifier
 :END:
 Accepted by batch1-final-verifier after independent verification.
-** TODO Integrate process lifecycle and public interface
+** VERIFY Integrate process lifecycle and public interface
 :PROPERTIES:
 :ID: d8a88642-e647-4f94-8023-1fe260b827d3
 :HANDLE: integrate-process-lifecycle-and-public-interface
 :DEPENDS_ON: 0b86f14b-18aa-4394-bf89-6da50987f0c5
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/** ,crates/herdr-core/src/rpc/** ,crates/herdr-core/src/skill/** ,crates/herdr-core/src/bin/** ,crates/herdr-core/tests/m0.rs
+:DRIVER: orca
 :END:
 Wire process stop and start, RPC and CLI, schema and manuals to the protocol.
 *** Criteria
 Tests confirm observed exit before successor start, authorization and documented behavior.
+*** Evidences
+**** [PASS] 2026-12-27T06:55:32.798Z Handoff lifecycle, RPC/CLI, and runtime tests verified 28/28 on ba3e27f3
+:PROPERTIES:
+:ID: 09b85a51-4d3d-4192-b696-7d09d56535e2
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 6add4974eadb4d2f54a70e24cd540b011c3d0ceb515be151323b0a2b057b9cee
+:RECORDED_AT: 2026-12-27T06:55:32.798Z
+:END:
+Fixed tests/orchestration_handoff.rs write_core_state_fixture to preserve existing core-state.json v5 worktrees/repos instead of overwriting with CoreStore::empty(). Serial verification passed: tests/orchestration_handoff (6/6), runtime::tests_orchestration::tests_orchestration_handoff (4/4), orchestration::core_sm handoff (1/1), orchestration::core_store handoff (3/3), orchestration::handoff (5/5), and orchestration::handoff_portable (9/9); api::orchestration::handoff has 0 lib unit tests.
 ** TODO Verify handoff end to end
 :PROPERTIES:
 :ID: 7b980a19-b7aa-4876-979d-aac47edf79be
 :HANDLE: verify-handoff-end-to-end
 :DEPENDS_ON: d8a88642-e647-4f94-8023-1fe260b827d3
 :FILES: crates/herdr-core/tests/orchestration_handoff.rs
+:DRIVER: orca
 :END:
 Add real process tests for rate limits, model switching and failure recovery.
 *** Criteria
 Integration tests cover preserved workspace, exclusivity, conflicts, revocation and restart.
+*** Evidences
+**** [PASS] 2026-12-27T06:55:34.031Z End-to-end orchestration_handoff passed 6/6 after preserving core-state.json v5 worktrees/repos
+:PROPERTIES:
+:ID: cb132946-17ed-4ff9-a344-6fc536209354
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 1357db3d3de7556274942115fdabdfe901d822bf753ec60e45ad053313e2685b
+:RECORDED_AT: 2026-12-27T06:55:34.031Z
+:END:
+Updated tests/orchestration_handoff.rs write_core_state_fixture to preserve existing core-state.json v5 worktrees/repos. Serial verification passed: tests/orchestration_handoff (6/6: rate_limited_source_exits_before_successor_starts_on_the_preserved_workspace, model_switch_handoff_launches_successor_with_the_caller_model_choice, concurrent_targets_conflict_and_only_one_successor_can_hold_the_worktree, revoked_target_grant_is_refused_before_admission_without_a_writer, restart_after_release_keeps_the_worktree_writerless_and_retry_succeeds, failed_successor_spawn_leaves_no_writer_and_retry_completes). Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on d8a88642 (currently VERIFY).
