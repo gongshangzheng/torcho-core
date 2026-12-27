@@ -221,31 +221,29 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
         "history": [],
     });
     common::orchestration::write_runs(&orch_dir.join("runs.json"), &[run1, run2]).unwrap();
-    std::fs::write(
-        orch_dir.join("workspaces.json"),
-        json!({
-            "repos": {
-                "repo1": {
-                    "repo_id": "repo1", "name": "repo",
-                    "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1
-                }
-            },
-            "workspaces": {
-                "ws1": {
-                    "workspace_id": "ws1", "generation": 1, "repo_id": "repo1",
-                    "path": ws1_path.display().to_string(), "branch": "topic/ws1",
-                    "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws1"
-                },
-                "ws2": {
-                    "workspace_id": "ws2", "generation": 1, "repo_id": "repo1",
-                    "path": ws2_path.display().to_string(), "branch": "topic/ws2",
-                    "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws2"
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let core_path = orch_dir.join("core-state.json");
+    let mut core_doc: Value = serde_json::from_slice(&std::fs::read(&core_path).unwrap()).unwrap();
+    core_doc["repos"] = json!({
+        "repo1": {
+            "repo_id": "repo1", "name": "repo",
+            "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1
+        }
+    });
+    core_doc["worktrees"] = json!({
+        "ws1": {
+            "worktree_uuid": "ws1", "generation": 1, "repo_id": "repo1",
+            "path": ws1_path.display().to_string(), "branch": "topic/ws1",
+            "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws1",
+            "machine_id": "test", "protected": false
+        },
+        "ws2": {
+            "worktree_uuid": "ws2", "generation": 1, "repo_id": "repo1",
+            "path": ws2_path.display().to_string(), "branch": "topic/ws2",
+            "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws2",
+            "machine_id": "test", "protected": false
+        }
+    });
+    std::fs::write(&core_path, serde_json::to_vec_pretty(&core_doc).unwrap()).unwrap();
     start(&s);
 
     // Startup reconciliation classifies run-pruned-parent as orphaned despite t_parent being pruned,
@@ -327,40 +325,39 @@ fn holder_lost_parks_needs_authority_with_blocked_lease_and_workspace_delegate_r
         "history": [],
     });
     common::orchestration::write_runs(&orch_dir.join("runs.json"), std::slice::from_ref(&run_unknown)).unwrap();
-    std::fs::write(
-        orch_dir.join("workspaces.json"),
-        json!({
-            "repos": {
-                "repo1": {
-                    "repo_id": "repo1", "name": "repo",
-                    "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1
-                },
-                "repo2": {
-                    "repo_id": "repo2", "name": "foreign",
-                    "common_dir": foreign_common.display().to_string(), "registered_ms": 1
-                }
-            },
-            "workspaces": {
-                "ws-blocked": {
-                    "workspace_id": "ws-blocked", "generation": 1, "repo_id": "repo1",
-                    "path": ws_blocked.display().to_string(), "branch": "topic/blocked",
-                    "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws-blocked"
-                },
-                "ws-active": {
-                    "workspace_id": "ws-active", "generation": 1, "repo_id": "repo1",
-                    "path": ws_active.display().to_string(), "branch": "topic/active",
-                    "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws-active"
-                },
-                "ws-foreign": {
-                    "workspace_id": "ws-foreign", "generation": 1, "repo_id": "repo2",
-                    "path": ws_foreign.display().to_string(), "branch": "topic/foreign",
-                    "created_ms": 1, "common_dir": foreign_common.display().to_string(), "name": "ws-foreign"
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let core_path = orch_dir.join("core-state.json");
+    let mut core_doc: Value = serde_json::from_slice(&std::fs::read(&core_path).unwrap()).unwrap();
+    core_doc["repos"] = json!({
+        "repo1": {
+            "repo_id": "repo1", "name": "repo",
+            "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1
+        },
+        "repo2": {
+            "repo_id": "repo2", "name": "foreign",
+            "common_dir": foreign_common.display().to_string(), "registered_ms": 1
+        }
+    });
+    core_doc["worktrees"] = json!({
+        "ws-blocked": {
+            "worktree_uuid": "ws-blocked", "generation": 1, "repo_id": "repo1",
+            "path": ws_blocked.display().to_string(), "branch": "topic/blocked",
+            "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws-blocked",
+            "machine_id": "test", "protected": false
+        },
+        "ws-active": {
+            "worktree_uuid": "ws-active", "generation": 1, "repo_id": "repo1",
+            "path": ws_active.display().to_string(), "branch": "topic/active",
+            "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "ws-active",
+            "machine_id": "test", "protected": false
+        },
+        "ws-foreign": {
+            "worktree_uuid": "ws-foreign", "generation": 1, "repo_id": "repo2",
+            "path": ws_foreign.display().to_string(), "branch": "topic/foreign",
+            "created_ms": 1, "common_dir": foreign_common.display().to_string(), "name": "ws-foreign",
+            "machine_id": "test", "protected": false
+        }
+    });
+    std::fs::write(&core_path, serde_json::to_vec_pretty(&core_doc).unwrap()).unwrap();
     start(&s);
 
     // Unproven holder_lost exit parks fail-closed in NeedsAuthority.

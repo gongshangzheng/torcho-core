@@ -279,21 +279,22 @@ pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
     other["capability_digest"] = json!(digest("bb".repeat(32).as_str()));
     other["state"] = json!("verified");
     write_runs(&dir.join("runs.json"), &[run.clone(), other]).unwrap();
-    std::fs::write(
-        dir.join("workspaces.json"),
-        json!({
-            "repos":{"repo1":{
-                "repo_id":"repo1", "name":"repo", "common_dir":repo.join(".git").display().to_string(),
-                "registered_ms":1,
-            }},
-            "workspaces":{"ws1":{
-                "workspace_id":"ws1", "generation":1, "repo_id":"repo1", "path":repo.display().to_string(),
-                "branch":"main", "created_ms":1, "common_dir":repo.join(".git").display().to_string(), "name":"repo",
-            }},
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let core_path = dir.join("core-state.json");
+    let mut core_doc: Value = serde_json::from_slice(&std::fs::read(&core_path).unwrap()).unwrap();
+    core_doc["repos"] = json!({
+        "repo1": {
+            "repo_id": "repo1", "name": "repo", "common_dir": repo.join(".git").display().to_string(),
+            "registered_ms": 1,
+        }
+    });
+    core_doc["worktrees"] = json!({
+        "ws1": {
+            "worktree_uuid": "ws1", "generation": 1, "repo_id": "repo1", "path": repo.display().to_string(),
+            "branch": "main", "created_ms": 1, "common_dir": repo.join(".git").display().to_string(), "name": "repo",
+            "machine_id": "test", "protected": false,
+        }
+    });
+    std::fs::write(&core_path, serde_json::to_vec_pretty(&core_doc).unwrap()).unwrap();
     start(s);
     run
 }

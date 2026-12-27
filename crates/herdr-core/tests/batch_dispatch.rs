@@ -180,7 +180,7 @@ fn batch_refusal_has_zero_new_record_side_effects() {
     let (s, repo, workspaces) = setup(1);
     let w1 = workspace_id(&workspaces[0]);
     let missing = items_file(&s, "refuse-items", &["missing-leaf"], &[w1.clone()]);
-    let state_before = (core_state(&s), state_json(&s, "workspaces.json"), terminals_value(&s), live_terminals(&s));
+    let state_before = (core_state(&s), terminals_value(&s), live_terminals(&s));
     let out = dispatch_raw(&s, &repo, "req-refuse", &missing, "sleep 60");
     assert_eq!(
         out.status.code(),
@@ -194,11 +194,12 @@ fn batch_refusal_has_zero_new_record_side_effects() {
     assert_eq!(error["status"], "refused", "{error}");
     assert_eq!(error["request_id"], "req-refuse", "{error}");
     assert!(error["error"]["kind"].is_string(), "{error}");
-    let state_after = (core_state(&s), state_json(&s, "workspaces.json"), terminals_value(&s), live_terminals(&s));
+    let state_after = (core_state(&s), terminals_value(&s), live_terminals(&s));
     assert_eq!(
         state_after, state_before,
         "refused batch must not create nodes, agents, batches, bindings, or terminals"
     );
+    assert!(state_json(&s, "workspaces.json").is_null(), "legacy workspaces.json must not be created");
     let not_found = torcho_run(&s, &["--json", "get", "--batch", "req-refuse"]);
     assert_eq!(not_found.status.code(), Some(3), "refusal leaves no batch record");
     let not_found_json = parse_output(&not_found);
@@ -213,7 +214,7 @@ fn missing_program_and_harness_conflicts_refuse_with_hint_and_zero_side_effects(
     let missing_program = items_file(&s, "missing-program", &["leaf-a"], &[w1.clone()]);
     let repo_s = repo.display().to_string();
     let items_s = missing_program.display().to_string();
-    let state_before = (core_state(&s), state_json(&s, "workspaces.json"), terminals_value(&s), live_terminals(&s));
+    let state_before = (core_state(&s), terminals_value(&s), live_terminals(&s));
 
     let out = torcho_run(&s, &["--json", "dispatch", &repo_s, "req-no-program", "--items-file", &items_s]);
     assert_eq!(out.status.code(), Some(12), "stderr={}", String::from_utf8_lossy(&out.stderr));
@@ -247,8 +248,9 @@ fn missing_program_and_harness_conflicts_refuse_with_hint_and_zero_side_effects(
     assert_eq!(conflict_json["error"]["kind"], "invalid_params", "{conflict_json}");
     assert!(conflict_json["error"]["hint"].as_str().is_some_and(|h| !h.is_empty()));
 
-    let state_after = (core_state(&s), state_json(&s, "workspaces.json"), terminals_value(&s), live_terminals(&s));
+    let state_after = (core_state(&s), terminals_value(&s), live_terminals(&s));
     assert_eq!(state_after, state_before, "refusals create no nodes, agents, batches, bindings, or terminals");
+    assert!(state_json(&s, "workspaces.json").is_null(), "legacy workspaces.json must not be created");
     for request_id in ["req-no-program", "req-harness-conflict"] {
         let not_found = torcho_run(&s, &["--json", "get", "--batch", request_id]);
         assert_eq!(not_found.status.code(), Some(3), "refusal leaves no batch record for {request_id}");
@@ -504,7 +506,7 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
                 .unwrap_or(false)
     });
 
-    let state_before = (core_state(&s), state_json(&s, "workspaces.json"), terminals_value(&s));
+    let state_before = (core_state(&s), terminals_value(&s));
     let mut outputs =
         vec![String::from_utf8_lossy(&dispatched.stdout).into_owned(), serde_json::to_string(&dispatch_json).unwrap()];
 
@@ -647,10 +649,11 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     );
 
     assert_eq!(
-        (core_state(&s), state_json(&s, "workspaces.json"), terminals_value(&s)),
+        (core_state(&s), terminals_value(&s)),
         state_before,
         "batch reads must not mutate core state or terminals"
     );
+    assert!(state_json(&s, "workspaces.json").is_null(), "legacy workspaces.json must not be created");
     for output in &outputs {
         assert!(!output.contains(COORDINATOR), "read output leaked coordinator token: {output}");
         for secret_key in [

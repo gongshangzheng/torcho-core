@@ -98,15 +98,12 @@ fn seed_finished_run(s: &Session, repo: &Path, state: &str, task: Value) -> Stri
         "history": [],
     });
     common::orchestration::write_runs(&orch_dir.join("runs.json"), &[run]).unwrap();
-    std::fs::write(
-        orch_dir.join("workspaces.json"),
-        json!({
-            "repos": {"repo1": {"repo_id": "repo1", "name": "repo", "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1}},
-            "workspaces": {},
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let core_path = orch_dir.join("core-state.json");
+    let mut core_doc: Value = serde_json::from_slice(&std::fs::read(&core_path).unwrap()).unwrap();
+    core_doc["repos"] = json!({
+        "repo1": {"repo_id": "repo1", "name": "repo", "common_dir": repo.join(".git").display().to_string(), "registered_ms": 1}
+    });
+    std::fs::write(&core_path, serde_json::to_vec_pretty(&core_doc).unwrap()).unwrap();
     run_id
 }
 
