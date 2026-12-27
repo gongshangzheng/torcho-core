@@ -32,7 +32,7 @@
 
 遵循 ~docs/design-principles.org~「只保留必需信息、不复制可变状态」的原则，新核心状态机将 ~parent_agent_uuid: Option<UUID>~ 作为 ~Agent~ 实体的一等不可变持久化字段写入 HC 底层单写者存储（根 Agent 为 ~None~，派生的 Subagent 在准入创建时原子写入其父 Agent UUID）。父查子列表一律由持久化 ~parent_agent_uuid~ 关系索引或扫描派生，不另存易漂移的冗余子列表；该父子树同时作为 ~Agent~ 生命周期观测、~PermissionGrant~ 级联撤销以及父退出后 ~ephemeral_parent~ 资源清理的同一事实源，不再依赖外部终端标签或临时文件拼凑。
 
-所需最小查询接口限定为两项只读操作（CLI 与 RPC 一一对应）：第一，父查子接口（拟定 ~agent.children~ / ~torcho agent children [--status <state>]~），返回指定父 Agent 派出的全部 Subagent（含 UUID、显示名、生命周期与存活状态、绑定 ~worktreeUUID~），并支持按 ~Agent~ 状态精确过滤；第二，子查父接口（拟定 ~agent.parent~ / ~torcho agent parent~），返回指定 Subagent 的直接父 Agent UUID、显示名与当前状态（根 Agent 返回 ~None~）。
+现有统一只读接口 ~agent.list~（CLI ~torcho agent ls~）取代原拟定的独立 ~agent.children~ 与 ~agent.parent~ RPC：它通过调用者作用域返回直接子 Agent 的紧凑行，~--all~ 包含已结束的直接子 Agent，~--parent~ 等显式选项投影父 Agent 句柄、状态、绑定工作树与关联运行信息，根 Agent 的父引用为 ~None~。不新增独立的父子查询 RPC。
 
 在守护进程崩溃或重启后的启动对账阶段，核心层须校验三项恢复一致性不变量：所有非空 ~parent_agent_uuid~ 均指向已持久化的合法 ~Agent~ 行且无环（发现悬空引用或环立即显式报错进入恢复屏障，不静默修复）；子 Subagent 的存活与执行状态按 ~holder~ 观测重新对齐；权限级联撤销与父退出清理在重启后仍基于同一份持久化 ~parent_agent_uuid~ 树继续收敛。
 
@@ -47,7 +47,7 @@
 为降低多层 Subagent 派生（Subagent 派 Subagent）与协作交互的 Token 消耗，新核心状态机与编排接口须落实三项约束：
 
 1. *精简派发上下文*：启动子代理时仅传递单向派生的权限短摘要、精简 ~identity_prompt~ 以及任务与引用指针（文件路径、叶子 ID、分支或提交 SHA），不复制父级全量对话历史，也不重复内联仓内长文档。
-2. *精简回报与查询默认载荷*：父查子（~agent.children~）与状态查询默认仅返回 ~id~ / ~role~ / ~state~ / 单行摘要，完整详情需显式按需 opt-in；子向父回报仅传递结论、关键变更指针与日志路径，不回灌整段 raw 日志或全文 diff。
+2. *精简回报与查询默认载荷*：统一 ~agent.list~ 与状态查询默认仅返回 ~handle~ / ~role~ / ~state~ / ~commit~ / ~title~ 等紧凑字段，完整详情需显式按需 opt-in；子向父回报仅传递结论、关键变更指针与日志路径，不回灌整段 raw 日志或全文 diff。
 3. *事件驱动而非轮询或闲聊*：复用提交后事件通知与按需唤醒（含 ~Group.Waiting~ 不自动唤醒、提交后按序排除发送方投递、以及角色切换单条通知），避免高频 ~status~ 往返与冗余消息扇出消耗上下文。
 
 ** ~Group~ 升级为带模式的共享协作域

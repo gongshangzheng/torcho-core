@@ -96,7 +96,7 @@
 低 Token 约束固化为三条运行时契约：
 
 - *精简派发上下文*：启动子代理仅传派生权限短摘要、精简 ~identity_prompt~ 与任务/引用指针，不复制父级全量对话历史或仓内长文档。
-- *精简查询与回报默认载荷*：~agent.children~ 与状态查询默认只返 ~id~ / ~role~ / ~state~ / 单行摘要，详请需显式传 ~--verbose~ 或对应 opt-in 参数；子向父回报仅传结论、变更指针与日志路径。
+- *精简查询与回报默认载荷*：统一 ~agent.list~ 与状态查询默认只返 ~handle~ / ~role~ / ~state~ / ~commit~ / ~title~ 等紧凑字段，详请需显式传 ~--verbose~ 或对应 opt-in 参数；子向父回报仅传结论、变更指针与日志路径。
 - *事件驱动替代轮询*：复用提交后通知与按需唤醒，禁止高频 ~status~ 轮询与冗余广播扇出。
 
 * Agent Selector Interface
@@ -104,9 +104,9 @@
 为消除多选项决策中的默认偏差与重试死循环，本 Change 直接并入 Agent 选择器接口契约（在 Wave 3 ~core-wiring~ 接线，并由 Wave 4 CLI 暴露）：
 
 1. *无默认、无阻塞分类*：选择器不提供默认或推荐选项，不区分阻塞与非阻塞；初始 Decision 仅列业务合法选项与唯一内置出口 ~unknown~（「不知道」），不再预印 ~forward~/~Group~ 提示行；Agent 必须显式择一。
-2. *统一提交入口与渐进披露*：所有决策通过 ~torcho decide <decision_id> --choice <option_id> --reason "<简短理由>"~ 提交。仅当 Agent 选择 ~unknown~ 后，后端才返回二级转交 Decision，只列出该 Agent 当前实际可用的选项：~forward_parent~（若存在 ~parent_agent_uuid~）、~post_group~（仅当处于 ~Active~ ~Group~ 中，发至 Group 做单赢家原子 CAS 认领）与 ~needs_authority~（升级至具备权限的上级 Principal）。
-3. *无效选项直接挂起*：提交的 ~--choice~ 不在合法选项集合内时，引擎不返回错误重试循环，直接将该 ~Node~ 自动转为 ~Waiting(needs_authority)~ 挂起并记录提交原因。
-4. *强制审计理由*：所有选项（含 ~needs_authority~）均强制要求非空 ~--reason~，随决策记录一并持久化供审计追溯。
+2. *统一提交入口与渐进披露*：所有决策通过 ~torcho decide <decision_id> --choice <option_id> [--reason "<简短理由>"]~ 提交；~--reason~ 可选，仅在需要解释决策时提供。仅当 Agent 选择 ~unknown~ 后，后端才返回二级转交 Decision，只列出该 Agent 当前实际可用的选项：~forward_parent~（若存在 ~parent_agent_uuid~）、~post_group~（仅当处于 ~Active~ ~Group~ 中，发至 Group 做单赢家原子 CAS 认领）与 ~needs_authority~（升级至具备权限的上级 Principal）。
+3. *无效选项直接返回类型化错误*：提交的 ~--choice~ 不在合法选项集合内时，引擎直接返回错误，不改变该 ~Node~ 状态，也不自动转入 ~Waiting(needs_authority)~。
+4. *可选审计理由*：~--reason~ 为可选字段，仅在需要解释选项时提供；提供时随决策记录持久化供审计追溯。
 5. *并入范围*：本契约作为本 Change 的正式组成部分，在 Wave 3 ~core-wiring~ 后端统一实现校验与转移，在 Wave 4 接入 CLI 与 OpenRPC Schema。
 6. *决策域、编号与转交/认领*：每个 Decision 显式绑定 ~decision_owner~（默认发起/所属 Agent），内部键为 ~(owner_agent_uuid, seq)~；本 Agent 内使用短号 ~dec-1~、~dec-2~，跨 Agent 展示/转交/审计带归属前缀 ~<agent_short>/dec-2~，严禁要求模型回填 36 位 UUID。~option_id~ 严禁使用 UUID 或纯 ~A/B/C~，一律使用当前决策内唯一的短小写语义 slug（如 ~stay_solo~、~delegate_child~、~group_claim_board~、~group_best_of_n~ 与内置 ~needs_authority~）。支持两条受控流转路径：（1）定向原子转交（~forward~）：将 ~decision_owner~ 移交给上游 ~parent_agent_uuid~、同一 ~Group~ 内指定的具备权限的单个成员，或不确定接收方时转给 ~Group.owner_agent_uuid~ 由中心协调者拍板/指派；（2）~Group~ 单赢家原子 CAS 认领：若决策发入 ~Group~，仅允许具备权限的成员执行 ~unclaimed -> claimed(winner)~（复用 ~claim_board~ 同源 CAS 机制），一人认领成功即锁定 ~decision_owner~，其他人不可再认领或作答。两种路径均保持无广播讨论、低 Token，且不得绕过权限或禁自审公理。
 
