@@ -405,6 +405,7 @@ async fn dispatch_prepared_with_sample(
             &request.claims,
             &request.forks,
             request.caller_terminal.as_deref(),
+            &request.verifier_bindings,
         )?;
         let context = AdmissionContext {
             targets: &targets,
@@ -575,16 +576,48 @@ async fn dispatch_prepared_with_sample(
             expected_agent_revision: agent_revision,
             admission_id: admission.admission_id.clone(),
         };
-        let (run_params, role, mut guard) = launch_for_item(core, prepared, item, request)?;
-        let latest = start_item(core, &prepared.input.scope, &node_uuid, tx, run_params, role, now).await?;
+        let (run_params, role, mut guard) = match launch_for_item(core, prepared, item, request).await {
+            Ok(launched) => launched,
+            Err(error) => {
+                close_verifier_assignments_for_node(core, &node_uuid, "verifier_launch_failed");
+                return Err(error);
+            }
+        };
+        let latest = match start_item(core, &prepared.input.scope, &node_uuid, tx, run_params, role, now).await {
+            Ok(latest) => latest,
+            Err(error) => {
+                close_verifier_assignments_for_node(core, &node_uuid, "verifier_start_failed");
+                return Err(error);
+            }
+        };
         let state =
             latest.items.iter().find(|row| row.node_uuid.as_deref() == Some(node_uuid.as_str())).map(|row| row.state);
-        if state != Some(BatchItemState::Failed) {
+        if state == Some(BatchItemState::Failed) {
+            close_verifier_assignments_for_node(core, &node_uuid, "verifier_start_failed");
+        } else {
             guard.disarm();
         }
         current = latest;
     }
     Ok(CommitOutcome::Committed(current))
+}
+
+fn close_verifier_assignments_for_node(core: Ctx<'_>, node_uuid: &str, reason: &str) {
+    let mut st = core.lock();
+    let now = crate::runtime::now_ms();
+    let verify_runs: Vec<String> = st
+        .orchestration
+        .core
+        .state()
+        .verifier_assignments
+        .values()
+        .filter(|assignment| assignment.is_active() && assignment.verifier_node_uuid == node_uuid)
+        .map(|assignment| assignment.verify_run_id.clone())
+        .collect();
+    for verify_run_id in verify_runs {
+        let _ = st.orchestration.core.close_verifier_assignment_for_run(&verify_run_id, now, reason);
+    }
+    let _ = st.orchestration.save_core_state();
 }
 
 pub(crate) async fn promote_queued_node(
@@ -599,7 +632,17 @@ pub(crate) async fn promote_queued_node(
 }
 
 async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid: &str) -> Result<(), RpcError> {
-    let (node_uuid, item, node_revision, agent_revision, admission_id, workspace_path) = {
+    let (
+        node_uuid,
+        item,
+        node_revision,
+        agent_revision,
+        admission_id,
+        workspace_path,
+        common_dir,
+        active_verifier,
+        assigned_verifier,
+    ) = {
         let st = call.lock();
         let agent = st
             .orchestration
@@ -639,9 +682,52 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
             .get(&worktree_uuid)
             .map(|workspace| workspace.path.clone())
             .ok_or_else(|| RpcError::invalid_params(format!("unknown worktree {worktree_uuid}")))?;
-        (head.node_uuid, item, node_revision, agent.revision, head.admission_id, workspace_path)
+        let common_dir = st
+            .orchestration
+            .workspaces
+            .workspaces
+            .get(&worktree_uuid)
+            .map(|workspace| workspace.common_dir.clone())
+            .unwrap_or_default();
+        let node_assignments: Vec<_> = st
+            .orchestration
+            .core
+            .state()
+            .verifier_assignments
+            .values()
+            .filter(|assignment| assignment.verifier_node_uuid == head.node_uuid)
+            .collect();
+        let assigned_verifier = !node_assignments.is_empty();
+        let active_verifier = node_assignments
+            .iter()
+            .any(|assignment| assignment.is_active() && assignment.verifier_agent_uuid == agent_uuid);
+        (
+            head.node_uuid,
+            item,
+            node_revision,
+            agent.revision,
+            head.admission_id,
+            workspace_path,
+            common_dir,
+            active_verifier,
+            assigned_verifier,
+        )
     };
     let work_role = WorkRole::parse(&item.effective.role)?;
+    if work_role != WorkRole::Verifier && assigned_verifier {
+        return Err(RpcError::new(
+            crate::orchestration::verifier_assignment::KIND_STALE_RUN,
+            format!("verifier Node {node_uuid} is queued with non-verifier role {}", work_role.name()),
+            "submit a fresh verifier item for this assignment",
+        ));
+    }
+    if work_role == WorkRole::Verifier && assigned_verifier && !active_verifier {
+        return Err(RpcError::new(
+            crate::orchestration::verifier_assignment::KIND_STALE_RUN,
+            format!("verifier Node {node_uuid} has no active assignment for Agent {agent_uuid}"),
+            "cancel the stale queue work and submit a fresh verifier assignment",
+        ));
+    }
     let roots = Roots::from_env(Path::new(&workspace_path));
     let profile = role_config::resolve(work_role, &roots)?;
     let (title, leaf_id) = match &item.task {
@@ -663,7 +749,7 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         None,
         crate::runtime::now_ms(),
     )?;
-    let run_params = RunParams {
+    let mut run_params = RunParams {
         argv: Vec::new(),
         line: item.effective.program.clone(),
         prompt: item.effective.prompt.clone(),
@@ -685,12 +771,46 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         timeout: None,
         caller: None,
     };
-    let role = RoleCarrier {
-        body: profile.body.clone(),
-        skills: profile.skills.clone(),
-        role_file: mount.role_file.clone(),
-        sandbox_plan: None,
-        fork: None,
+    let role = if active_verifier {
+        let change = match &item.task {
+            Some(BatchTaskIdentity::OpenSpec { change, .. }) => Some(change.as_str()),
+            _ => None,
+        };
+        let agent_handle =
+            call.lock().orchestration.core.state().agents.get(agent_uuid).map(|agent| agent.handle.clone());
+        let personal = match change.zip(agent_handle.as_deref()) {
+            Some((change, handle)) => Some(
+                PathBuf::from(&workspace_path)
+                    .join(crate::orchestration::session_root::personal_work_dir(Some(change), handle)?),
+            ),
+            None => None,
+        };
+        let (plan, tmpdir) = super::delegate::prepare_verifier_sandbox_plan(
+            call.core,
+            agent_uuid,
+            agent_uuid,
+            personal.as_deref(),
+            &workspace_path,
+            &common_dir,
+            mount.role_file.as_deref(),
+        )
+        .await?;
+        run_params.env.insert("TMPDIR".into(), tmpdir.display().to_string());
+        RoleCarrier {
+            body: profile.body.clone(),
+            skills: profile.skills.clone(),
+            role_file: mount.role_file.clone(),
+            sandbox_plan: Some(plan),
+            fork: None,
+        }
+    } else {
+        RoleCarrier {
+            body: profile.body.clone(),
+            skills: profile.skills.clone(),
+            role_file: mount.role_file.clone(),
+            sandbox_plan: None,
+            fork: None,
+        }
     };
     let tx = DispatchStartTx {
         node_uuid: node_uuid.clone(),

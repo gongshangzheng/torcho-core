@@ -83,6 +83,7 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
         )?;
         st.orchestration.save_core_state()?;
     }
+    let sandbox_plan = item.role.sandbox_plan.clone();
     let spawned = terminal_run_preallocated(core, item.run_params, item.role, reserved_id).await;
     let mut st = core.lock();
     let (outcome, reason) = match spawned {
@@ -206,6 +207,27 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
             launch_outcome(check, &error)
         }
     };
+    if outcome == BatchItemState::Started
+        && let (Some(agent_uuid), Some(plan)) = (item.agent_uuid.as_deref(), sandbox_plan)
+        && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(agent_uuid)
+    {
+        agent.sandbox_state = crate::orchestration::sandbox::EnforcementState::Enforced {
+            backend: crate::platform::sandbox::backend_name().into(),
+            max_revocation_epoch: plan.max_revocation_epoch,
+            active_grant_ids: plan.active_grant_ids.clone(),
+            plan: Some(plan),
+        };
+        agent.revision = agent.revision.saturating_add(1);
+    } else if outcome == BatchItemState::Failed
+        && sandbox_plan.is_some()
+        && let Some(agent_uuid) = item.agent_uuid.as_deref()
+        && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(agent_uuid)
+    {
+        agent.sandbox_state = crate::orchestration::sandbox::EnforcementState::FailedClosed {
+            reason: reason.clone().unwrap_or_else(|| "sandbox launch failed".into()),
+        };
+        agent.revision = agent.revision.saturating_add(1);
+    }
     let record = st.orchestration.core.tx_batch_launch_finish(
         &item.scope,
         &item.node_uuid,

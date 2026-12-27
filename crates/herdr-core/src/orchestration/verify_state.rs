@@ -67,6 +67,112 @@ pub fn check_not_code_writer(verifier: &str, code_writers: &BTreeSet<String>) ->
     Ok(())
 }
 
+/// Who may sign a Verifier Node's `VerificationPassed`. The assigned verifier
+/// signs its own current verify Run; an authorized upstream signs the current
+/// execution Run. Drivers, Executors, actual delivery writers, replaced Runs,
+/// and unproven identities are refused on both accept and reject.
+pub struct VerifierSignoff<'a> {
+    pub verify_run_id: &'a str,
+    pub verify_agent_uuid: &'a str,
+    pub execution_run_id: &'a str,
+    pub driver_agent_uuid: &'a str,
+    pub writer_agent_uuids: &'a BTreeSet<String>,
+    pub upstream_authorized: bool,
+}
+
+pub fn guard_verifier_signoff(
+    signer_agent_uuid: &str,
+    signer_run_id: &str,
+    signer_work_role: Option<&str>,
+    dirty: &[String],
+    bound: &VerifierSignoff<'_>,
+) -> Result<(), RpcError> {
+    let signer = signer_agent_uuid.trim();
+    if signer.is_empty() || signer_run_id.trim().is_empty() {
+        return Err(RpcError::new(
+            crate::orchestration::session_root::KIND_IDENTITY_UNVERIFIED,
+            "verification signoff requires a proven authenticated identity",
+            "sign from an authenticated verifier or authorized upstream session",
+        ));
+    }
+    check_clean(dirty)?;
+    if signer == bound.driver_agent_uuid.trim() || bound.writer_agent_uuids.contains(signer) {
+        return Err(RpcError::new(
+            KIND_SELF_VERIFICATION_DENIED,
+            format!("principal {signer:?} drove or wrote the delivery and cannot sign it"),
+            "route verification to the assigned independent verifier or an authorized upstream principal",
+        ));
+    }
+    if signer_work_role.is_some_and(|role| {
+        crate::orchestration::roles::WorkRole::parse(role).ok() == Some(crate::orchestration::roles::WorkRole::Executor)
+    }) {
+        return Err(RpcError::new(
+            KIND_SELF_VERIFICATION_DENIED,
+            format!("principal {signer:?} carries the Executor work role and cannot sign verification"),
+            "an Executor cannot sign accept or reject; use the assigned verifier or authorized upstream",
+        ));
+    }
+    if signer == bound.verify_agent_uuid.trim() && signer_run_id.trim() == bound.verify_run_id.trim() {
+        return Ok(());
+    }
+    if bound.upstream_authorized && signer_run_id.trim() == bound.execution_run_id.trim() {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        KIND_SELF_VERIFICATION_DENIED,
+        format!(
+            "principal {signer:?} at run {signer_run_id:?} is not the current verifier or authorized upstream signer"
+        ),
+        "sign only from the current verify Run or through an authorized upstream principal bound to the execution Run",
+    ))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifierSignoffBinding {
+    pub verify_run_id: String,
+    pub verify_agent_uuid: String,
+    pub execution_run_id: String,
+    pub driver_agent_uuid: String,
+    pub writer_agent_uuids: BTreeSet<String>,
+    pub snapshot_sha256: String,
+}
+
+impl VerifierSignoffBinding {
+    pub fn verify(
+        &self,
+        signer_agent_uuid: &str,
+        signer_run_id: &str,
+        signer_work_role: Option<&str>,
+        snapshot_sha256: Option<&str>,
+        dirty: &[String],
+        upstream_authorized: bool,
+    ) -> Result<(), RpcError> {
+        let Some(snapshot) = snapshot_sha256.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Err(RpcError::new(
+                crate::orchestration::verifier_assignment::KIND_SNAPSHOT_MISMATCH,
+                "verification signoff requires the current submission snapshot",
+                "submit the current snapshot through the trusted task service",
+            ));
+        };
+        if snapshot != self.snapshot_sha256 {
+            return Err(RpcError::new(
+                crate::orchestration::verifier_assignment::KIND_SNAPSHOT_MISMATCH,
+                "verification signoff snapshot does not match the bound verifier assignment",
+                "reload the current submission and sign off only its current criteria",
+            ));
+        }
+        let bound = VerifierSignoff {
+            verify_run_id: &self.verify_run_id,
+            verify_agent_uuid: &self.verify_agent_uuid,
+            execution_run_id: &self.execution_run_id,
+            driver_agent_uuid: &self.driver_agent_uuid,
+            writer_agent_uuids: &self.writer_agent_uuids,
+            upstream_authorized,
+        };
+        guard_verifier_signoff(signer_agent_uuid, signer_run_id, signer_work_role, dirty, &bound)
+    }
+}
+
 pub fn header(handle: &str, summary: &str) -> String {
     format!("[VERIFY] {handle} · {summary} · Ready for independent verifier.")
 }
@@ -104,6 +210,7 @@ pub async fn worktree_dirty_async(worktree: &str) -> Result<Vec<String>, RpcErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::orchestration::session_root::KIND_IDENTITY_UNVERIFIED;
     use std::process::Command;
 
     fn scratch(tag: &str) -> std::path::PathBuf {
@@ -155,6 +262,48 @@ mod tests {
         assert_eq!(
             header("node-1", "abc1234 seed commit"),
             "[VERIFY] node-1 · abc1234 seed commit · Ready for independent verifier."
+        );
+    }
+
+    #[test]
+    fn verifier_signoff_requires_current_run_and_rejects_driver_writers_and_role_switch() {
+        let writers = BTreeSet::from(["exec-writer".to_string()]);
+        let bound = VerifierSignoff {
+            verify_run_id: "verify-run",
+            verify_agent_uuid: "verify-agent",
+            execution_run_id: "exec-run",
+            driver_agent_uuid: "driver",
+            writer_agent_uuids: &writers,
+            upstream_authorized: true,
+        };
+        guard_verifier_signoff("verify-agent", "verify-run", Some("verifier"), &[], &bound).unwrap();
+        guard_verifier_signoff("upstream", "exec-run", Some("architect"), &[], &bound).unwrap();
+
+        assert_eq!(
+            guard_verifier_signoff("verify-agent", "old-run", Some("verifier"), &[], &bound).unwrap_err().kind,
+            KIND_SELF_VERIFICATION_DENIED
+        );
+        assert_eq!(
+            guard_verifier_signoff("driver", "exec-run", Some("architect"), &[], &bound).unwrap_err().kind,
+            KIND_SELF_VERIFICATION_DENIED
+        );
+        assert_eq!(
+            guard_verifier_signoff("exec-writer", "exec-run", Some("architect"), &[], &bound).unwrap_err().kind,
+            KIND_SELF_VERIFICATION_DENIED
+        );
+        assert_eq!(
+            guard_verifier_signoff("switcher", "exec-run", Some("executor"), &[], &bound).unwrap_err().kind,
+            KIND_SELF_VERIFICATION_DENIED
+        );
+        assert_eq!(
+            guard_verifier_signoff("", "exec-run", Some("architect"), &[], &bound).unwrap_err().kind,
+            KIND_IDENTITY_UNVERIFIED
+        );
+        assert_eq!(
+            guard_verifier_signoff("upstream", "exec-run", Some("architect"), &[" M x".into()], &bound)
+                .unwrap_err()
+                .kind,
+            KIND_DIRTY_WORKTREE
         );
     }
 

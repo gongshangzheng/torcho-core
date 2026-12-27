@@ -23,6 +23,35 @@ struct RetargetPlan {
     state_dir: PathBuf,
     previous_lease: Option<Vec<u8>>,
     previous_agent: Option<AgentRow>,
+    previous_verifier_assignments: crate::orchestration::verifier_assignment::VerifierAssignments,
+}
+
+fn reusable_verifier_sandbox(agent: &AgentRow, workspace: &WorkspaceRecord, change: Option<&str>) -> bool {
+    use crate::orchestration::sandbox::{EnforcementState, SandboxMode};
+    let EnforcementState::Enforced { plan: Some(plan), .. } = &agent.sandbox_state else {
+        return false;
+    };
+    if plan.effective_mode != SandboxMode::ReadOnly || plan.git_commit_enabled || plan.allow_outbound_network {
+        return false;
+    }
+    let Some(paths) = &plan.paths else {
+        return false;
+    };
+    let Ok(workspace_dir) = crate::orchestration::workspace::canonicalize_with_ancestor(Path::new(&workspace.path))
+    else {
+        return false;
+    };
+    if paths.workspace_dir != workspace_dir {
+        return false;
+    }
+    let personal = change
+        .and_then(|change| crate::orchestration::session_root::personal_work_dir(Some(change), &agent.handle).ok())
+        .and_then(|relative| {
+            crate::orchestration::workspace::canonicalize_with_ancestor(&workspace_dir.join(relative)).ok()
+        });
+    plan.allow_write.iter().all(|path| {
+        path == Path::new("/dev/null") || path == &paths.sandbox_tmpdir || personal.as_deref() == Some(path.as_path())
+    })
 }
 
 async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcError> {
@@ -30,6 +59,7 @@ async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcEr
         let mut st = core.lock();
         st.orchestration.core.state_mut().nodes.remove(&plan.node_uuid);
         st.orchestration.core.state_mut().runs.remove(&plan.run_uuid);
+        st.orchestration.core.state_mut().verifier_assignments = plan.previous_verifier_assignments.clone();
         match &plan.previous_agent {
             Some(agent) => {
                 st.orchestration.core.state_mut().agents.insert(plan.agent_uuid.clone(), agent.clone());
@@ -310,9 +340,28 @@ pub(super) async fn run_retarget(
         let previous_work_role = previous.and_then(|run| run.work_role.as_deref()).map(WorkRole::parse).transpose()?;
         let other_attempt = previous.map_or(1, |run| run.attempt + 1);
         let work_role = requested_role.or(previous_work_role).unwrap_or(WorkRole::Executor);
+        if p.verifier_binding.is_some() && work_role != WorkRole::Verifier {
+            return Err(RpcError::invalid_params("verifier_binding requires the verifier work role"));
+        }
+        if work_role == WorkRole::Verifier && !crate::platform::sandbox::is_supported() {
+            return Err(crate::orchestration::sandbox::sandbox_unsupported_platform(format!(
+                "{} does not support an enforced verifier sandbox",
+                crate::platform::sandbox::backend_name()
+            )));
+        }
         let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
         let role_source = if requested_role.is_some() { "explicit --role" } else { "the inherited work role" };
         let permission = check_role(&roots, work_role, caller_role, caller_work_role, role_source)?;
+        let bound_change = (record_task.source == crate::orchestration::run::TaskSource::OpenSpec)
+            .then_some(record_task.change.as_str())
+            .filter(|change| !change.is_empty());
+        if work_role == WorkRole::Verifier && !reusable_verifier_sandbox(&agent, &workspace, bound_change) {
+            return Err(RpcError::new(
+                crate::orchestration::sandbox::KIND_SANDBOX_UNAVAILABLE,
+                format!("agent {agent_uuid} has no proven enforced read-only sandbox to reuse for verification"),
+                "dispatch a fresh verifier Agent instead of retargeting a wider-permission terminal",
+            ));
+        }
         let terminal = &st.reg.terminals[&terminal_id];
         let (address, bound_pid, bound_started_ms) =
             (terminal.address.clone(), terminal.pid, Some(terminal.created_ms));
@@ -397,6 +446,7 @@ pub(super) async fn run_retarget(
                 decision::restore_lease_credential(&core.paths.state, &agent_uuid, previous_lease.as_deref());
             return Err(with_rollback_error(error, rollback));
         }
+        let previous_verifier_assignments = st.orchestration.core.verifier_assignments().clone();
         let inserted = (|| -> Result<(), RpcError> {
             let node_kind = if work_role == WorkRole::Verifier {
                 crate::orchestration::core_sm::NodeKind::Verify
@@ -442,6 +492,24 @@ pub(super) async fn run_retarget(
             })?;
             let record_task_key = record.task.key();
             st.orchestration.core.put_run(record)?;
+            if work_role == WorkRole::Verifier
+                && let Some(binding) = p.verifier_binding.as_ref()
+            {
+                let staged = crate::orchestration::verifier_assignment::stage_for_runs(
+                    &st.orchestration.core,
+                    binding,
+                    &run_uuid,
+                    &node_uuid,
+                    &agent_uuid,
+                    &agent.handle,
+                )?;
+                let assignment = staged.into_assignment(now)?;
+                if let Some(prior) = binding.replace_verify_run_id.as_deref() {
+                    st.orchestration.core.replace_verifier_assignment(assignment, prior, now)?;
+                } else {
+                    st.orchestration.core.bind_verifier_assignment(assignment)?;
+                }
+            }
             st.orchestration.core.append_spawned_for_caller(
                 p.caller.as_deref(),
                 &node_uuid,
@@ -480,6 +548,7 @@ pub(super) async fn run_retarget(
         if let Err(error) = inserted {
             st.orchestration.core.state_mut().nodes.remove(&node_uuid);
             st.orchestration.core.state_mut().runs.remove(&run_uuid);
+            st.orchestration.core.state_mut().verifier_assignments = previous_verifier_assignments.clone();
             st.orchestration
                 .core
                 .state_mut()
@@ -496,6 +565,7 @@ pub(super) async fn run_retarget(
             state_dir: core.paths.state.clone(),
             previous_lease,
             previous_agent: st.orchestration.core.state().agents.get(&agent_uuid).cloned(),
+            previous_verifier_assignments,
             agent_uuid,
             agent_handle: agent.handle,
             node_uuid,

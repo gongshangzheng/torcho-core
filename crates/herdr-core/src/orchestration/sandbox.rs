@@ -367,6 +367,44 @@ fn bounded_code_write_paths(
 }
 
 impl SandboxPlan {
+    /// Verifier plans force read-only material with no Git or network widening,
+    /// then add exactly the bound personal work directory as writable. Any
+    /// workspace-wide write path from the permission snapshot stays denied.
+    pub fn verifier_readonly(
+        snapshot: &ReadOnlyPermissionSnapshot,
+        paths: &SandboxRuntimePaths,
+        personal_work_dir: Option<&Path>,
+    ) -> Result<SandboxPlan, RpcError> {
+        let options = SandboxOptions {
+            mode: SandboxMode::ReadOnly,
+            git_commit: false,
+            allow_cargo_window_lock_proxy: false,
+            allow_outbound_network: false,
+        };
+        let mut plan = Self::project(snapshot, &options, paths)?;
+        if plan.effective_mode != SandboxMode::ReadOnly {
+            return Err(sandbox_policy_invalid("verifier sandbox must project as read-only"));
+        }
+        if let Some(personal) = personal_work_dir {
+            let canonical = crate::orchestration::workspace::canonicalize_with_ancestor(personal).map_err(|error| {
+                sandbox_policy_invalid(format!(
+                    "cannot resolve verifier personal work dir {}: {}",
+                    personal.display(),
+                    error.message
+                ))
+            })?;
+            if canonical == paths.workspace_dir || !canonical.starts_with(&paths.workspace_dir) {
+                return Err(sandbox_policy_invalid(format!(
+                    "verifier personal work dir {} escapes bound workspace {}",
+                    canonical.display(),
+                    paths.workspace_dir.display()
+                )));
+            }
+            push_unique(&mut plan.allow_write, canonical);
+        }
+        Ok(plan)
+    }
+
     /// Projects a read-only permission snapshot into an immutable OS sandbox plan.
     /// Never mutates the authority table and never reads role names or prompts.
     pub fn project(

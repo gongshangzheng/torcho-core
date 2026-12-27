@@ -2,6 +2,32 @@ use super::*;
 use crate::orchestration::core_sm::{AgentWindowMode, KIND_PARENT_INTEGRITY};
 use std::path::PathBuf;
 
+fn verifier_run(id: &str, node: &str, agent: &str, task: &str) -> crate::orchestration::run::Run {
+    let mut run = crate::orchestration::run::sample_record(NodeState::Pending);
+    run.run_id = id.into();
+    run.node_uuid = node.into();
+    run.agent_uuid = agent.into();
+    run.attempt = 1;
+    run.work_role = Some("verifier".into());
+    run.task = crate::orchestration::run::TaskRef::openspec("chg", task);
+    run.workspace_id = None;
+    run.terminal = None;
+    run
+}
+
+fn execution_run(id: &str, node: &str, agent: &str, task: &str) -> crate::orchestration::run::Run {
+    let mut run = crate::orchestration::run::sample_record(NodeState::Pending);
+    run.run_id = id.into();
+    run.node_uuid = node.into();
+    run.agent_uuid = agent.into();
+    run.attempt = 1;
+    run.work_role = Some("executor".into());
+    run.task = crate::orchestration::run::TaskRef::openspec("chg", task);
+    run.workspace_id = None;
+    run.terminal = None;
+    run
+}
+
 fn handoff_session() -> crate::orchestration::role_adapters::SessionRef {
     crate::orchestration::role_adapters::SessionRef {
         agent: "claude".into(),
@@ -55,6 +81,189 @@ pub(super) fn agent(id: &str, state: AgentState, parent: Option<&str>, worktree:
         terminal_address: None,
         session: None,
     }
+}
+
+#[test]
+fn verifier_assignments_require_both_runs_and_detect_execution_and_verify_runs() {
+    let mut store = CoreStore::empty();
+    let mut execution = execution_run("exec-run", "exec-node", "exec-agent", "1.1");
+    execution.workspace_id = None;
+    let mut verify = verifier_run("verify-run", "verify-node", "verify-agent", "1.1");
+    verify.workspace_id = None;
+    crate::orchestration::run::test_add_run(&mut store, execution.clone(), NodeState::Active);
+    crate::orchestration::run::test_add_run(&mut store, verify.clone(), NodeState::Active);
+    store.state_mut().nodes.get_mut("verify-node").unwrap().node_kind =
+        crate::orchestration::core_sm::NodeKind::Verify;
+    store.state_mut().agents.get_mut("verify-agent").unwrap().handle = "verifier-2".into();
+
+    let row = crate::orchestration::verifier_assignment::VerifierAssignment::new(
+        "snap:chg:1.1",
+        &"a".repeat(64),
+        "openspec:chg:id:1.1",
+        "exec-run",
+        "verify-run",
+        "verify-agent",
+        "verify-node",
+        vec!["crit-1".into()],
+        10,
+    )
+    .unwrap();
+    store.bind_verifier_assignment(row.clone()).unwrap();
+    store.validate_verifier_assignments().unwrap();
+    assert!(store.is_verifier_assignment_run("exec-run", "exec-node"));
+    assert!(store.is_verifier_assignment_run("verify-run", "verify-node"));
+    assert!(!store.is_verifier_assignment_run("other-run", "other-node"));
+    assert!(store.is_verifier_verify_run("verify-run"));
+
+    let mut missing_execution = store.clone();
+    missing_execution.state_mut().runs.remove("exec-run");
+    assert_eq!(missing_execution.validate_verifier_assignments().unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
+    let mut missing_verify = store.clone();
+    missing_verify.state_mut().runs.remove("verify-run");
+    assert_eq!(missing_verify.validate_verifier_assignments().unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
+    let mut replay = store.clone();
+    assert_eq!(replay.bind_verifier_assignment(row.clone()).unwrap(), row);
+
+    let mut conflicting = store.clone();
+    let mut other = row.clone();
+    other.assignment_key = "snap:chg:1.2".into();
+    other.verify_run_id = "verify-run-2".into();
+    other.verifier_agent_uuid = "verify-agent-2".into();
+    let error = conflicting.bind_verifier_assignment(other).unwrap_err();
+    assert_eq!(error.kind, crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT);
+
+    let mut replaced = store.clone();
+    let mut replacement = row.clone();
+    replacement.assignment_key = "snap:chg:1.1:reassigned".into();
+    replacement.verify_run_id = "verify-run-2".into();
+    replacement.verifier_agent_uuid = "verify-agent-2".into();
+    replacement.verifier_node_uuid = "verify-node-2".into();
+    let closed = replaced.replace_verifier_assignment(replacement, "verify-run", 20).unwrap();
+    assert!(closed.is_active());
+    let old = replaced.verifier_assignment("snap:chg:1.1").unwrap();
+    assert_eq!(old.replaced_by_verify_run_id.as_deref(), Some("verify-run-2"));
+    assert_eq!(old.require_current_run("verify-run").unwrap_err().kind, crate::orchestration::verifier_assignment::KIND_STALE_RUN);
+}
+
+#[test]
+fn verifier_assignment_signoff_guards_accept_and_reject_against_current_binding() {
+    let mut store = CoreStore::empty();
+    let execution = execution_run("exec-run", "exec-node", "driver-agent", "1.1");
+    let verify = verifier_run("verify-run", "verify-node", "verify-agent", "1.1");
+    crate::orchestration::run::test_add_run(&mut store, execution, NodeState::Completed);
+    crate::orchestration::run::test_add_run(&mut store, verify, NodeState::Verifying);
+    store.state_mut().nodes.get_mut("verify-node").unwrap().node_kind =
+        crate::orchestration::core_sm::NodeKind::Verify;
+    let snapshot = "b".repeat(64);
+    let row = crate::orchestration::verifier_assignment::VerifierAssignment::new(
+        "snap:chg:1.1",
+        &snapshot,
+        "openspec:chg:id:1.1",
+        "exec-run",
+        "verify-run",
+        "verify-agent",
+        "verify-node",
+        vec!["crit-1".into()],
+        10,
+    )
+    .unwrap();
+    store.bind_verifier_assignment(row).unwrap();
+
+    let sign = |actor: &str, run: &str, snapshot: Option<&str>| {
+        crate::orchestration::run::transition::Observed {
+            now_ms: 100,
+            ctx: crate::orchestration::core_sm::NodeTransitionContext {
+                actor_agent_uuid: Some(actor.into()),
+                ..Default::default()
+            },
+            signer_run_id: Some(run.into()),
+            signer_work_role: Some("verifier".into()),
+            snapshot_sha256: snapshot.map(str::to_string),
+            ..Default::default()
+        }
+    };
+    let pass = crate::orchestration::core_sm::NodeEvent::VerificationPassed;
+
+    let mut stale = store.clone();
+    stale.close_verifier_assignment_for_run("verify-run", 20, "reassigned").unwrap();
+    let error = crate::orchestration::run::transition::apply(
+        &mut stale,
+        "verify-run",
+        1,
+        pass,
+        &sign("verify-agent", "verify-run", Some(&snapshot)),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, crate::orchestration::verifier_assignment::KIND_STALE_RUN);
+
+    for observed in [
+        sign("verify-agent", "old-run", Some(&snapshot)),
+        sign("driver-agent", "exec-run", Some(&snapshot)),
+    ] {
+        let error =
+            crate::orchestration::run::transition::apply(&mut store.clone(), "verify-run", 1, pass, &observed)
+                .unwrap_err();
+        assert_eq!(error.kind, crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED);
+    }
+    for observed in [
+        sign("verify-agent", "verify-run", Some(&"c".repeat(64))),
+        sign("verify-agent", "verify-run", None),
+    ] {
+        let error =
+            crate::orchestration::run::transition::apply(&mut store.clone(), "verify-run", 1, pass, &observed)
+                .unwrap_err();
+        assert_eq!(error.kind, crate::orchestration::verifier_assignment::KIND_SNAPSHOT_MISMATCH);
+    }
+    let mut dirty = sign("verify-agent", "verify-run", Some(&snapshot));
+    dirty.dirty_paths = vec![" M src/lib.rs".into()];
+    let error =
+        crate::orchestration::run::transition::apply(&mut store.clone(), "verify-run", 1, pass, &dirty).unwrap_err();
+    assert_eq!(error.kind, crate::orchestration::verify_state::KIND_DIRTY_WORKTREE);
+
+    let mut accepted = store.clone();
+    crate::orchestration::run::transition::apply(
+        &mut accepted,
+        "verify-run",
+        1,
+        pass,
+        &sign("verify-agent", "verify-run", Some(&snapshot)),
+    )
+    .unwrap();
+    assert_eq!(accepted.run_state(accepted.runs().get("verify-run").unwrap()), NodeState::Completed);
+
+    let mut rejected = store.clone();
+    let error = crate::orchestration::run::transition::apply(
+        &mut rejected,
+        "verify-run",
+        1,
+        crate::orchestration::core_sm::NodeEvent::Fail,
+        &sign("driver-agent", "exec-run", Some(&snapshot)),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED);
+    crate::orchestration::run::transition::apply(
+        &mut rejected,
+        "verify-run",
+        1,
+        crate::orchestration::core_sm::NodeEvent::Fail,
+        &sign("verify-agent", "verify-run", Some(&snapshot)),
+    )
+    .unwrap();
+    assert_eq!(rejected.run_state(rejected.runs().get("verify-run").unwrap()), NodeState::Failed);
+
+    let error = store
+        .tx_node_event(
+            "verify-node",
+            pass,
+            &crate::orchestration::core_sm::NodeTransitionContext {
+                actor_agent_uuid: Some("verify-agent".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.kind, crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED);
 }
 
 #[test]

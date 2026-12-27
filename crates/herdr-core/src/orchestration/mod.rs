@@ -42,6 +42,7 @@ pub mod swarm;
 pub mod tspec_decision;
 pub mod types;
 pub mod verify_state;
+pub mod verifier_assignment;
 pub mod workspace;
 pub mod write_scope;
 

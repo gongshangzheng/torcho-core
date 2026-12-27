@@ -824,6 +824,12 @@ fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
             st.orchestration.core.is_current_attempt(record)
                 && st.orchestration.core.run_state(record) == crate::orchestration::core_sm::NodeState::Verifying
                 && record.evidence.recorded_ms.is_none()
+                && !st.orchestration.core.is_verifier_assignment_run(&record.run_id, &record.node_uuid)
+                && !st
+                    .orchestration
+                    .core
+                    .run_node(record)
+                    .is_some_and(|node| node.node_kind == crate::orchestration::core_sm::NodeKind::Verify)
         })
         .filter_map(|record| {
             let key = (record.run_id.clone(), record.attempt);

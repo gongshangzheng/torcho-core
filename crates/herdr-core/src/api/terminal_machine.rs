@@ -271,12 +271,27 @@ pub(super) async fn file_read(core: Ctx<'_>, p: FileReadParams) -> Result<FileRe
 
 pub(super) async fn file_write(core: Ctx<'_>, p: FileWriteParams) -> Result<FileResult, RpcError> {
     let afar = from_afar(core);
+    if !afar {
+        guard_raw_file_write(core, &p.at)?;
+    }
     blocking(move || crate::files::write(p, afar)).await
 }
 
 pub(super) async fn file_edit(core: Ctx<'_>, p: FileEditParams) -> Result<FileResult, RpcError> {
     let afar = from_afar(core);
+    if !afar {
+        guard_raw_file_write(core, &p.at)?;
+    }
     blocking(move || crate::files::edit(p, afar)).await
+}
+
+fn guard_raw_file_write(core: Ctx<'_>, at: &crate::api::FileAt) -> Result<(), RpcError> {
+    let target = std::path::Path::new(&crate::exec::folder(at.cwd.as_deref(), false)).join(&at.path);
+    if !target.is_absolute() {
+        return Ok(());
+    }
+    let st = core.lock();
+    st.orchestration.core.guard_raw_write_inside_verifier_worktree(&target)
 }
 
 pub(super) async fn blocking<T: Send + 'static>(

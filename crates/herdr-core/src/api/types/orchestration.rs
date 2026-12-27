@@ -3,6 +3,7 @@ use crate::orchestration::occupancy::AdvisoryDiagnostic;
 use crate::orchestration::types::{CheckoutMode, PreservedLink, ProvisioningReceipt};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub use crate::api::orchestration::batch_read::{
     BatchItemView, BatchView, GraphItem, GraphLeaf, PreflightGate, RunItem, RunMinimal, TerminalItem,
@@ -573,6 +574,10 @@ pub struct DelegateParams {
     pub run_capability: Option<String>,
     #[arg(skip)]
     pub run_generation: Option<u64>,
+    /// RPC-only trusted-submit verifier binding; never exposed as a CLI verb.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verifier_binding: Option<crate::orchestration::verifier_assignment::VerifierDispatchBinding>,
     /// Print the full RPC result including canonical UUIDs.
     #[arg(long)]
     #[serde(skip)]
@@ -1342,6 +1347,10 @@ pub struct BatchDispatchParams {
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<BatchDispatchScopeParams>,
+    /// RPC-only trusted-submit verifier bindings keyed by task key.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub verifier_bindings: BTreeMap<String, crate::orchestration::verifier_assignment::VerifierDispatchBinding>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]
