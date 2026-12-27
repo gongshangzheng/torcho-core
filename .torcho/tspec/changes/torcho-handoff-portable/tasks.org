@@ -173,13 +173,24 @@ Independently inspected commit e2fd2270 (write_core_state_fixture preserves core
 :END:
 Accepted by batch1-wave3-verifier after independent verification.
 
-** TODO Independent verifier review
+** VERIFY Independent verifier review
 :PROPERTIES:
 :ID: 2885a4be-54bb-4adb-b405-7970b4b1084c
 :HANDLE: independent-verifier-review
 :DEPENDS_ON: 08a668ed-301d-4122-bfa2-894660d7c1e2, 9994ba24-dcef-4357-a0d7-8cbd70782d6a, 2a782a00-002e-4270-971b-9d82467b0c31, 48f8402c-5823-40d8-be55-6a3cb5faf6ce
+:DRIVER: orca
 :END:
 由独立 verifier 检查实现 diff、验证证据与 spec 场景覆盖，记录通过或拒绝结论。
 
 *** Criteria
 独立 verifier 复核实现 diff、命令输出与测试日志，覆盖 spec 场景 ~Agy to pi portable request is accepted~、~Only user and assistant text is imported~、~Recognizable credentials never reach artifacts~、~Oversized conversation is bounded~、~Managed portable handoff transfers the node and worktree~、~Offline import leaves workspace authority untouched~、~New pi session identity is created and recorded~、~Confirmed delivery completes the handoff~、~Unconfirmed or failed delivery is not success~ 与 ~Audit shows snapshot metadata and delivery result~，并记录通过或拒绝结论。
+*** Evidences
+**** [PASS] 2026-12-27T03:45:53.687Z Static review and recorded e2fd2270 test evidence cover all 10 portable handoff scenarios
+:PROPERTIES:
+:ID: cf4f283d-56b0-49be-adf5-b0ea273405bc
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: b28f8be94f6e065158069888f36d8d2e19b06349fcbd2c207f435a4425dc4732
+:RECORDED_AT: 2026-12-27T03:45:53.687Z
+:END:
+Reviewed crates/herdr-core/src/orchestration/handoff_portable.rs (9 unit tests recorded PASS), crates/herdr-core/src/api/orchestration/handoff.rs:780-808 (tx_handoff_portable_started, tx_handoff_record_delivery, handoff_delivery_failed/handoff_delivery_unconfirmed), crates/herdr-core/src/cli/orch/error.rs (diagnostic codes registered in e2fd2270), and crates/herdr-core/tests/orchestration_handoff_portable.rs (6 isolated synthetic CLI E2E tests recorded PASS, zero mocks). All 10 Criteria spec scenarios are covered: agy-to-pi acceptance, user/assistant filtering, credential redaction, oversized bounding, managed single-writer transfer, offline authority isolation, fresh pi session UUID, confirmed delivery completion, failed/unconfirmed delivery refusal, and snapshot/delivery audit metadata. Left in VERIFY for independent acceptance by a distinct recorder (and subsequent .tspec.yaml completion).
