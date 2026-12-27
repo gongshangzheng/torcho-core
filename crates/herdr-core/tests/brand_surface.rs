@@ -209,7 +209,7 @@ fn user_visible_source_copy_uses_torcho_and_preserves_contracts() {
     let expected: [(&str, &[&str]); 12] = [
         (
             "crates/herdr-core/src/api/orchestration/window.rs",
-            &["Torcho Desktop", "herdr.space", "desktop_space_unavailable"],
+            &["Torcho Desktop", "SPACE_LABEL", "desktop_space_unavailable"],
         ),
         (
             "crates/herdr-core/src/cli.rs",
@@ -315,7 +315,12 @@ fn inner_core_identity_paths_protocols_and_labels_stay_unchanged() {
     assert_contains(
         "api/orchestration/window.rs",
         &read("crates/herdr-core/src/api/orchestration/window.rs"),
-        "herdr.space",
+        "crate::terminals::SPACE_LABEL",
+    );
+    assert_contains(
+        "terminals.rs",
+        &read("crates/herdr-core/src/terminals.rs"),
+        r#"pub const SPACE_LABEL: &str = "herdr.space";"#,
     );
     assert_tab_and_space_labels();
     let config = read("crates/herdr-core/src/config.rs");
