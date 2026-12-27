@@ -47,7 +47,7 @@ Recorder: core-audit-verifier. Verified commits d2ee37bc, c74965e9, and 6161731b
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* VERIFY Rebrand outer docs and macOS permission copy to Torcho display branding
+* DONE Rebrand outer docs and macOS permission copy to Torcho display branding
 :PROPERTIES:
 :ID: 2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e
 :HANDLE: rebrand-outer-docs-and-mac-os-permission-copy-to-torcho-display-branding
@@ -69,6 +69,25 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T02:01:06.986Z
 :END:
 Base commit: 3aac2e82 (origin/master). Audited all 5 task files (AGENTS.md, CHANGELOG.md, docs/machines.md, distribution/macos-signing.md, distribution/macos-Info.plist) plus README.md, CONTRIBUTING.md, SECURITY.md, distribution/install.{sh,ps1}, distribution/macos-entitlements.plist, distribution/notices/README.md, docs/, schema/, skills/, web/, scripts/, .github/, justfile, orca.yaml, and Cargo.toml. Zero stale product-brand Herdr display copy remains: prior commits d2ee37bc, c74965e9, and a73ed866 already completed the outer doc and plist updates. Remaining capitalized Herdr lines are strictly provenance or historical: AGENTS.md:35,38 (upstream Herdr 1 / Ghostty rules) and CHANGELOG.md:91 (historical 0.1.18 release note). distribution/macos-Info.plist has all 17 NS*UsageDescription entries set to Programs running in Torcho terminals (criteria noted 15), CFBundleIdentifier=dev.herdr.core, CFBundleExecutable=herdr-core; note CFBundleName and CFBundleDisplayName are Torcho Core (intentionally updated in c74965e9 to match scripts/install-local.sh, matching the same c74965e9 divergence accepted in 1a2b3c4d for README.md). Apache-2.0 upstream fork attribution to herdrdev/herdr-core is preserved in README.md:252 and distribution/notices/README.md:3. Out-of-scope observations for owner decision: CONTRIBUTING.md:3 and SECURITY.md:3 still link to github.com/herdrdev/herdr-core/{issues,security/advisories/new}; left untouched. No source, plist, Cargo, or Rust test files were modified.
+*** [PASS] 2026-12-27T02:03:23.187Z Independent verification PASS on 8ad31139: zero stale Herdr display copy; divergences noted honestly
+:PROPERTIES:
+:ID: 950eb1c9-950b-4cf8-9f83-28fd85929ad7
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: ac6251c968fd0d779dd54263e3d11dd12057d237f5ade32d6d434ead6b0c6533
+:RECORDED_AT: 2026-12-27T02:03:23.187Z
+:END:
+Recorder: debrand-docs-verifier. Independently verified leaf 2b3c4d5e (submitted VERIFY in 78cbb95a) against origin/master 8ad31139, Criteria, brand-surface spec, and runtime-interface-invariants spec without running Cargo or modifying Rust files. Capitalized Herdr grep across AGENTS.md, CHANGELOG.md, docs/, distribution/, README.md, CONTRIBUTING.md, SECURITY.md, skills/, schema/, scripts/, .github/, justfile, orca.yaml, and Cargo.toml returned only 3 provenance/historical lines: AGENTS.md:35,38 (upstream Herdr 1 / Ghostty rules) and CHANGELOG.md:91 (historical 0.1.18 release note #100). Case-insensitive check on outer docs returned only those two AGENTS.md lines plus distribution/macos-signing.md:146 (/herdr-identity-test technical path). Apache-2.0 upstream fork attribution to herdrdev/herdr-core is preserved in README.md:252 and distribution/notices/README.md:3. External upstream repo URLs noted for owner decision (left untouched): CONTRIBUTING.md:3 (github.com/herdrdev/herdr-core/issues) and SECURITY.md:3 (github.com/herdrdev/herdr-core/security/advisories/new); provenance/historical refs remain at AGENTS.md:36 (herdrdev/herdr) and CHANGELOG.md:141 (herdrdev/herdr-app#126). distribution/macos-Info.plist verified: all 17 NS*UsageDescription keys (criteria noted 15) say Programs running in Torcho terminals, CFBundleIdentifier=dev.herdr.core, CFBundleExecutable=herdr-core, while CFBundleName/CFBundleDisplayName are Torcho Core (pre-existing change from c74965e9 matching scripts/install-local.sh, same divergence accepted on leaf 1a2b3c4d). Strict uncached validation passed (valid=true, issues=[], passed=1, failed=0).
+*** [PASS] 2026-12-27T02:03:24.500Z Accepted by debrand-docs-verifier
+:PROPERTIES:
+:ID: 614ee76f-3dd0-4d58-b072-934c2e0e7e0d
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: ac6251c968fd0d779dd54263e3d11dd12057d237f5ade32d6d434ead6b0c6533
+:RECORDED_AT: 2026-12-27T02:03:24.500Z
+:RECORDER: debrand-docs-verifier
+:END:
+Accepted by debrand-docs-verifier after independent verification.
 
 * DONE Rebrand skill stubs, help text, and embedded manuals to Torcho display branding
 :PROPERTIES:
