@@ -339,9 +339,9 @@ fn agent_exit_retention_dedup_and_executor_lost_delivery() {
             expected_agent_revision: first_exit.agent_revision,
             event: AgentEvent::Retire,
         })
-        .unwrap();
-    assert_eq!(second_exit.agent_state, AgentState::Retired);
-    assert!(second_exit.executor_lost_key.is_none());
+        .unwrap_err();
+    assert_eq!(second_exit.kind, KIND_INVALID_TRANSITION);
+    assert_eq!(store.state().agents["a1"].state, AgentState::Failed);
     assert_eq!(
         store.state().outbox.values().filter(|i| matches!(i.kind, OutboxIntentKind::WorktreeRetain { .. })).count(),
         1

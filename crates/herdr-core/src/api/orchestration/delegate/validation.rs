@@ -108,27 +108,18 @@ pub(super) fn validate_delegate_request(
         ));
     }
     let window = window::Window::parse(p.window.as_deref())?;
-    let survival = match p.survival.as_deref() {
-        None => None,
-        Some("ephemeral_parent") => Some(Survival::EphemeralParent),
-        Some("independent") => Some(Survival::Independent),
-        Some(other) => {
-            return Err(RpcError::invalid_params(format!("survival {other:?} is not ephemeral_parent or independent")));
-        }
-    };
-    let reclaim_policy = match p.reclaim_policy.as_deref() {
-        None => None,
-        Some("when_done") => Some(ReclaimPolicy::WhenDone),
-        Some("never") => Some(ReclaimPolicy::Never),
-        Some(other) => {
-            return Err(RpcError::invalid_params(format!("reclaim_policy {other:?} is not when_done or never")));
-        }
-    };
     let requested_role = p.role.as_deref().map(WorkRole::parse).transpose()?;
     let explicit_role = requested_role.is_some();
     if p.prompt.as_deref().is_some_and(|prompt| prompt.trim().is_empty()) {
         return Err(RpcError::invalid_params("delegate prompt must not be blank"));
     }
     let parsed = parse_mode(&p)?;
-    Ok(ValidatedDelegateRequest { window, survival, reclaim_policy, requested_role, explicit_role, parsed })
+    Ok(ValidatedDelegateRequest {
+        window,
+        survival: None,
+        reclaim_policy: None,
+        requested_role,
+        explicit_role,
+        parsed,
+    })
 }

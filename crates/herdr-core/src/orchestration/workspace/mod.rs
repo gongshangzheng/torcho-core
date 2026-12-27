@@ -16,7 +16,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const FILE: &str = "workspaces.json";
 pub const RECEIPTS_FILE: &str = "provisioning-receipts.json";
 
 pub const KIND_NAME: &str = "invalid_workspace_name";
