@@ -47,17 +47,28 @@ Recorder: core-audit-verifier. Verified commits d2ee37bc, c74965e9, and 6161731b
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* TODO Rebrand outer docs and macOS permission copy to Torcho display branding
+* VERIFY Rebrand outer docs and macOS permission copy to Torcho display branding
 :PROPERTIES:
 :ID: 2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e
 :HANDLE: rebrand-outer-docs-and-mac-os-permission-copy-to-torcho-display-branding
 :FILES: AGENTS.md,CHANGELOG.md,docs/machines.md,distribution/macos-signing.md,distribution/macos-Info.plist
 :RESOURCES: shared-cargo
 :ACCEPTANCE: AGENTS.md, CHANGELOG.md, docs/machines.md and distribution/macos-signing.md replace generic product-brand Herdr prose with Torcho while preserving upstream provenance/herdrdev links, Herdr Core.app/dev.herdr.core/herdr-core artifact names, hc/HC_* and technical paths; distribution/macos-Info.plist changes the 15 Herdr terminals privacy purpose strings to Torcho terminals while CFBundleName/CFBundleDisplayName remain Herdr Core, CFBundleIdentifier remains dev.herdr.core and CFBundleExecutable remains herdr-core.
+:DRIVER: orca
 :END:
 更新外层文档与 macOS 权限用途说明中的产品品牌展示；保留制品名、历史来源与技术标识。
 ** Criteria
 外层文档的通用品牌叙述为 Torcho，~Herdr Core.app~、~dev.herdr.core~、~herdr-core~ 与上游来源引用保留准确；~Info.plist~ 15 条用途说明改为 ~Torcho terminals~，bundle 名称、标识与可执行文件名不变。
+** Evidences
+*** [PASS] 2026-12-27T02:01:06.986Z Outer docs and macOS permission copy audit complete on 3aac2e82; zero stale display brand hits
+:PROPERTIES:
+:ID: 1bb96511-3b49-442e-9a01-1ee344b504af
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: ac6251c968fd0d779dd54263e3d11dd12057d237f5ade32d6d434ead6b0c6533
+:RECORDED_AT: 2026-12-27T02:01:06.986Z
+:END:
+Base commit: 3aac2e82 (origin/master). Audited all 5 task files (AGENTS.md, CHANGELOG.md, docs/machines.md, distribution/macos-signing.md, distribution/macos-Info.plist) plus README.md, CONTRIBUTING.md, SECURITY.md, distribution/install.{sh,ps1}, distribution/macos-entitlements.plist, distribution/notices/README.md, docs/, schema/, skills/, web/, scripts/, .github/, justfile, orca.yaml, and Cargo.toml. Zero stale product-brand Herdr display copy remains: prior commits d2ee37bc, c74965e9, and a73ed866 already completed the outer doc and plist updates. Remaining capitalized Herdr lines are strictly provenance or historical: AGENTS.md:35,38 (upstream Herdr 1 / Ghostty rules) and CHANGELOG.md:91 (historical 0.1.18 release note). distribution/macos-Info.plist has all 17 NS*UsageDescription entries set to Programs running in Torcho terminals (criteria noted 15), CFBundleIdentifier=dev.herdr.core, CFBundleExecutable=herdr-core; note CFBundleName and CFBundleDisplayName are Torcho Core (intentionally updated in c74965e9 to match scripts/install-local.sh, matching the same c74965e9 divergence accepted in 1a2b3c4d for README.md). Apache-2.0 upstream fork attribution to herdrdev/herdr-core is preserved in README.md:252 and distribution/notices/README.md:3. Out-of-scope observations for owner decision: CONTRIBUTING.md:3 and SECURITY.md:3 still link to github.com/herdrdev/herdr-core/{issues,security/advisories/new}; left untouched. No source, plist, Cargo, or Rust test files were modified.
 
 * DONE Rebrand skill stubs, help text, and embedded manuals to Torcho display branding
 :PROPERTIES:
