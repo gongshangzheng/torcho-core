@@ -285,6 +285,10 @@ fn node_graph_rpc_and_cli_get_graph_end_to_end() {
     store.append_edge(mk_edge("e-vf-1", RuntimeEdgeKind::Verifies, "node-verify", "node-task", "verify:2", 40)).unwrap();
     store.append_edge(mk_edge("e-dp-priv", RuntimeEdgeKind::DependsOn, "node-task", "node-priv", "dep:cross", 50)).unwrap();
 
+    assert!(store.append_typed_edge(RuntimeEdgeKind::RetryOf, "node-task", "node-root", "retry:bad").is_err());
+    assert!(store.append_typed_edge(RuntimeEdgeKind::Supersedes, "node-verify", "node-task", "sup:bad").is_err());
+    assert_eq!(store.append_typed_edge(RuntimeEdgeKind::Supersedes, "node-task", "node-root", "sup:ok").unwrap(), true);
+
     store
         .insert_session(SessionRecord {
             session_uuid: "sess-a".into(),
@@ -328,7 +332,7 @@ fn node_graph_rpc_and_cli_get_graph_end_to_end() {
     assert_eq!(result["omitted_edge_count"], 1, "{wt_a}");
     let node_ids: Vec<&str> = result["nodes"].as_array().unwrap().iter().map(|n| n["node_uuid"].as_str().unwrap()).collect();
     assert_eq!(node_ids, vec!["node-cmd", "node-root", "node-task", "node-verify"], "{wt_a}");
-    assert_eq!(result["edges"].as_array().unwrap().len(), 4, "{wt_a}");
+    assert_eq!(result["edges"].as_array().unwrap().len(), 5, "{wt_a}");
 
     let task_node = result["nodes"].as_array().unwrap().iter().find(|n| n["node_uuid"] == "node-task").unwrap();
     assert_eq!(task_node["node_kind"], "task");
@@ -381,4 +385,158 @@ fn node_graph_rpc_and_cli_get_graph_end_to_end() {
 
     let removed_graph_verb = torcho_cmd(&s, &["graph", "demo"]);
     assert!(!removed_graph_verb.status.success());
+}
+
+#[test]
+fn handoff_finish_creates_successor_node_and_handed_off_to_edge_and_enforces_retry_supersede_states() {
+    use herdr_core::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use herdr_core::orchestration::core_sm::QueueEntry;
+    use herdr_core::orchestration::core_store::{HandoffTargetInit, HandoffTargetSpec};
+    use herdr_core::orchestration::handoff::{HandoffAuditRecord, HandoffMode, HandoffPhase, HandoffRequest};
+    use herdr_core::orchestration::handoff_portable::PortableSourceKind;
+    use herdr_core::orchestration::role_adapters::SessionRef;
+
+    let mut store = CoreStore::empty();
+    let mut source_node = mk_node("n-src", "src-h", NodeKind::Task, "Active task", "Task being handed off", NodeState::Active);
+    source_node.attempt = 4;
+    source_node.queue_reservation = Some(herdr_core::orchestration::core_sm::QueueReservation {
+        agent_uuid: "a-src".into(),
+        admission_id: "adm-old".into(),
+    });
+    source_node.code_writers.insert("a-src".into());
+    store.insert_node(source_node).unwrap();
+    store.insert_node(mk_node("n-failed", "fail-h", NodeKind::Task, "Failed task", "Failed", NodeState::Failed)).unwrap();
+    store
+        .insert_node(mk_node("n-cancelled", "can-h", NodeKind::Task, "Cancelled task", "Cancelled", NodeState::Cancelled))
+        .unwrap();
+    store.insert_node(mk_node("n-retry", "ret-h", NodeKind::Task, "Retry task", "Retries", NodeState::Ready)).unwrap();
+    store
+        .insert_node(mk_node("n-done", "done-h", NodeKind::Task, "Done task", "Completed", NodeState::Completed))
+        .unwrap();
+
+    assert!(store.append_typed_edge(RuntimeEdgeKind::RetryOf, "n-retry", "n-src", "retry:active").is_err());
+    assert!(store.append_typed_edge(RuntimeEdgeKind::RetryOf, "n-retry", "n-done", "retry:done").is_err());
+    assert_eq!(store.append_typed_edge(RuntimeEdgeKind::RetryOf, "n-retry", "n-failed", "retry:failed").unwrap(), true);
+    assert_eq!(
+        store.append_typed_edge(RuntimeEdgeKind::RetryOf, "n-retry", "n-cancelled", "retry:cancelled").unwrap(),
+        true
+    );
+    assert!(store.append_typed_edge(RuntimeEdgeKind::Supersedes, "n-retry", "n-src", "sup:active").is_err());
+    assert_eq!(store.append_typed_edge(RuntimeEdgeKind::Supersedes, "n-retry", "n-done", "sup:done").unwrap(), true);
+
+    let mut a_src = mk_agent("a-src", None, Some("wt-h"));
+    a_src.state = AgentState::Active;
+    a_src.node_queue.push(QueueEntry { node_uuid: "n-src".into(), admission_id: "adm-old".into(), expected_attempt: 4 });
+    store.insert_agent(a_src).unwrap();
+    let dir = ScratchDir::new("handoff-edge");
+    store.save(&dir.0).unwrap();
+    let mut raw: Value = serde_json::from_slice(&std::fs::read(dir.0.join(CORE_STATE_FILE)).unwrap()).unwrap();
+    raw["worktree_bindings"]["wt-h"] = json!("a-src");
+    std::fs::write(dir.0.join(CORE_STATE_FILE), serde_json::to_vec(&raw).unwrap()).unwrap();
+    let mut store = CoreStore::load(&dir.0).unwrap();
+
+    let mut authority = AuthorityStore::new();
+    let grant = |id: &str, agent: &str, parent: Option<&str>| PermissionGrant {
+        grant_id: id.into(),
+        parent_grant_id: parent.map(str::to_owned),
+        issuer: if parent.is_some() { Principal::Agent("a-src".into()) } else { Principal::Human("owner".into()) },
+        grantee: Principal::Agent(agent.into()),
+        domain: AuthorityDomain::ScopedGrant,
+        rules: vec![PermissionRule::new("code:write", "wt-h", PermissionTier::Allow)],
+        expires_at_ms: Some(if parent.is_some() { 250 } else { 500 }),
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    authority.insert_root_grant(grant("g-src", "a-src", None)).unwrap();
+    authority.issue_derived_grant(grant("g-dst", "a-dst", Some("g-src")), 1).unwrap();
+
+    let session_ref = SessionRef {
+        agent: "claude".into(),
+        native_session_id: "sess-1".into(),
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        account_home: "/tmp/acct".into(),
+    };
+    let record = HandoffAuditRecord {
+        request: HandoffRequest {
+            handoff_id: "h-1".into(),
+            source_agent_uuid: Some("a-src".into()),
+            target_agent_uuid: "a-dst".into(),
+            node_uuid: Some("n-src".into()),
+            worktree_uuid: Some("wt-h".into()),
+            expected_revision: Some(0),
+            summary: "summary".into(),
+            next_steps: "next".into(),
+            reason: "429".into(),
+            mode: HandoffMode::FullSession,
+            source_kind: PortableSourceKind::Managed,
+            target_cwd: None,
+            source_session: session_ref.clone(),
+        },
+        mode: HandoffMode::FullSession,
+        source_session: session_ref,
+        group_uuid: None,
+        references: vec![],
+        source_grant_id: Some("g-src".into()),
+        target_grant_id: Some("g-dst".into()),
+        phase: HandoffPhase::Requested,
+        actual_revision: None,
+        result: None,
+    };
+    let spec = HandoffTargetSpec { agent: "claude".into(), model: None, provider: None, account_home: None, args: vec![] };
+    store
+        .tx_handoff_request_with_target(
+            record,
+            Some(spec),
+            Some(HandoffTargetInit {
+                role_token: "worker".into(),
+                display_name: None,
+                parent_agent_uuid: None,
+                state: AgentState::Ready,
+                window_mode: AgentWindowMode::Visible,
+            }),
+            &authority,
+            1,
+        )
+        .unwrap();
+    store.tx_handoff_source_exited("h-1", "n-src", 4).unwrap();
+    store.tx_handoff_release("h-1", 0, 0).unwrap();
+    store.tx_handoff_admit("h-1", 1, 0, "adm-new", &authority, 1).unwrap();
+    store.tx_handoff_begin_launch("h-1", "n-src", 4, "t50", None).unwrap();
+    store.tx_handoff_finish("h-1", "n-src", 4, false).unwrap();
+    assert!(
+        !store.edges().iter().any(|e| e.kind == RuntimeEdgeKind::HandedOffTo),
+        "failed handoff finish must not emit handed_off_to"
+    );
+
+    store.tx_handoff_admit("h-1", 3, 2, "adm-retry", &authority, 2).unwrap();
+    store.tx_handoff_begin_launch("h-1", "n-src", 4, "t51", None).unwrap();
+    store.tx_handoff_finish("h-1", "n-src", 4, true).unwrap();
+
+    store.save(&dir.0).unwrap();
+    let reloaded = CoreStore::load(&dir.0).unwrap();
+    let handed: Vec<&RuntimeEdge> =
+        reloaded.edges().iter().filter(|e| e.kind == RuntimeEdgeKind::HandedOffTo).collect();
+    assert_eq!(handed.len(), 1);
+    let edge = handed[0];
+    assert_eq!(edge.from_node_uuid, "n-src");
+    assert_ne!(edge.to_node_uuid, "n-src");
+    assert_eq!(edge.origin, "handoff:h-1:attempt:4");
+    let succ = &reloaded.state().nodes[&edge.to_node_uuid];
+    assert_eq!(succ.node_kind, NodeKind::Task);
+    assert_eq!(succ.title, "Active task");
+    assert_eq!(succ.summary, "Task being handed off");
+    assert_eq!(succ.attempt, 4);
+    assert_eq!(succ.state, NodeState::Active);
+    assert_eq!(succ.code_writers, BTreeSet::from(["a-dst".into()]));
+    assert_eq!(reloaded.state().nodes["n-src"].state, NodeState::Active);
 }

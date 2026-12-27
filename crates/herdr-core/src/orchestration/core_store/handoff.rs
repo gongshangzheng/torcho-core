@@ -811,6 +811,47 @@ impl CoreStore {
             h.launch_state = Some(HandoffLaunchState::Started);
             h.record.phase = HandoffPhase::Completed;
             h.record.result = Some("successor started".into());
+            let origin = format!("handoff:{id}:attempt:{attempt}");
+            let already_linked = self.state.edges.iter().any(|edge| {
+                edge.kind == crate::orchestration::core_sm::RuntimeEdgeKind::HandedOffTo
+                    && edge.from_node_uuid == node.node_uuid
+                    && edge.origin == origin
+            });
+            if !already_linked {
+                let successor_uuid = crate::platform::random_hex();
+                let successor_handle = loop {
+                    let candidate = self.allocate_node_handle();
+                    if self.node_uuid_by_handle(&candidate).is_empty() {
+                        break candidate;
+                    }
+                };
+                self.insert_node(NodeRow {
+                    node_uuid: successor_uuid.clone(),
+                    handle: successor_handle,
+                    node_kind: node.node_kind,
+                    title: node.title.clone(),
+                    summary: node.summary.clone(),
+                    revision: 0,
+                    state: NodeState::Active,
+                    attempt,
+                    queue_reservation: None,
+                    wait: None,
+                    park_cause: None,
+                    code_writers: if node.code_writers.is_empty() {
+                        BTreeSet::new()
+                    } else {
+                        BTreeSet::from([req.target_agent_uuid.clone()])
+                    },
+                    deterministic_receipt: None,
+                    decision_cursor: None,
+                })?;
+                self.append_typed_edge(
+                    crate::orchestration::core_sm::RuntimeEdgeKind::HandedOffTo,
+                    &node.node_uuid,
+                    &successor_uuid,
+                    &origin,
+                )?;
+            }
         } else {
             if matches!(h.launch_state, Some(HandoffLaunchState::LaunchAmbiguous | HandoffLaunchState::Started)) {
                 return Err(RpcError::new(

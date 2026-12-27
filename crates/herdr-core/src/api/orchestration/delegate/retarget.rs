@@ -306,6 +306,7 @@ pub(super) async fn run_retarget(
         let terminal_id = admit(&st, &agent, &workspace, &checkout_common, &claim, &dirty, p.independent_acceptance)?;
         let previous =
             st.orchestration.core.runs().values().filter(|run| run.agent_uuid == agent_uuid).max_by_key(|run| run.attempt);
+        let previous_ref = previous.map(|run| (run.node_uuid.clone(), run.task.key()));
         let previous_work_role = previous.and_then(|run| run.work_role.as_deref()).map(WorkRole::parse).transpose()?;
         let other_attempt = previous.map_or(1, |run| run.attempt + 1);
         let work_role = requested_role.or(previous_work_role).unwrap_or(WorkRole::Executor);
@@ -439,17 +440,51 @@ pub(super) async fn run_retarget(
                 deterministic_receipt: None,
                 decision_cursor: None,
             })?;
+            let record_task_key = record.task.key();
             st.orchestration.core.put_run(record)?;
             st.orchestration.core.append_spawned_for_caller(
                 p.caller.as_deref(),
                 &node_uuid,
                 &format!("retarget:{node_uuid}"),
             )?;
+            if let Some((prev_node_uuid, prev_task_key)) = &previous_ref
+                && prev_node_uuid != &node_uuid
+                && *prev_task_key == record_task_key
+                && let Some(prev_state) = st.orchestration.core.state().nodes.get(prev_node_uuid).map(|n| n.state)
+            {
+                if node_kind == crate::orchestration::core_sm::NodeKind::Verify {
+                    st.orchestration.core.append_typed_edge(
+                        crate::orchestration::core_sm::RuntimeEdgeKind::Verifies,
+                        &node_uuid,
+                        prev_node_uuid,
+                        &format!("retarget:{node_uuid}:verifies"),
+                    )?;
+                } else if matches!(prev_state, NodeState::Failed | NodeState::Cancelled) {
+                    st.orchestration.core.append_typed_edge(
+                        crate::orchestration::core_sm::RuntimeEdgeKind::RetryOf,
+                        &node_uuid,
+                        prev_node_uuid,
+                        &format!("retarget:{node_uuid}:retry"),
+                    )?;
+                } else if prev_state.is_terminal() {
+                    st.orchestration.core.append_typed_edge(
+                        crate::orchestration::core_sm::RuntimeEdgeKind::Supersedes,
+                        &node_uuid,
+                        prev_node_uuid,
+                        &format!("retarget:{node_uuid}:supersedes"),
+                    )?;
+                }
+            }
             Ok(())
         })();
         if let Err(error) = inserted {
             st.orchestration.core.state_mut().nodes.remove(&node_uuid);
             st.orchestration.core.state_mut().runs.remove(&run_uuid);
+            st.orchestration
+                .core
+                .state_mut()
+                .edges
+                .retain(|edge| edge.from_node_uuid != node_uuid && edge.to_node_uuid != node_uuid);
             st.orchestration.save_dirty();
             let rollback =
                 decision::restore_lease_credential(&core.paths.state, &agent_uuid, previous_lease.as_deref());

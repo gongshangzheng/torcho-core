@@ -679,12 +679,40 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 decision_cursor: None,
             })?;
         }
+        let verify_target = (work_role == crate::orchestration::roles::WorkRole::Verifier).then(|| {
+            let target_key = record.task.key();
+            st.orchestration
+                .core
+                .runs()
+                .values()
+                .filter(|run| {
+                    run.node_uuid != node_uuid
+                        && run.task.key() == target_key
+                        && st
+                            .orchestration
+                            .core
+                            .state()
+                            .nodes
+                            .get(&run.node_uuid)
+                            .is_some_and(|n| n.node_kind != crate::orchestration::core_sm::NodeKind::Verify)
+                })
+                .max_by_key(|run| (run.updated_ms, run.attempt))
+                .map(|run| run.node_uuid.clone())
+        });
         st.orchestration.core.put_run(record)?;
         st.orchestration.core.append_spawned_for_caller(
             p.caller.as_deref(),
             &node_uuid,
             &format!("delegate:{node_uuid}"),
         )?;
+        if let Some(Some(target_node_uuid)) = verify_target {
+            st.orchestration.core.append_typed_edge(
+                crate::orchestration::core_sm::RuntimeEdgeKind::Verifies,
+                &node_uuid,
+                &target_node_uuid,
+                &format!("delegate:{node_uuid}:verifies"),
+            )?;
+        }
         st.orchestration.sync_workspaces_to_core();
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);

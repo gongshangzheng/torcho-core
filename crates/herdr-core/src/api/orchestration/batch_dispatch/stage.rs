@@ -731,6 +731,76 @@ pub(super) fn stage_entities(
             }
         }
     }
+    for (index, binding) in prepared.input.items.iter().enumerate() {
+        let Some(node_uuid) = binding.node_uuid.as_deref() else { continue };
+        let Some(normalized_item) = normalized.items.get(index) else { continue };
+        let admission_id = format!("batch:{}:{index}", prepared.input.batch_id);
+        if let Some(BatchTaskIdentity::OpenSpec { change, org_id }) = &normalized_item.task
+            && let Some(Ok(facts)) = graphs.get(change)
+            && let Some(leaf) = facts.leaves.iter().find(|leaf| leaf.id == *org_id)
+        {
+            for dep in &leaf.dependencies {
+                let dep_org_id = facts
+                    .leaves
+                    .iter()
+                    .find(|candidate| candidate.id == *dep || candidate.position == *dep)
+                    .map(|candidate| candidate.id.as_str())
+                    .unwrap_or(dep.as_str());
+                let dep_key = TaskKey::OpenSpec(change.clone(), dep_org_id.to_string());
+                if let Some(dep_node_uuid) = snapshot
+                    .core
+                    .runs()
+                    .values()
+                    .filter(|run| run.node_uuid != node_uuid && run.task.key() == dep_key)
+                    .max_by_key(|run| (run.updated_ms, run.attempt))
+                    .map(|run| run.node_uuid.clone())
+                {
+                    snapshot.core.append_typed_edge(
+                        crate::orchestration::core_sm::RuntimeEdgeKind::DependsOn,
+                        node_uuid,
+                        &dep_node_uuid,
+                        &format!("batch_dispatch:{admission_id}:dep:{dep_org_id}"),
+                    )?;
+                }
+            }
+        }
+        let is_verify = snapshot
+            .core
+            .state()
+            .nodes
+            .get(node_uuid)
+            .is_some_and(|n| n.node_kind == crate::orchestration::core_sm::NodeKind::Verify);
+        if is_verify && let Some(task) = &normalized_item.task {
+            let target_key = match task {
+                BatchTaskIdentity::OpenSpec { change, org_id } => TaskKey::OpenSpec(change.clone(), org_id.clone()),
+                BatchTaskIdentity::Direct { task_key } => TaskKey::Direct(task_key.clone()),
+            };
+            if let Some(target_node_uuid) = snapshot
+                .core
+                .runs()
+                .values()
+                .filter(|run| {
+                    run.node_uuid != node_uuid
+                        && run.task.key() == target_key
+                        && snapshot
+                            .core
+                            .state()
+                            .nodes
+                            .get(&run.node_uuid)
+                            .is_some_and(|n| n.node_kind != crate::orchestration::core_sm::NodeKind::Verify)
+                })
+                .max_by_key(|run| (run.updated_ms, run.attempt))
+                .map(|run| run.node_uuid.clone())
+            {
+                snapshot.core.append_typed_edge(
+                    crate::orchestration::core_sm::RuntimeEdgeKind::Verifies,
+                    node_uuid,
+                    &target_node_uuid,
+                    &format!("batch_dispatch:{admission_id}:verifies"),
+                )?;
+            }
+        }
+    }
     Ok((items, transactions))
 }
 

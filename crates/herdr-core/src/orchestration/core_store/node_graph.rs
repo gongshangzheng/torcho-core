@@ -3,7 +3,8 @@
 
 use super::{CoreStateFile, CoreStore, KIND_NOT_FOUND, KIND_RECOVERY_REQUIRED};
 use crate::orchestration::core_sm::{
-    KIND_INVALID_TRANSITION, NodeKind, RuntimeEdge, RuntimeEdgeKind, validate_node_summary, validate_node_title,
+    KIND_INVALID_TRANSITION, NodeKind, NodeState, RuntimeEdge, RuntimeEdgeKind, validate_node_summary,
+    validate_node_title,
 };
 use crate::rpc::RpcError;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -292,6 +293,23 @@ impl CoreStore {
         })
     }
 
+    pub fn append_typed_edge(
+        &mut self,
+        kind: RuntimeEdgeKind,
+        from_node_uuid: &str,
+        to_node_uuid: &str,
+        origin: &str,
+    ) -> Result<bool, RpcError> {
+        self.append_edge(RuntimeEdge {
+            edge_uuid: crate::platform::random_hex(),
+            kind,
+            from_node_uuid: from_node_uuid.to_string(),
+            to_node_uuid: to_node_uuid.to_string(),
+            created_ms: crate::runtime::now_ms(),
+            origin: origin.to_string(),
+        })
+    }
+
     pub fn append_edge(&mut self, edge: RuntimeEdge) -> Result<bool, RpcError> {
         if self.state.edges.iter().any(|existing| {
             existing.kind == edge.kind
@@ -299,6 +317,31 @@ impl CoreStore {
                 && existing.to_node_uuid == edge.to_node_uuid
         }) {
             return Ok(false);
+        }
+        if let Some(target) = self.state.nodes.get(&edge.to_node_uuid) {
+            if edge.kind == RuntimeEdgeKind::RetryOf && !matches!(target.state, NodeState::Failed | NodeState::Cancelled)
+            {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!(
+                        "retry_of target node {} must be failed or cancelled, found {}",
+                        target.node_uuid,
+                        target.state.name()
+                    ),
+                    "retry only a failed or cancelled node",
+                ));
+            }
+            if edge.kind == RuntimeEdgeKind::Supersedes && !target.state.is_terminal() {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!(
+                        "supersedes target node {} must be terminal, found {}",
+                        target.node_uuid,
+                        target.state.name()
+                    ),
+                    "supersede only a terminal node",
+                ));
+            }
         }
         let mut candidate = self.state.edges.clone();
         candidate.push(edge.clone());
