@@ -91,7 +91,7 @@ Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@
 :END:
 Accepted by batch2-final-verifier after independent verification.
 
-** VERIFY Execute acceptance from Run records
+** DONE Execute acceptance from Run records
 :PROPERTIES:
 :ID: 338608b6-e482-481d-98d9-07dd1c4e6a21
 :HANDLE: execute-acceptance-from-run-records
@@ -112,6 +112,25 @@ Accepted by batch2-final-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:50:47.497Z
 :END:
 All 5 audited files are unchanged between 9e40798e and 07d31536: core_sm/mod.rs:176-195 omits Node acceptance, batch_finish.rs:257,294,304-335 runs all run.acceptance commands, records evidence on Run, and emits VerificationPassed or Fail, core_store/mod.rs:349-354 enforces run.acceptance immutability, batch_read.rs:494 projects from Run, and orchestration_unified_state.rs:26,71-74 (2/2 PASS recorded in b300e9ec) asserts Acceptance has one owner and the VerificationPassed branch. Caveat for independent verifier: orchestration_unified_state.rs covers the pass branch only (no integration test found asserting non-zero acceptance command -> NodeEvent::Fail on a Run), and lib unit tests orchestration::report / orchestration::batch_finish were not part of b300e9ec recorded runs. Cargo not re-run in this docs-only submission; kept VERIFY (not self-accepted).
+**** [PASS] 2026-12-27T04:05:17.455Z Independent verifier PASS on ba3e27f3 (0617981f fail-edge test + orchestration_unified_state 3/3)
+:PROPERTIES:
+:ID: c974f5e9-3afa-4e5c-af92-74437c038055
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 3031acb97f19ac943cc0da1e8dcbe2d7f865627bf61ff9cf4dbfa16cf9f42c4a
+:RECORDED_AT: 2026-12-27T04:05:17.455Z
+:END:
+Recorder: batch4-final-verifier. Verified 0617981f is merged into origin/master@ba3e27f3. Audited newly added cmd_dispatch_failed_acceptance_records_fail_edge_on_run in crates/herdr-core/tests/orchestration_unified_state.rs: asserts failing acceptance (accept=false) transitions get projection to failed (failure_reason=acceptance_failed), persists nodes[node_uuid].state=failed in core-state.json, and records final run.history edge event=fail from=verifying to=failed, closing the prior record-1 pass-only gap. Combined with recorded orchestration_unified_state 3/3 PASS (part of 100/100 serial run on 0617981f). Cargo not re-run in this audit.
+**** [PASS] 2026-12-27T04:05:17.632Z Accepted by batch4-final-verifier
+:PROPERTIES:
+:ID: 1e7618a4-bc88-482b-b30e-10bbc5c64e4e
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 3031acb97f19ac943cc0da1e8dcbe2d7f865627bf61ff9cf4dbfa16cf9f42c4a
+:RECORDED_AT: 2026-12-27T04:05:17.632Z
+:RECORDER: batch4-final-verifier
+:END:
+Accepted by batch4-final-verifier after independent verification.
 
 ** DONE Surface pending decisions in get and wait
 :PROPERTIES:

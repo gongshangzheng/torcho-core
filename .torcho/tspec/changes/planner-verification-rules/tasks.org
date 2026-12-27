@@ -15,7 +15,7 @@ Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec 
 *** Criteria
 ~skills/verification-rules/SKILL.md~ 仅含 frontmatter、核心原则与到三个 ~references/~ 文件的路由且不展开完整细节；~references/~ 覆盖不流于形式的验证设计、真机或端到端探针条件、引用 spec 场景而不复述正文与高风险变更独立复核；~skills/verification-rules/~ 与 ~roles/planner.md~ 不包含任何机器硬门禁条目；~roles/planner.md~ 与本机 ~$HOME/.config/torcho-core/roles/planner.md~ 一致；本机 ~$HOME/.agents/skills/verification-rules/~ 与仓库受管来源一致；~torcho config skill check --global~ 退出 0；~tspec change validate planner-verification-rules --strict --full~ 退出 0。
 
-* VERIFY Materialize default torcho-core config root and embed built-in planner profile
+* DONE Materialize default torcho-core config root and embed built-in planner profile
 :PROPERTIES:
 :ID: 45fe3521-38e5-4f62-aa08-387d3b85c3bf
 :HANDLE: materialize-default-torcho-core-config-root-and-embed-built-in-planner-profile
@@ -35,6 +35,25 @@ Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec 
 :RECORDED_AT: 2026-12-27T04:03:50.802Z
 :END:
 Added user_torcho_core_root and materialize_default_config in crates/herdr-core/src/orchestration/role_config.rs (migrating user_profile_path to torcho-core/roles/<role>.md, embedding roles/planner.md and skills/verification-rules files, creating missing torcho-core/{templates,roles}/ and writing missing files only without overwriting user edits, zero dual-read/migration shim). Updated user_roles_json_path in role_config/templates.rs, user_roles_path in orchestration/config.rs, and skill/roles-and-profiles.md to torcho-core/templates/roles.json (leaving torcho/config.toml and torcho/coordinator.token unchanged). Updated affected test suites (role_config/tests.rs, role_cli.rs, config_cli.rs, role_badge_authority.rs, orchestration_planner_dispatch.rs, orchestration_role_admission.rs, orchestration_role_profiles.rs) and added materialize_default_config_creates_torcho_core_dirs_planner_profile_and_preserves_user_edits. Serial verification passed 97/97 (orchestration::role_config 20/20, orchestration::config 4/4, skill 25/25, role_cli 7/7, config_cli 18/18, role_badge_authority 9/9, orchestration_role_admission 8/8, orchestration_role_profiles 6/6).
+*** [PASS] 2026-12-27T04:05:17.076Z Independent verifier PASS on ba3e27f3 (0617981f diff + 97/97 role/config tests; 100/100 serial total)
+:PROPERTIES:
+:ID: 46fa2c70-469e-4e77-9b6d-4943d64b4d42
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 93151f853b070ec54b11b51c3408c93186e4f41446f4fae0dcfb7a927a6bc08b
+:RECORDED_AT: 2026-12-27T04:05:17.076Z
+:END:
+Recorder: batch4-final-verifier. Verified 0617981f is merged into origin/master@ba3e27f3. Audited role_config.rs (user_torcho_core_root, write_if_missing, materialize_default_config embedding BUILTIN_PLANNER_PROFILE and verification-rules files without dual-read or migration shim), role_config/templates.rs, config.rs, skill/roles-and-profiles.md, and tests (role_config/tests.rs covers materialization, preserving user edits, planner skill/permission resolution, invalid frontmatter, and missing skill). Reviewed recorded serial test evidence (97/97 across the 8 role/config/skill suites; 100/100 combined with orchestration_unified_state 3/3). Note: materialize_default_config runs in select() (first profile read); end-to-end startup and multi-layer delegation remain in 49b56d67. Cargo not re-run in this audit.
+*** [PASS] 2026-12-27T04:05:17.250Z Accepted by batch4-final-verifier
+:PROPERTIES:
+:ID: 83d699ce-1a0b-467c-a12f-c629e314688c
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 93151f853b070ec54b11b51c3408c93186e4f41446f4fae0dcfb7a927a6bc08b
+:RECORDED_AT: 2026-12-27T04:05:17.250Z
+:RECORDER: batch4-final-verifier
+:END:
+Accepted by batch4-final-verifier after independent verification.
 
 * TODO Verify planner skill mounting and default config materialization end to end
 :PROPERTIES:
