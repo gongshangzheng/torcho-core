@@ -91,7 +91,7 @@ Recorder: batch1-final-verifier. Verified cli/orch/error.rs registers handoff_de
 :END:
 Accepted by batch1-final-verifier after independent verification.
 
-** VERIFY Wire pi new-session launch first-message delivery and CLI/API
+** DONE Wire pi new-session launch first-message delivery and CLI/API
 :PROPERTIES:
 :ID: 2a782a00-002e-4270-971b-9d82467b0c31
 :HANDLE: wire-pi-new-session-launch-first-message-delivery-and-cli-api
@@ -112,8 +112,27 @@ Accepted by batch1-final-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:37.566Z
 :END:
 Verified handoff conversation CLI, fresh pi --session-id UUID creation, forbidden resume/fork flags, confirmed delivery completion, and failed/unconfirmed delivery refusal with registered handoff_delivery_failed/handoff_delivery_unconfirmed codes in cli/orch/error.rs: tests/orchestration_handoff_portable (6/6) and orchestration::handoff_portable (9/9) passed. Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
+**** [PASS] 2026-12-27T03:43:04.529Z Independent review PASS by batch1-wave2-verifier on 184e5e61
+:PROPERTIES:
+:ID: d30c25f5-54b5-461e-ab4e-0a4dcfa716c6
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: f75e02fc2c22eff8b6a07c1246b7a433762900fa256819f6ea30e3f323ebc143
+:RECORDED_AT: 2026-12-27T03:43:04.529Z
+:END:
+Recorder: batch1-wave2-verifier. Verified Criteria for handoff conversation CLI, fresh pi --session-id UUID, forbidden resume/fork flags, confirmed delivery completion, and handoff_delivery_failed/handoff_delivery_unconfirmed registration in cli/orch/error.rs against recorded e2fd2270 PASS evidence (tests/orchestration_handoff_portable 6/6, orchestration::handoff_portable 9/9).
+**** [PASS] 2026-12-27T03:43:05.077Z Accepted by batch1-wave2-verifier
+:PROPERTIES:
+:ID: 30cd8f3f-1f34-4995-a66f-382f9c702b4f
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: f75e02fc2c22eff8b6a07c1246b7a433762900fa256819f6ea30e3f323ebc143
+:RECORDED_AT: 2026-12-27T03:43:05.077Z
+:RECORDER: batch1-wave2-verifier
+:END:
+Accepted by batch1-wave2-verifier after independent verification.
 
-** TODO Add isolated synthetic CLI integration and end-to-end coverage
+** VERIFY Add isolated synthetic CLI integration and end-to-end coverage
 :PROPERTIES:
 :ID: 48f8402c-5823-40d8-be55-6a3cb5faf6ce
 :HANDLE: add-isolated-synthetic-cli-integration-and-end-to-end-coverage
