@@ -73,6 +73,15 @@ Bumped FORMAT_VERSION 5 -> 6 in core_store/mod.rs with required CoreStateFile.ed
 :RECORDED_AT: 2026-12-27T07:27:31.064Z
 :END:
 Recorder: rng-slice2-verifier. Inspected 7a3d62c0 merged into origin/master@f3e34eea (no Cargo, no Rust edits). Confirmed solid: append_typed_edge enforces RetryOf (failed/cancelled only) and Supersedes (terminal only) at core_store/node_graph.rs:321-345; handoff finish creates successor NodeRow and emits HandedOffTo idempotently only on success (core_store/handoff.rs, covered in runtime_node_graph.rs); batch_dispatch/stage.rs:734-805, delegate/run_delegate.rs:682-715, and delegate/retarget.rs:450-477 wire DependsOn/Verifies/RetryOf/Supersedes with retarget rollback cleanup. Gaps keeping 17f6edec TODO: (1) no integration tests exercise DependsOn/Verifies/RetryOf/Supersedes emission through batch_dispatch, run_delegate, or run_retarget (tests call append_typed_edge directly); (2) missing/ambiguous/cross-Core caller refusal, core_sm_api.rs/launch.rs creation sites, corrupt-edge load refusal, and client edge_kind rejection on mutating dispatch/delegate payloads lack dedicated tests; (3) note that core_store/handoff.rs creates the successor NodeRow as Active without updating Run.node_uuid or Agent.node_queue.
+*** [PARTIAL] 2026-12-27T07:34:28.082Z Closed deny_unknown_fields and added corrupt-edge, caller-resolution, and RPC edge_kind rejection tests (69/69 pass)
+:PROPERTIES:
+:ID: c096f15c-5bd0-440a-bf07-4c22d1ac4279
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 38cc01b49deae0c97c35375789105fa62891ddd1fbf8a1eb560217285176e139
+:RECORDED_AT: 2026-12-27T07:34:28.082Z
+:END:
+Closed gaps from 20eb69a3 on d1eeef00: (1) added #[serde(deny_unknown_fields)] to DelegateParams, BatchDispatchParams, and HandoffRequestParams (BatchDispatchItemParams already had it) and regenerated schema/hc.openrpc.json via HC_UPDATE_SCHEMA=1; (2) added unmocked tests in crates/herdr-core/tests/runtime_node_graph.rs for 8 corrupt-edge load refusals (dangling, self-loop, dup triple, dup uuid, multi spawned parent, spawned cycle, depends cycle, bad verifies source -> recovery_required), caller resolution (None, unknown, unique live terminal, duplicate terminal refused by put_run), and RPC -32602 rejection of client edge_kind/from_node_uuid/to_node_uuid on batch.dispatch (top-level and item), run.delegate, and handoff.request; (3) confirmed core_store/handoff.rs intentionally keeps Run.node_uuid and Agent.node_queue bound to the source node because admitted_target_valid (handoff.rs:116-138) requires target.node_queue.len()==1 matching node.node_uuid and orchestration_handoff.rs:272-273,347 asserts source node stays active at source attempt without rewriting historical Run records. Serial tests passed 69/69: m0 13/13, core_store 37/37, cli_docs 3/3, orchestration_handoff 6/6, orchestration_unified_state 4/4, runtime_node_graph 6/6. Remaining for full 17f6edec acceptance: live RPC tests exercising DependsOn/Verifies/RetryOf/Supersedes through batch_dispatch/run_delegate/run_retarget and core_sm_api.rs/launch.rs edge-site coverage.
 
 * TODO Implement --cmd command Node execution, output capture, timeout and cancellation
 :PROPERTIES:
@@ -84,6 +93,16 @@ Recorder: rng-slice2-verifier. Inspected 7a3d62c0 merged into origin/master@f3e3
 接入 ~--cmd~ 和批量 CMD 准入，建立 command Node 与单次 Run，无 Agent。实现 Worktree/cwd 约束、进程环境、超时、脱敏结果和私有捕获。由 Run 取消动作向 command Node 提交取消；观察结算并保留受管 Shell。
 ** Criteria
 测试覆盖异步提交、非法请求零副作用、Worktree/cwd、环境隐私、两路捕获、终止原因和首个终态提交。Run 取消只作用于指定命令尝试，Shell 无需重建；已结束命令重复取消不改结果。对应 Scenario: Cancel targets the command attempt、First terminal observation wins on race、Cancel before process start leaves no child
+** Evidences
+*** [PARTIAL] 2026-12-27T07:34:28.238Z Slice 3 (af606573) bounded redacted cmd stdout/stderr capture verified on live PTY (69/69 pass)
+:PROPERTIES:
+:ID: 44d968ed-3e35-4846-945a-9470ce997603
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: c511598d0d967277be8d96789a740133180afeaa6386c4460960cbd6b6365466
+:RECORDED_AT: 2026-12-27T07:34:28.238Z
+:END:
+Verified Slice 3 (af606573, merged into d1eeef00) covering separated durable cmd logs under orchestration/cmd-logs/<node_uuid>/{stdout,stderr}.log, 4096-byte UTF-8-safe tail truncation with [truncated]\n marker, credential and coordinator-token redaction, closed termination_reason, first-terminal-observation-wins guard, RunView/RunMinimal/BatchItemView path exposure, and NodeGraphCommandView omitting stdout_path/stderr_path. Serial tests passed 69/69 including live PTY runtime_node_graph::cmd_dispatch_captures_separated_bounded_redacted_stdout_and_stderr_logs and orchestration_unified_state 4/4. Remaining for full 4e19e209 acceptance: explicit cmd cwd/env-override validation matrix, dedicated timeout termination_reason=timeout test, and active Run cancel-to-command-Node settlement tests.
 
 * TODO Expose runtime graph, command view and cancel in RPC, CLI, manuals and schema
 :PROPERTIES:

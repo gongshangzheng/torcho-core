@@ -157,6 +157,7 @@ pub struct GroupView {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct HandoffRequestParams {
     pub handoff_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

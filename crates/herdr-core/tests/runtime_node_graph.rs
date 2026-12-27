@@ -631,3 +631,140 @@ fn cmd_dispatch_captures_separated_bounded_redacted_stdout_and_stderr_logs() {
     assert!(gnode["command"].get("stdout_path").is_none());
     assert!(gnode["command"].get("stderr_path").is_none());
 }
+
+#[test]
+fn corrupt_persisted_edges_fail_closed_on_load() {
+    let dir = ScratchDir::new("corrupt-edges");
+    let base_nodes = json!({
+        "n1": {"node_uuid":"n1","handle":"h1","node_kind":"task","title":"t1","summary":"s1","revision":0,"state":"ready","attempt":0},
+        "n2": {"node_uuid":"n2","handle":"h2","node_kind":"task","title":"t2","summary":"s2","revision":0,"state":"ready","attempt":0},
+        "n3": {"node_uuid":"n3","handle":"h3","node_kind":"task","title":"t3","summary":"s3","revision":0,"state":"ready","attempt":0}
+    });
+    let cases: [(&str, Value); 8] = [
+        ("dangling", json!([{"edge_uuid":"e1","kind":"depends_on","from_node_uuid":"n1","to_node_uuid":"missing","created_ms":1,"origin":"t"}])),
+        ("self_loop", json!([{"edge_uuid":"e1","kind":"depends_on","from_node_uuid":"n1","to_node_uuid":"n1","created_ms":1,"origin":"t"}])),
+        ("dup_triple", json!([
+            {"edge_uuid":"e1","kind":"depends_on","from_node_uuid":"n1","to_node_uuid":"n2","created_ms":1,"origin":"t"},
+            {"edge_uuid":"e2","kind":"depends_on","from_node_uuid":"n1","to_node_uuid":"n2","created_ms":2,"origin":"t"}
+        ])),
+        ("dup_uuid", json!([
+            {"edge_uuid":"e1","kind":"depends_on","from_node_uuid":"n1","to_node_uuid":"n2","created_ms":1,"origin":"t"},
+            {"edge_uuid":"e1","kind":"depends_on","from_node_uuid":"n2","to_node_uuid":"n3","created_ms":2,"origin":"t"}
+        ])),
+        ("multi_spawned_parent", json!([
+            {"edge_uuid":"e1","kind":"spawned","from_node_uuid":"n1","to_node_uuid":"n3","created_ms":1,"origin":"t"},
+            {"edge_uuid":"e2","kind":"spawned","from_node_uuid":"n2","to_node_uuid":"n3","created_ms":2,"origin":"t"}
+        ])),
+        ("spawned_cycle", json!([
+            {"edge_uuid":"e1","kind":"spawned","from_node_uuid":"n1","to_node_uuid":"n2","created_ms":1,"origin":"t"},
+            {"edge_uuid":"e2","kind":"spawned","from_node_uuid":"n2","to_node_uuid":"n1","created_ms":2,"origin":"t"}
+        ])),
+        ("depends_cycle", json!([
+            {"edge_uuid":"e1","kind":"depends_on","from_node_uuid":"n1","to_node_uuid":"n2","created_ms":1,"origin":"t"},
+            {"edge_uuid":"e2","kind":"depends_on","from_node_uuid":"n2","to_node_uuid":"n1","created_ms":2,"origin":"t"}
+        ])),
+        ("bad_verifies_source", json!([
+            {"edge_uuid":"e1","kind":"verifies","from_node_uuid":"n1","to_node_uuid":"n2","created_ms":1,"origin":"t"}
+        ])),
+    ];
+    for (label, edges) in cases {
+        let doc = json!({
+            "format_version": 6,
+            "nodes": base_nodes,
+            "edges": edges
+        });
+        std::fs::write(dir.0.join(CORE_STATE_FILE), serde_json::to_vec(&doc).unwrap()).unwrap();
+        let err = CoreStore::load(&dir.0).expect_err(&format!("case {label} must fail closed"));
+        assert_eq!(err.kind, KIND_RECOVERY_REQUIRED, "case {label}: {err:?}");
+    }
+}
+
+#[test]
+fn caller_resolution_and_mutating_rpc_edge_field_rejection() {
+    use herdr_core::orchestration::run::{ClaimSnapshot, Run, TaskRef};
+
+    let mut store = CoreStore::empty();
+    store.insert_agent(mk_agent("a-1", None, None)).unwrap();
+    store.insert_agent(mk_agent("a-2", None, None)).unwrap();
+    store.insert_node(mk_node("n-1", "h-1", NodeKind::Task, "t1", "s1", NodeState::Active)).unwrap();
+    store.insert_node(mk_node("n-2", "h-2", NodeKind::Task, "t2", "s2", NodeState::Active)).unwrap();
+    store.insert_node(mk_node("n-child", "h-c", NodeKind::Task, "tc", "sc", NodeState::Ready)).unwrap();
+
+    let mk_run = |run_id: &str, node_uuid: &str, agent_uuid: &str, terminal: &str| Run {
+        run_id: run_id.into(),
+        node_uuid: node_uuid.into(),
+        agent_uuid: agent_uuid.into(),
+        attempt: 0,
+        reclaim_policy: herdr_core::orchestration::run::ReclaimPolicy::WhenDone,
+        survival: herdr_core::orchestration::run::Survival::EphemeralParent,
+        role: "worker".into(),
+        work_role: Some("executor".into()),
+        task: TaskRef::direct(run_id, None),
+        acceptance: Vec::new(),
+        machine: None,
+        terminal: Some(terminal.into()),
+        workspace_id: None,
+        repo_id: None,
+        claim: Some(ClaimSnapshot::whole_repository(Vec::new(), Vec::new())),
+        handover_claim_change: None,
+        capability_digest: None,
+        capability_generation: None,
+        bound_pid: None,
+        bound_started_ms: None,
+        parent_terminal: None,
+        parent_exited_ms: None,
+        handover: None,
+        evidence: Default::default(),
+        verify: None,
+        report: Default::default(),
+        last_exit: Default::default(),
+        stop_evidence: None,
+        outcome: None,
+        rounds: Vec::new(),
+        chain: None,
+        created_ms: 1,
+        updated_ms: 1,
+        history: Vec::new(),
+    };
+
+    store.put_run(mk_run("r-1", "n-1", "a-1", "t-live")).unwrap();
+    assert_eq!(store.resolve_caller_node(None).unwrap(), None);
+    assert_eq!(store.resolve_caller_node(Some("t-unknown")).unwrap(), None);
+    assert_eq!(store.resolve_caller_node(Some("t-live")).unwrap().as_deref(), Some("n-1"));
+    assert!(store.put_run(mk_run("r-2", "n-2", "a-2", "t-live")).is_err());
+
+    assert_eq!(store.append_spawned_for_caller(Some("t-live"), "n-child", "dispatch:child").unwrap(), true);
+    assert_eq!(store.edges().len(), 1);
+    assert_eq!(store.edges()[0].kind, RuntimeEdgeKind::Spawned);
+    assert_eq!(store.edges()[0].from_node_uuid, "n-1");
+    assert_eq!(store.edges()[0].to_node_uuid, "n-child");
+
+    let s = session_stopped();
+    start(&s);
+    for (id, method, payload) in [
+        (
+            1,
+            "batch.dispatch",
+            json!({"checkout":"/tmp","request_id":"req-edge","coordinator_token":COORDINATOR,"edge_kind":"verifies"}),
+        ),
+        (
+            2,
+            "batch.dispatch",
+            json!({"checkout":"/tmp","request_id":"req-edge-item","coordinator_token":COORDINATOR,"items":[{"cmd":"true","from_node_uuid":"n1","to_node_uuid":"n2"}]}),
+        ),
+        (
+            3,
+            "run.delegate",
+            json!({"checkout":"/tmp","edge_kind":"spawned","coordinator_token":COORDINATOR}),
+        ),
+        (
+            4,
+            "handoff.request",
+            json!({"handoff_id":"h-bad","target_agent_uuid":"a-2","summary":"s","next_steps":"n","reason":"r","from_node_uuid":"n1","to_node_uuid":"n2"}),
+        ),
+    ] {
+        let reply = s.connect().call(id, method, payload);
+        assert!(reply.get("error").is_some(), "{method} must reject client edge fields: {reply}");
+        assert_eq!(reply["error"]["code"], -32602, "{method}: {reply}");
+    }
+}
