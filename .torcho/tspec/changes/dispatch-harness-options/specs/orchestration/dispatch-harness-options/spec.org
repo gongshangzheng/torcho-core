@@ -28,7 +28,7 @@
 
 ** Requirement: Unsupported or ambiguous harness combinations refuse before RPC
 
-未知或空 harness、跨 harness effort、单独 model/effort、空字符串或纯空白 model，以及与 ~--default-program~、~--~ 后的显式 program、~--cmd~、~--to~、~--fork~ 或批量输入的组合 SHALL 在 RPC 前拒绝。未知 harness 使用 ~unknown_harness~ 与 ~field=harness~；空白 model 使用 ~invalid_params~ 与 ~field=model~；其余非法组合使用 ~invalid_params~。拒绝不创建批次、Node、Agent、Worktree 或终端。输出遵循 ~cli-json-diagnostic-convergence~。
+未知或空 harness、跨 harness effort、单独 model/effort、空字符串或纯空白 model，以及与 ~--default-program~、~--~ 后的显式 program、~--cmd~、~--to~、~--fork~ 或批量输入的组合 SHALL 在 RPC 前拒绝。未知 harness 使用 ~unknown_harness~ 与 ~field=harness~（退出码 ~2~）；空白 model 使用 ~invalid_params~ 且 ~message~ 指明 ~--model~（~field~ 仅用于 ~unknown_harness~）；其余非法组合使用 ~invalid_params~。拒绝不创建批次、Node、Agent、Worktree 或终端。输出遵循 ~cli-json-diagnostic-convergence~。
 
 *** Scenario: Unsupported harness and cross-harness effort are rejected locally
 
