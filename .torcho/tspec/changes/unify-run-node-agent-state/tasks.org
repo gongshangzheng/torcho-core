@@ -67,6 +67,7 @@ Accepted by core-audit-verifier after independent verification.
 :ID: 338608b6-e482-481d-98d9-07dd1c4e6a21
 :HANDLE: execute-acceptance-from-run-records
 :DEPENDS_ON: 536a30ee-a593-4a1b-b7aa-ded04dedae3a
+:DRIVER: orca
 :END:
 在 ~Node~ 进入 ~Verifying~ 时按 ~Run.acceptance~ 执行验收并写入该 ~Run~ 证据，删除 ~Node~ 上的重复字段。
 
@@ -101,6 +102,7 @@ Accepted by core-audit-verifier after independent verification.
 :ID: c116f17d-015a-4f74-adc2-7958ed8d8e4d
 :HANDLE: regenerate-schema-cli-and-skill-documentation
 :DEPENDS_ON: aaa45440-5553-42f4-8644-8be38c7c15b7, 536a30ee-a593-4a1b-b7aa-ded04dedae3a, 338608b6-e482-481d-98d9-07dd1c4e6a21, fa14862f-3d1f-4e60-8891-23c236f05a21, 461f6e4b-91ef-4a5b-ba70-571f477e59d2
+:DRIVER: orca
 :END:
 同步更新 RPC schema、CLI 参数与输出、技能手册与相关测试断言。
 
@@ -112,6 +114,7 @@ Accepted by core-audit-verifier after independent verification.
 :ID: e9e27bfe-dc76-4405-b067-8abe51261349
 :HANDLE: independent-verifier-review
 :DEPENDS_ON: c116f17d-015a-4f74-adc2-7958ed8d8e4d
+:DRIVER: orca
 :END:
 由独立 verifier 复核实现与验证证据。
 
