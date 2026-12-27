@@ -31,8 +31,8 @@ daemon SHALL NOT parse Org text itself.
 - *THEN* admission records that declaration as absent and reports the absence, and reads no Org text to recover it
 
 *** Scenario: Slow OpenSpec CLI does not stall terminal RPCs and times out with typed refusal
-- *WHEN* the ~openspec~ subprocess hangs or runs slowly during ~run.delegate~ or ~graph.list~
-- *THEN* concurrent plain terminal RPCs proceed without blocking, and a timed-out invocation kills the child process and returns ~openspec_unavailable~
+- *WHEN* the ~tspec~ subprocess hangs or runs slowly during ~run.delegate~ or ~graph.list~
+- *THEN* concurrent plain terminal RPCs proceed without blocking, and a timed-out invocation kills the child process and returns ~tspec_unavailable~
 
 ** Requirement: An unreadable graph is a refusal, never an empty ready set
 When the OpenSpec CLI cannot be executed, exits non-zero, or answers with an
