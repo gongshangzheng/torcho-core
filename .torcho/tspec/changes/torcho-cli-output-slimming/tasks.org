@@ -274,7 +274,7 @@ Accepted by core-audit-verifier after independent verification.
 :END:
 依赖 Wave 1 与 Wave 2 完成，并依赖 item 197 ~torcho-cli-convergence~ 先落地。
 
-** VERIFY 清理 torcho 帮助中的 OpenSpec、tspec 与 delegate 旧词
+** DONE 清理 torcho 帮助中的 OpenSpec、tspec 与 delegate 旧词
 :PROPERTIES:
 :ID: c728cd78-9c7b-4aa4-93f8-bc310435b1d3
 :HANDLE: torcho-open-spec-tspec-delegate
@@ -296,6 +296,25 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:53:25.319Z
 :END:
 Replaced 'without an openspec selector' with 'without a task-file selector' at crates/herdr-core/src/cli/orch.rs:614 while preserving the literal openspec:<change>:<org_id> selector prefix at line 596. Serial verification passed: cargo check --locked -p herdr-core --all-targets (exit 0), cli::orch (19/19), tests/cli_docs (3/3), and tests/cli_output_slimming (6/6).
+**** [PASS] 2026-12-27T03:54:07.303Z Independent verifier confirmed ab58dd2d diff and recorded 28/28 CLI/doc/slimming PASS evidence
+:PROPERTIES:
+:ID: b4989907-89a1-4e9e-b5bc-3be57848420b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: f29f3c2af816f842423c1aada4650a84e3e80d23ec8801026d2714ed6d93848c
+:RECORDED_AT: 2026-12-27T03:54:07.303Z
+:END:
+Independently inspected commit ab58dd2d (crates/herdr-core/src/cli/orch.rs:614 updated to task-file selector wording while preserving literal openspec:<change>:<org_id> at line 596; removed two dead helpers parse_json_text and read_json_file) and recorded PASS evidence (cargo check --all-targets exit 0, cli::orch 19/19, tests/cli_docs 3/3, tests/cli_output_slimming 6/6) against Criteria. Recorder: cli-slimming-verifier.
+**** [PASS] 2026-12-27T03:54:07.490Z Accepted by cli-slimming-verifier
+:PROPERTIES:
+:ID: 8b169150-4dad-4964-ae92-e2fb8e43da43
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: f29f3c2af816f842423c1aada4650a84e3e80d23ec8801026d2714ed6d93848c
+:RECORDED_AT: 2026-12-27T03:54:07.490Z
+:RECORDER: cli-slimming-verifier
+:END:
+Accepted by cli-slimming-verifier after independent verification.
 
 ** DONE 更新 CLI 文档与手册契约测试
 :PROPERTIES:
@@ -339,7 +358,7 @@ Recorder: batch1-final-verifier. Verified Criteria for CLI docs and skill contra
 :END:
 Accepted by batch1-final-verifier after independent verification.
 
-** TODO 在隔离会话与真实 Core/PTY 上端到端验证瘦身输出
+** VERIFY 在隔离会话与真实 Core/PTY 上端到端验证瘦身输出
 :PROPERTIES:
 :ID: ff750343-8076-472e-ae89-ff3cae99ec98
 :HANDLE: core-pty
