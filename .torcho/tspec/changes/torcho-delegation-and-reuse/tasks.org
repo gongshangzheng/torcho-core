@@ -210,4 +210,4 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且�
 :END:
 在隔离会话（~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG 路径）中编写并运行端到端集成测试，核验 item 187 全部新增契约。
 ** Criteria
-全部新增与既有相关集成测试在串行 Cargo 窗口通过，且 ~tspec validate torcho-delegation-and-reuse --strict --full~ 无错误。
+全部新增与既有相关集成测试在串行 Cargo 窗口通过，且 ~tspec change validate torcho-delegation-and-reuse --strict --report full~ 无错误。

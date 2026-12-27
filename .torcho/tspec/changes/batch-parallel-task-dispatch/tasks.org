@@ -17,11 +17,11 @@
 :HANDLE: item-156-14-item-126
 :FILES: .torcho/tspec/changes/batch-parallel-task-dispatch/proposal.org,.torcho/tspec/changes/batch-parallel-task-dispatch/design.org,.torcho/tspec/changes/batch-parallel-task-dispatch/specs/orchestration/batch-parallel-dispatch/spec.org,.torcho/tspec/changes/batch-parallel-task-dispatch/tasks.org
 :DRIVER: orca
-:ACCEPTANCE: tspec validate batch-parallel-task-dispatch --strict
+:ACCEPTANCE: tspec change validate batch-parallel-task-dispatch --strict
 :END:
 核验 ~openspec~ 仓（~item 156~ ~dcc631c8~）的 ~task graph --full --json~ 是否完整输出 ~entry~ 与 ~delivery~ 字段（否则锁定与 ~task next --runnable --waves --full --json~ 的组合契约），核对退出码 ~14~ 与现有 ~torcho~ CLI 退出码表无冲突，并确认文档无 ~Retry~、Node ~generation~、Group ~Resume~ 与 ~lease.*~ 残留。
 *** Criteria
-~tspec validate batch-parallel-task-dispatch --strict~ 通过，两项 Wave 0 核验结论记录完毕。
+~tspec change validate batch-parallel-task-dispatch --strict~ 通过，两项 Wave 0 核验结论记录完毕。
 
 ** TODO 确认前置变更 core-engine 与 core-wiring 已合入主线（外部阻塞门禁）
 :PROPERTIES:
@@ -30,7 +30,7 @@
 :DEPENDS_ON: b1260001-0000-4000-8000-000000000001
 :FILES: .torcho/tspec/changes/batch-parallel-task-dispatch/design.org
 :DRIVER: orca
-:ACCEPTANCE: tspec validate batch-parallel-task-dispatch --strict
+:ACCEPTANCE: tspec change validate batch-parallel-task-dispatch --strict
 :END:
 外部实施前置门禁：等待 ~item 168~（~2d3a35f~）子变更 ~core-engine~ 与 ~core-wiring~ 合入主线并通过验收后，再将本节点标记完成并启动 Wave 1–5 编码，避免在将被删除的旧 ~runs~/~leases~ 层重复开发。
 *** Criteria
