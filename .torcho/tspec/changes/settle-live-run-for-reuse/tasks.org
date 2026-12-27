@@ -1,0 +1,78 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Define attempt acceptance evidence and live-settle contract
+:PROPERTIES:
+:ID: 2b4c4b9a-916c-4006-912f-dbb15ee73733
+:END:
+Document the immutable attempt-scoped acceptance record, the credential-to-principal mapping, the Run revision contract, the dedicated live guard, rejection codes, and the redacted audit event without changing runtime behavior.
+** Criteria
+The accepted and rejected contracts are unambiguous against the scenarios listed under “Contract and state-machine coverage”, including verifier identity, phase requirements, revision conflicts, queue handling, audit retry, and v4 load refusal.
+* TODO Implement coordinator-only run.settle API and secret-safe audit
+:PROPERTIES:
+:ID: 6e7e750e-24a9-46be-b1fa-7463a04e4c43
+:DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
+:END:
+Add the synchronous three-entity Core transaction, Run revision persistence, live-terminal and binding guards, coordinator authorization, attempt acceptance verification, typed refusal paths, and append-only redacted audit events. Keep report, kill, normal finish hooks, and default dispatch unchanged.
+** Criteria
+API and state-machine tests cover every acceptance, refusal, persistence, and audit scenario listed under “API and audit coverage”, and no token, capability, terminal text, command output, or session body is persisted.
+* TODO Add guarded live-settle transition and acceptance evidence model
+:PROPERTIES:
+:ID: 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
+:DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
+:END:
+Model the explicit ~NodeEvent::SettleLive~ and ~AgentEvent::SettleLive~ transitions, the Run settlement fact, the attempt-scoped acceptance record, and Run revision increments without forged exit facts. Keep Node as the single lifecycle owner and make every state/event pair deterministic.
+** Criteria
+Unit tests cover every transition-closure and revision scenario listed under “State-machine coverage”, including rejected state/event pairs, immutable acceptance evidence, single-revision increments, and rollback before the snapshot rename.
+* TODO Add isolated live-terminal end-to-end and rejection-matrix tests
+:PROPERTIES:
+:ID: 555850f6-968e-4a25-9041-46b7aba38fea
+:DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733, 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
+:END:
+Run a real isolated Core with a real temporary Git repository and a controllable live terminal. After independent acceptance, invoke coordinator settle and assert Node completed, Agent idle, live terminal, unchanged worktree/session bindings, and a following Item 215 recommendation hit. Cover every refusal and race scenario listed under “End-to-end coverage”.
+** Criteria
+Integration tests are reproducible under an isolated ~HC_SESSION~ with synthetic authorization data, cover all 69 scenarios named in the three coverage matrices, and do not count preset-state tests as live-transition evidence.
+* TODO Document schema, CLI, and lifecycle boundaries for explicit live settlement
+:PROPERTIES:
+:ID: 4cf18892-119f-426a-af3c-f5976ace8e64
+:DEPENDS_ON: 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
+:END:
+Update the RPC/CLI types and schema for ~run.accept~ and ~run.settle~, document that a live terminal and an idle Agent are distinct facts, preserve report/kill/normal finish behavior, and state that settlement does not auto-dispatch or weaken Item 215 reuse gates. Do not mix the unrelated launchd tspec bridge timeout and descendant-process issue into this change.
+** Criteria
+Generated schema, CLI help, supervision documentation, and contract tests describe the coordinator-only settle API and its refusal semantics without changing default dispatch or role permissions.
+* TODO Independent verifier review of live settlement design and evidence
+:PROPERTIES:
+:ID: 7642310a-36e9-44b4-b637-b23212f84bb2
+:DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733, 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f, 555850f6-968e-4a25-9041-46b7aba38fea, 4cf18892-119f-426a-af3c-f5976ace8e64
+:END:
+Have an independent verifier inspect the implementation diff against every authorized-settle, run-lifecycle, and subagent-retarget scenario, run the focused tests, verify audit redaction and unchanged Item 215 gates, and record pass or refused findings.
+** Criteria
+Verifier is distinct from the driver, tests demonstrate a real live-terminal settlement and all rejection scenarios, and the report states whether the design is ready for owner implementation approval.
+
+* TODO Map all three delta specs to acceptance tests
+:PROPERTIES:
+:ID: 0b1f0d43-7c9e-4f2a-9a41-6bb7f4d8c2a6
+:DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
+:END:
+Maintain a task-to-scenario-to-test matrix covering the complete authorized-settle, run-lifecycle, and subagent-retarget deltas. Every scenario title below must appear in an enabled test or a focused unit test named by its task.
+
+Contract and state-machine coverage: Verifier identity comes only from a verified credential; Ambiguous or missing verifier credential is refused; Coordinator still needs the verification grant; Code writer cannot verify its own attempt; Acceptance records accepting before commands run; Successful acceptance becomes passed; Failed acceptance becomes rejected; Restart turns accepting into interrupted; Repeated acceptance is refused; Acceptance record stores facts without command output; Coordinator settles an accepted live attempt; Worker capability cannot self-settle; Missing or wrong coordinator token is refused; Acceptance evidence is bound to the current commands; Acceptance evidence is bound to the current workspace and live binding; Passed independent acceptance enables settlement; Missing acceptance record is refused without inference; Report or model completion alone is refused; Failed, empty, dirty, or self-verified acceptance is refused; Live terminal is retained; Exited or lost terminal is refused; Binding or SessionRef changed; Stale CAS loses a race; Dedicated live guard does not reuse exit blockers; Settlement writes no synthesized exit fact; All three revisions advance by exactly one; Acceptance phase also advances the Run revision; Stale or skipped Run revision is rejected; Stale Run revision is rejected; Old format is refused without rewrite; Inconsistent v4 reference is refused; Accepted live run reaches a terminal result without terminal exit; Existing finish path is unchanged; Model turn end alone does not settle; Node completes while Run stays a fact record; Run terminal projection follows the Node; One commit exposes the complete lifecycle change; Response follows the durable commit; Post-rename failure is not reported as a clean rollback.
+
+API and audit coverage: Queue handling is unique to the settled attempt; One matching queue entry is removed atomically; Atomic success is observable; Failure before commit rolls back all state; Uncertain commit is reported as unknown; Queue cleanup is part of the same transaction; Ambiguous queue state is refused; Audit fields are fixed and deterministic; Audit contains no secret or conversational material; Success audit is queryable and redacted; Refusal audit records reason only; Repeated refusal does not duplicate audit; Refusal audit can be retried after write failure; Committed success with audit failure is recoverable; Audit failure does not report success; Torn audit tail blocks further appends; Duplicate settlement is refused; Duplicate settlement only repairs the missing audit.
+
+End-to-end coverage: Settled live Agent becomes eligible for the existing recommendation; Unsafe candidate remains excluded after settlement; Live terminal is not synonymous with idle Agent; Settled candidate is still filtered by existing gates; No automatic dispatch follows settlement; Settled candidate keeps stable identities and empty queue; Settled candidate with a residual queue is not reusable; Read evidence still wins after settlement; Git branch fallback remains explicit; Terminal exit wins the race; v4 store rejects old format and preserves the file; Inconsistent three-entity snapshot is refused.
+** Criteria
+An automated read-only check confirms all 69 scenario titles from the three delta specs appear in this matrix; each non-matrix task names its matrix subset and an enabled test path; the count of enabled live-transition tests is stated separately from preset-state tests.
+
+* TODO Record preset-state test evidence boundaries
+:PROPERTIES:
+:ID: 4f0d6a2b-1c8e-4b7a-9f31-2a5d8e6c7b90
+:DEPENDS_ON: 0b1f0d43-7c9e-4f2a-9a41-6bb7f4d8c2a6
+:END:
+Record that ~crates/herdr-core/tests/orchestration_retarget_item215.rs~ has 8 enabled ~#[test]~ and 1 ~#[ignore]~. Enabled entries start at ~:274~, ~:384~, ~:412~, ~:540~, ~:581~, ~:634~, ~:651~ and ~:718~; the ninth ~#[test]~ starts at ~:772~, and the ~#[ignore]~ marker at ~:773~ makes it the ignored entry. ~seed_idle_with~ (~:154-164~) writes Agent idle, Run completed and bindings directly.
+
+Record that ~crates/herdr-core/src/orchestration/report/tests.rs:270-289~ constructs ~Verifying~ directly through ~seed_settled_run~, and ~:644-683~ runs ~verify_one~ from preset records. Neither suite proves a live transition from ~active~ to settled.
+** Criteria
+The handoff and review report state the enabled/ignored counts and explicitly exclude these preset-state tests from the live-transition evidence total.
