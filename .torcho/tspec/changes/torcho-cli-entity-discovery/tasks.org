@@ -12,31 +12,77 @@
 :RESOURCES: shared-cargo
 :END:
 在 ~orchestration/handles.rs~、相关 CoreStore 记录、~api/orchestration/{handles,run,batch_read,terminal_io,agent_list,mod}.rs~、~api/types/orchestration.rs~ 与 ~orchestration/roles.rs~ 实现 C-01、C-02、C-03 的读侧与 C-06 的有效授权源部分，并按 233 ~design-principles-runtime-boundary~ 的句柄与统一门禁原则对齐，不为 233 旧 seq 文本另建第二套解析。先做纯分配/墓碑/解析存储测试，再接隔离 Core 读路径测试。
-** Criterion: Word-pair handles replace UUID transcription in model flows
+** Criteria
+*** Word-pair handles replace UUID transcription in model flows
+:PROPERTIES:
+:ID: 4f0bef8a-5260-4706-bb89-43380fcda96d
+:SLUG: word-pair-handles-no-uuid
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Word-pair handles replace UUID transcription in model flows
 Settlement: verifier；用存储/解析测试证明模型路径只接收返回词组句柄，不生成或并列 UUID。
-** Criterion: Handle binding survives rename reorder and role change
+*** Handle binding survives rename reorder and role change
+:PROPERTIES:
+:ID: 4148a92e-beae-40eb-907b-1ca487221ef9
+:SLUG: handle-binding-survives-mutation
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Handle binding survives rename reorder and role change
 Settlement: machine；断言绑定在重排、改名和角色变化后不变。
-** Criterion: Retired handles are never reused
+*** Retired handles are never reused
+:PROPERTIES:
+:ID: 252a3fc9-5325-4f6d-8a4f-197282a8024a
+:SLUG: retired-handles-never-reused
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Retired handles are never reused
 Settlement: machine；检查墓碑占用并拒绝新实体复用旧词组。
-** Criterion: Ambiguity resolves after caller scope filtering without UUID leakage
+*** Ambiguity resolves after caller scope filtering without UUID leakage
+:PROPERTIES:
+:ID: 244014af-1a74-4e95-99da-1afb4ff34f86
+:SLUG: ambiguity-filtered-no-uuid
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Ambiguity resolves after caller scope filtering without UUID leakage
 Settlement: verifier；验证先按调用者范围过滤，再在可见候选内消歧。
-** Criterion: Cross-group reads and waits cannot observe another group
+*** Cross-group reads and waits cannot observe another group
+:PROPERTIES:
+:ID: 03e97793-a5b7-4080-b2a8-0545f7653e2b
+:SLUG: cross-group-reads-isolated
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Cross-group reads and waits cannot observe another group
 Settlement: machine；用认证凭证与 scope 门禁测试跨组读与等待。
-** Criterion: Batch and single terminal reads enforce binding and locality
+*** Batch and single terminal reads enforce binding and locality
+:PROPERTIES:
+:ID: f618f848-7db9-47a1-8ea6-8d564e78ac35
+:SLUG: terminal-reads-enforce-binding
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Batch and single terminal reads enforce binding and locality
 Settlement: machine；覆盖批次与单终端读取的 local、绑定和读取后重验。
-** Criterion: CLI credential injection and server rejection of self-asserted fields are tested
+*** CLI credential injection and server rejection of self-asserted fields are tested
+:PROPERTIES:
+:ID: d97d9855-36f2-4658-85a2-7122e15311b5
+:SLUG: cli-credential-injection-checked
+:VERIFIER: intelligence
+:END:
 对应 Scenario: CLI credential injection and server rejection of self-asserted fields are tested
 Settlement: verifier；检查统一注入凭证并拒绝自报 caller、author 或 member。
-** Criterion: Reused HC capability never bypasses orchestration gates
+*** Reused HC capability never bypasses orchestration gates
+:PROPERTIES:
+:ID: 6e5eeeb1-83f8-4524-a5ef-6aaa0d5a5faa
+:SLUG: hc-reuse-keeps-gates
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Reused HC capability never bypasses orchestration gates
 Settlement: machine；证明模块复用路径仍进入同一服务端门禁。
-** Criterion: Role switch updates the single grant source without local file writes
+*** Role switch updates the single grant source without local file writes
+:PROPERTIES:
+:ID: ff75f7fc-0e58-499a-a2a7-6ae0dbe145b5
+:SLUG: role-switch-single-grant-read
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Role switch updates the single grant source without local file writes
 Settlement: verifier；验证 gate、Child 视图与 snapshot 同读 AuthorityStore，无本地直写。
 未来构建须在实际主分支、设置 ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~、使用共享 target ~/Volumes/LEGION_PSSD/toolchain/target/shared~ 且持全机 Cargo 锁串行执行；测试与 smoke 只使用隔离 ~HC_SESSION~ 和 ~/var/tmp~ 临时 XDG 路径，结束清理 scratch，不生成工作树内 ~target~。
@@ -49,79 +95,205 @@ Settlement: verifier；验证 gate、Child 视图与 snapshot 同读 AuthoritySt
 :RESOURCES: shared-cargo
 :END:
 在 ~api/orchestration/{run,core_sm_api,swarm,handoff,mod}.rs~、~api.rs~ 方法表、~api/types/orchestration.rs~ 与 ~orchestration/{swarm,authority}.rs~ 实现 C-04、C-07、C-08、C-09 与 C-06 的 authority RPC 加固，并按 233 ~kill-command-ownership~（Run cancel 终态、未观察 unknown）与 ~child-result-and-run-log~（中断/取消/退役三分）保持动作记录分离。233 ~child-result-and-run-log~ 作者快照已交付、未合、未实现，且 Core 233 仍在修订；方法名、参数与状态转换以 233 对应 Change 的最终文本为准，本任务只补 235 所需的最小字段与门禁，不把快照当兼容或实现证明。
-** Criterion: Dispatch files suffice without a second permission request
+** Criteria
+*** Dispatch files suffice without a second permission request
+:PROPERTIES:
+:ID: 15978b3e-a356-47c2-bd7f-dd95a2c1c543
+:SLUG: dispatch-files-no-reapproval
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Dispatch files suffice without a second permission request
 对照帮助、单项、批量与 Task 写域，检查文件可写范围及无新增审批记录。区分目录权限和父项实际占用。
-** Criterion: Dispatch and supplemental messages have different lifetimes
+*** Dispatch and supplemental messages have different lifetimes
+:PROPERTIES:
+:ID: 620f84b2-cdfa-41c3-bcac-aed3dd9e8b0d
+:SLUG: dispatch-supplemental-lifetimes
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Dispatch and supplemental messages have different lifetimes
 比较同文派发和补充消息的 Node 数、宿主投递方式及回传，不依赖交付文件。
-** Criterion: Single and structured dispatch share the parent checkout
+*** Single and structured dispatch share the parent checkout
+:PROPERTIES:
+:ID: 7c388c22-e22d-4ec9-b097-e947bd5c138e
+:SLUG: dispatch-shares-parent-checkout
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Single and structured dispatch share the parent checkout
 核对单项、批量、复用与 fork 的 Worktree 身份：确定写域共享当前树，无声明执行任务获得独立独占树，显式重试可改用不同独占树；断言冲突不产生部分派发、Core 不自动改道或迁移。
-** Criterion: Structured dispatch selects tasks explicitly across Changes
+*** Structured dispatch selects tasks explicitly across Changes
+:PROPERTIES:
+:ID: 06294776-97a8-4707-a504-ca8b43aa357a
+:SLUG: structured-dispatch-explicit-tasks
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Structured dispatch selects tasks explicitly across Changes
 在多个 Active Change 比较逐项显式选择任务的结构化批次、~task next~ 输出直传负例、资源与写域冲突整批零启动、原键显式重试；核对冲突中的双方、Worktree、路径或资源及权限过滤。
-** Criterion: A child requests additional paths without granting itself access
+*** A child requests additional paths without granting itself access
+:PROPERTIES:
+:ID: 27ebae14-3b8d-45a6-8927-1052b95843ac
+:SLUG: child-requests-extra-paths
+:VERIFIER: intelligence
+:END:
 对应 Scenario: A child requests additional paths without granting itself access
 核对申请、上游可见列表、审批和沙箱生效前后的实际写域，自批失败。
-** Criterion: Declined or conflicting scope changes never imply access
+*** Declined or conflicting scope changes never imply access
+:PROPERTIES:
+:ID: 2ff8c762-4405-4d19-bfa9-7a4f3aaa2406
+:SLUG: declined-scope-no-access
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Declined or conflicting scope changes never imply access
 核对拒绝及审批期间产生冲突时均无部分授权或自动抢占。
-** Criterion: Forced dispatch reports overlap and preserves idempotency
+*** Forced dispatch reports overlap and preserves idempotency
+:PROPERTIES:
+:ID: 463fe11d-028e-4b0f-9142-bc6122625965
+:SLUG: forced-dispatch-reports-overlap
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Forced dispatch reports overlap and preserves idempotency
 核对默认拒绝、原键重试、双方可写、单次通知、提交后异载荷冲突及真实解除提醒。
-** Criterion: Forced dispatch explains overlap in the first task message
+*** Forced dispatch explains overlap in the first task message
+:PROPERTIES:
+:ID: 57129d53-b72f-4e95-aae4-6226ed723682
+:SLUG: forced-dispatch-first-message
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Forced dispatch explains overlap in the first task message
 核对强制新任务首条消息由 Core 准入事实生成，包含可见对方、Worktree、交集与协调提示；原运行方以 ~steer~ 收到且不重发，扩域与解除单次通知；资源未解仍拒绝整批，隐藏对象不泄露。
-** Criterion: Structured force is explicit per conflicting item
+*** Structured force is explicit per conflicting item
+:PROPERTIES:
+:ID: 50713104-6534-4979-a8c1-692b4a08cb4b
+:SLUG: structured-force-per-item
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Structured force is explicit per conflicting item
 核对同批双方显式指定、存量冲突逐项处理、权限不足时整批拒绝与全局标志误用。
-** Criterion: Approval work exposes only actionable request fields
+*** Approval work exposes only actionable request fields
+:PROPERTIES:
+:ID: 74c1331e-1b96-4221-8e55-698bb5802a72
+:SLUG: approval-work-actionable-fields
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Approval work exposes only actionable request fields
 核对申请结果、上游工作项四字段及命令发现。复用同一短名查找、审批或驳回，确认普通提醒和 tspec 统计不生成审批工作。
-** Criterion: Only upstream approval can force a pending extension
+*** Only upstream approval can force a pending extension
+:PROPERTIES:
+:ID: 317901c3-cc00-4309-9da1-858eb5e51dcd
+:SLUG: upstream-approval-forces-extension
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Only upstream approval can force a pending extension
 核对原申请继续审批、沙箱确认前不可写、自批及绕过失败，叶子帮助说明覆盖风险。
-** Criterion: Run cancel never retires its child Agent
+*** Run cancel never retires its child Agent
+:PROPERTIES:
+:ID: 66830749-4e66-43a4-839b-e4e0139d0cd7
+:SLUG: run-cancel-preserves-agent
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Run cancel never retires its child Agent
 Settlement: machine；比较取消前后 Agent 状态与队列，证明只取消 Run。
-** Criterion: Child interrupt and idle-only kill are distinct and busy-safe
+*** Child interrupt and idle-only kill are distinct and busy-safe
+:PROPERTIES:
+:ID: eac32463-542c-48ef-9357-52bd08281086
+:SLUG: child-interrupt-kill-distinct
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Child interrupt and idle-only kill are distinct and busy-safe
 Settlement: machine；覆盖中断、空闲退役和忙碌/状态不明失败关闭。
-** Criterion: Unobserved remote stop reports unknown rather than assumed exit
+*** Unobserved remote stop reports unknown rather than assumed exit
+:PROPERTIES:
+:ID: 262e6adb-885f-44d8-af2a-041fbdf3b5f4
+:SLUG: remote-stop-reports-unknown
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Unobserved remote stop reports unknown rather than assumed exit
 Settlement: machine；远端停止未观察到时保留取消意图或返回 unknown。
-** Criterion: Role switch updates the single grant source without local file writes
+*** Role switch updates the single grant source without local file writes
+:PROPERTIES:
+:ID: 1ec45f2e-4fa5-4476-9e2e-2ee3d40e8425
+:SLUG: role-switch-rpc-no-local-writes
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Role switch updates the single grant source without local file writes
 Settlement: verifier；authority 写路径只走 RPC，Core 不可达时不得回退本地文件。
-** Criterion: Group list and show return only caller-visible groups
+*** Group list and show return only caller-visible groups
+:PROPERTIES:
+:ID: 28bd6b57-a170-4e34-ac0f-74e4473f5867
+:SLUG: group-list-show-scoped
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Group list and show return only caller-visible groups
 Settlement: machine；过滤调用者不可见的 Group。
-** Criterion: Group creation and claim require no UUID or client-asserted guard booleans
+*** Group creation and claim require no UUID or client-asserted guard booleans
+:PROPERTIES:
+:ID: fa1648d4-0362-4e95-abb4-19dd24c283cf
+:SLUG: group-create-claim-no-client-guards
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Group creation and claim require no UUID or client-asserted guard booleans
 Settlement: verifier；检查创建与 claim 不接受 UUID、guard 布尔或期望 revision。
-** Criterion: Claim checks real caller grant and affinity in one transaction
+*** Claim checks real caller grant and affinity in one transaction
+:PROPERTIES:
+:ID: bfdac5bd-7c46-4f36-9fc8-a10cfd7c617e
+:SLUG: claim-checks-grant-atomic
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Claim checks real caller grant and affinity in one transaction
 Settlement: machine；服务端在事务内计算权限、亲和、CAS 与 admission。
-** Criterion: Message author and wait member come from verified caller identity
+*** Message author and wait member come from verified caller identity
+:PROPERTIES:
+:ID: 5b426231-79e1-4884-ac65-2deaceaaf5c9
+:SLUG: message-author-wait-verified
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Message author and wait member come from verified caller identity
 Settlement: machine；post 与 wait 的作者/成员均由服务端解析。
-** Criterion: Historical read checks real grants and wake failure never suggests re-sending
+*** Historical read checks real grants and wake failure never suggests re-sending
+:PROPERTIES:
+:ID: 04ea8575-5ebe-47c0-aa98-58341f6f2362
+:SLUG: historical-read-wake-honest
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Historical read checks real grants and wake failure never suggests re-sending
 Settlement: verifier；历史读取查 AuthorityStore，唤醒失败只给观察事实。
-** Criterion: Verification submission is the only normal dispatch boundary
+*** Verification submission is the only normal dispatch boundary
+:PROPERTIES:
+:ID: b7e2bf78-b363-4f2a-b00a-3ec5c5710c5d
+:SLUG: verify-submit-only-boundary
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Verification submission is the only normal dispatch boundary
 Settlement: verifier；Core 复用 dispatch 服务的前提是 tspec submit、机器关通过和 Verifier Criterion；拒绝 ~dispatch --verify~ 与公开 attempt 输入/输出。
-** Criterion: Busy verifier assignment queues without preemption
+*** Busy verifier assignment queues without preemption
+:PROPERTIES:
+:ID: 8b10bfea-9e47-419c-a42d-3fd1b4621a33
+:SLUG: busy-verifier-queues
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Busy verifier assignment queues without preemption
 Settlement: verifier；目标 Agent 忙碌时验收 Node 入队，不抢占、不阻塞、不 Fork；失败可见且重放受身份和快照约束。
-** Criterion: Verification handoff sends only pending titles and IDs
+*** Verification handoff sends only pending titles and IDs
+:PROPERTIES:
+:ID: 9eccf994-e34f-4aed-9bf5-9eb2da84be02
+:SLUG: verify-handoff-minimal-fields
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Verification handoff sends only pending titles and IDs
 Settlement: verifier；首条消息只含待判标题和可查询 ID，材料按权限查询，检查产物仅写隔离临时目录及本人 Change 工作目录。
-** Criterion: Script verifier emits pass fail review or an execution error
+*** Script verifier emits pass fail review or an execution error
+:PROPERTIES:
+:ID: 5a366e18-c1ba-4b97-a7e6-6529fca9d318
+:SLUG: script-verifier-states
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Script verifier emits pass fail review or an execution error
 Settlement: verifier；覆盖三态脚本、非法 JSON、超时和非零退出，且执行错误不派发。
-** Criterion: Task evidence is shared without criterion ownership
+*** Task evidence is shared without criterion ownership
+:PROPERTIES:
+:ID: b57d3fb9-f55e-4e71-9b87-7fd85370f98d
+:SLUG: task-evidence-shared
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Task evidence is shared without criterion ownership
 Settlement: verifier；覆盖共享、无专属引用与运行关联 Evidence 的定向检索。
 新参数字段全部 ~#[serde(default)]~ 保持旧机器调用兼容；新方法或参数变更同步 OpenRPC schema 并以 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 校验；失败断言在副作用前拒绝且状态、队列、revision 均未改变。
@@ -134,55 +306,141 @@ Settlement: verifier；覆盖共享、无专属引用与运行关联 Evidence �
 :RESOURCES: shared-cargo
 :END:
 在新增受控文件服务（候选 ~orchestration/worktree_files.rs~）、~api.rs~ 方法表、~api/types/orchestration.rs~、~orchestration/sandbox.rs~ 与 ~platform/fs_link.rs~ 现有边界工具上实现 C-11 的受控文件接口，并复用 233 ~child-result-and-run-log~ 的日志存储/24h/发布/撤权语义实现 C-12 ~run.log~（该包作者快照已交付、未合、未实现，Core 233 仍在修订，不作兼容证明）。文件与日志都必须复用 ~files.rs~ 的分段读取与 ~swap_in~ 原子写，不把用户参数直接转发给无门禁的旧 ~file.*~ RPC，不起 ~hc~ 子进程。后端 Child 投影与动作接口在本任务一并暴露（数据语义引用 233）。
-** Criterion: Run log resolves authorization before reading
+** Criteria
+*** Run log resolves authorization before reading
+:PROPERTIES:
+:ID: a8526b2a-32c4-4844-b0ca-4324e9c91f6d
+:SLUG: run-log-auth-before-read
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Run log resolves authorization before reading
 Settlement: machine；鉴权在定位并读取日志前完成。
-** Criterion: Run log is bounded sectionable and never full
+*** Run log is bounded sectionable and never full
+:PROPERTIES:
+:ID: fef4db51-6362-4258-996b-dbb80cc0eaac
+:SLUG: run-log-bounded-no-full
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Run log is bounded sectionable and never full
 Settlement: machine；覆盖尾部、头部、区间、字节上限和无 ~--full~。
-** Criterion: Run log exposes incomplete and retention facts without paths
+*** Run log exposes incomplete and retention facts without paths
+:PROPERTIES:
+:ID: b42d56de-4e7a-4381-9471-51de03393986
+:SLUG: run-log-retention-no-paths
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Run log exposes incomplete and retention facts without paths
 Settlement: verifier；断言 incomplete、过期与私有位置边界。
-** Criterion: File read uses one syntax for local and remote worktrees
+*** File read uses one syntax for local and remote worktrees
+:PROPERTIES:
+:ID: 67cba305-48bc-489d-8391-5707a3ca8c17
+:SLUG: file-read-unified-syntax
+:VERIFIER: intelligence
+:END:
 对应 Scenario: File read uses one syntax for local and remote worktrees
 Settlement: machine；本地与远端同一语法、相对路径和偏移语义。
-** Criterion: File write uses stdin and one syntax across locations
+*** File write uses stdin and one syntax across locations
+:PROPERTIES:
+:ID: efc60b31-0aa7-43a1-8f7c-942b4747e690
+:SLUG: file-write-stdin-unified
+:VERIFIER: intelligence
+:END:
 对应 Scenario: File write uses stdin and one syntax across locations
 Settlement: machine；stdin 写入在本地与远端使用同一错误与副作用契约。
-** Criterion: Candidate child file and location overrides are rejected
+*** Candidate child file and location overrides are rejected
+:PROPERTIES:
+:ID: 4090631f-4eb6-437b-98f9-2650af7a6a50
+:SLUG: child-file-overrides-rejected
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Candidate child file and location overrides are rejected
 Settlement: machine；拒绝 ~child file~、~--on~、~--cwd~、绝对路径和路径外目标。
-** Criterion: Guidance routes worktree files only through torcho file
+*** Guidance routes worktree files only through torcho file
+:PROPERTIES:
+:ID: e335efd0-5b84-4e26-a785-09a5d5b19604
+:SLUG: guidance-file-route-worktree
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Guidance routes worktree files only through torcho file
 Settlement: verifier；Help、instructions 和 Skill 不引导原生工具或裸 ~hc~ 写受管 Worktree。
-** Criterion: Parent accesses direct child worktree automatically
+*** Parent accesses direct child worktree automatically
+:PROPERTIES:
+:ID: 82b86540-acd3-4aa8-8d13-dcd9e37cbf3d
+:SLUG: parent-direct-child-access
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Parent accesses direct child worktree automatically
 Settlement: machine；绑定后父代理无需额外 grant 即可读写工作文件。
-** Criterion: Busy write domain blocks parent write without preemption
+*** Busy write domain blocks parent write without preemption
+:PROPERTIES:
+:ID: 9dd8f217-feb1-4e1f-95c6-9bf7dd51bb98
+:SLUG: busy-write-domain-blocks
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Busy write domain blocks parent write without preemption
 Settlement: machine；未获并写许可时文件与修改时间不变，输出冲突双方及路径；已获许可时只在批准交集内并写。
-** Criterion: Path and symlink escapes and protected paths are denied
+*** Path and symlink escapes and protected paths are denied
+:PROPERTIES:
+:ID: 31530244-4e08-46b5-993f-63d1c964abd6
+:SLUG: path-symlink-escapes-denied
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Path and symlink escapes and protected paths are denied
 Settlement: machine；覆盖 ~..~、符号链接、受保护元数据和凭据。
-** Criterion: Unbind and revocation end automatic worktree access
+*** Unbind and revocation end automatic worktree access
+:PROPERTIES:
+:ID: 1cc6e7af-c833-4df7-9536-24259d92acaf
+:SLUG: unbind-revocation-ends-access
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Unbind and revocation end automatic worktree access
 Settlement: machine；解绑或撤权后新访问拒绝。
-** Criterion: Downward grant delegates bounded read or write scopes
+*** Downward grant delegates bounded read or write scopes
+:PROPERTIES:
+:ID: e2d577c1-bad6-419a-b34c-25b0881d1cc6
+:SLUG: downward-grant-bounded-scope
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Downward grant delegates bounded read or write scopes
 Settlement: machine；验证严格真子集、委派资格和路径模式。
-** Criterion: Read-only downward grant never permits write
+*** Read-only downward grant never permits write
+:PROPERTIES:
+:ID: 7a6f582a-5162-46d3-ae33-820cdec0f585
+:SLUG: readonly-grant-denies-write
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Read-only downward grant never permits write
 Settlement: machine；只读授权在写路径零副作用拒绝。
-** Criterion: Sandbox hot-update failure never leaves stale permission effective
+*** Sandbox hot-update failure never leaves stale permission effective
+:PROPERTIES:
+:ID: e6785b26-a4bb-476c-aba8-48818b7c6b57
+:SLUG: sandbox-hot-update-fails-closed
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Sandbox hot-update failure never leaves stale permission effective
 Settlement: verifier；目标沙箱未确认应用时不报生效，必要时要求受控重启。
-** Criterion: Server-side worktree gate rejects unauthorized paths
+*** Server-side worktree gate rejects unauthorized paths
+:PROPERTIES:
+:ID: 08098c78-c7bf-4ecb-84a3-340fd1eeab5c
+:SLUG: server-worktree-gate-rejects
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Server-side worktree gate rejects unauthorized paths
 Settlement: machine；按同一 Principal 与路径边界验证受控入口和直连底层路径。
-** Criterion: Host native-tool enforcement remains an upstream blocking item
+*** Host native-tool enforcement remains an upstream blocking item
+:PROPERTIES:
+:ID: bcd31b3e-8399-424e-b7b0-e91ea5cd6cea
+:SLUG: host-native-tool-blocker
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Host native-tool enforcement remains an upstream blocking item
 Settlement: verifier；记录 233 上游阻塞，不把 opt-in 或受管 PTY 当宿主覆盖。
-** Criterion: Torcho reuses HC internals without spawning hc subprocesses
+*** Torcho reuses HC internals without spawning hc subprocesses
+:PROPERTIES:
+:ID: 3072e1d9-60d0-4c76-ba15-0319997b7a9b
+:SLUG: torcho-reuses-hc-in-process
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Torcho reuses HC internals without spawning hc subprocesses
 Settlement: machine；进程审计证明无 ~hc~ 子进程且边界校验在目标端重跑。
 远端用例使用隔离机器会话与临时目录；负例保留原始命令、stderr 与退出码，断言目标文件字节和修改时间未变；上限测试断言写入前拒绝且原文件完好。父子授权、Run 日志与 Child 投影契约已由 233 作者快照交付但未合、未实现，Core 233 仍在修订，不能当作兼容证明；细粒度写域释放/移交入口在 94 个 RPC 与 233 作者快照中仍未定义具名入口，233 opt-in 沙箱也只包受管 PTY 子进程，因此服务端受管 Worktree 门禁由本任务验收，宿主原生工具强制与细粒度写域释放是本任务的上游阻塞，本任务保持 WAITING/TODO，不在本包模拟结清。
@@ -195,16 +453,37 @@ Settlement: machine；进程审计证明无 ~hc~ 子进程且边界校验在目�
 :RESOURCES: shared-cargo
 :END:
 接线 233 ~subagent-auto-return-and-wait~ 的交付状态机，新增 ~return.wait~ 最小 RPC，保持既有 ~run.wait~ 响应形状兼容；实现报告 settle 处置沿用 229 候选但模型侧删除 ~torcho report~。233 作者快照（~subagent-auto-return/spec.org:6~、~:20~）已写入 CMD 交付、调用时快照未交付集合、超时释放、迟到逐条、并发/重启幂等与 ~t123~ 标签，但快照已交付、未合、未实现；本任务保持 TODO/WAITING 到 232/233 合入后接线，不以快照代替兼容证明，也不在 CLI 伪造交付。
-** Criterion: Direct child turn or command end auto-delivers once without report command
+** Criteria
+*** Direct child turn or command end auto-delivers once without report command
+:PROPERTIES:
+:ID: 4cc24a97-f298-42e3-965a-f3bed4d7a186
+:SLUG: auto-deliver-once-no-report
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Direct child turn or command end auto-delivers once without report command
 Settlement: machine；覆盖空输出、失败退出与无重复交付。
-** Criterion: Wait snapshots undelivered direct items and handles timeout and late arrivals
+*** Wait snapshots undelivered direct items and handles timeout and late arrivals
+:PROPERTIES:
+:ID: 4f327040-c0ad-4c95-b174-790fff16ab97
+:SLUG: wait-snapshot-timeout-late
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Wait snapshots undelivered direct items and handles timeout and late arrivals
 Settlement: machine；覆盖进入时快照、成批返回、超时释放与迟到逐条。
-** Criterion: Report disposition stays machine-internal and honest
+*** Report disposition stays machine-internal and honest
+:PROPERTIES:
+:ID: bf997327-2079-4a2b-868c-b55897178453
+:SLUG: report-disposition-internal
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Report disposition stays machine-internal and honest
 Settlement: verifier；~run.report~ 与自动处置不改 NodeState，不伪造处置事实。
-** Criterion: Delivery and disposition never substitute for acceptance
+*** Delivery and disposition never substitute for acceptance
+:PROPERTIES:
+:ID: d91d4022-82a6-4cb1-9674-1118626630e7
+:SLUG: delivery-not-acceptance
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Delivery and disposition never substitute for acceptance
 Settlement: verifier；确认交付/处置后任务仍由 tspec Criterion 结算。
 测试使用真实隔离 Core/PTY 与临时路径，保留交付时间戳与回传文本，证明无重复、无漏送、超时分区真实；清理 scratch 与进程。
@@ -298,19 +577,45 @@ Settlement: machine；核对 94 个现有 RPC 与返回形状兼容。
 :RESOURCES: shared-cargo
 :END:
 在 ~crates/herdr-core/src/cli/{orch,cli}.rs~、取代 ~src/cli/help.txt~ 的生成路径、~api.rs~ 的 ~guard_run_bound~ 与测试辅助中建立统一 ~CommandSpec~ 元数据（含 audience 可见性、选择器映射和例子生成），让 help、completion、错误修复 hint、RPC 映射核对和 Skill 校验消费同一命令定义。删除手抄 ~verb_methods()~ 与静态 ~help.txt~，将多步/内部命令显式标为本地复合或内部守护，不伪装成单一 RPC。
-** Criterion: Root domain and leaf help match their content contracts
+** Criteria
+*** Root domain and leaf help match their content contracts
+:PROPERTIES:
+:ID: 85302d24-5c2b-4083-8991-6015801be80a
+:SLUG: help-levels-content-contracts
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Root domain and leaf help match their content contracts
 Settlement: verifier；三级 Help 内容、行数与字节上限一致。
-** Criterion: Help completion hints and mapping share one definition source
+*** Help completion hints and mapping share one definition source
+:PROPERTIES:
+:ID: a3593781-9cb9-4b8d-b279-2801514a6a23
+:SLUG: help-single-definition-source
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Help completion hints and mapping share one definition source
 Settlement: machine；命令定义与映射表互为唯一真源。
-** Criterion: Static help never contacts Core or reveals restricted operations
+*** Static help never contacts Core or reveals restricted operations
+:PROPERTIES:
+:ID: 25be8827-b82c-4a25-b1ab-d9ef018f4af9
+:SLUG: static-help-offline-scoped
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Static help never contacts Core or reveals restricted operations
 Settlement: machine；静态查询离线且不泄露受限对象。
-** Criterion: Run-bound guards name real target commands and never write state
+*** Run-bound guards name real target commands and never write state
+:PROPERTIES:
+:ID: b253e4c5-411a-46ed-83a2-72c767e4f6cd
+:SLUG: run-bound-guards-readonly
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Run-bound guards name real target commands and never write state
 Settlement: machine；守卫前后 CoreStore 快照相同且 hint 可解析。
-** Criterion: Human HC commands keep native syntax and generated root help
+*** Human HC commands keep native syntax and generated root help
+:PROPERTIES:
+:ID: ea896f15-bbbd-43a8-84e8-a7fc2e95b65f
+:SLUG: human-hc-native-syntax-help
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Human HC commands keep native syntax and generated root help
 Settlement: verifier；人类 HC 语法保留，根 Help 由生成器输出。
 help 行数与字节上限、scope 一句话摘要和叶子例子均成为测试断言；Run-bound 测试比较守卫前后 CoreStore 快照，证明守卫无写入；~hc --help~ 由同一生成器输出并覆盖隐藏叶子清单说明。
@@ -414,16 +719,37 @@ Settlement: verifier；Agent 指引不推荐裸 ~hc~，hc 指引面向人类。
 :RESOURCES: shared-cargo
 :END:
 在 ~crates/herdr-core/src/cli/output.rs~、各 CLI 错误路径与读取结果类型中统一输出分层和错误包络，保留既有 dispatch 退出码、Clap 用法码和 RpcError 码分类；错误 hint 从 C-10 元数据构造器生成真实命令。截断与不完整必须显式标明边界、省略量和定向续读参数，不把部分历史呈现为完整成功。
-** Criterion: A conflict report lists every visible pair and precise intersection
+** Criteria
+*** A conflict report lists every visible pair and precise intersection
+:PROPERTIES:
+:ID: 5af28c7d-ccf9-4c29-b462-90706df0f03e
+:SLUG: conflict-report-precise-pairs
+:VERIFIER: intelligence
+:END:
 对应 Scenario: A conflict report lists every visible pair and precise intersection
 逐行对照文本表与 JSON，包含双方、Worktree、路径或资源、多持有者、目录交集、派发项标识、去重、权限过滤和强制成功清单。
-** Criterion: Plain errors keep stdout clean and give one actionable fix or wait
+*** Plain errors keep stdout clean and give one actionable fix or wait
+:PROPERTIES:
+:ID: 20f26a08-3144-4929-8f8b-322bcdd06d3b
+:SLUG: plain-errors-clean-stdout
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Plain errors keep stdout clean and give one actionable fix or wait
 Settlement: machine；文本错误 stdout 为空，stderr 一条修复或等待事实。
-** Criterion: JSON output emits one object and stable typed errors
+*** JSON output emits one object and stable typed errors
+:PROPERTIES:
+:ID: 35554a4b-d3e4-418d-b818-719a71e15138
+:SLUG: json-output-single-object
+:VERIFIER: intelligence
+:END:
 对应 Scenario: JSON output emits one object and stable typed errors
 Settlement: machine；成功与错误均是一个 JSON 对象，通道按裁决后的契约测试。
-** Criterion: Truncation incomplete and omitted counts stay visible
+*** Truncation incomplete and omitted counts stay visible
+:PROPERTIES:
+:ID: 18ce2fdb-b237-4825-b1e8-a2379cd29c4e
+:SLUG: truncation-omitted-visible
+:VERIFIER: intelligence
+:END:
 对应 Scenario: Truncation incomplete and omitted counts stay visible
 Settlement: verifier；截断、不完整、省略量与续读入口不静默丢失。
 错误流归属与 kind/code 字段按 Open Questions 第 1 项裁决后落地；测试覆盖普通文本、--json、管道与退出码；任何截断或 complete=false 不得被测试辅助静默规范化。
@@ -436,15 +762,41 @@ Settlement: verifier；截断、不完整、省略量与续读入口不静默丢
 :RESOURCES: shared-cargo
 :END:
 在隔离安装版执行 ~design.org~ 演练 1–9，覆盖真实模型 Executor 经 Torcho ~dispatch~ 派发 Agent（含本地与远端 Child、CMD），Orca 只作外部协调/故障报告、不替代 Torcho 原生回传；先验证跨组不可见、路径逃逸、写域冲突、撤权失效，再验证 Child 列表、CMD 结果、wait 超时/迟到、run log、结果文件和完整任务验收。安装两份 Skill 到隔离 home 并记录 SHA-256；只使用目标版本与隔离会话。
-** Criterion: End-to-end drill covers discovery dispatch auto-return and wait
+** Criteria
+*** End-to-end drill covers discovery dispatch auto-return and wait
+:PROPERTIES:
+:ID: 27919f3b-82d1-4851-8c35-31bffc9ebc07
+:SLUG: drill-discovery-dispatch-wait
+:VERIFIER: intelligence
+:END:
 Settlement: verifier；执行 design.org 演练 1、3、4，逐场景保留原始命令、stdout、stderr 和退出码。
-** Criterion: End-to-end drill covers parent-child file access and write-domain conflicts
+*** End-to-end drill covers parent-child file access and write-domain conflicts
+:PROPERTIES:
+:ID: 1b2381f5-dbf8-4b1f-bf86-fb98e1d994f6
+:SLUG: drill-file-access-conflicts
+:VERIFIER: intelligence
+:END:
 Settlement: verifier；执行 design.org 演练 2，本地与远端使用同一 ~torcho file read/write~ 语法并验证独占写域负例。
-** Criterion: End-to-end drill covers unavailable actions authority and role changes
+*** End-to-end drill covers unavailable actions authority and role changes
+:PROPERTIES:
+:ID: 0b49af9f-da0a-4cf5-929b-12e0d0f686e9
+:SLUG: drill-authority-role-changes
+:VERIFIER: intelligence
+:END:
 Settlement: verifier；执行 design.org 演练 4、5，验证权限摘要、忙碌 fail-closed 和角色切换后的下一动作。
-** Criterion: End-to-end drill covers idempotency parameter rejection and guidance
+*** End-to-end drill covers idempotency parameter rejection and guidance
+:PROPERTIES:
+:ID: d9817b6e-321b-400b-a5ad-97cb695f5c3d
+:SLUG: drill-idempotency-guidance
+:VERIFIER: intelligence
+:END:
 Settlement: verifier；执行 design.org 演练 6–8，检查重复派发、非法参数、未知指引和无 ~--full~。
-** Criterion: Installed acceptance runs a real executor with minimal permissions first
+*** Installed acceptance runs a real executor with minimal permissions first
+:PROPERTIES:
+:ID: 1414380e-584d-4eb6-b46e-195b8fee5c0a
+:SLUG: installed-acceptance-minimal-perms
+:VERIFIER: intelligence
+:END:
 Settlement: verifier；先过最小权限负例，再扩大到本地/远端 Child、CMD、wait、run log、结果文件和完整任务验收；Orca 不替代原生回传。
 全部演练使用隔离会话与临时路径，清理 scratch、进程和临时 home；逐条对照 Scenario 与实际输出，保留原始命令、stdout、stderr、退出码和时间戳；目标示例未实跑时明确标注，不得以静态单元测试替代产品链路；若真实模型成本需批准而未获批准，记录为待批而不伪造结果。
 
@@ -456,9 +808,25 @@ Settlement: verifier；先过最小权限负例，再扩大到本地/远端 Chil
 :RESOURCES: shared-cargo
 :END:
 在实现与演练完成后执行归档同步：核对 ~baseline-specs-sync~、197、208、199、~torcho-semantic-handles~、~torcho-agent-ls~、~global-fsm~、~native-torcho-swarm~/~group-send-mentions~ 与 233 未跟踪包的交付顺序，确保每个 Requirement 同一时刻只有一个 Change 持有 MODIFIED/REMOVED 块；按 ~spec-revisions.org~ A4/A22 为 ~host-bridge~ 落实际后继 Requirement delta（删除公开 ~report~、保留 ~run.report~ RPC/权限/attempt 契约、补本地拒绝场景、修正 Run 实体域措辞）并同步改写 ~group-collaboration~ 的公开 ~report~ 提示，重放 Core 233 合成报告验证；当前 A22 仅记录候选文本，尚未落盘、未独立合成、未重放，作为本任务前置阻塞。同步 AGENTS.md ~workspace→worktree~ 拼写需先获业主确认。独立 Verifier 只读本 Change、实现 diff、隔离测试证据与目标安装版输出，逐条核验引用闭合与删除命令零回退。
-** Criterion: Revisions are reconciled in authority order before archive
+** Criteria
+*** Revisions are reconciled in authority order before archive
+:PROPERTIES:
+:ID: f2dbc3ce-6b93-4364-a896-b15cc8f45541
+:SLUG: revisions-reconciled-ordered
+:VERIFIER: intelligence
+:END:
 Settlement: verifier；按 A1–A22、B、C、D/E 核对唯一归属、前置与真实基线，A22 仍须独立合成与重放。
-** Criterion: Independent review records evidence and verdicts without freezing design
+*** Independent review records evidence and verdicts without freezing design
+:PROPERTIES:
+:ID: 5c46509f-9fee-4284-a438-6e5a2d0917a1
+:SLUG: independent-review-records-verdicts
+:VERIFIER: intelligence
+:END:
 Settlement: verifier；复核给出每个 must-fix 的 ~file:line~、实测命令、计数、通过/失败原文和可合/需改结论。
-** Criterion: Owner-decided open questions stay unresolved until approval
+*** Owner-decided open questions stay unresolved until approval
+:PROPERTIES:
+:ID: 883b67bc-275c-414b-bd30-8e6280d339a4
+:SLUG: open-questions-stay-unresolved
+:VERIFIER: intelligence
+:END:
 Settlement: verifier；真开放项和上游阻塞分开保留，不得以校验通过、测试变绿或归档代替业主裁决与冻结。
