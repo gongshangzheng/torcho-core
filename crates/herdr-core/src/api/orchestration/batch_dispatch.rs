@@ -439,24 +439,19 @@ async fn dispatch_prepared_with_sample(
         _ => unreachable!("committed outcome checked above"),
     };
     let mut current = record.clone();
-    for item in &record.items {
+    for (index, item) in record.items.iter().enumerate() {
         let node_uuid =
             item.node_uuid.clone().ok_or_else(|| RpcError::internal("committed batch item has no node binding"))?;
         if let batch::BatchExecutionTarget::Cmd { shell } = &item.target {
-            let worktree_uuid = item
+            let command_cwd = item
                 .effective
-                .worktree_uuid
+                .cwd
                 .clone()
-                .ok_or_else(|| RpcError::invalid_params("cmd batch item requires an existing worktree_uuid"))?;
-            let workspace_path = {
-                let st = core.lock();
-                st.orchestration
-                    .workspaces
-                    .workspaces
-                    .get(&worktree_uuid)
-                    .map(|workspace| workspace.path.clone())
-                    .ok_or_else(|| RpcError::invalid_params(format!("unknown worktree {worktree_uuid}")))?
-            };
+                .ok_or_else(|| RpcError::invalid_params("cmd batch item requires a resolved cwd"))?;
+            let mut command_env = prepared.input.defaults.env.clone();
+            if let Some(overrides) = prepared.input.items.get(index) {
+                command_env.extend(overrides.overrides.env.clone());
+            }
             let log_dir = core.paths.state.join(crate::orchestration::DIR).join("cmd-logs").join(&node_uuid);
             std::fs::create_dir_all(&log_dir)
                 .map_err(|err| RpcError::internal(format!("cannot create cmd log dir {}: {err}", log_dir.display())))?;
@@ -482,6 +477,8 @@ async fn dispatch_prepared_with_sample(
                         stderr_summary: None,
                         stdout_truncated: None,
                         stderr_truncated: None,
+                        cwd: Some(command_cwd.clone()),
+                        env_keys: item.effective.env_keys.clone(),
                     },
                 );
             }
@@ -495,7 +492,7 @@ async fn dispatch_prepared_with_sample(
                 size: None,
                 display: None,
                 name: Some(format!("cmd-{}", &node_uuid[..node_uuid.len().min(8)])),
-                cwd: Some(workspace_path),
+                cwd: Some(command_cwd),
                 on: None,
                 env: BTreeMap::new(),
                 labels: vec![crate::api::types::Label("torcho".into(), "cmd".into())],
@@ -520,6 +517,7 @@ async fn dispatch_prepared_with_sample(
                     run_params,
                     role: RoleCarrier::default(),
                     now_ms: now,
+                    ephemeral_env: command_env,
                 },
             )
             .await?;
@@ -728,16 +726,32 @@ pub(super) async fn timeout_batch_cmd(
             return;
         }
         let existing = st.orchestration.core.deterministic_result(node_uuid).cloned();
+        let terminal_id = item.reserved_terminal_id.as_deref().and_then(crate::terminals::parse_id);
+        let command_env = terminal_id
+            .and_then(|id| st.command_env_secrets.get(&id).cloned())
+            .unwrap_or_default();
+        let restart_env: Vec<String> = terminal_id
+            .and_then(|id| st.reg.terminals.get(&id))
+            .map(|terminal| terminal.restart_env.values().cloned().collect())
+            .unwrap_or_default();
+        let token_file = crate::orchestration::identity::coordinator_token_from_file(&core.coordinator_token_path);
+        let token_env = std::env::var("TORCHO_COORDINATOR_TOKEN").ok().filter(|value| !value.trim().is_empty());
+        let secrets: Vec<&str> = [token_file.as_deref(), token_env.as_deref()]
+            .into_iter()
+            .flatten()
+            .chain(restart_env.iter().map(String::as_str))
+            .chain(command_env.iter().map(String::as_str))
+            .collect();
         let (stdout_path, stderr_path, stdout_summary, stderr_summary, stdout_truncated, stderr_truncated) =
-            crate::orchestration::batch_finish::capture_cmd_streams(existing.as_ref(), &[]);
+            crate::orchestration::batch_finish::capture_cmd_streams(existing.as_ref(), &secrets);
         let output_summary = stdout_summary
             .clone()
-            .map(|s| crate::orchestration::batch_finish::bounded_redacted_summary(&s))
+            .map(|s| crate::orchestration::batch_finish::bounded_redacted_summary_with_secrets(&s, &secrets))
             .filter(|s| !s.trim().is_empty())
             .or_else(|| {
                 stderr_summary
                     .clone()
-                    .map(|s| crate::orchestration::batch_finish::bounded_redacted_summary(&s))
+                    .map(|s| crate::orchestration::batch_finish::bounded_redacted_summary_with_secrets(&s, &secrets))
                     .filter(|s| !s.trim().is_empty())
             });
         let result = crate::orchestration::run::DeterministicResult {
@@ -754,6 +768,8 @@ pub(super) async fn timeout_batch_cmd(
             stderr_summary,
             stdout_truncated,
             stderr_truncated,
+            cwd: existing.as_ref().and_then(|r| r.cwd.clone()),
+            env_keys: existing.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
         };
         st.orchestration.core.set_deterministic_result(node_uuid, result);
         let _ = st.orchestration.core.tx_node_event(

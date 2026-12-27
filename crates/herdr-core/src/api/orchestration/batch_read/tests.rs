@@ -36,6 +36,8 @@ fn run(id: &str) -> RunSnapshot {
         stderr_summary: None,
         stdout_truncated: None,
         stderr_truncated: None,
+        cwd: None,
+        env_keys: Vec::new(),
         full: RunView {
             run_id: format!("run-{id}"),
             run_uuid: Some(format!("run-{id}")),
@@ -85,6 +87,8 @@ fn run(id: &str) -> RunSnapshot {
             stderr_summary: None,
             stdout_truncated: None,
             stderr_truncated: None,
+            cwd: None,
+            env_keys: Vec::new(),
         },
     }
 }

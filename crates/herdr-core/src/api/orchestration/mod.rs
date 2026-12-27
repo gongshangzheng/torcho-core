@@ -308,7 +308,9 @@ pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run
         stdout_summary: deterministic.as_ref().and_then(|result| result.stdout_summary.clone()),
         stderr_summary: deterministic.as_ref().and_then(|result| result.stderr_summary.clone()),
         stdout_truncated: deterministic.as_ref().and_then(|result| result.stdout_truncated),
-        stderr_truncated: deterministic.and_then(|result| result.stderr_truncated),
+        stderr_truncated: deterministic.as_ref().and_then(|result| result.stderr_truncated),
+        cwd: deterministic.as_ref().and_then(|result| result.cwd.clone()),
+        env_keys: deterministic.as_ref().map(|result| result.env_keys.clone()).unwrap_or_default(),
     }
 }
 

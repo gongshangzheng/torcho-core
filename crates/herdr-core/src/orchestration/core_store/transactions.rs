@@ -309,6 +309,7 @@ impl CoreStore {
             return Err(not_found("agent", agent_uuid));
         }
         let is_command = matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. });
+        let mut recorded_attempt = attempt;
         match outcome {
             BatchItemState::Started if is_command => {
                 let mut node = self.state.nodes.get(&node_uuid).expect("node checked above").clone();
@@ -330,7 +331,16 @@ impl CoreStore {
                     node.state = transition.next_state;
                     if transition.increment_attempt {
                         node.attempt = node.attempt.saturating_add(1);
+                        recorded_attempt = Some(node.attempt);
                         self.advance_run_attempt(&node, old_attempt);
+                        if let Some(run) = self
+                            .state
+                            .runs
+                            .values_mut()
+                            .find(|run| run.node_uuid == node_uuid && run.attempt == node.attempt)
+                        {
+                            run.terminal = reserved.clone();
+                        }
                     }
                     node.revision = node.revision.saturating_add(1);
                     self.state.nodes.insert(node_uuid.clone(), node.clone());
@@ -351,6 +361,8 @@ impl CoreStore {
                             stderr_summary: None,
                             stdout_truncated: None,
                             stderr_truncated: None,
+                            cwd: prev_result.as_ref().and_then(|r| r.cwd.clone()),
+                            env_keys: prev_result.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
                         },
                     );
                 }
@@ -467,6 +479,8 @@ impl CoreStore {
                                     stderr_summary: None,
                                     stdout_truncated: None,
                                     stderr_truncated: None,
+                                    cwd: prev_result.as_ref().and_then(|r| r.cwd.clone()),
+                                    env_keys: prev_result.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
                                 },
                             );
                         }
@@ -520,7 +534,7 @@ impl CoreStore {
             .find(|item| item.node_uuid.as_deref() == Some(node_uuid.as_str()))
             .expect("batch item resolved from immutable record");
         target.state = outcome;
-        if let Some(attempt) = attempt {
+        if let Some(attempt) = recorded_attempt {
             target.attempt = Some(attempt);
         }
         target.stage = Some("external_start".into());

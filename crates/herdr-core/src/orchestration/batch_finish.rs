@@ -18,7 +18,10 @@ pub const CMD_TAIL_MAX_COLS: usize = 120;
 
 pub fn bounded_redacted_stream_tail(text: &str, limit: usize, secrets: &[&str]) -> (String, bool) {
     let mut redacted = crate::orchestration::handoff_portable::redact_credentials(text);
-    for secret in secrets {
+    let mut ordered: Vec<&str> = secrets.iter().copied().filter(|secret| !secret.is_empty()).collect();
+    ordered.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    ordered.dedup();
+    for secret in ordered {
         if !secret.is_empty() {
             redacted = redacted.replace(secret, "[redacted]");
         }
@@ -138,6 +141,17 @@ pub fn bounded_redacted_summary(text: &str) -> String {
     }
 }
 
+pub fn bounded_redacted_summary_with_secrets(text: &str, secrets: &[&str]) -> String {
+    let mut redacted = text.to_string();
+    let mut ordered: Vec<&str> = secrets.iter().copied().filter(|secret| !secret.is_empty()).collect();
+    ordered.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    ordered.dedup();
+    for secret in ordered {
+        redacted = redacted.replace(secret, "[redacted]");
+    }
+    bounded_redacted_summary(&redacted)
+}
+
 pub struct VerifyBatchNode {
     pub scope: BatchScopeKey,
     pub node_uuid: String,
@@ -189,14 +203,26 @@ pub fn observe_terminal_finish_with_secrets(
         .finished_ms
         .unwrap_or(now_ms)
         .saturating_sub(terminal.program_started_ms.unwrap_or(terminal.created_ms));
-    let output_summary = output.map(|text| bounded_redacted_summary(&text)).filter(|text| !text.trim().is_empty());
+    let output_summary = output
+        .map(|text| bounded_redacted_summary_with_secrets(&text, secrets))
+        .filter(|text| !text.trim().is_empty());
     if is_cmd {
         let existing = st.orchestration.core.deterministic_result(&node_uuid).cloned();
         let (stdout_path, stderr_path, stdout_summary, stderr_summary, stdout_truncated, stderr_truncated) =
             capture_cmd_streams(existing.as_ref(), secrets);
         let output_summary = output_summary
-            .or_else(|| stdout_summary.clone().map(|s| bounded_redacted_summary(&s)).filter(|s| !s.trim().is_empty()))
-            .or_else(|| stderr_summary.clone().map(|s| bounded_redacted_summary(&s)).filter(|s| !s.trim().is_empty()));
+            .or_else(|| {
+                stdout_summary
+                    .clone()
+                    .map(|s| bounded_redacted_summary_with_secrets(&s, secrets))
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or_else(|| {
+                stderr_summary
+                    .clone()
+                    .map(|s| bounded_redacted_summary_with_secrets(&s, secrets))
+                    .filter(|s| !s.trim().is_empty())
+            });
         let (result_outcome, termination_reason, failure_reason) = if reason == "killed" {
             ("cancelled", "canceled", Some("cancelled".to_string()))
         } else if reason == "exited" && terminal.exit_code == Some(0) {
@@ -222,6 +248,8 @@ pub fn observe_terminal_finish_with_secrets(
                 stderr_summary,
                 stdout_truncated,
                 stderr_truncated,
+                cwd: existing.as_ref().and_then(|r| r.cwd.clone()),
+                env_keys: existing.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
             },
         );
         let applied = match result_outcome {
@@ -250,11 +278,12 @@ pub fn observe_terminal_finish_with_secrets(
                 row.revision = row.revision.saturating_add(1);
             }
         }
-        let workspace_path = item
-            .worktree_uuid
-            .as_deref()
-            .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
-            .map(|workspace| workspace.path.clone());
+        let workspace_path = item.effective.cwd.clone().or_else(|| {
+            item.worktree_uuid
+                .as_deref()
+                .and_then(|id| st.orchestration.workspaces.workspaces.get(id))
+                .map(|workspace| workspace.path.clone())
+        });
         if result_outcome == "succeeded"
             && let Some(workspace_path) = workspace_path
         {

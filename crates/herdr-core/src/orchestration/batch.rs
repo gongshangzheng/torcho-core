@@ -54,6 +54,29 @@ fn normalize_role(field: &str, value: Option<&str>) -> Result<Option<String>, Rp
     }
 }
 
+fn normalize_env(field: &str, env: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>, RpcError> {
+    let mut out = BTreeMap::new();
+    for (key, value) in env {
+        let mut chars = key.chars();
+        let valid_key = match chars.next() {
+            Some(first) if first.is_ascii_alphabetic() || first == '_' => {
+                chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+            }
+            _ => false,
+        };
+        if !valid_key {
+            return Err(RpcError::invalid_params(format!(
+                "{field} key {key:?} must be a valid environment variable name"
+            )));
+        }
+        if value.contains('\0') {
+            return Err(RpcError::invalid_params(format!("{field}.{key} must not contain NUL")));
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    Ok(out)
+}
+
 /// Scoped idempotency identity: `(core_id, store_id, request_id)`.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(deny_unknown_fields)]
@@ -188,10 +211,14 @@ pub struct BatchDefaults {
     pub worktree_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 impl BatchDefaults {
-    fn normalize(&self) -> Result<Self, RpcError> {
+    pub(crate) fn normalize(&self) -> Result<Self, RpcError> {
         Ok(Self {
             role: normalize_role("defaults.role", self.role.as_deref())?,
             program: normalize_opt("defaults.program", self.program.as_deref())?,
@@ -199,6 +226,8 @@ impl BatchDefaults {
             prompt: normalize_prompt("defaults.prompt", self.prompt.as_deref())?,
             worktree_uuid: normalize_opt("defaults.worktree_uuid", self.worktree_uuid.as_deref())?,
             timeout_ms: normalize_timeout("defaults.timeout_ms", self.timeout_ms)?,
+            cwd: normalize_opt("defaults.cwd", self.cwd.as_deref())?,
+            env: normalize_env("defaults.env", &self.env)?,
         })
     }
 }
@@ -220,6 +249,10 @@ pub struct BatchItemOverride {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 impl BatchItemOverride {
@@ -232,6 +265,8 @@ impl BatchItemOverride {
             worktree_uuid: normalize_opt(&format!("{label}.worktree_uuid"), self.worktree_uuid.as_deref())?,
             title: normalize_opt(&format!("{label}.title"), self.title.as_deref())?,
             timeout_ms: normalize_timeout(&format!("{label}.timeout_ms"), self.timeout_ms)?,
+            cwd: normalize_opt(&format!("{label}.cwd"), self.cwd.as_deref())?,
+            env: normalize_env(&format!("{label}.env"), &self.env)?,
         })
     }
 }
@@ -252,10 +287,15 @@ pub struct EffectiveItemConfig {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_keys: Vec<String>,
 }
 
 impl EffectiveItemConfig {
     fn resolve(defaults: &BatchDefaults, overrides: &BatchItemOverride) -> Self {
+        let env_keys: Vec<String> = defaults.env.keys().chain(overrides.env.keys()).cloned().collect::<BTreeSet<_>>().into_iter().collect();
         Self {
             role: overrides
                 .role
@@ -268,6 +308,8 @@ impl EffectiveItemConfig {
             worktree_uuid: overrides.worktree_uuid.clone().or_else(|| defaults.worktree_uuid.clone()),
             title: overrides.title.clone(),
             timeout_ms: overrides.timeout_ms.or(defaults.timeout_ms),
+            cwd: overrides.cwd.clone().or_else(|| defaults.cwd.clone()),
+            env_keys,
         }
     }
 }

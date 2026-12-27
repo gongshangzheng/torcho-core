@@ -641,6 +641,18 @@
               "null"
             ]
           },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "program": {
             "type": [
               "string",
@@ -696,6 +708,20 @@
               "string",
               "null"
             ]
+          },
+          "cwd": {
+            "description": "Working directory for a command item: relative to a bound worktree, or\nan absolute existing directory when no worktree is bound.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Environment overrides for a command item; values are never persisted.",
+            "type": "object"
           },
           "fork": {
             "description": "Fork a new agent and worktree from this source agent handle.",
@@ -966,6 +992,18 @@
               "null"
             ]
           },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "program": {
             "type": [
               "string",
@@ -1039,6 +1077,12 @@
               "null"
             ]
           },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "duration_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -1052,6 +1096,12 @@
               "boolean",
               "null"
             ]
+          },
+          "env_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "exit_code": {
             "format": "int32",
@@ -4259,6 +4309,12 @@
           "ended": {
             "type": "boolean"
           },
+          "env_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "exit_code": {
             "format": "int32",
             "type": [
@@ -5383,6 +5439,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "duration_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -5396,6 +5458,12 @@
               "boolean",
               "null"
             ]
+          },
+          "env_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "exit_code": {
             "format": "int32",
@@ -5895,6 +5963,13 @@
               }
             ]
           },
+          "cwd": {
+            "description": "Canonical working directory a deterministic command ran in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "decision_pending": {
             "anyOf": [
               {
@@ -5920,6 +5995,13 @@
               "boolean",
               "null"
             ]
+          },
+          "env_keys": {
+            "description": "Sorted names of environment overrides applied to a deterministic command.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "exit_code": {
             "description": "Observed exit code of a deterministic command.",

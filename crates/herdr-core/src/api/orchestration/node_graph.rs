@@ -176,6 +176,7 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
                 stderr_summary: res.stderr_summary.clone(),
                 stdout_truncated: res.stdout_truncated,
                 stderr_truncated: res.stderr_truncated,
+                env_keys: res.env_keys.clone(),
             });
             NodeGraphNodeView {
                 node_uuid: node.node_uuid.clone(),

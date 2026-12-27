@@ -44,6 +44,10 @@ pub struct RunSnapshot {
     pub stderr_summary: Option<String>,
     pub stdout_truncated: Option<bool>,
     pub stderr_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_keys: Vec<String>,
     pub full: RunView,
 }
 
@@ -95,6 +99,10 @@ pub struct RunMinimal {
     pub stdout_truncated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stderr_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_keys: Vec<String>,
 }
 
 fn select<'a, T>(values: &'a BTreeMap<String, T>, ids: &[String]) -> Result<Vec<&'a T>, RpcError> {
@@ -138,6 +146,8 @@ pub fn run_get_batch(
                     stderr_summary: r.stderr_summary.clone(),
                     stdout_truncated: r.stdout_truncated,
                     stderr_truncated: r.stderr_truncated,
+                    cwd: r.cwd.clone(),
+                    env_keys: r.env_keys.clone(),
                 },
                 full: full.then(|| r.full.clone()),
             })
@@ -200,6 +210,10 @@ pub struct BatchItemView {
     pub stdout_truncated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_keys: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -273,6 +287,8 @@ pub fn batch_get(
                         stderr_summary: None,
                         stdout_truncated: None,
                         stderr_truncated: None,
+                        cwd: None,
+                        env_keys: Vec::new(),
                     })
                     .collect(),
             })
@@ -541,7 +557,9 @@ fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
         stdout_summary: deterministic.as_ref().and_then(|r| r.stdout_summary.clone()),
         stderr_summary: deterministic.as_ref().and_then(|r| r.stderr_summary.clone()),
         stdout_truncated: deterministic.as_ref().and_then(|r| r.stdout_truncated),
-        stderr_truncated: deterministic.and_then(|r| r.stderr_truncated),
+        stderr_truncated: deterministic.as_ref().and_then(|r| r.stderr_truncated),
+        cwd: deterministic.as_ref().and_then(|r| r.cwd.clone()),
+        env_keys: deterministic.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
         full,
     }
 }
@@ -620,6 +638,8 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         stderr_summary: deterministic.as_ref().and_then(|r| r.stderr_summary.clone()),
         stdout_truncated: deterministic.as_ref().and_then(|r| r.stdout_truncated),
         stderr_truncated: deterministic.as_ref().and_then(|r| r.stderr_truncated),
+        cwd: deterministic.as_ref().and_then(|r| r.cwd.clone()),
+        env_keys: deterministic.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
     };
     RunSnapshot {
         run_uuid,
@@ -646,6 +666,8 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         stderr_summary: full.stderr_summary.clone(),
         stdout_truncated: full.stdout_truncated,
         stderr_truncated: full.stderr_truncated,
+        cwd: full.cwd.clone(),
+        env_keys: full.env_keys.clone(),
         full,
     }
 }
@@ -732,6 +754,8 @@ pub fn batch_get_from_core(core: Ctx<'_>, store_id: &str, ids: &[String]) -> Res
                 item.stderr_summary = result.stderr_summary.clone();
                 item.stdout_truncated = result.stdout_truncated;
                 item.stderr_truncated = result.stderr_truncated;
+                item.cwd = result.cwd.clone();
+                item.env_keys = result.env_keys.clone();
             }
         }
     }
