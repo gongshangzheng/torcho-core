@@ -105,6 +105,7 @@ Added ~crates/herdr-core/src/api/orchestration/delegate/placement.rs~ (exported 
 :HANDLE: verify-roots-remote-leases-and-sandbox-inheritance
 :DEPENDS_ON: swe00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1
 :END:
 隔离临时 Git、远端、重启、断边、越权子项和无策略沙箱场景；最终验收用目标安装版实跑。

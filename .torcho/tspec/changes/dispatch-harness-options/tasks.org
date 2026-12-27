@@ -130,6 +130,7 @@ Accepted by dho-debrand-final-verifier after independent verification.
 :DEPENDS_ON: dho00002-0000-4000-8000-000000000002
 :FILES: crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :ACCEPTANCE: cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1
 :END:
 安装后用隔离 HOME/session、argv 捕获 shim 和合成仓库验证 Codex/Pi 参数、拒绝矩阵、缺 program hint、help/skill 与既有入口回归；不调用付费模型。
