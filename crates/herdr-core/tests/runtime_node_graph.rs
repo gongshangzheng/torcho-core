@@ -768,3 +768,469 @@ fn caller_resolution_and_mutating_rpc_edge_field_rejection() {
         assert_eq!(reply["error"]["code"], -32602, "{method}: {reply}");
     }
 }
+
+fn rpc(conn: &mut common::Conn, id: u64, method: &str, params: Value) -> Value {
+    conn.call(id, method, params)
+}
+
+fn long_conn(s: &common::Session) -> common::Conn {
+    let stream = std::os::unix::net::UnixStream::connect(s.socket()).expect("core socket");
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(60))).expect("read timeout");
+    common::Conn { reader: std::io::BufReader::new(stream.try_clone().expect("clone")), writer: stream }
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git").args(args).current_dir(dir).output().expect("git runs");
+    assert!(out.status.success(), "git {args:?} in {}: {}", dir.display(), String::from_utf8_lossy(&out.stderr));
+}
+
+fn torcho_ok(s: &common::Session, args: &[&str]) -> Value {
+    let out = torcho_cmd(s, args);
+    assert!(
+        out.status.success(),
+        "torcho {args:?} failed ({:?}): stdout={} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("torcho {args:?} bad JSON ({error}): {}", String::from_utf8_lossy(&out.stdout)))
+}
+
+fn core_state_path(s: &common::Session) -> PathBuf {
+    s.root.join("state/herdr-core/test/orchestration/core-state.json")
+}
+
+fn core_state(s: &common::Session) -> Value {
+    serde_json::from_slice(&std::fs::read(core_state_path(s)).expect("core-state")).expect("core-state JSON")
+}
+
+fn edit_core_state(s: &common::Session, edit: impl FnOnce(&mut Value)) {
+    let path = core_state_path(s);
+    let mut doc: Value = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| json!({"format_version": 6, "edges": []}));
+    edit(&mut doc);
+    std::fs::create_dir_all(path.parent().expect("state dir")).expect("state dir");
+    std::fs::write(&path, serde_json::to_vec_pretty(&doc).expect("encode")).expect("write core-state");
+}
+
+fn stop_core(s: &common::Session) {
+    let stop = s.hc(&["server", "stop"]);
+    assert!(stop.status.success(), "server stop: {}", String::from_utf8_lossy(&stop.stderr));
+}
+
+fn workspace_create(s: &common::Session, repo: &std::path::Path, name: &str, branch: &str) -> Value {
+    torcho_ok(s, &["--json", "workspace", "create", &repo.display().to_string(), name, branch, "HEAD"])
+}
+
+fn seed_edge_state(s: &common::Session, rows: &[Value]) {
+    stop_core(s);
+    edit_core_state(s, |doc| {
+        for key in ["nodes", "agents", "runs", "handle_seq", "worktree_bindings"] {
+            if !doc[key].is_object() {
+                doc[key] = json!({});
+            }
+        }
+        for row in rows {
+            let node_uuid = row["node_uuid"].as_str().expect("node_uuid");
+            let agent_uuid = row["agent_uuid"].as_str().expect("agent_uuid");
+            let run_id = row["run_uuid"].as_str().expect("run_uuid");
+            let task_key = row["task_key"].as_str().expect("task_key");
+            let change = row["change"].as_str().unwrap_or("");
+            let source = row["source"].as_str().unwrap_or("direct");
+            let state = row["state"].as_str().unwrap_or("completed");
+            let workspace = &row["workspace"];
+            let mut node = json!({
+                "node_uuid": node_uuid,
+                "handle": row["node_handle"],
+                "node_kind": "task",
+                "title": row["title"],
+                "summary": row["summary"],
+                "revision": 1,
+                "state": state,
+                "attempt": 1,
+                "code_writers": [agent_uuid],
+            });
+            if let Some(kind) = row["node_kind"].as_str() {
+                node["node_kind"] = json!(kind);
+            }
+            doc["nodes"][node_uuid] = node;
+            doc["agents"][agent_uuid] = json!({
+                "agent_uuid": agent_uuid,
+                "handle": row["agent_handle"],
+                "display_name": row["agent_handle"],
+                "revision": 1,
+                "state": row["agent_state"],
+                "worktree_uuid": workspace["workspace_id"],
+                "node_queue": [],
+                "inbox": [],
+                "revocation_epoch": 0,
+                "sandbox_state": {"state": "disabled"},
+                "window_mode": "visible",
+            });
+            doc["runs"][run_id] = json!({
+                "run_id": run_id,
+                "node_uuid": node_uuid,
+                "agent_uuid": agent_uuid,
+                "attempt": 1,
+                "reclaim_policy": "when_done",
+                "survival": "ephemeral_parent",
+                "role": "worker",
+                "work_role": "executor",
+                "task": {"change": change, "leaf": task_key, "source": source},
+                "acceptance": ["true"],
+                "claim": {"scope": "proven", "files": ["f.txt"], "resources": [], "position": null},
+                "terminal": "t-seed",
+                "workspace_id": workspace["workspace_id"],
+                "repo_id": workspace["repo_id"],
+                "evidence": {"recorded": false},
+                "report": {"status": "unknown", "attempt": 0},
+                "last_exit": {},
+                "created_ms": 1,
+                "updated_ms": row["updated_ms"],
+                "history": [],
+            });
+            if let Some(binding) = row["worktree_binding"].as_bool().filter(|bound| *bound) {
+                assert!(binding);
+                doc["worktree_bindings"][workspace["workspace_id"].as_str().expect("workspace id")] = json!(agent_uuid);
+            }
+        }
+        doc["handle_seq"]["node"] = json!(rows.len());
+    });
+    start(s);
+}
+
+fn graph_edges(graph: &Value) -> Vec<&Value> {
+    graph["edges"].as_array().map(|edges| edges.iter().collect()).unwrap_or_default()
+}
+
+fn find_edge<'a>(edges: &'a [&'a Value], kind: &str, from: &str, to: &str) -> &'a Value {
+    edges
+        .iter()
+        .copied()
+        .find(|edge| edge["kind"] == kind && edge["from_node_uuid"] == from && edge["to_node_uuid"] == to)
+        .unwrap_or_else(|| panic!("missing edge {kind} {from} -> {to} in {edges:?}"))
+}
+
+const LEAF_A_CRITERIA_SHA256: &str = "ef4dc5b5f404e1b1f84db1305ad5a257d9767e09e82246abda328fde29f965b7";
+
+fn batch_edge_repo(root: &std::path::Path) -> PathBuf {
+    let repo = common::orchestration::scratch_repo_with_tspec(root);
+    let tasks = format!(
+        "#+TITLE: Tasks\n#+STARTUP: num\n#+TSPEC_TASK_MODEL: workflow-v1\n#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED\n\n\
+* TODO Demo parent\n:PROPERTIES:\n:ID: 11111111-1111-4111-8111-111111111111\n:END:\nParent.\n\
+** DONE Demo leaf A\n:PROPERTIES:\n:ID: leaf-a\n:END:\nDo A.\n\
+*** Criteria\nA works.\n\
+*** Evidences\n\
+**** [PASS] 2026-12-27T00:00:00.000Z pass\n:PROPERTIES:\n:ID: 22222222-2222-4222-8222-222222222222\n:SLUG: record-1\n:RESULT: pass\n:CRITERIA_SHA256: {LEAF_A_CRITERIA_SHA256}\n:RECORDED_AT: 2026-12-27T00:00:00.000Z\n:END:\nA works.\n\
+** TODO Demo leaf B\n:PROPERTIES:\n:ID: leaf-b\n:DEPENDS_ON: leaf-a\n:END:\nDo B.\n\
+** TODO Demo leaf C\n:PROPERTIES:\n:ID: leaf-c\n:END:\nDo C.\n"
+    );
+    std::fs::write(repo.join(".torcho/tspec/changes/demo/tasks.org"), tasks).expect("tasks");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "seed batch edge graph"]);
+    repo
+}
+
+#[test]
+fn batch_dispatch_emits_depends_on_and_verifies_edges_from_openspec_graph() {
+    let mut s = session_stopped();
+    assert!(common::orchestration::attach_tspec_bin(&mut s).is_some(), "tspec and node must be on PATH");
+    let repo = batch_edge_repo(&s.root);
+    start(&s);
+    let ws_b = workspace_create(&s, &repo, "edge-b", "edge/b");
+    let ws_c = workspace_create(&s, &repo, "edge-c", "edge/c");
+    let prior_a_node = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let prior_a_run = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
+    let prior_c_node = "cccccccccccccccccccccccccccccccc";
+    let prior_c_run = "ccccccccccccccccccccccccccccccc1";
+    seed_edge_state(
+        &s,
+        &[
+            json!({
+                "node_uuid": prior_a_node,
+                "node_handle": "node-a",
+                "title": "Demo leaf A",
+                "summary": "Demo leaf A",
+                "agent_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2",
+                "agent_handle": "executor-a",
+                "agent_state": "retired",
+                "run_uuid": prior_a_run,
+                "task_key": "leaf-a",
+                "change": "demo",
+                "source": "openspec",
+                "state": "completed",
+                "workspace": ws_b,
+                "updated_ms": 10,
+            }),
+            json!({
+                "node_uuid": prior_c_node,
+                "node_handle": "node-c",
+                "title": "Demo leaf C",
+                "summary": "Demo leaf C",
+                "agent_uuid": "ccccccccccccccccccccccccccccccc2",
+                "agent_handle": "executor-c",
+                "agent_state": "retired",
+                "run_uuid": prior_c_run,
+                "task_key": "leaf-c",
+                "change": "demo",
+                "source": "openspec",
+                "state": "completed",
+                "workspace": ws_c,
+                "updated_ms": 20,
+            }),
+        ],
+    );
+    let mut conn = long_conn(&s);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+    let reply = loop {
+        let reply = rpc(
+            &mut conn,
+            1,
+            "batch.dispatch",
+            json!({
+                "checkout": repo.display().to_string(),
+                "request_id": "req-edge-batch",
+                "batch_id": "edge-batch",
+                "coordinator_token": COORDINATOR,
+                "items": [
+                    {
+                        "task": {"source": "openspec", "change": "demo", "org_id": "leaf-b"},
+                        "overrides": {"worktree_uuid": ws_b["workspace_id"], "program": "sleep 60"}
+                    },
+                    {
+                        "task": {"source": "openspec", "change": "demo", "org_id": "leaf-c"},
+                        "overrides": {"role": "verifier", "worktree_uuid": ws_c["workspace_id"], "program": "sleep 60"}
+                    }
+                ],
+            }),
+        );
+        if reply.get("result").is_some() {
+            break reply;
+        }
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        let resource_held =
+            message.contains("resource_pressure") || message.contains("window") || message.contains("floor");
+        assert!(resource_held && std::time::Instant::now() < deadline, "batch.dispatch failed: {reply}");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    };
+    let result = &reply["result"];
+    let items = result["items"].as_array().expect("batch items");
+    assert_eq!(items.len(), 2, "{reply}");
+    let b_node = items[0]["node_uuid"].as_str().expect("b node");
+    let c_node = items[1]["node_uuid"].as_str().expect("c node");
+    assert_eq!(items[0]["node_kind"], "task", "{reply}");
+    assert_eq!(items[1]["node_kind"], "verify", "{reply}");
+
+    let state = core_state(&s);
+    let edges: Vec<&Value> = state["edges"].as_array().expect("edges").iter().collect();
+    let depends_on = find_edge(&edges, "depends_on", b_node, prior_a_node);
+    assert_eq!(depends_on["origin"], "batch_dispatch:batch:edge-batch:0:dep:leaf-a", "{depends_on}");
+    let verifies = find_edge(&edges, "verifies", c_node, prior_c_node);
+    assert_eq!(verifies["origin"], "batch_dispatch:batch:edge-batch:1:verifies", "{verifies}");
+
+    let graph = rpc(&mut conn, 2, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    assert!(graph.get("result").is_some(), "node.graph failed: {graph}");
+    let graph_edges = graph_edges(&graph["result"]);
+    assert_eq!(find_edge(&graph_edges, "depends_on", b_node, prior_a_node)["origin"], depends_on["origin"]);
+    assert_eq!(find_edge(&graph_edges, "verifies", c_node, prior_c_node)["origin"], verifies["origin"]);
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn run_delegate_verifier_emits_verifies_edge_to_prior_run() {
+    let mut s = session_stopped();
+    assert!(common::orchestration::attach_tspec_bin(&mut s).is_some(), "tspec and node must be on PATH");
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let ws = workspace_create(&s, &repo, "delegate-verify", "delegate/verify");
+    let prior_node = "dddddddddddddddddddddddddddddddd";
+    let prior_run = "ddddddddddddddddddddddddddddddd1";
+    seed_edge_state(
+        &s,
+        &[json!({
+            "node_uuid": prior_node,
+            "node_handle": "node-verify-target",
+            "title": "verify-task",
+            "summary": "verify-task",
+            "agent_uuid": "ddddddddddddddddddddddddddddddd2",
+            "agent_handle": "executor-v",
+            "agent_state": "retired",
+            "run_uuid": prior_run,
+            "task_key": "verify-task",
+            "source": "direct",
+            "state": "completed",
+            "workspace": ws,
+            "updated_ms": 30,
+        })],
+    );
+    let mut conn = long_conn(&s);
+    let reply = common::orchestration::delegate_call(
+        &mut conn,
+        1,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "verify-task",
+            "role": "verifier",
+            "files": ["f.txt"],
+            "program": ["sh", "-c", "sleep 60"],
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(reply.get("result").is_some(), "run.delegate failed: {reply}");
+    let verify_node = reply["result"]["run"]["node_uuid"].as_str().expect("verify node");
+    assert_eq!(reply["result"]["run"]["node_kind"], "verify", "{reply}");
+
+    let state = core_state(&s);
+    let edges: Vec<&Value> = state["edges"].as_array().expect("edges").iter().collect();
+    let verifies = find_edge(&edges, "verifies", verify_node, prior_node);
+    assert_eq!(verifies["origin"], format!("delegate:{verify_node}:verifies"), "{verifies}");
+
+    let graph = rpc(&mut conn, 2, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    assert!(graph.get("result").is_some(), "node.graph failed: {graph}");
+    assert_eq!(
+        find_edge(&graph_edges(&graph["result"]), "verifies", verify_node, prior_node)["origin"],
+        verifies["origin"]
+    );
+    let _ = s.hc(&["server", "stop"]);
+}
+
+fn seed_idle_retarget_agent(
+    s: &common::Session,
+    workspace: &Value,
+    prior_state: &str,
+    prior_role: &str,
+) -> (String, String) {
+    let agent_uuid = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let node_uuid = "ffffffffffffffffffffffffffffffff";
+    let run_uuid = "fffffffffffffffffffffffffffffff1";
+    stop_core(s);
+    edit_core_state(s, |doc| {
+        for key in ["nodes", "agents", "runs", "handle_seq", "worktree_bindings"] {
+            if !doc[key].is_object() {
+                doc[key] = json!({});
+            }
+        }
+        doc["agents"][agent_uuid] = json!({
+            "agent_uuid": agent_uuid,
+            "handle": "executor-retarget",
+            "display_name": "executor retarget",
+            "revision": 1,
+            "state": "idle",
+            "worktree_uuid": workspace["workspace_id"],
+            "node_queue": [],
+            "inbox": [],
+            "revocation_epoch": 0,
+            "sandbox_state": {"state": "disabled"},
+            "window_mode": "visible",
+            "terminal_address": "t1",
+        });
+        doc["nodes"][node_uuid] = json!({
+            "node_uuid": node_uuid,
+            "handle": "node-retarget",
+            "node_kind": "task",
+            "title": "retarget-task",
+            "summary": "retarget-task",
+            "revision": 1,
+            "state": prior_state,
+            "attempt": 1,
+            "code_writers": [agent_uuid],
+        });
+        doc["runs"][run_uuid] = json!({
+            "run_id": run_uuid,
+            "node_uuid": node_uuid,
+            "agent_uuid": agent_uuid,
+            "attempt": 1,
+            "reclaim_policy": "when_done",
+            "survival": "ephemeral_parent",
+            "role": "worker",
+            "work_role": prior_role,
+            "task": {"change": "", "leaf": "retarget-task", "source": "direct"},
+            "acceptance": ["true"],
+            "claim": {"scope": "proven", "files": ["f.txt"], "resources": [], "position": null},
+            "terminal": "t1",
+            "workspace_id": workspace["workspace_id"],
+            "repo_id": workspace["repo_id"],
+            "evidence": {"recorded": false},
+            "report": {"status": "unknown", "attempt": 0},
+            "last_exit": {},
+            "created_ms": 1,
+            "updated_ms": 40,
+            "history": [],
+        });
+        doc["worktree_bindings"][workspace["workspace_id"].as_str().expect("workspace id")] = json!(agent_uuid);
+        doc["handle_seq"]["node"] = json!(1);
+    });
+    start(s);
+    let mut conn = long_conn(s);
+    let launched = rpc(
+        &mut conn,
+        1,
+        "terminal.run",
+        json!({
+            "argv": ["sh", "-c", "read line; echo \"GOT-$line\"; exit 0"],
+            "cwd": workspace["path"],
+            "name": "retarget-session",
+            "keep": true,
+        }),
+    );
+    assert!(launched.get("result").is_some(), "terminal.run failed: {launched}");
+    assert_eq!(launched["result"]["address"], "t1", "{launched}");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    (node_uuid.to_string(), run_uuid.to_string())
+}
+
+fn retarget_delegate(s: &common::Session, repo: &std::path::Path, role: Option<&str>, id: u64) -> Value {
+    let mut conn = long_conn(s);
+    let mut params = json!({
+        "checkout": repo.display().to_string(),
+        "direct": true,
+        "task_id": "retarget-task",
+        "to": "executor-retarget",
+        "prompt": "next attempt",
+        "files": ["f.txt"],
+        "program": [],
+        "accept": ["true"],
+        "coordinator_token": COORDINATOR,
+    });
+    if let Some(role) = role {
+        params["role"] = json!(role);
+    }
+    rpc(&mut conn, id, "run.delegate", params)
+}
+
+#[test]
+fn run_retarget_emits_retry_of_supersedes_and_verifies_edges() {
+    for (prior_state, role, expected_kind, expected_origin_suffix) in [
+        ("failed", None, "retry_of", ":retry"),
+        ("cancelled", None, "retry_of", ":retry"),
+        ("completed", None, "supersedes", ":supersedes"),
+        ("completed", Some("verifier"), "verifies", ":verifies"),
+    ] {
+        let mut s = session_stopped();
+        assert!(common::orchestration::attach_tspec_bin(&mut s).is_some(), "tspec and node must be on PATH");
+        let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+        start(&s);
+        let ws = workspace_create(&s, &repo, "retarget-edges", "retarget/edges");
+        let (prior_node, _prior_run) = seed_idle_retarget_agent(&s, &ws, prior_state, "executor");
+        let reply = retarget_delegate(&s, &repo, role, 2);
+        assert!(reply.get("result").is_some(), "retarget failed ({prior_state}/{role:?}): {reply}");
+        let new_node = reply["result"]["run"]["node_uuid"].as_str().expect("new node");
+        let state = core_state(&s);
+        let edges: Vec<&Value> = state["edges"].as_array().expect("edges").iter().collect();
+        let edge = find_edge(&edges, expected_kind, new_node, &prior_node);
+        assert_eq!(edge["origin"], format!("retarget:{new_node}{expected_origin_suffix}"), "{edge}");
+
+        let mut conn = long_conn(&s);
+        let graph = rpc(&mut conn, 3, "node.graph", json!({"coordinator_token": COORDINATOR}));
+        assert!(graph.get("result").is_some(), "node.graph failed: {graph}");
+        assert_eq!(
+            find_edge(&graph_edges(&graph["result"]), expected_kind, new_node, &prior_node)["origin"],
+            edge["origin"]
+        );
+        let _ = s.hc(&["server", "stop"]);
+    }
+}
