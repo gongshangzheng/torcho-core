@@ -43,7 +43,7 @@ Recorder: core-audit-verifier. Verified commit fde0a71c is an ancestor of b45061
 :RECORDER: core-audit-verifier
 :END:
 Accepted by core-audit-verifier after independent verification.
-* TODO Verify installed output and package surfaces
+* VERIFY Verify installed output and package surfaces
 :PROPERTIES:
 :ID: wcb00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-output-and-package-surfaces
@@ -66,3 +66,12 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T02:08:18.740Z
 :END:
 Audited origin/master@812c1c17 without running Cargo or editing Rust files. crates/herdr-core/src/cli/design_principles.rs exists (fde0a71c is ancestor of 812c1c17) and zero design-principles sidecar refs appear in scripts/ or distribution/. Kept TODO: blocked on cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1, installed-binary verification (~/.local/share/torcho-core/current -> active/Torcho Core.app dated Dec 23 11:15), and external torcho-spec/App page delivery. Strict validation passed (0 errors, 0 warnings).
+*** [PASS] 2026-12-27T07:06:02.648Z Installed 0.1.23 (6fbf52a2) offline design-principles PASS: exact SHA/content match, zero sidecars
+:PROPERTIES:
+:ID: ed771b33-c717-4537-985d-d07ba7c26c42
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: bed7a41d8dde5722c491e68be0ee9bdaaaa8c2e66b03c15fc7f635990077253b
+:RECORDED_AT: 2026-12-27T07:06:02.648Z
+:END:
+Tested freshly installed ~/.local/bin/hc (sha256 bb82ea67532c4f7b554bdf8d7d75cf9323d0687567fd913008bf6e58ab1cffeb, Torcho Core.app from 6fbf52a2). hc design-principles --json exited 0 offline with schemaVersion=1, coreVersion=0.1.23, and contentSha256=ec0627149b17e8b3b83891a70001dbba74826e04b6184ac0f449a1cf3feffc95 matching 6fbf52a2:docs/design-principles.org (17,201 bytes) byte-for-byte; plain hc design-principles also exited 0 with identical JSON in non-TTY pipe. Verified zero design-principles sidecar files exist inside ~$HOME/.local/share/torcho-core/active/Torcho Core.app~. Recorded cli_docs acceptance already passed 3/3 on 6fbf52a2 (3ccc8b35); ~tspec change validate wiki-core-boundary --strict --no-cache~ passed. Note: Windows update branch was not re-run on macOS, and page/App delivery remains owned by torcho-spec/App. Submitted to VERIFY without self-accepting.
