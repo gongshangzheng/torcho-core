@@ -1,0 +1,86 @@
+#+TITLE: Item 233 Core Reviewable Package Set Lock (c0cca17a)
+#+LANGUAGE: zh-CN
+
+* Snapshot
+
+- Baseline commit: ~torcho-core origin/master@c0cca17a~ (includes ~4d0a7d42~, ~e329eb07~, ~ce00d508~, and ~71d7c05c~).
+- Cross-repo owner boundaries (external, not re-scanned outside this worktree): ~torcho-spec main@72efecbe~, ~torcho-app master@bad705f~.
+- Command scope: docs/tspec only; no Cargo build or Rust edits executed.
+- Org markup and strict validation: =TSPEC_DIR=.torcho/tspec= ~tspec change validate <pkg> --strict --no-cache --report findings~ ran on all 35 Core packages (~35~ pass clean, ~0~ warnings, ~0~ errors).
+- FSM validation: ~tspec fsm~ provides ~list~ and ~show~ only (no standalone ~fsm validate~ subcommand); all 13 ~.mmd~ files across 10 packages returned ~rc=0~ in ~tspec fsm list --change <pkg> --json~ and passed strict change validation.
+- Whitespace and untracked check: ~git diff --check~ exited ~0~; ~git status --porcelain=v1 -uall~ reported ~0~ untracked files prior to committing this lock file (only ~tasks.org~ modified in-flight).
+
+* Successor Packages (21)
+
+| Package | Tasks at ~c0cca17a~ | FSMs | Strict Validate |
+|---+---+---+---|
+| ~automation-trigger-runtime~ | 2 DONE | ~automation-trigger~ | PASS (0 err, 0 warn) |
+| ~batch-terminal-identity-binding~ | 2 DONE | none | PASS (0 err, 0 warn) |
+| ~child-result-and-run-log~ | 1 DONE, 1 TODO | ~result-file~ | PASS (0 err, 0 warn) |
+| ~cli-json-diagnostic-convergence~ | 3 DONE | none | PASS (0 err, 0 warn) |
+| ~core-executable-self-autostart~ | 2 DONE | none | PASS (0 err, 0 warn) |
+| ~design-233-core-master-index~ | 1 DONE, 1 DOING (~idx00002~) | none | PASS (0 err, 0 warn) |
+| ~design-principles-runtime-boundary~ | 2 TODO | ~runtime-decision~ | PASS (0 err, 0 warn) |
+| ~dispatch-harness-options~ | 4 TODO | none | PASS (0 err, 0 warn) |
+| ~hc-command-reuse-and-read-batch~ | 3 DONE | none | PASS (0 err, 0 warn) |
+| ~hc-doctor-barrier-convergence~ | 2 DONE | none | PASS (0 err, 0 warn) |
+| ~kill-command-ownership~ | 2 DONE | none | PASS (0 err, 0 warn) |
+| ~run-recovery-acceptance-separation~ | 2 TODO | ~prompt-settlement~ | PASS (0 err, 0 warn) |
+| ~session-worktree-execution-root~ | 1 DOING, 1 TODO | ~session-root~, ~write-scope-request~ | PASS (0 err, 0 warn) |
+| ~subagent-auto-return-and-wait~ | 3 DONE | ~authority-wait-resume~, ~subagent-auto-return~ | PASS (0 err, 0 warn) |
+| ~terminal-label-convergence~ | 2 DONE | none | PASS (0 err, 0 warn) |
+| ~terminal-launch-timeout-placement~ | 2 DONE | ~terminal-launch~ | PASS (0 err, 0 warn) |
+| ~track-pending-mainline-builds~ | 29 TODO | none | PASS (0 err, 0 warn) |
+| ~wiki-core-boundary~ | 1 DONE, 1 TODO | none | PASS (0 err, 0 warn) |
+| ~workspace-empty-preflight-machine-guard~ | 1 DONE, 1 TODO | none | PASS (0 err, 0 warn) |
+| ~task-submit-verifier-runtime~ | 2 TODO | ~verifier-assignment~ | PASS (0 err, 0 warn) |
+| ~agent-work-role-convergence~ | 1 TODO | none | PASS (0 err, 0 warn) |
+
+* Reused and Merged Packages (14)
+
+| Package | Tasks at ~c0cca17a~ | FSMs | Strict Validate |
+|---+---+---+---|
+| ~torcho-delegation-and-reuse~ | 3 DONE, 6 TODO | none | PASS (0 err, 0 warn) |
+| ~torcho-debrand-herdr~ | 3 DONE, 1 VERIFY, 2 TODO | none | PASS (0 err, 0 warn) |
+| ~unify-run-node-agent-state~ | 1 DOING, 1 DONE, 6 TODO | ~agent~, ~node~ | PASS (0 err, 0 warn) |
+| ~reuse-and-retarget-subagent~ | 1 DONE, 4 TODO | none | PASS (0 err, 0 warn) |
+| ~torcho-cli-convergence~ | 1 DONE, 4 TODO | none | PASS (0 err, 0 warn) |
+| ~torcho-handoff-portable~ | 1 DOING, 1 DONE, 4 TODO | ~handoff-portable~ | PASS (0 err, 0 warn) |
+| ~dispatch-first-repo~ | 2 DONE | none | PASS (0 err, 0 warn) |
+| ~task-graph-ui-package~ | 9 TODO | none | PASS (0 err, 0 warn) |
+| ~gpui-native-diagram-panel~ | 6 TODO | none | PASS (0 err, 0 warn) |
+| ~torcho-authority-and-permissions~ | 8 DONE | none | PASS (0 err, 0 warn) |
+| ~torcho-agent-ls~ | 5 DONE | none | PASS (0 err, 0 warn) |
+| ~runtime-node-graph~ | 5 TODO | none | PASS (0 err, 0 warn) |
+| ~torcho-report-auto-disposition~ | 4 DONE | none | PASS (0 err, 0 warn) |
+| ~torcho-cli-entity-discovery~ | 10 TODO | none | PASS (0 err, 0 warn) |
+
+Delta vs ~proposal.org~ (~4d0a7d42~): ~torcho-debrand-herdr~ moved from ~3 DONE / 3 TODO~ to ~3 DONE / 1 VERIFY / 2 TODO~; ~torcho-cli-entity-discovery~ moved from ~1~ strict error on ~4d0a7d42~ to ~PASS~ on ~c0cca17a~.
+
+* Branch and Worktree References
+
+| Citation | Branch | Current SHA | Ancestor of ~c0cca17a~ | Worktree State |
+|---|---|---|---|---|
+| ~handoff-research@f8e437d~ | ~gongshangzheng/handoff-research~ | ~f8e437df~ | false | no active worktree in ~git worktree list~ |
+| ~staghorn@b2abd96~ | ~gongshangzheng/docs-update-design-principles~ | ~b2abd963~ | false | clean |
+| ~conversation-search-change@da74b60~ | ~gongshangzheng/conversation-search-change~ | ~da74b607~ | false | clean |
+| ~task-subagent-continuation@79a1ffa~ | ~gongshangzheng/task-subagent-continuation~ | ~79a1ffa6~ | false | clean |
+| ~agent-list-cli@a12d407~ | ~gongshangzheng/agent-list-cli~ | ~a12d4079~ | false | clean |
+| ~review-agent-ls-bbdb131@bbdb131~ | ~gongshangzheng/review-agent-ls-bbdb131~ | ~bbdb1310~ | false | clean |
+
+External App branch citations (~sidebar-subagents@57c019f~, ~webview-react-flow@82ba530~) live in ~torcho-app~ and were not re-scanned outside this worktree; mark as ~stale_reference~ if those SHAs move before downstream integration.
+
+* Failure Raw Output
+
+None at ~c0cca17a~. All 35 Core packages passed ~tspec change validate <pkg> --strict --no-cache --report findings~ with exit code ~0~, ~0~ errors, and ~0~ warnings.
+
+* Open Items
+
+- Installed-version acceptance remains open for ~201/220/222/224/225/226/227/229/230/231/232~ (~/.local/share/torcho-core/current -> ~active/Torcho Core.app~, dated ~2026-12-23 11:15~).
+- ~dispatch-harness-options~ (231) remains ~0/4 DONE~ in ~tasks.org~ despite implementation merged at ~2055cee9~.
+- ~handoff-research@f8e437df~ (202) and permission badge switch (211) remain held; ~204/214/215/216~ remain review-only unmerged clean branches; ~209/210/213~ remain external.
+- ~idx00002~ locks this reviewable package snapshot without freezing any design or altering child Change contracts.
+
+* Untracked Files
+
+None. (~git status --porcelain=v1 -uall~ showed no untracked files before adding this file; this file is tracked in the same commit as ~idx00002~ submission.)
