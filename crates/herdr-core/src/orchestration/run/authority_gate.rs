@@ -91,6 +91,13 @@ pub fn evaluate_and_park(
             Ok(GateActionOutcome::Allowed { grant_id, one_time_consumed: false })
         }
         GateDecision::Ask { wait_owner, domain, action, scope, .. } => {
+            let Some(wait_owner) = wait_owner else {
+                return Ok(GateActionOutcome::Denied {
+                    error: permission_denied_error(format!(
+                        "action {action:?} in scope {scope:?} requires a named adjudicator, but no active allow grant names one"
+                    )),
+                });
+            };
             let req = OneTimeGrantRequest::new(
                 input.request_id,
                 input.requester.clone(),
@@ -100,7 +107,7 @@ pub fn evaluate_and_park(
                 input.params_digest,
                 input.policy_revision,
                 input.request_expires_at_ms,
-                wait_owner.clone(),
+                Some(wait_owner.clone()),
                 input.parent_grant_id.map(str::to_string),
             )?;
             let request_digest = req.request_digest.clone();
@@ -108,7 +115,7 @@ pub fn evaluate_and_park(
             Ok(GateActionOutcome::WaitingAuthority(AuthorityWaitState {
                 node_id: input.node_id.into(),
                 wait_reason: KIND_NEEDS_AUTHORITY.into(),
-                wait_owner,
+                wait_owner: Some(wait_owner),
                 release_event: RELEASE_EVENT_SIGNAL_READY.into(),
                 return_point: input.return_point.into(),
                 request_id: input.request_id.into(),

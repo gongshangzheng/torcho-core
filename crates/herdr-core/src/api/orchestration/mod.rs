@@ -226,12 +226,35 @@ pub(super) fn pending_decision(
     })
 }
 
+pub(super) fn park_reason_view(
+    wait: &crate::orchestration::core_sm::NodeWaitInfo,
+    park_cause: Option<crate::orchestration::run::ParkCause>,
+) -> serde_json::Value {
+    let mut value = serde_json::json!({
+        "wait_reason": wait.reason_label(),
+        "wait_cause": wait.wait_cause,
+        "wait_detail": wait.wait_detail,
+        "wait_owner": wait.wait_owner,
+        "release_event": wait.release_event,
+        "return_point": wait.return_point,
+        "resume_state": wait.resume_state,
+        "cause": park_cause.map(|c| c.name()),
+    });
+    if let Some(id) = wait.needs_you_id.as_deref() {
+        value["needs_you_id"] = serde_json::json!(id);
+    }
+    value
+}
+
 pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run) -> RunView {
     let deterministic = deterministic_result_for_run(st, record);
     let node = st.and_then(|s| s.orchestration.core.state().nodes.get(&record.node_uuid));
     let decision_pending = st.and_then(|s| node.and_then(|node| pending_decision(s.orchestration.core.state(), node)));
     let wait = node.and_then(|node| node.wait.as_ref());
     let park_cause = node.and_then(|node| node.park_cause);
+    let wake_payloads = st.map(|s| s.orchestration.core.wake_payloads_for(&record.node_uuid)).unwrap_or_default();
+    let release_records = st.map(|s| s.orchestration.core.release_records_for(&record.node_uuid)).unwrap_or_default();
+    let pause_records = st.map(|s| s.orchestration.core.pause_records_for(&record.node_uuid)).unwrap_or_default();
     RunView {
         run_id: record.run_id.clone(),
         run_uuid: Some(record.run_id.clone()),
@@ -260,19 +283,10 @@ pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run
         title: node.map(|n| n.title.clone()).or_else(|| record.task.title.clone()),
         summary: node.map(|n| n.summary.clone()),
         claim: record.claim.clone(),
-        park_reason: wait.map(|w| {
-            let mut value = serde_json::json!({
-                "wait_reason": w.wait_reason,
-                "wait_owner": w.wait_owner,
-                "release_event": w.release_event,
-                "return_point": w.return_point,
-                "cause": park_cause.map(|c| c.name()),
-            });
-            if let Some(id) = w.needs_you_id.as_deref() {
-                value["needs_you_id"] = serde_json::json!(id);
-            }
-            value
-        }),
+        park_reason: wait.map(|w| park_reason_view(w, park_cause)),
+        wake_payloads,
+        release_records,
+        pause_records,
         report_status: wire(&record.report.status),
         report_location: record.report.location.clone(),
         outcome: deterministic
@@ -409,7 +423,8 @@ pub(in crate::api) use authority_role::*;
 pub(in crate::api) use conversation::{conversation_search, conversation_show};
 pub(in crate::api) use core_sm_api::{
     decision_answer, decision_escalate, decision_start, decision_status, decision_tick, decision_tree_put, group_claim,
-    group_create,
+    group_create, node_block, node_confirm_scope, node_pause, node_record_release, node_requirements_changed,
+    node_resume,
 };
 pub(in crate::api) use delegate::*;
 pub(in crate::api) use handoff::*;

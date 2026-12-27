@@ -591,6 +591,10 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
     let acceptance = bound_run.map(|run| run.acceptance.clone()).unwrap_or_default();
     let run_uuid = bound_run.map(|run| run.run_id.clone()).unwrap_or_else(|| node.node_uuid.clone());
     let decision_pending = super::pending_decision(state, node);
+    let park_reason = node.wait.as_ref().map(|wait| super::park_reason_view(wait, node.park_cause));
+    let wake_payloads = st.orchestration.core.wake_payloads_for(&node.node_uuid);
+    let release_records = st.orchestration.core.release_records_for(&node.node_uuid);
+    let pause_records = st.orchestration.core.pause_records_for(&node.node_uuid);
     let full = RunView {
         run_id: run_uuid.clone(),
         run_uuid: Some(run_uuid.clone()),
@@ -618,7 +622,10 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         title: Some(node.title.clone()),
         summary: Some(node.summary.clone()),
         claim: None,
-        park_reason: None,
+        park_reason,
+        wake_payloads,
+        release_records,
+        pause_records,
         report_status: "unknown".into(),
         report_location: None,
         outcome: deterministic.as_ref().map(|r| r.outcome.clone()),

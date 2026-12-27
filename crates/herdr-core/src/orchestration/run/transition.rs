@@ -100,6 +100,7 @@ pub fn apply(
 ) -> Result<Run, RpcError> {
     let current = store.run_record(run_id, attempt).cloned().ok_or_else(|| not_found(run_id, attempt))?;
     let node = store.run_node(&current).cloned().ok_or_else(|| not_found(run_id, attempt))?;
+    crate::orchestration::core_sm::reject_unresolved_decision_cursor(&node, event)?;
     if node.attempt != current.attempt {
         return Err(RpcError::new(
             KIND_PRECONDITION,
@@ -107,37 +108,85 @@ pub fn apply(
             "inspect the current execution rather than mutating an old attempt",
         ));
     }
-    let mut observed = observed.clone();
+    if node.state == NodeState::Waiting && matches!(event, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) {
+        if event == NodeEvent::RequirementsChanged
+            && let Some(wait) = node.wait.as_ref()
+        {
+            store.record_pause(&node, event, wait, observed.now_ms)?;
+        }
+        return Ok(current);
+    }
+    let mut effective = if event == NodeEvent::SignalReady {
+        let wait = node.wait.clone().ok_or_else(|| {
+            RpcError::new(
+                KIND_PRECONDITION,
+                format!("run {run_id} SignalReady requires a waiting node"),
+                "resume only a node that is currently Waiting",
+            )
+        })?;
+        let mut owned = observed.clone();
+        owned.ctx.wait_info = Some(wait.clone());
+        owned.ctx.release_record_matches = store.release_record_matches(&node.node_uuid, &wait, &owned.ctx);
+        owned
+    } else {
+        observed.clone()
+    };
     if node.state == NodeState::Verifying
         && matches!(event, NodeEvent::VerificationPassed | NodeEvent::Fail)
     {
-        observed.verifier_signoff = store.verifier_signoff_binding(&node.node_uuid)?;
+        effective.verifier_signoff = store.verifier_signoff_binding(&node.node_uuid)?;
     }
-    let draft = step(&current, &node, event, &observed)?;
+    let draft = step(&current, &node, event, &effective)?;
+    if matches!(event, NodeEvent::Block | NodeEvent::HumanPause | NodeEvent::RequirementsChanged)
+        && let Some(info) = effective.ctx.wait_info.as_mut()
+        && info.needs_you_id.is_none()
+        && crate::orchestration::types::WakeEventKind::for_wait(info.wait_cause).is_some()
+    {
+        info.needs_you_id = Some(store.allocate_needs_you_id());
+    }
     if event == NodeEvent::Block
-        && let Some(id) = observed.ctx.wait_info.as_ref().and_then(|w| w.needs_you_id.as_deref())
+        && let Some(id) = effective.ctx.wait_info.as_ref().and_then(|w| w.needs_you_id.as_deref())
     {
         crate::orchestration::handles::parse_needs_you_id(id)?;
     }
     let from = node.state;
+    let old_wait = node.wait.clone();
     let mut next = current.clone();
-    apply_edge_to(&mut next, from, event, &draft, &observed);
+    apply_edge_to(&mut next, from, event, &draft, &effective);
+    if event == NodeEvent::Block
+        && let Some(wait) = effective.ctx.wait_info.as_ref()
+    {
+        store.validate_wake(&node.node_uuid, wait, effective.ctx.wake.as_ref())?;
+    }
     store.put_run(next.clone())?;
     let mut next_node = node;
     next_node.state = draft.to;
-    if event == NodeEvent::Block {
-        let mut wait = observed.ctx.wait_info.clone();
-        if let Some(info) = wait.as_mut()
-            && info.needs_you_id.is_none()
-            && info.wait_reason.contains(crate::orchestration::authority::KIND_NEEDS_AUTHORITY)
-        {
-            info.needs_you_id = Some(store.allocate_needs_you_id());
+    if matches!(event, NodeEvent::Block | NodeEvent::HumanPause | NodeEvent::RequirementsChanged) {
+        let wait = effective.ctx.wait_info.clone();
+        next_node.wait = wait.clone();
+        if event == NodeEvent::Block {
+            next_node.park_cause = effective.park_cause;
+            if let Some(wait) = wait.as_ref() {
+                store.record_wake(&next_node, wait, effective.ctx.wake.as_ref(), effective.now_ms)?;
+            }
+        } else {
+            next_node.park_cause = None;
+            if let Some(wait) = wait.as_ref() {
+                store.record_pause(&next_node, event, wait, effective.now_ms)?;
+            }
         }
-        next_node.wait = wait;
-        next_node.park_cause = observed.park_cause;
     } else if draft.clear_wait || draft.to != NodeState::Waiting {
         next_node.wait = None;
         next_node.park_cause = None;
+    }
+    if event == NodeEvent::Cancel {
+        next_node.wait = None;
+        next_node.park_cause = None;
+    }
+    if event == NodeEvent::SignalReady
+        && let Some(wait) = old_wait.as_ref()
+    {
+        store.record_release(&next_node, wait, effective.now_ms)?;
     }
     if next_node.state.is_terminal() {
         next_node.decision_cursor = None;
@@ -312,10 +361,12 @@ mod tests {
         let auth_id = auth_run.run_id.clone();
         let mut table = store_with(auth_run, NodeState::Active);
         let auth_wait = NodeWaitInfo {
-            wait_reason: "needs_authority: approval required".into(),
-            wait_owner: "authority".into(),
+            wait_cause: crate::orchestration::types::WaitReason::NeedsAuthority,
+            wait_detail: "approval required".into(),
+            wait_owner: crate::orchestration::types::WaitOwner::Human("owner".into()),
             release_event: "signal_ready".into(),
             return_point: "merge".into(),
+            resume_state: crate::orchestration::core_sm::ResumeState::Active,
             needs_you_id: None,
         };
         let parked = apply(&mut table, &auth_id, 1, NodeEvent::Block, &Observed::with_wait(10, auth_wait, ParkCause::Other))
@@ -332,10 +383,14 @@ mod tests {
         let orphan_id = orphan_run.run_id.clone();
         let mut orphan_table = store_with(orphan_run, NodeState::Active);
         let orphan_wait = NodeWaitInfo {
-            wait_reason: "orphaned_observed: parent exited".into(),
-            wait_owner: "parent".into(),
+            wait_cause: crate::orchestration::types::WaitReason::OrphanedObserved,
+            wait_detail: "parent exited".into(),
+            wait_owner: crate::orchestration::types::WaitOwner::RecoveryOwner(
+                crate::orchestration::types::RecoveryOwner::Parent,
+            ),
             release_event: "cancel".into(),
             return_point: "orphan_converge".into(),
+            resume_state: crate::orchestration::core_sm::ResumeState::Active,
             needs_you_id: None,
         };
         let orphan_parked = apply(
@@ -352,10 +407,12 @@ mod tests {
         let bad_id = bad_run.run_id.clone();
         let mut bad_table = store_with(bad_run, NodeState::Active);
         let bad_wait = NodeWaitInfo {
-            wait_reason: "needs_authority: bad link".into(),
-            wait_owner: "authority".into(),
+            wait_cause: crate::orchestration::types::WaitReason::NeedsAuthority,
+            wait_detail: "bad link".into(),
+            wait_owner: crate::orchestration::types::WaitOwner::Human("owner".into()),
             release_event: "signal_ready".into(),
             return_point: "merge".into(),
+            resume_state: crate::orchestration::core_sm::ResumeState::Active,
             needs_you_id: Some("ny-1".into()),
         };
         let err = apply(&mut bad_table, &bad_id, 1, NodeEvent::Block, &Observed::with_wait(30, bad_wait, ParkCause::Other))
@@ -364,10 +421,12 @@ mod tests {
         assert_eq!(bad_table.run_state(bad_table.run_by_uuid(&bad_id).unwrap()), NodeState::Active);
 
         let preset_wait = NodeWaitInfo {
-            wait_reason: "needs_authority: prelinked".into(),
-            wait_owner: "authority".into(),
+            wait_cause: crate::orchestration::types::WaitReason::NeedsAuthority,
+            wait_detail: "prelinked".into(),
+            wait_owner: crate::orchestration::types::WaitOwner::Human("owner".into()),
             release_event: "signal_ready".into(),
             return_point: "merge".into(),
+            resume_state: crate::orchestration::core_sm::ResumeState::Active,
             needs_you_id: Some("needs-you-5".into()),
         };
         let preset_parked =

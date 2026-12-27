@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Code-only phase. Wake payload persistence in the single core-state.json snapshot, the 32-record-per-Node history/release cap, and explicit expired-confirmation rejection are implemented in the working tree. Cargo build/check/test and OpenRPC schema regeneration were intentionally not run, so every task remains TODO until serial Cargo validation and independent review pass.
 
 * TODO Gate rejects undefined actions that have no named adjudicator
 :PROPERTIES:

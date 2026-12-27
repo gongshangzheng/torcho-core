@@ -143,6 +143,7 @@ fn get_and_wait_project_pending_decisions_and_reject_identity_aliases() {
     let waited = conn.call(4, "run.wait", json!({"run_id": "run1", "attempt": 1, "timeout": 0.2}));
     let wait = waited.get("result").unwrap_or_else(|| panic!("run.wait failed: {waited}"));
     assert_eq!(wait["ended"], true, "{wait}");
+    assert_eq!(wait["run"]["park_reason"]["wait_cause"], "decision_pending", "{wait}");
     assert!(wait["wait_reason"].as_str().unwrap().contains("decision_pending"), "{wait}");
     assert_eq!(wait["decision_pending"]["question_id"], "q1", "{wait}");
     assert_eq!(wait["decision_pending"]["needs_you_id"], "needs-you-1", "{wait}");

@@ -8,13 +8,16 @@ use super::handles::{resolve_agent, resolve_node};
 use crate::api::types::{
     DecisionAnswerParams, DecisionAnswerResult, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams,
     DecisionStatusResult, DecisionTickItem, DecisionTickParams, DecisionTickResult, DecisionTreePutParams,
-    DecisionTreePutResult, GroupClaimParams, GroupClaimResult, GroupCreateParams, GroupView,
+    DecisionTreePutResult, GroupClaimParams, GroupClaimResult, GroupCreateParams, GroupView, NodeAttentionResult,
+    NodeBlockParams, NodeConfirmScopeParams, NodeConfirmScopeResult, NodePauseParams, NodeRecordReleaseParams,
+    NodeRequirementsChangedParams, NodeResumeParams,
 };
 use crate::orchestration::collab::{
     ClaimAffinityInput, CreateGroupSpec, check_claim_board_affinity, create_group, validate_claim_board_claim,
 };
-use crate::orchestration::core_store::AdmissionTx;
+use crate::orchestration::core_store::{AdmissionTx, ConfirmationStatus};
 use crate::orchestration::identity;
+use crate::orchestration::types::{ReleaseKind, ScopeConfirmation, WaitOwner};
 use crate::rpc::RpcError;
 use std::collections::BTreeSet;
 
@@ -47,6 +50,142 @@ fn check_core_ready(st: &crate::runtime::State) -> Result<(), RpcError> {
         return Err(err.clone());
     }
     Ok(())
+}
+
+fn node_attention_in(st: &crate::runtime::State, node_uuid: &str) -> Result<NodeAttentionResult, RpcError> {
+    let node = st
+        .orchestration
+        .core
+        .state()
+        .nodes
+        .get(node_uuid)
+        .ok_or_else(|| RpcError::new("not_found", format!("node {node_uuid} not found"), "check node_uuid"))?;
+    Ok(NodeAttentionResult {
+        node_uuid: node.node_uuid.clone(),
+        node_state: node.state,
+        wait: node.wait.clone(),
+        pause_records: st.orchestration.core.pause_records_for(&node.node_uuid),
+        release_records: st.orchestration.core.release_records_for(&node.node_uuid),
+        wake_payloads: st.orchestration.core.wake_payloads_for(&node.node_uuid),
+    })
+}
+
+pub(in crate::api) async fn node_pause(core: Ctx<'_>, p: NodePauseParams) -> Result<NodeAttentionResult, RpcError> {
+    require_coordinator(core, p.coordinator_token.as_deref())?;
+    let owner = WaitOwner::parse(&p.wait_owner)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
+    st.orchestration.core.apply_human_pause(&node_uuid, &owner, p.reason.as_deref().unwrap_or(""), now)?;
+    st.orchestration.save_core_state()?;
+    node_attention_in(&st, &node_uuid)
+}
+
+pub(in crate::api) async fn node_requirements_changed(
+    core: Ctx<'_>,
+    p: NodeRequirementsChangedParams,
+) -> Result<NodeAttentionResult, RpcError> {
+    require_coordinator(core, p.coordinator_token.as_deref())?;
+    let owner = WaitOwner::parse(&p.wait_owner)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
+    st.orchestration.core.apply_requirements_change(&node_uuid, &owner, p.detail.as_deref().unwrap_or(""), now)?;
+    st.orchestration.save_core_state()?;
+    node_attention_in(&st, &node_uuid)
+}
+
+pub(in crate::api) async fn node_block(core: Ctx<'_>, p: NodeBlockParams) -> Result<NodeAttentionResult, RpcError> {
+    require_coordinator(core, p.coordinator_token.as_deref())?;
+    let owner = WaitOwner::parse(&p.wait_owner)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
+    st.orchestration.core.apply_block(
+        &node_uuid,
+        p.wait_cause,
+        &owner,
+        &p.wait_detail,
+        &p.return_point,
+        p.wake,
+        now,
+    )?;
+    st.orchestration.save_core_state()?;
+    node_attention_in(&st, &node_uuid)
+}
+
+pub(in crate::api) async fn node_confirm_scope(
+    core: Ctx<'_>,
+    p: NodeConfirmScopeParams,
+) -> Result<NodeConfirmScopeResult, RpcError> {
+    require_coordinator(core, p.coordinator_token.as_deref())?;
+    let confirmer = WaitOwner::parse(&p.confirmer)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
+    let confirmation = ScopeConfirmation {
+        token: p.token,
+        node_uuid,
+        scope_version: p.scope_version,
+        confirmer,
+        confirmed_ms: now,
+        expires_at_ms: p.expires_at_ms.unwrap_or_else(|| now.saturating_add(3_600_000)),
+        status: ConfirmationStatus::Active,
+        expired_ms: None,
+        consumed_ms: None,
+    };
+    st.orchestration.core.record_scope_confirmation(confirmation.clone())?;
+    st.orchestration.save_core_state()?;
+    Ok(NodeConfirmScopeResult { confirmation })
+}
+
+pub(in crate::api) async fn node_resume(core: Ctx<'_>, p: NodeResumeParams) -> Result<NodeAttentionResult, RpcError> {
+    require_coordinator(core, p.coordinator_token.as_deref())?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
+    let resumed = st.orchestration.core.resume_paused_node(&node_uuid, p.confirmation_token.as_deref(), now);
+    st.orchestration.save_core_state()?;
+    resumed?;
+    node_attention_in(&st, &node_uuid)
+}
+
+pub(in crate::api) async fn node_record_release(
+    core: Ctx<'_>,
+    p: NodeRecordReleaseParams,
+) -> Result<NodeAttentionResult, RpcError> {
+    require_coordinator(core, p.coordinator_token.as_deref())?;
+    let event = match p.event.as_str() {
+        "info_supplied" => ReleaseKind::InfoSupplied,
+        "signoff_granted" => ReleaseKind::SignoffGranted,
+        "signoff_rejected" => ReleaseKind::SignoffRejected,
+        "authority_consumed" => ReleaseKind::AuthorityConsumed,
+        "scope_confirmed" => ReleaseKind::ScopeConfirmed,
+        "resumed" => ReleaseKind::Resumed,
+        other => {
+            return Err(RpcError::invalid_params(format!(
+                "unknown release event {other:?}; expected info_supplied, signoff_granted, signoff_rejected, or authority_consumed"
+            )));
+        }
+    };
+    if matches!(event, ReleaseKind::ScopeConfirmed | ReleaseKind::Resumed) {
+        return Err(RpcError::invalid_params(
+            "scope confirmations use node.confirm_scope and resumes are recorded when the node resumes",
+        ));
+    }
+    let principal = WaitOwner::parse(&p.principal)?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
+    st.orchestration.core.record_release_event(&node_uuid, event, &principal, now)?;
+    st.orchestration.save_core_state()?;
+    node_attention_in(&st, &node_uuid)
 }
 
 pub(in crate::api) async fn decision_tree_put(

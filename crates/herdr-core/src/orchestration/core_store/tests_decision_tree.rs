@@ -2,12 +2,13 @@ use super::tests::{agent, node, scratch};
 use super::*;
 use crate::orchestration::authority::Principal;
 use crate::orchestration::core_sm::{
-    KIND_DECISION_PENDING, NodeEvent, NodeTransitionContext, NodeWaitInfo, apply_node_event,
+    KIND_DECISION_PENDING, NodeEvent, NodeTransitionContext, NodeWaitInfo, ResumeState, apply_node_event,
 };
 use crate::orchestration::core_store::decision_tree::{DecisionStatus, DecisionTickOutcome};
 use crate::orchestration::decision_tree::{
     DecisionCursor, DecisionTree, KIND_DECISION_TREE_CYCLE, LeafAction, NextTarget, QuestionNode,
 };
+use crate::orchestration::types::{WaitOwner, WaitReason};
 
 fn decision_tree_fixture() -> DecisionTree {
     let question = |id: &str, prompt: &str, pairs: Vec<(&str, NextTarget)>| QuestionNode {
@@ -99,10 +100,12 @@ fn decision_start_suspends_the_active_node_and_rejects_bad_starts() {
     assert_eq!(row.revision, 1);
     assert_eq!(row.decision_cursor, Some(cursor));
     let wait = row.wait.as_ref().unwrap();
-    assert_eq!(wait.wait_reason, "decision_pending: triage/q1");
-    assert_eq!(wait.wait_owner, "human:owner-1");
+    assert_eq!(wait.wait_cause, WaitReason::DecisionPending);
+    assert_eq!(wait.wait_detail, "triage/q1");
+    assert_eq!(wait.wait_owner, WaitOwner::Human("owner-1".into()));
     assert_eq!(wait.release_event, "signal_ready");
     assert_eq!(wait.return_point, "decision_tree");
+    assert_eq!(wait.resume_state, ResumeState::Active);
 
     assert_eq!(store.start_decision("n1", "triage", &owner, 1_000, 30_000).unwrap_err().kind, KIND_INVALID_TRANSITION);
     assert_eq!(store.start_decision("n2", "triage", &owner, 1_000, 30_000).unwrap_err().kind, KIND_INVALID_TRANSITION);
@@ -155,8 +158,9 @@ fn decision_start_with_complete_path_executes_the_leaf_action_immediately() {
     assert_eq!(row.state, NodeState::Waiting);
     assert!(row.decision_cursor.is_none());
     let wait = row.wait.as_ref().unwrap();
-    assert_eq!(wait.wait_reason, "needs_authority: escalate");
-    assert_eq!(wait.wait_owner, "human:owner-1");
+    assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(wait.wait_detail, "escalate");
+    assert_eq!(wait.wait_owner, WaitOwner::Human("owner-1".into()));
     assert_eq!(wait.return_point, "decision_tree:triage:go_deeper/ask_owner");
 }
 
@@ -193,8 +197,9 @@ fn decision_start_with_invalid_or_partial_path_parks_at_the_first_unresolved_nod
         assert_eq!(row.revision, 1 + chosen_path.len() as u64, "{path}");
         assert_eq!(row.decision_cursor, Some(cursor), "{path}");
         let wait = row.wait.as_ref().unwrap();
-        assert_eq!(wait.wait_reason, format!("decision_pending: triage/{question_id}"), "{path}");
-        assert_eq!(wait.wait_owner, "human:owner-1", "{path}");
+        assert_eq!(wait.wait_cause, WaitReason::DecisionPending, "{path}");
+        assert_eq!(wait.wait_detail, format!("triage/{question_id}"), "{path}");
+        assert_eq!(wait.wait_owner, WaitOwner::Human("owner-1".into()), "{path}");
         assert_eq!(wait.return_point, "decision_tree", "{path}");
     }
 
@@ -220,7 +225,7 @@ fn decision_answer_advances_the_question_and_keeps_the_node_waiting() {
     );
     let row = store.state().nodes["n1"].clone();
     assert_eq!(row.state, NodeState::Waiting);
-    assert_eq!(row.wait.as_ref().unwrap().wait_reason, "decision_pending: triage/q2");
+    assert_eq!(row.wait.as_ref().unwrap().wait_detail, "triage/q2");
     assert_eq!(row.decision_cursor.as_ref().unwrap().current_question_id, "q2");
     assert_eq!(row.decision_cursor.as_ref().unwrap().chosen_path, vec!["go_deeper".to_string()]);
 
@@ -291,12 +296,13 @@ fn decision_leaf_actions_map_to_continue_replan_cancel_and_escalate() {
     assert_eq!(row.state, NodeState::Waiting);
     assert!(row.decision_cursor.is_none());
     let wait = row.wait.as_ref().unwrap();
-    assert_eq!(wait.wait_reason, "needs_authority: owner must decide");
-    assert_eq!(wait.wait_owner, "human:owner-1");
+    assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(wait.wait_detail, "owner must decide");
+    assert_eq!(wait.wait_owner, WaitOwner::Human("owner-1".into()));
     assert_eq!(wait.return_point, "decision_tree:triage:go_deeper/ask_owner");
 
     let (store, _) = leaf("ask_owner", None);
-    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_reason, "needs_authority: escalate");
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_detail, "escalate");
 }
 
 #[test]
@@ -314,8 +320,9 @@ fn escalate_decision_rewrites_wait_and_returns_the_recovery_payload() {
     assert_eq!(row.state, NodeState::Waiting);
     assert!(row.decision_cursor.is_none());
     let wait = row.wait.as_ref().unwrap();
-    assert_eq!(wait.wait_reason, "needs_authority: needs approval");
-    assert_eq!(wait.wait_owner, "human:boss");
+    assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(wait.wait_detail, "needs approval");
+    assert_eq!(wait.wait_owner, WaitOwner::Human("boss".into()));
     assert_eq!(wait.return_point, "decision_tree:triage:go_deeper");
     assert_eq!(wait.needs_you_id.as_deref(), Some("needs-you-1"));
     assert_eq!(store.node_uuid_by_needs_you_id("needs-you-1").unwrap().as_deref(), Some("n1"));
@@ -333,7 +340,7 @@ fn escalate_decision_rewrites_wait_and_returns_the_recovery_payload() {
     );
     assert_eq!(store.escalate_decision("n1", &Principal::Agent(" ".into()), "why").unwrap_err().kind, "invalid_params");
     store.escalate_decision("n1", &Principal::Human("boss".into()), "why").unwrap();
-    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_reason, "needs_authority: why");
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_detail, "why");
 }
 
 #[test]
@@ -362,8 +369,9 @@ fn tick_decision_converges_expired_cursors_in_node_order_and_is_idempotent() {
     assert_eq!(row.state, NodeState::Waiting);
     assert!(row.decision_cursor.is_none());
     let wait = row.wait.as_ref().unwrap();
-    assert_eq!(wait.wait_reason, "needs_authority: timeout");
-    assert_eq!(wait.wait_owner, "human:owner-1");
+    assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(wait.wait_detail, "timeout");
+    assert_eq!(wait.wait_owner, WaitOwner::Human("owner-1".into()));
     assert_eq!(wait.return_point, "decision_tree:triage:");
     assert_eq!(wait.needs_you_id.as_deref(), Some("needs-you-1"));
     assert_eq!(store.state().nodes["n2"].wait.as_ref().unwrap().needs_you_id.as_deref(), Some("needs-you-2"));
@@ -442,10 +450,28 @@ fn load_and_transactions_reject_invalid_persisted_trees_and_broken_cursors() {
     broken_cases.push((BTreeMap::from([("triage".into(), decision_tree_fixture())]), active_cursor));
 
     let mut unknown_tree = node("n1", NodeState::Waiting);
+    unknown_tree.wait = Some(NodeWaitInfo {
+        wait_cause: WaitReason::DecisionPending,
+        wait_detail: "triage/q1".into(),
+        wait_owner: WaitOwner::Human("owner".into()),
+        release_event: "signal_ready".into(),
+        return_point: "decision_tree".into(),
+        resume_state: ResumeState::Active,
+        needs_you_id: None,
+    });
     unknown_tree.decision_cursor = Some(cursor.clone());
     broken_cases.push((BTreeMap::new(), unknown_tree));
 
     let mut unknown_question = node("n1", NodeState::Waiting);
+    unknown_question.wait = Some(NodeWaitInfo {
+        wait_cause: WaitReason::DecisionPending,
+        wait_detail: "triage/q9".into(),
+        wait_owner: WaitOwner::Human("owner".into()),
+        release_event: "signal_ready".into(),
+        return_point: "decision_tree".into(),
+        resume_state: ResumeState::Active,
+        needs_you_id: None,
+    });
     unknown_question.decision_cursor = Some(DecisionCursor { current_question_id: "q9".into(), ..cursor.clone() });
     broken_cases.push((BTreeMap::from([("triage".into(), decision_tree_fixture())]), unknown_question));
 
@@ -494,10 +520,12 @@ fn needs_you_id_persists_monotonically_and_load_rejects_invalid_or_duplicate_lin
 
     let mut invalid_row = node("n1", NodeState::Waiting);
     invalid_row.wait = Some(NodeWaitInfo {
-        wait_reason: "needs_authority: broken".into(),
-        wait_owner: "human:owner".into(),
+        wait_cause: WaitReason::NeedsAuthority,
+        wait_detail: "broken".into(),
+        wait_owner: WaitOwner::Human("owner".into()),
         release_event: "signal_ready".into(),
         return_point: "test".into(),
+        resume_state: ResumeState::Active,
         needs_you_id: Some("ny-1".into()),
     });
     let invalid_state = CoreStateFile {
@@ -511,10 +539,12 @@ fn needs_you_id_persists_monotonically_and_load_rejects_invalid_or_duplicate_lin
     let make_waiting = |uuid: &str| {
         let mut row = node(uuid, NodeState::Waiting);
         row.wait = Some(NodeWaitInfo {
-            wait_reason: "needs_authority: dup".into(),
-            wait_owner: "human:owner".into(),
+            wait_cause: WaitReason::NeedsAuthority,
+            wait_detail: "dup".into(),
+            wait_owner: WaitOwner::Human("owner".into()),
             release_event: "signal_ready".into(),
             return_point: "test".into(),
+            resume_state: ResumeState::Active,
             needs_you_id: Some("needs-you-7".into()),
         });
         row

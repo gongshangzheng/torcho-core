@@ -1,7 +1,9 @@
 //! Property and regression checks over `core_sm` (`NodeState`, `AgentState`,
 //! `GroupState`), `core_store` (`core-state.json`), and orchestration utilities.
 
-use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeTransitionContext, NodeWaitInfo, transition_node};
+use crate::orchestration::core_sm::{
+    NodeEvent, NodeState, NodeTransitionContext, NodeWaitInfo, ResumeState, transition_node,
+};
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::graph::{self, Claim, HeldBy, Leaf, Pattern, Scope};
 use crate::orchestration::run::gate::{self, GateInputs};
@@ -9,6 +11,7 @@ use crate::orchestration::run::recover::{self, Facts as RecoverFacts, Line};
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, AcceptanceOutcome, TerminalObservation};
 use crate::orchestration::run::{ReclaimPolicy, sample_record};
+use crate::orchestration::types::{ReleaseKind, ReleaseRecord, WaitOwner, WaitReason};
 use crate::runtime::{Core, holding_state_lock};
 use crate::terminals::{NewTerminal, Registry};
 use serde_json::json;
@@ -24,6 +27,12 @@ fn scratch(tag: &str) -> PathBuf {
 #[test]
 fn transition_matrix_is_closed_and_refusals_do_not_mutate() {
     let default_ctx = NodeTransitionContext::default();
+    let resume_state = |state| match state {
+        NodeState::Pending => ResumeState::Pending,
+        NodeState::Ready => ResumeState::Ready,
+        NodeState::Verifying => ResumeState::Verifying,
+        _ => ResumeState::Active,
+    };
     for state in NodeState::ALL {
         for event in NodeEvent::ALL {
             let record = sample_record(state);
@@ -35,12 +44,34 @@ fn transition_matrix_is_closed_and_refusals_do_not_mutate() {
                     queue_membership_count: 1,
                     ..default_ctx.clone()
                 },
-                (NodeState::Active, NodeEvent::Block) => NodeTransitionContext {
+                (NodeState::Ready, NodeEvent::ClaimBoardClaim) => {
+                    NodeTransitionContext { claim_board_valid: true, ..default_ctx.clone() }
+                }
+                (NodeState::Ready | NodeState::Active | NodeState::Verifying, NodeEvent::Block) => {
+                    NodeTransitionContext {
+                        wait_info: Some(NodeWaitInfo {
+                            wait_cause: WaitReason::NeedsAuthority,
+                            wait_detail: "test".into(),
+                            wait_owner: WaitOwner::Human("owner".into()),
+                            release_event: "signal_ready".into(),
+                            return_point: "decide".into(),
+                            resume_state: resume_state(state),
+                            needs_you_id: None,
+                        }),
+                        ..default_ctx.clone()
+                    }
+                }
+                (
+                    NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Verifying,
+                    NodeEvent::HumanPause | NodeEvent::RequirementsChanged,
+                ) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {
-                        wait_reason: "needs_authority".into(),
-                        wait_owner: "owner".into(),
+                        wait_cause: WaitReason::PausedByHuman,
+                        wait_detail: "paused".into(),
+                        wait_owner: WaitOwner::Human("owner".into()),
                         release_event: "signal_ready".into(),
-                        return_point: "decide".into(),
+                        return_point: "pause".into(),
+                        resume_state: resume_state(state),
                         needs_you_id: None,
                     }),
                     ..default_ctx.clone()
@@ -51,9 +82,20 @@ fn transition_matrix_is_closed_and_refusals_do_not_mutate() {
                 (NodeState::Active, NodeEvent::ExecutorLost) => {
                     NodeTransitionContext { queue_entry_token_matches: true, ..default_ctx.clone() }
                 }
-                (NodeState::Waiting, NodeEvent::SignalReady) => {
-                    NodeTransitionContext { release_condition_revalidated: true, ..default_ctx.clone() }
-                }
+                (NodeState::Waiting, NodeEvent::SignalReady) => NodeTransitionContext {
+                    wait_info: Some(NodeWaitInfo {
+                        wait_cause: WaitReason::NeedsAuthority,
+                        wait_detail: "test".into(),
+                        wait_owner: WaitOwner::Human("owner".into()),
+                        release_event: "signal_ready".into(),
+                        return_point: "test".into(),
+                        resume_state: ResumeState::Active,
+                        needs_you_id: None,
+                    }),
+                    release_condition_revalidated: true,
+                    release_record_matches: true,
+                    ..default_ctx.clone()
+                },
                 (NodeState::Verifying, NodeEvent::VerificationPassed) => {
                     NodeTransitionContext { actor_agent_uuid: Some("verifier".into()), ..default_ctx.clone() }
                 }
@@ -62,6 +104,19 @@ fn transition_matrix_is_closed_and_refusals_do_not_mutate() {
             let pure = transition_node(state, event, &ctx);
             let mut store = CoreStore::empty();
             crate::orchestration::run::test_add_run(&mut store, record.clone(), state);
+            if state == NodeState::Waiting
+                && let Some(wait) = store.state().nodes[&record.node_uuid].wait.as_ref()
+            {
+                store.push_release_record(
+                    &record.node_uuid,
+                    ReleaseRecord {
+                        event: ReleaseKind::AuthorityConsumed,
+                        principal: wait.wait_owner.clone(),
+                        wait_id: wait.wait_id(&record.node_uuid),
+                        recorded_ms: 1_000,
+                    },
+                );
+            }
             let before = serde_json::to_value(&record).unwrap();
             let observed = Observed { now_ms: 2000, ctx, ..Default::default() };
             let applied = transition::apply(&mut store, &record.run_id, record.attempt, event, &observed);

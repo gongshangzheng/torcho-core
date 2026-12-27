@@ -165,6 +165,7 @@ fn every_api_method_has_a_command_or_is_api_only() {
             || method.starts_with("decision.")
             || method.starts_with("group.")
             || method.starts_with("handoff.")
+            || method.starts_with("node.")
             || method.starts_with("barrier.")
             || method.starts_with("dispatch.")
             || method.starts_with("session.")

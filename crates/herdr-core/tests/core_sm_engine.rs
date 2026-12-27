@@ -10,7 +10,7 @@ use herdr_core::orchestration::core_sm::{
     AgentEvent, AgentRow, AgentState, AgentTransitionContext, AgentWindowMode, CollaborationSignals, GroupMode,
     GroupState, KIND_ACCEPTANCE_REQUIRED, KIND_INVALID_TRANSITION, KIND_PARENT_INTEGRITY, KIND_RESERVATION_CONFLICT,
     KIND_REVISION_CONFLICT, KIND_SELF_VERIFICATION_DENIED, KIND_STALE_INTENT, NodeEvent, NodeRow, NodeState,
-    NodeTransitionContext, NodeWaitInfo, apply_node_event, transition_agent, transition_node,
+    NodeTransitionContext, NodeWaitInfo, ResumeState, apply_node_event, transition_agent, transition_node,
 };
 use herdr_core::orchestration::core_store::{
     AdmissionTx, AgentExitTx, CORE_STATE_FILE, CoreStateFile, CoreStore, DispatchStartTx, FORMAT_VERSION,
@@ -19,6 +19,7 @@ use herdr_core::orchestration::core_store::{
 };
 use herdr_core::orchestration::sandbox::EnforcementState;
 use herdr_core::orchestration::swarm::BoardId;
+use herdr_core::orchestration::types::{WaitOwner, WaitReason};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -95,6 +96,12 @@ fn full_node_agent_group_conformance_matrices() {
     assert!(node_json.get("generation").is_none());
 
     let default_node_ctx = NodeTransitionContext::default();
+    let resume_state = |state| match state {
+        NodeState::Pending => ResumeState::Pending,
+        NodeState::Ready => ResumeState::Ready,
+        NodeState::Verifying => ResumeState::Verifying,
+        _ => ResumeState::Active,
+    };
     let mut node_allowed = 0usize;
     for state in NodeState::ALL {
         for event in NodeEvent::ALL {
@@ -106,12 +113,34 @@ fn full_node_agent_group_conformance_matrices() {
                     queue_membership_count: 1,
                     ..default_node_ctx.clone()
                 },
-                (NodeState::Active, NodeEvent::Block) => NodeTransitionContext {
+                (NodeState::Ready, NodeEvent::ClaimBoardClaim) => {
+                    NodeTransitionContext { claim_board_valid: true, ..default_node_ctx.clone() }
+                }
+                (NodeState::Ready | NodeState::Active | NodeState::Verifying, NodeEvent::Block) => {
+                    NodeTransitionContext {
+                        wait_info: Some(NodeWaitInfo {
+                            wait_cause: WaitReason::NeedsAuthority,
+                            wait_detail: "approval".into(),
+                            wait_owner: WaitOwner::Agent("owner".into()),
+                            release_event: "signal_ready".into(),
+                            return_point: "apply".into(),
+                            resume_state: resume_state(state),
+                            needs_you_id: None,
+                        }),
+                        ..default_node_ctx.clone()
+                    }
+                }
+                (
+                    NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Verifying,
+                    NodeEvent::HumanPause | NodeEvent::RequirementsChanged,
+                ) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {
-                        wait_reason: "needs_authority".into(),
-                        wait_owner: "agent:owner".into(),
+                        wait_cause: WaitReason::PausedByHuman,
+                        wait_detail: "paused".into(),
+                        wait_owner: WaitOwner::Human("owner".into()),
                         release_event: "signal_ready".into(),
-                        return_point: "apply".into(),
+                        return_point: "pause".into(),
+                        resume_state: resume_state(state),
                         needs_you_id: None,
                     }),
                     ..default_node_ctx.clone()
@@ -122,9 +151,20 @@ fn full_node_agent_group_conformance_matrices() {
                 (NodeState::Active, NodeEvent::ExecutorLost) => {
                     NodeTransitionContext { queue_entry_token_matches: true, ..default_node_ctx.clone() }
                 }
-                (NodeState::Waiting, NodeEvent::SignalReady) => {
-                    NodeTransitionContext { release_condition_revalidated: true, ..default_node_ctx.clone() }
-                }
+                (NodeState::Waiting, NodeEvent::SignalReady) => NodeTransitionContext {
+                    wait_info: Some(NodeWaitInfo {
+                        wait_cause: WaitReason::NeedsAuthority,
+                        wait_detail: "approval".into(),
+                        wait_owner: WaitOwner::Agent("owner".into()),
+                        release_event: "signal_ready".into(),
+                        return_point: "apply".into(),
+                        resume_state: ResumeState::Active,
+                        needs_you_id: None,
+                    }),
+                    release_condition_revalidated: true,
+                    release_record_matches: true,
+                    ..default_node_ctx.clone()
+                },
                 (NodeState::Verifying, NodeEvent::VerificationPassed) => {
                     NodeTransitionContext { actor_agent_uuid: Some("verifier-1".into()), ..default_node_ctx.clone() }
                 }
@@ -136,7 +176,7 @@ fn full_node_agent_group_conformance_matrices() {
             }
         }
     }
-    assert_eq!(node_allowed, 15);
+    assert_eq!(node_allowed, 29);
 
     let mut verify_node = node("n-verify", NodeState::Active);
     verify_node.code_writers.insert("writer-1".into());

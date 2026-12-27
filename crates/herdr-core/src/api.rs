@@ -362,6 +362,24 @@ methods! { Ctx<'_>;
     "decision.status" => orchestration::decision_status, DecisionStatusParams => DecisionStatusResult,
         "Return the node's cursor and the single-line pending_hint, or neither once the cursor has converged.",
         errors ["not_found", "recovery_required", "internal"];
+    "node.pause" => orchestration::node_pause, NodePauseParams => NodeAttentionResult,
+        "Pause a non-terminal node through HumanPause, recording the typed human owner and resume state. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "node.requirements_changed" => orchestration::node_requirements_changed, NodeRequirementsChangedParams => NodeAttentionResult,
+        "Record a human requirements-change pause on a node, preserving its resume state and append-only audit record. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "node.block" => orchestration::node_block, NodeBlockParams => NodeAttentionResult,
+        "Park a Ready, Active, or Verifying node in Waiting with a typed wait cause, typed owner, resume state, and optional five-field wake payload. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "node.confirm_scope" => orchestration::node_confirm_scope, NodeConfirmScopeParams => NodeConfirmScopeResult,
+        "Record an append-only human scope confirmation token for a paused node; a newer scope version expires older active confirmations. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "recovery_required", "internal"];
+    "node.resume" => orchestration::node_resume, NodeResumeParams => NodeAttentionResult,
+        "Resume a paused node after revalidating its matching release evidence; expired or consumed confirmation tokens are rejected explicitly. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "invalid_transition", "confirmation_expired", "confirmation_not_found", "recovery_required", "internal"];
+    "node.record_release" => orchestration::node_record_release, NodeRecordReleaseParams => NodeAttentionResult,
+        "Append an authorization release record for a node wait without changing node state. Resumed and scope-confirmed records are machine-written. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "invalid_transition", "self_verification_denied", "recovery_required", "internal"];
     "group.create" => orchestration::group_create, GroupCreateParams => GroupView,
         "Create a mode-bound Group; claim_board and best_of_n require an objective acceptance_gate. Requires coordinator credentials.",
         errors ["role_denied", "owner_required", "acceptance_required", "invalid_transition", "internal"];

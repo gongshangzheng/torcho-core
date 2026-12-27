@@ -2,12 +2,13 @@
 //! Idempotent by construction and never verifies evidence.
 
 use crate::orchestration::barrier::Barrier;
-use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
+use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo, ResumeState};
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::run::parking::park_cause;
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
 use crate::orchestration::run::{Outcome, ParkCause, Run, Survival, make_handover};
+use crate::orchestration::types::{RecoveryOwner, WaitOwner, WaitReason};
 use crate::orchestration::workspace;
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
@@ -179,10 +180,16 @@ fn wait_orphaned(runs: &mut CoreStore, record: &Run, detail: &str, now_ms: u64) 
         return Ok(record.clone());
     }
     let wait_info = NodeWaitInfo {
-        wait_reason: format!("orphaned_observed: {detail}"),
-        wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "parent".into()),
+        wait_cause: WaitReason::OrphanedObserved,
+        wait_detail: detail.to_string(),
+        wait_owner: WaitOwner::RecoveryOwner(if record.parent_terminal.is_some() {
+            RecoveryOwner::Parent
+        } else {
+            RecoveryOwner::Authority
+        }),
         release_event: "cancel".into(),
         return_point: "orphan_converge".into(),
+        resume_state: ResumeState::Active,
         needs_you_id: None,
     };
     let observed = Observed::with_wait(now_ms, wait_info, ParkCause::OrphanedObserved);
@@ -197,10 +204,12 @@ fn wait_unknown(runs: &mut CoreStore, record: &Run, facts: &Facts<'_>, detail: &
     let cause =
         terminal.and_then(|t| park_cause(record, Some(t), line_connected(facts, record))).unwrap_or(ParkCause::Other);
     let wait_info = NodeWaitInfo {
-        wait_reason: format!("needs_authority: recovery classified unknown: {detail}"),
-        wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
+        wait_cause: WaitReason::NeedsAuthority,
+        wait_detail: format!("recovery classified unknown: {detail}"),
+        wait_owner: runs.wait_owner_for_parent(record),
         release_event: "signal_ready".into(),
         return_point: "recover".into(),
+        resume_state: ResumeState::Active,
         needs_you_id: None,
     };
     let observed = Observed::with_wait(facts.now_ms, wait_info, cause);
@@ -220,12 +229,14 @@ fn wait_unfinished_chain(runs: &mut CoreStore, record: &Run, facts: &Facts<'_>) 
     let verified = record.chain_verified_count();
     let total = record.chain.as_ref().map_or(0, |chain| chain.steps.len());
     let wait_info = NodeWaitInfo {
-        wait_reason: format!(
-            "needs_authority: chain_restart: recovery found an unfinished chain with {verified} of {total} steps verified"
+        wait_cause: WaitReason::NeedsAuthority,
+        wait_detail: format!(
+            "chain_restart: recovery found an unfinished chain with {verified} of {total} steps verified"
         ),
-        wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
+        wait_owner: runs.wait_owner_for_parent(record),
         release_event: "signal_ready".into(),
         return_point: "chain".into(),
+        resume_state: ResumeState::Active,
         needs_you_id: None,
     };
     let observed = Observed::with_wait(facts.now_ms, wait_info, ParkCause::Other);

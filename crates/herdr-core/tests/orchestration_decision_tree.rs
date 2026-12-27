@@ -201,7 +201,8 @@ fn node_cannot_advance_while_a_question_is_pending_and_the_hint_is_one_line() {
     )
     .unwrap();
     assert_eq!(on_disk["nodes"][NODE]["state"], "waiting", "{on_disk}");
-    assert_eq!(on_disk["nodes"][NODE]["wait"]["wait_reason"], "decision_pending: triage/q1", "{on_disk}");
+    assert_eq!(on_disk["nodes"][NODE]["wait"]["wait_cause"], "decision_pending", "{on_disk}");
+    assert_eq!(on_disk["nodes"][NODE]["wait"]["wait_detail"], "triage/q1", "{on_disk}");
 
     let advanced = conn.call(
         6,
@@ -268,7 +269,8 @@ fn three_exits_cover_leaf_actions_explicit_escalate_and_default_timeout() {
     assert_eq!(escalated["result"]["leaf_action"], "escalate", "{escalated}");
     assert_eq!(escalated["result"]["node_state"], "waiting", "{escalated}");
     let on_disk = read_node(&s);
-    assert_eq!(on_disk["wait"]["wait_reason"], "needs_authority: needs a signature", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_cause"], "needs_authority", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_detail"], "needs a signature", "{on_disk}");
     assert_eq!(on_disk["wait"]["wait_owner"], "human:can", "{on_disk}");
     assert_eq!(on_disk["wait"]["return_point"], "decision_tree:triage:keep-shape/ask_can", "{on_disk}");
 
@@ -295,7 +297,8 @@ fn three_exits_cover_leaf_actions_explicit_escalate_and_default_timeout() {
     assert_eq!(ticked["result"]["converged"][0]["node_uuid"], NODE, "{ticked}");
     assert_eq!(ticked["result"]["converged"][0]["action"], "escalate", "{ticked}");
     let on_disk = read_node(&s);
-    assert_eq!(on_disk["wait"]["wait_reason"], "needs_authority: timeout", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_cause"], "needs_authority", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_detail"], "timeout", "{on_disk}");
     assert_eq!(on_disk["wait"]["wait_owner"], "human:can", "{on_disk}");
     assert_eq!(on_disk["wait"]["return_point"], "decision_tree:triage:", "{on_disk}");
     let again = conn.call(7, "decision.tick", json!({"now_ms": expires_at + 1, "coordinator_token": COORDINATOR}));
@@ -324,7 +327,8 @@ fn explicit_escalate_clears_the_cursor_and_keeps_recovery_data() {
     assert_eq!(escalated["result"]["cursor"], json!(null), "{escalated}");
     assert_eq!(escalated["result"]["needs_you_id"], "needs-you-1", "{escalated}");
     let on_disk = read_node(&s);
-    assert_eq!(on_disk["wait"]["wait_reason"], "needs_authority: owner must decide", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_cause"], "needs_authority", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_detail"], "owner must decide", "{on_disk}");
     assert_eq!(on_disk["wait"]["wait_owner"], "agent:22222222-2222-4222-8222-222222222222", "{on_disk}");
     assert_eq!(on_disk["wait"]["return_point"], "decision_tree:triage:keep-shape", "{on_disk}");
     assert_eq!(on_disk["wait"]["needs_you_id"], "needs-you-1", "{on_disk}");
@@ -384,7 +388,8 @@ fn decision_start_with_complete_path_executes_the_leaf_immediately() {
     assert_eq!(started["result"]["leaf_action"], "escalate", "{started}");
     assert_eq!(started["result"]["cursor"], json!(null), "{started}");
     let on_disk = read_node(&s);
-    assert_eq!(on_disk["wait"]["wait_reason"], "needs_authority: escalate", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_cause"], "needs_authority", "{on_disk}");
+    assert_eq!(on_disk["wait"]["wait_detail"], "escalate", "{on_disk}");
     assert_eq!(on_disk["wait"]["wait_owner"], "human:can", "{on_disk}");
     assert_eq!(on_disk["wait"]["return_point"], "decision_tree:triage:keep-shape/ask_can", "{on_disk}");
 }
@@ -423,7 +428,8 @@ fn decision_start_with_missing_invalid_or_partial_path_parks_at_the_first_unreso
         assert!(hint.starts_with(&format!("decision pending: triage/{question_id}")), "{path}: {hint}");
         let on_disk = read_node(&s);
         assert_eq!(on_disk["state"], "waiting", "{path}: {on_disk}");
-        assert_eq!(on_disk["wait"]["wait_reason"], format!("decision_pending: triage/{question_id}"), "{path}");
+        assert_eq!(on_disk["wait"]["wait_cause"], "decision_pending", "{path}");
+        assert_eq!(on_disk["wait"]["wait_detail"], format!("triage/{question_id}"), "{path}");
         assert_eq!(on_disk["decision_cursor"]["current_question_id"], question_id, "{path}");
         assert_eq!(on_disk["decision_cursor"]["chosen_path"], chosen_path, "{path}");
     }

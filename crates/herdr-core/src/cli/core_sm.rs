@@ -5,10 +5,12 @@ use super::orch::one;
 use super::{Out, call, to};
 use crate::api::{
     DecisionAnswerParams, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams, DecisionTickParams,
-    DecisionTreePutParams, GroupClaimParams, GroupCreateParams, SwarmJoinParams, SwarmMonitorParams,
-    SwarmPostParams, SwarmRosterParams, SwarmStateParams, SwarmWaitParams,
+    DecisionTreePutParams, GroupClaimParams, GroupCreateParams, NodeBlockParams, NodeConfirmScopeParams,
+    NodePauseParams, NodeRecordReleaseParams, NodeRequirementsChangedParams, NodeResumeParams, SwarmJoinParams,
+    SwarmMonitorParams, SwarmPostParams, SwarmRosterParams, SwarmStateParams, SwarmWaitParams,
 };
 use crate::orchestration::core_sm::GroupMode;
+use crate::orchestration::types::{WaitReason, WakeDraft};
 use crate::paths::Paths;
 use crate::rpc::RpcError;
 use clap::{Args, Subcommand};
@@ -128,6 +130,134 @@ pub(super) enum GroupCmd {
     Wait(SwarmWaitParams),
     /// Inspect the group board for stalls.
     Monitor(SwarmMonitorParams),
+}
+
+#[derive(Subcommand)]
+pub(super) enum NodeCmd {
+    /// Pause a non-terminal node through HumanPause with a typed human owner.
+    Pause(NodePauseArgs),
+    /// Record a human requirements-change pause on a node.
+    RequirementsChanged(NodeRequirementsChangedArgs),
+    /// Park a Ready, Active, or Verifying node in a typed wait.
+    Block(NodeBlockArgs),
+    /// Record an append-only human scope confirmation for a paused node.
+    ConfirmScope(NodeConfirmScopeArgs),
+    /// Append an authorization release record (info, sign-off, or authority) for a waiting node.
+    RecordRelease(NodeRecordReleaseArgs),
+    /// Resume a paused node after revalidating its release evidence.
+    Resume(NodeResumeArgs),
+}
+
+#[derive(Args)]
+pub(super) struct NodePauseArgs {
+    #[arg(long)]
+    pub node: String,
+    /// Human initiator recorded as wait_owner: human:<id>.
+    #[arg(long)]
+    pub owner: String,
+    #[arg(long)]
+    pub reason: Option<String>,
+    #[arg(long)]
+    pub now_ms: Option<u64>,
+    #[arg(long)]
+    pub verbose: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Args)]
+pub(super) struct NodeRequirementsChangedArgs {
+    #[arg(long)]
+    pub node: String,
+    /// Human initiator recorded as wait_owner: human:<id>.
+    #[arg(long)]
+    pub owner: String,
+    #[arg(long)]
+    pub detail: Option<String>,
+    #[arg(long)]
+    pub now_ms: Option<u64>,
+    #[arg(long)]
+    pub verbose: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Args)]
+pub(super) struct NodeBlockArgs {
+    #[arg(long)]
+    pub node: String,
+    /// needs_authority, decision_pending, needs_info, needs_signoff, paused_by_human, or orphaned_observed.
+    #[arg(long)]
+    pub cause: String,
+    /// Typed wait owner: human:<id>, agent:<uuid>, parent, or authority.
+    #[arg(long)]
+    pub owner: String,
+    #[arg(long, default_value = "")]
+    pub detail: String,
+    #[arg(long)]
+    pub return_point: String,
+    /// Optional JSON file holding a five-field WakeDraft.
+    #[arg(long)]
+    pub wake_file: Option<PathBuf>,
+    #[arg(long)]
+    pub now_ms: Option<u64>,
+    #[arg(long)]
+    pub verbose: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Args)]
+pub(super) struct NodeConfirmScopeArgs {
+    #[arg(long)]
+    pub node: String,
+    #[arg(long)]
+    pub token: String,
+    #[arg(long)]
+    pub scope_version: String,
+    /// Human confirmer: human:<id>.
+    #[arg(long)]
+    pub confirmer: String,
+    #[arg(long)]
+    pub expires_at_ms: Option<u64>,
+    #[arg(long)]
+    pub now_ms: Option<u64>,
+    #[arg(long)]
+    pub verbose: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Args)]
+pub(super) struct NodeResumeArgs {
+    #[arg(long)]
+    pub node: String,
+    #[arg(long)]
+    pub confirmation: Option<String>,
+    #[arg(long)]
+    pub now_ms: Option<u64>,
+    #[arg(long)]
+    pub verbose: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Args)]
+pub(super) struct NodeRecordReleaseArgs {
+    #[arg(long)]
+    pub node: String,
+    /// info_supplied, signoff_granted, signoff_rejected, or authority_consumed.
+    #[arg(long)]
+    pub event: String,
+    /// Principal recorded on the release as human:<id> or agent:<uuid>.
+    #[arg(long)]
+    pub principal: String,
+    #[arg(long)]
+    pub now_ms: Option<u64>,
+    #[arg(long)]
+    pub verbose: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
 }
 
 #[derive(Args)]
@@ -317,6 +447,114 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
         GroupCmd::State(p) => super::swarm::run(paths, super::swarm::SwarmCmd::State(p)),
         GroupCmd::Wait(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Wait(p)),
         GroupCmd::Monitor(p) => super::swarm::run(paths, super::swarm::SwarmCmd::Monitor(p)),
+    }
+}
+
+pub(super) fn run_node(paths: &Paths, action: NodeCmd) -> Result<Out, RpcError> {
+    match action {
+        NodeCmd::Pause(args) => semantic_one(
+            paths,
+            "node.pause",
+            to(&NodePauseParams {
+                node_uuid: args.node,
+                wait_owner: args.owner,
+                reason: args.reason,
+                now_ms: args.now_ms,
+                coordinator_token: args.coordinator_token,
+            }),
+            args.verbose,
+        ),
+        NodeCmd::RequirementsChanged(args) => semantic_one(
+            paths,
+            "node.requirements_changed",
+            to(&NodeRequirementsChangedParams {
+                node_uuid: args.node,
+                wait_owner: args.owner,
+                detail: args.detail,
+                now_ms: args.now_ms,
+                coordinator_token: args.coordinator_token,
+            }),
+            args.verbose,
+        ),
+        NodeCmd::Block(args) => {
+            let wake = match args.wake_file {
+                Some(path) => {
+                    let raw = std::fs::read_to_string(&path).map_err(|e| {
+                        RpcError::invalid_params(format!("cannot read wake file {}: {e}", path.display()))
+                    })?;
+                    Some(serde_json::from_str::<WakeDraft>(&raw).map_err(|e| {
+                        RpcError::invalid_params(format!("wake file {} is not a WakeDraft: {e}", path.display()))
+                    })?)
+                }
+                None => None,
+            };
+            semantic_one(
+                paths,
+                "node.block",
+                to(&NodeBlockParams {
+                    node_uuid: args.node,
+                    wait_cause: parse_wait_reason(&args.cause)?,
+                    wait_owner: args.owner,
+                    wait_detail: args.detail,
+                    return_point: args.return_point,
+                    wake,
+                    now_ms: args.now_ms,
+                    coordinator_token: args.coordinator_token,
+                }),
+                args.verbose,
+            )
+        }
+        NodeCmd::ConfirmScope(args) => semantic_one(
+            paths,
+            "node.confirm_scope",
+            to(&NodeConfirmScopeParams {
+                node_uuid: args.node,
+                token: args.token,
+                scope_version: args.scope_version,
+                confirmer: args.confirmer,
+                expires_at_ms: args.expires_at_ms,
+                now_ms: args.now_ms,
+                coordinator_token: args.coordinator_token,
+            }),
+            args.verbose,
+        ),
+        NodeCmd::RecordRelease(args) => semantic_one(
+            paths,
+            "node.record_release",
+            to(&NodeRecordReleaseParams {
+                node_uuid: args.node,
+                event: args.event,
+                principal: args.principal,
+                now_ms: args.now_ms,
+                coordinator_token: args.coordinator_token,
+            }),
+            args.verbose,
+        ),
+        NodeCmd::Resume(args) => semantic_one(
+            paths,
+            "node.resume",
+            to(&NodeResumeParams {
+                node_uuid: args.node,
+                confirmation_token: args.confirmation,
+                now_ms: args.now_ms,
+                coordinator_token: args.coordinator_token,
+            }),
+            args.verbose,
+        ),
+    }
+}
+
+fn parse_wait_reason(raw: &str) -> Result<WaitReason, RpcError> {
+    match raw {
+        "needs_authority" => Ok(WaitReason::NeedsAuthority),
+        "decision_pending" => Ok(WaitReason::DecisionPending),
+        "needs_info" => Ok(WaitReason::NeedsInfo),
+        "needs_signoff" => Ok(WaitReason::NeedsSignoff),
+        "paused_by_human" => Ok(WaitReason::PausedByHuman),
+        "orphaned_observed" => Ok(WaitReason::OrphanedObserved),
+        other => Err(RpcError::invalid_params(format!(
+            "unknown wait cause {other:?}; expected needs_authority, decision_pending, needs_info, needs_signoff, paused_by_human, or orphaned_observed"
+        ))),
     }
 }
 

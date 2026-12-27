@@ -1,7 +1,9 @@
 //! Fail-closed `NodeState::Waiting` helpers over `core_sm::NodeWaitInfo`.
 //! Legacy `ParkKind` is retired; `needs_authority` and unknown-exit waits both
-//! enter `NodeState::Waiting` with explicit `wait_reason` and `wait_owner`.
+//! enter `NodeState::Waiting` with a typed `wait_cause`, `wait_owner`, and
+//! `resume_state`; a wake wait without a named adjudicator is refused.
 
+use crate::orchestration::core_sm::ResumeState;
 use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::provisioning;
@@ -9,7 +11,7 @@ pub use crate::orchestration::run::ParkCause;
 use crate::orchestration::run::Run;
 use crate::orchestration::run::transition::Observed;
 use crate::orchestration::run::verdict::TerminalObservation;
-use crate::orchestration::types::WaitReason;
+use crate::orchestration::types::{RecoveryOwner, WaitOwner, WaitReason};
 use crate::orchestration::workspace::PreflightItem;
 use crate::rpc::RpcError;
 use crate::terminals::Terminal;
@@ -92,11 +94,17 @@ pub fn park_for_authority(
             "handle ordinary refusals without requesting needs_authority",
         )
     })?;
+    let current = store
+        .get(run_id, attempt)
+        .cloned()
+        .ok_or_else(|| crate::orchestration::run::transition::not_found(run_id, attempt))?;
     let wait_info = NodeWaitInfo {
-        wait_reason: wait.detail.clone(),
-        wait_owner: "authority".into(),
+        wait_cause: WaitReason::NeedsAuthority,
+        wait_detail: wait.detail.clone(),
+        wait_owner: store.wait_owner_for_parent(&current),
         release_event: "signal_ready".into(),
         return_point: stage.into(),
+        resume_state: ResumeState::Active,
         needs_you_id: None,
     };
     let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);
@@ -106,7 +114,7 @@ pub fn park_for_authority(
 
 pub fn park_wait_reason(store: &CoreStore, record: &Run) -> Option<WaitReason> {
     let wait = store.run_wait(record)?;
-    wait.wait_reason.contains(AUTHORITY_WAIT_MARKER).then_some(WaitReason::NeedsAuthority)
+    (wait.wait_cause == WaitReason::NeedsAuthority).then_some(WaitReason::NeedsAuthority)
 }
 
 pub fn park_cause(record: &Run, terminal: Option<&Terminal>, line_connected: Option<bool>) -> Option<ParkCause> {
@@ -178,11 +186,25 @@ pub fn park_run(
             "an exit fact, or one of the fail-closed causes, must be observed before waiting",
         )
     })?;
+    let (wait_cause, wait_owner, release_event) = match cause {
+        ParkCause::OrphanedObserved => (
+            WaitReason::OrphanedObserved,
+            WaitOwner::RecoveryOwner(if current.parent_terminal.is_some() {
+                RecoveryOwner::Parent
+            } else {
+                RecoveryOwner::Authority
+            }),
+            "cancel",
+        ),
+        _ => (WaitReason::NeedsAuthority, store.wait_owner_for_parent(&current), "signal_ready"),
+    };
     let wait_info = NodeWaitInfo {
-        wait_reason: format!("needs_authority: {}", diagnostic(&current, cause, terminal.map(|t| t.address.as_str()))),
-        wait_owner: current.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
-        release_event: "signal_ready".into(),
+        wait_cause,
+        wait_detail: diagnostic(&current, cause, terminal.map(|t| t.address.as_str())),
+        wait_owner,
+        release_event: release_event.into(),
         return_point: "execute".into(),
+        resume_state: ResumeState::Active,
         needs_you_id: None,
     };
     let observed = Observed::with_wait(now_ms, wait_info, cause);
@@ -249,7 +271,9 @@ mod tests {
             park_run(&mut table, "0123456789abcdef01234567", 1, Some(terminal), None, 3000).expect("holder_lost waits");
         assert_eq!(table.run_state(&waiting), NodeState::Waiting);
         assert_eq!(table.run_park_cause(&waiting), Some(ParkCause::HolderLost));
-        assert!(table.run_wait(&waiting).expect("wait").wait_reason.contains("holder_lost"));
+        let wait = table.run_wait(&waiting).expect("wait");
+        assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+        assert!(wait.wait_detail.contains("holder_lost"), "{}", wait.wait_detail);
         assert_eq!(parked_for_unknown_exit(&table, &waiting), Ok(true));
         assert_eq!(unknown_exit_cause(&table, &waiting), Ok(Some(ParkCause::HolderLost)));
 

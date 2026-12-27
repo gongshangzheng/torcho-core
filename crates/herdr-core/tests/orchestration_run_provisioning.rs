@@ -21,7 +21,7 @@ use herdr_core::orchestration::run::{
     ClaimSnapshot, Evidence, LastExit, ReclaimPolicy, Report, Run, Survival, TaskRef,
 };
 use herdr_core::orchestration::sandbox::EnforcementState;
-use herdr_core::orchestration::types::{CheckoutMode, WaitReason};
+use herdr_core::orchestration::types::{CheckoutMode, WaitOwner, WaitReason};
 use herdr_core::orchestration::workspace::{PreflightItem, Table as WorkspaceTable};
 use herdr_core::paths::Paths;
 use herdr_core::platform::fs_link;
@@ -111,10 +111,12 @@ fn admitted_run_in(runs: &mut CoreStore, run_id: &str, state: NodeState) {
         queue_reservation: None,
         wait: if state == NodeState::Waiting {
             Some(herdr_core::orchestration::core_sm::NodeWaitInfo {
-                wait_reason: "needs_authority: test".into(),
-                wait_owner: "authority".into(),
+                wait_cause: WaitReason::NeedsAuthority,
+                wait_detail: "test".into(),
+                wait_owner: WaitOwner::Human("owner".into()),
                 release_event: "signal_ready".into(),
                 return_point: "test".into(),
+                resume_state: herdr_core::orchestration::core_sm::ResumeState::Active,
                 needs_you_id: None,
             })
         } else {
@@ -625,8 +627,9 @@ mode = "forbidden"
     assert_eq!(runs.run_state(parked), NodeState::Waiting);
     assert_eq!(park_wait_reason(&runs, parked), Some(WaitReason::NeedsAuthority));
     let wait = runs.run_wait(parked).expect("wait info");
-    assert!(wait.wait_reason.contains("waitReason=needs_authority"), "{}", wait.wait_reason);
-    assert_eq!(wait.wait_owner, "authority");
+    assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+    assert!(wait.wait_detail.contains("waitReason=needs_authority"), "{}", wait.wait_detail);
+    assert_eq!(wait.wait_owner, WaitOwner::Human("owner".into()));
     assert!(reg.terminals[&term_id].restart_env.is_empty());
 
     // Verify all privileged provisioning, preflight, and cleanup refusal kinds map to needs_authority
