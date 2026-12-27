@@ -57,6 +57,16 @@ Accepted by core-audit-verifier after independent verification.
 Wave 1（与 ~e460c982~ 文件完全互斥并行）：实现单写者 CAS 存储、四个命名后端事务、outbox 幂等意图与启动对账器。
 ** Criteria
 任一事务内 CAS 失败整事务回滚；检测到悬空或成环 ~parent_agent_uuid~ 与旧格式文件立即拒绝并进入恢复屏障；保留 ~authority~ 独立追加审计文件边界。
+** Evidences
+*** [PARTIAL] 2026-12-27T03:19:07.046Z Align store format reference to v5 and LEGACY_FILES at 38c6c5b7
+:PROPERTIES:
+:ID: 718b2973-bc03-4654-b33b-dbc6f5d38cde
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: c0c22c0eeccea3d2067f43a4b765f21841d88358e1168f7d0d6d2892e6b1b00a
+:RECORDED_AT: 2026-12-27T03:19:07.046Z
+:END:
+Alignment note (origin/master@38c6c5b7, docs-only, no Cargo run): core_store/mod.rs:44 now sets FORMAT_VERSION = 5 (superseding the format_version=1 wording in :ACCEPTANCE:), and core_store/mod.rs:45 defines LEGACY_FILES = ["runs.json", "leases.json", "workspaces.json"] after session-worktree-execution-root Slices 2-4 (bf3b24a5, 62af47ff, 99667d66). Remaining implementation and verification scope on db38dc25 is unchanged; status remains TODO.
 
 * TODO Implement Group modes, atomic claim_board reservation, and short prompt renderer
 :PROPERTIES:

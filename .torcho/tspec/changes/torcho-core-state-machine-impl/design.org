@@ -137,3 +137,7 @@
 2. *Wave 3–4（~core-wiring~）*：切换全部 API/CLI/文档/OpenRPC，一次性删除旧实现并刷新 ~schema/hc.openrpc.json~。
 3. *Wave 5（验收）*：完成隔离 E2E、崩溃重启对账与旧格式拒绝验证；安装前备份现有运行态目录。
 4. 后续独立子变更按序承接 ~core-remote-lines~、~batch-parallel-task-dispatch~ 与 ~torcho-handoff~ / ~torcho-bot-architect~。
+
+* Alignment Note (2026-12-27)
+
+基于 ~origin/master@38c6c5b7~ 的当前事实：~crates/herdr-core/src/orchestration/core_store/mod.rs:44~ 的 ~FORMAT_VERSION~ 现为 ~5~（取代本文历史草案中的 ~format_version = 1~）；第 45 行 ~LEGACY_FILES~ 为 ~["runs.json", "leases.json", "workspaces.json"]~。~workspaces.json~ 已在 ~session-worktree-execution-root~ Slice 2–4（~bf3b24a5~、~62af47ff~、~99667d66~）中退出运行时读写并纳入启动拒绝清单。
