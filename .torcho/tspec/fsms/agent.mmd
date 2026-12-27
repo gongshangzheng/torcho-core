@@ -1,0 +1,46 @@
+%% tspec-fsm: mode=full slug=agent lifecycle=terminating
+stateDiagram-v2
+    direction TB
+
+    state "Agent: Created" as A_Created
+    state "Agent: Ready" as A_Ready
+    state "Agent: Idle" as A_Idle
+    state "Agent: Active" as A_Active
+    state "Agent: Retiring" as A_Retiring
+    state "Agent: Retired" as A_Retired
+    state "Agent: Failed" as A_Failed
+    state "Agent: Quarantined" as A_Quarantined
+
+    [*] --> A_Created : CreateAgent [parent_agent_uuid tree valid] / persist Created AgentRow
+    A_Created --> A_Ready : ProvisionSucceeded / Ready
+    A_Created --> A_Created : DeliverMessage | ConsumeMessage / inbox update state unchanged
+    A_Created --> A_Retiring : Retire / clear queue ensure retention intent
+    A_Created --> A_Failed : RuntimeFailed / clear queue ensure retention intent
+    A_Created --> A_Quarantined : Quarantine / clear queue ensure retention intent
+    A_Ready --> A_Ready : EnqueueNode | RemoveQueuedNode | DeliverMessage | ConsumeMessage [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue or inbox update state unchanged
+    A_Ready --> A_Active : DispatchStart [queue_entry_token_matches] / Active
+    A_Ready --> A_Retiring : Retire / clear queue ensure retention intent
+    A_Ready --> A_Failed : RuntimeFailed / clear queue ensure retention intent
+    A_Ready --> A_Quarantined : Quarantine / clear queue ensure retention intent
+    A_Idle --> A_Idle : EnqueueNode | RemoveQueuedNode | DeliverMessage | ConsumeMessage [holder matches for EnqueueNode and token matches for RemoveQueuedNode] / queue or inbox update state unchanged
+    A_Idle --> A_Active : DispatchStart [queue_entry_token_matches] / Active
+    A_Idle --> A_Retiring : Retire / clear queue ensure retention intent
+    A_Idle --> A_Failed : RuntimeFailed / clear queue ensure retention intent
+    A_Idle --> A_Quarantined : Quarantine / clear queue ensure retention intent
+    A_Active --> A_Active : EnqueueNode | RemoveQueuedNode | DeliverMessage | ConsumeMessage [EnqueueNode holder match; RemoveQueuedNode only when not removing head] / queue or inbox update state unchanged
+    A_Active --> A_Idle : HeadEnded | RemoveQueuedNode [removing head with token match] / Idle
+    A_Active --> A_Retiring : Retire / clear queue ensure retention intent emit ExecutorLost for head
+    A_Active --> A_Failed : RuntimeFailed / clear queue ensure retention intent emit ExecutorLost for head
+    A_Active --> A_Quarantined : Quarantine / clear queue ensure retention intent emit ExecutorLost for head
+    A_Retiring --> A_Retiring : Retire | DeliverMessage | ConsumeMessage / exit_to Retiring idempotent or inbox update state unchanged
+    A_Retiring --> A_Retired : RetireDrained [queue_empty] / Retired terminal
+    A_Retiring --> A_Failed : RuntimeFailed / Failed
+    A_Retiring --> A_Quarantined : Quarantine / Quarantined
+    A_Retired --> [*] : Terminal / all events rejected
+    A_Failed --> A_Failed : RuntimeFailed | DeliverMessage | ConsumeMessage / exit_to Failed idempotent or inbox update state unchanged
+    A_Failed --> A_Retiring : Retire / Retiring
+    A_Failed --> A_Quarantined : Quarantine / Quarantined
+    A_Quarantined --> A_Quarantined : Quarantine | DeliverMessage | ConsumeMessage / exit_to Quarantined idempotent or inbox update state unchanged
+    A_Quarantined --> A_Idle : ResolveQuarantine / Idle
+    A_Quarantined --> A_Retiring : Retire / Retiring
+    A_Quarantined --> A_Failed : RuntimeFailed / Failed

@@ -1,0 +1,20 @@
+%% tspec-fsm: mode=full slug=worktree lifecycle=persistent
+stateDiagram-v2
+    direction TB
+
+    state "Worktree: Absent" as W_Absent
+    state "Worktree: Ready" as W_Ready
+    state "Worktree: Leased" as W_Leased
+    state "Worktree: Retained" as W_Retained
+
+    [*] --> W_Absent : InitWorktree / no WorkspaceRecord
+    W_Absent --> W_Ready : workspace.create [registered repo branch not held target unoccupied provisioning phases pass] / record workspace generation 1 Ready
+    W_Ready --> W_Leased : BindAgent [no exclusive_holder and candidate worktree binding] / bind sole holder mint capability and generation Leased
+    W_Retained --> W_Leased : BindAgent | HandoffAdmit [no active holder and target agent ready or idle] / bind sole holder Leased
+    W_Leased --> W_Retained : ReleaseBinding | HandoffRelease [sole holder key matches] / clear exclusive_holder and worktree binding Retained
+    W_Ready --> W_Absent : workspace.remove [all preflight items pass and barrier clear] / delete workspace record
+    W_Retained --> W_Absent : workspace.remove [all preflight items pass and barrier clear] / delete workspace record
+
+    note right of W_Leased
+        The write lease is the sole holder binding for one workspace generation: capability digest is stored on the Run, the raw token and monotonic generation are delivered only to the bound run terminal environment, and a second Agent or a shared write domain cannot bind a Leased worktree. Workspace removal requires all preflight items to pass and the recovery barrier to be clear; a removed path reused later gets a new workspace_id and generation.
+    end note

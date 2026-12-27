@@ -1,0 +1,41 @@
+%% tspec-fsm: mode=full slug=node lifecycle=terminating
+stateDiagram-v2
+    direction TB
+
+    state "Node: Pending" as N_Pending
+    state "Node: Ready" as N_Ready
+    state "Node: Active" as N_Active
+    state "Node: Waiting" as N_Waiting
+    state "Node: Verifying" as N_Verifying
+    state "Node: Completed" as N_Completed
+    state "Node: Failed" as N_Failed
+    state "Node: Cancelled" as N_Cancelled
+
+    [*] --> N_Pending : CreateNode [valid creation parameters] / persist Pending NodeRow with node_kind title summary
+    N_Pending --> N_Ready : DependenciesSatisfied / Ready
+    N_Pending --> N_Cancelled : Cancel / Cancelled
+    N_Ready --> N_Ready : ClaimBoardClaim [Group Active claim_board and acceptance_gate and member and permission/affinity match and leaf has no queue_reservation and CAS expected_node_revision expected_agent_revision match] / set queue_reservation enqueue Agent bind worktree revision+1
+    N_Ready --> N_Active : Activate [queue_head_matches and queue_entry_token_matches and agent_ready_or_idle and queue_membership_count==1] / attempt+1
+    N_Ready --> N_Cancelled : Cancel [queue_membership_count<=1] / Cancelled emit RemoveQueuedNode when reserved
+    N_Active --> N_Waiting : Block [wait_info present] / set NodeWaitInfo and wait owner
+    N_Active --> N_Verifying : NormalTurnEnd | DeterministicCompleted [deterministic_receipt nonempty for DeterministicCompleted] / enter Verifying and record VerifyRecord when worktree bound
+    N_Active --> N_Failed : Fail [command failed timeout or spawn failure included] / emit HeadEnded record command termination_reason failed or timeout
+    N_Active --> N_Cancelled : Cancel [command canceled or operator cancel] / emit HeadEnded record command termination_reason canceled
+    N_Active --> N_Ready : ExecutorLost | HandoffRelease [intent token matches for ExecutorLost or Active state for HandoffRelease] / Ready; ExecutorLost increments attempt and HandoffRelease keeps attempt
+    N_Waiting --> N_Active : SignalReady [release_condition_revalidated] / clear wait and Active
+    N_Waiting --> N_Failed : Fail / emit HeadEnded clear wait and Failed
+    N_Waiting --> N_Cancelled : Cancel / emit HeadEnded clear wait and Cancelled
+    N_Verifying --> N_Completed : VerificationPassed [actor present and actor not in code_writers and verifier differs from driver and worktree clean] / Completed terminal and emit HeadEnded
+    N_Verifying --> N_Ready : VerificationFailed / emit HeadEnded and Ready
+    N_Verifying --> N_Failed : Fail / emit HeadEnded and Failed
+    N_Verifying --> N_Cancelled : Cancel / emit HeadEnded and Cancelled
+    N_Completed --> [*] : Terminal / evidence preserved
+    N_Failed --> [*] : Terminal / failure evidence preserved
+    N_Cancelled --> [*] : Terminal / cancellation evidence preserved
+
+    note right of N_Active
+        Node event table rejects every state-event pair outside these edges with invalid_transition or a typed guard error. While decision_cursor is set only Cancel and Fail apply; other events return decision_pending. Command nodes use the same Node states and record ended, duration_ms, observed exit_code, and closed termination_reason succeeded/failed/timeout/canceled in the same transaction as the Node transition; zero exit records a nonempty deterministic receipt and enters Verifying, never Completed directly. First terminal observation wins.
+    end note
+    note right of N_Verifying
+        Verification entry requires a clean bound worktree and records the entry commit; the daemon emits a VERIFY header naming handle, short commit, summary, and Ready for independent verifier. VerificationPassed requires an independent principal distinct from the driver and outside the node code_writers set. Work roles in this documentation are the eight roles architect, planner, executor, reviewer, explorer, verifier, writer, researcher; verifier replaces tester and WorkRole::Worker is removed while permission tier Role::Worker remains.
+    end note
