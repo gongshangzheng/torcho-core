@@ -112,3 +112,7 @@
 * 风险与后续推进顺序
 
 本阶段仅落盘总体提案文档，不改变任何运行时行为。两项前期已回填 ~DONE~ 的历史子变更（~torcho-worktree-provisioning~ 与 ~torcho-planner-visible-interface~）存在既有 ~spec.org~ delta 相对最新主规格的场景漂移，后续执行正式归档前需先补齐对应场景或记录归档理由。建议后续推进顺序为：先由所有者审阅本 ~proposal.org~ 确认五项 Planned 改进的子变更拆分与优先级，再优先收口 ~torcho-config-unified~ 与 ~torcho-test-and-lint-shared-target~，并同步推进跨仓的 ~torcho-atomic-task-gate~ 与核心状态机分支收敛。
+
+* 2026-12-27 Audit Note (~origin/master@72a37b1b~)
+
+历史段落按快照保留；当前权威状态如下：~WorkRole~ 已在提交 ~59273163~ 由十个收敛为八个（~verifier~ 取代 ~tester~，移除 ~WorkRole::Worker~）；~torcho delegate~ 已由 ~torcho dispatch~ 取代；~core-state.json~ 现为 ~format_version = 5~（~core_store/mod.rs:37~）；~baseline-specs-sync~（6/6 DONE，~4709691c~）、~global-fsm~（2/2 DONE，~7e2428d6~）与 ~design-233-core-master-index~（2/2 DONE，~1480915d~）已完成；~torcho-worktree-provisioning~ 与 ~torcho-planner-visible-interface~ 的场景漂移已在 ~33a4c4bf~ 对齐，全仓 ~tspec change validate --all --strict --no-cache~ 为 61/61 通过。
