@@ -16,6 +16,7 @@ pub(in crate::api) struct BatchLaunchItem {
     pub run_params: RunParams,
     pub role: RoleCarrier,
     pub now_ms: u64,
+    pub ephemeral_env: std::collections::BTreeMap<String, String>,
 }
 
 fn launch_outcome(check: PreallocatedSpawnCheck, error: &RpcError) -> (BatchItemState, Option<String>) {
@@ -83,8 +84,20 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
         )?;
         st.orchestration.save_core_state()?;
     }
-    let spawned = terminal_run_preallocated(core, item.run_params, item.role, reserved_id).await;
+    if !item.ephemeral_env.is_empty() {
+        let mut st = core.lock();
+        st.command_env_secrets.insert(
+            reserved_id,
+            item.ephemeral_env.values().filter(|value| !value.is_empty()).cloned().collect(),
+        );
+    }
+    let spawned =
+        terminal_run_preallocated(core, item.run_params, item.role, reserved_id, item.ephemeral_env).await;
     let mut st = core.lock();
+    let spawn_failed = spawned.is_err();
+    if !st.reg.terminals.contains_key(&reserved_id) {
+        st.command_env_secrets.remove(&reserved_id);
+    }
     let (outcome, reason) = match spawned {
         Ok(result) => {
             let terminal_finished =
@@ -206,6 +219,9 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
             launch_outcome(check, &error)
         }
     };
+    if spawn_failed && !st.reg.terminals.get(&reserved_id).is_some_and(|terminal| terminal.is_live()) {
+        st.command_env_secrets.remove(&reserved_id);
+    }
     let record = st.orchestration.core.tx_batch_launch_finish(
         &item.scope,
         &item.node_uuid,

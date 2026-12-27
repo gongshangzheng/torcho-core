@@ -87,6 +87,8 @@ pub struct State {
     /// A message was typed into this agent while it worked (so it sits in its
     /// queue) and no wait of its has returned since: who sent it.
     pub messages: HashMap<u32, Option<String>>,
+    /// Command-only environment values kept in memory for redaction, never persisted.
+    pub command_env_secrets: HashMap<u32, Vec<String>>,
     /// Chain runs whose prompt or acceptance task is in flight in this boot.
     pub chain_inflight: HashSet<(String, u32)>,
     /// Parents with a note delivery running.
@@ -689,6 +691,7 @@ impl Core {
         // Gone before it is announced: a fresh snapshot for a subscriber that
         // fell behind must not bring it back.
         let Some(was) = st.reg.terminals.remove(&id) else { return };
+        st.command_env_secrets.remove(&id);
         self.emit_from(st, "removed", id, serde_json::json!({}), Some(&was));
         let _ = std::fs::remove_file(self.snapshot_path(id));
         crate::api::forget_puts(st, |t| t.terminal == id);

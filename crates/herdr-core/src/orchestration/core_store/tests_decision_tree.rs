@@ -756,6 +756,8 @@ fn started_cmd_launch_settles_after_observed_finish_without_invalid_transition()
             stderr_summary: None,
             stdout_truncated: None,
             stderr_truncated: None,
+            cwd: None,
+            env_keys: Vec::new(),
         },
     );
 

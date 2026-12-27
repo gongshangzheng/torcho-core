@@ -137,6 +137,51 @@ pub(super) fn batch_dispatch_scope(
     })
 }
 
+fn resolve_cmd_cwd(worktree_path: Option<&str>, requested: Option<&str>) -> Result<String, RpcError> {
+    let invalid = |message: String| RpcError::invalid_params(message);
+    match (worktree_path, requested) {
+        (Some(root), requested) => {
+            let root_canon = std::fs::canonicalize(root)
+                .map_err(|error| invalid(format!("cannot resolve worktree path {root}: {error}")))?;
+            if !root_canon.is_dir() {
+                return Err(invalid(format!("worktree path {} is not a directory", root_canon.display())));
+            }
+            let requested = requested.unwrap_or_default();
+            let candidate = if requested.is_empty() {
+                root_canon.clone()
+            } else if std::path::Path::new(requested).is_absolute() {
+                std::path::PathBuf::from(requested)
+            } else {
+                root_canon.join(requested)
+            };
+            let resolved = std::fs::canonicalize(&candidate).map_err(|_| {
+                invalid(format!("cwd {requested:?} must be an existing directory inside the bound worktree"))
+            })?;
+            if !resolved.is_dir() || !resolved.starts_with(&root_canon) {
+                return Err(invalid(format!(
+                    "cwd {requested:?} must resolve inside the bound worktree {}",
+                    root_canon.display()
+                )));
+            }
+            Ok(resolved.display().to_string())
+        }
+        (None, Some(cwd)) => {
+            if !std::path::Path::new(cwd).is_absolute() {
+                return Err(invalid(format!("cwd {cwd:?} must be an absolute path when no worktree is bound")));
+            }
+            let resolved =
+                std::fs::canonicalize(cwd).map_err(|_| invalid(format!("cwd {cwd:?} must be an existing directory")))?;
+            if !resolved.is_dir() {
+                return Err(invalid(format!("cwd {cwd:?} must be a directory")));
+            }
+            Ok(resolved.display().to_string())
+        }
+        (None, None) => Err(invalid(
+            "cmd item requires an existing worktree_uuid or an explicit absolute cwd".to_string(),
+        )),
+    }
+}
+
 pub(super) fn batch_view(st: &crate::runtime::State, record: &crate::orchestration::batch::BatchRecord) -> BatchView {
     let state = st.orchestration.core.state();
     BatchView {
@@ -260,6 +305,17 @@ pub(super) fn batch_view(st: &crate::runtime::State, record: &crate::orchestrati
                     .as_deref()
                     .and_then(|node| state.deterministic_results.get(node))
                     .and_then(|result| result.stderr_truncated),
+                cwd: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.cwd.clone()),
+                env_keys: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .map(|result| result.env_keys.clone())
+                    .unwrap_or_default(),
             })
             .collect(),
     }
@@ -296,6 +352,7 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
     if p.items.is_empty() {
         return Err(RpcError::invalid_params("batch.dispatch requires at least one item"));
     }
+    let defaults = p.defaults.normalize()?;
     for item in &p.items {
         if item.independent_acceptance && item.to.is_some() {
             return Err(RpcError::new(
@@ -304,13 +361,17 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
                 "dispatch without --to to use a new Agent",
             ));
         }
-        if let Some(role) = item.overrides.role.as_deref().or(p.defaults.role.as_deref()) {
+        if let Some(role) = item.overrides.role.as_deref().or(defaults.role.as_deref()) {
             WorkRole::parse(role)?;
         }
     }
     let needs_auto_new = p.items.iter().any(|item| {
-        let explicit = item.overrides.worktree_uuid.as_deref().or(p.defaults.worktree_uuid.as_deref());
+        let explicit = item.overrides.worktree_uuid.as_deref().or(defaults.worktree_uuid.as_deref());
         item.to.is_none() && item.fork.is_none() && item.cmd.is_none() && explicit.is_none()
+    });
+    let needs_cmd_repo = p.items.iter().any(|item| {
+        let explicit = item.overrides.worktree_uuid.as_deref().or(defaults.worktree_uuid.as_deref());
+        item.cmd.is_some() && explicit.is_none()
     });
     if needs_auto_new {
         let _root = crate::config::resolve_worktree_root(&core.paths.config)?;
@@ -320,9 +381,15 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
         let mut repo = None;
         let mut claims = BTreeMap::new();
         let mut items = Vec::with_capacity(p.items.len());
-        for mut item in p.items {
+        for (index, mut item) in p.items.into_iter().enumerate() {
             if let Some(prompt) = item.prompt.take() {
                 item.overrides.prompt = Some(prompt);
+            }
+            if let Some(cwd) = item.cwd.take() {
+                item.overrides.cwd = Some(cwd);
+            }
+            for (key, value) in item.env {
+                item.overrides.env.insert(key, value);
             }
             let target_count =
                 [item.to.as_deref(), item.fork.as_deref(), item.cmd.as_deref()].into_iter().flatten().count();
@@ -337,7 +404,13 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
                 (None, None, Some(shell)) => BatchExecutionTarget::Cmd { shell },
                 _ => BatchExecutionTarget::New,
             };
-            let explicit_worktree = item.overrides.worktree_uuid.as_deref().or(p.defaults.worktree_uuid.as_deref());
+            let label = item
+                .task
+                .as_ref()
+                .map(crate::orchestration::batch::BatchTaskIdentity::display_key)
+                .unwrap_or_else(|| format!("item:{index}"));
+            item.overrides = item.overrides.normalize(&label)?;
+            let explicit_worktree = item.overrides.worktree_uuid.as_deref().or(defaults.worktree_uuid.as_deref());
             let worktree_uuid: Option<String> = match (&target, explicit_worktree) {
                 (_, Some(worktree)) => Some(worktree.to_string()),
                 (BatchExecutionTarget::To { handle }, None) => {
@@ -350,12 +423,14 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
                 }
                 (BatchExecutionTarget::Cmd { .. }, None) | (BatchExecutionTarget::New, None) => None,
             };
+            let mut worktree_path = None;
             if let Some(worktree_uuid) = worktree_uuid.as_deref() {
                 let record = st.orchestration.workspaces.workspaces.get(worktree_uuid).ok_or_else(|| {
                     RpcError::invalid_params(format!(
                         "unknown worktree {worktree_uuid}; create the worktree before dispatch"
                     ))
                 })?;
+                worktree_path = Some(record.path.clone());
                 if let Some(existing) = &repo {
                     if existing != &record.repo_id {
                         return Err(RpcError::invalid_params(format!(
@@ -369,6 +444,18 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
                 if explicit_worktree.is_none() && !matches!(target, BatchExecutionTarget::Fork { .. }) {
                     item.overrides.worktree_uuid = Some(worktree_uuid.to_string());
                 }
+            }
+            let has_cwd_env = item.overrides.cwd.is_some()
+                || !item.overrides.env.is_empty()
+                || defaults.cwd.is_some()
+                || !defaults.env.is_empty();
+            if matches!(target, BatchExecutionTarget::Cmd { .. }) {
+                let requested = item.overrides.cwd.as_deref().or(defaults.cwd.as_deref());
+                item.overrides.cwd = Some(resolve_cmd_cwd(worktree_path.as_deref(), requested)?);
+            } else if has_cwd_env {
+                return Err(RpcError::invalid_params(format!(
+                    "batch item {label}: cwd and env are only valid for cmd items"
+                )));
             }
             if let Some(claim) = &item.claim {
                 claim.validate().map_err(|why| RpcError::invalid_params(format!("item claim: {why}")))?;
@@ -397,13 +484,13 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
     };
     let parsed_scope = p.scope.map(batch_dispatch_scope).transpose()?;
     let checkout = std::path::PathBuf::from(&p.checkout);
-    let auto_register = needs_auto_new && repo_id.is_none();
+    let auto_register = (needs_auto_new || needs_cmd_repo) && repo_id.is_none();
     let repo_id = match repo_id {
         Some(repo_id) => repo_id,
         None if auto_register => String::new(),
         None => {
             return Err(RpcError::invalid_params(
-                "batch items require existing worktree_uuid values or a to/fork target",
+                "batch items require existing worktree_uuid values, a to/fork target, or an explicit cmd cwd",
             ));
         }
     };
@@ -413,7 +500,7 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
         scope: BatchScopeKey::new(core.info.id.clone(), store_id, p.request_id),
         repo_id,
         changes: p.changes,
-        defaults: p.defaults,
+        defaults,
         items,
         source_sha256: BTreeMap::new(),
         scope_digest: None,

@@ -15,12 +15,7 @@ pub(super) fn validate_batch_configs(st: &crate::runtime::State, prepared: &Prep
     for (index, item) in normalized.items.iter().enumerate() {
         let label = item.display_key(index);
         let (worktree, is_cmd) = match &item.target {
-            batch::BatchExecutionTarget::Cmd { .. } => (
-                item.effective.worktree_uuid.as_deref().ok_or_else(|| {
-                    RpcError::invalid_params(format!("cmd batch item {label} requires an existing worktree_uuid"))
-                })?,
-                true,
-            ),
+            batch::BatchExecutionTarget::Cmd { .. } => (item.effective.worktree_uuid.as_deref().unwrap_or(""), true),
             batch::BatchExecutionTarget::To { handle } => {
                 let agent_uuid = super::super::handles::resolve_agent(&st.orchestration.core, handle)?;
                 let agent = st.orchestration.core.state().agents.get(&agent_uuid).ok_or_else(|| {
@@ -345,11 +340,13 @@ pub(super) fn stage_entities(
         let admission_id = format!("batch:{}:{index}", prepared.input.batch_id);
         match &normalized_item.target {
             batch::BatchExecutionTarget::Cmd { shell } => {
-                let worktree_uuid = config
-                    .worktree_uuid
-                    .clone()
-                    .ok_or_else(|| RpcError::invalid_params("cmd batch item requires an existing worktree_uuid"))?;
-                validate_cmd_target(&snapshot.core, &worktree_uuid, normalized_item.claim.as_ref(), &admission_id)?;
+                let worktree_uuid = config.worktree_uuid.clone();
+                validate_cmd_target(
+                    &snapshot.core,
+                    worktree_uuid.as_deref(),
+                    normalized_item.claim.as_ref(),
+                    &admission_id,
+                )?;
                 let (title, summary) = crate::orchestration::core_sm::normalize_node_metadata(
                     crate::orchestration::core_sm::NodeKind::Command,
                     config.title.as_deref(),
@@ -408,7 +405,7 @@ pub(super) fn stage_entities(
                     &task,
                     &node_uuid,
                     &agent_uuid,
-                    Some(&worktree_uuid),
+                    worktree_uuid.as_deref(),
                     WorkRole::Executor,
                     0,
                     caller_terminal,
@@ -806,10 +803,11 @@ pub(super) fn stage_entities(
 
 pub(super) fn validate_cmd_target(
     core: &CoreStore,
-    worktree_uuid: &str,
+    worktree_uuid: Option<&str>,
     claim: Option<&ClaimSnapshot>,
     admission_id: &str,
 ) -> Result<(), RpcError> {
+    let Some(worktree_uuid) = worktree_uuid else { return Ok(()) };
     let state = core.state();
     if let Some(claim) = claim
         && let Some(wt) = core.worktree(worktree_uuid)
@@ -1096,6 +1094,7 @@ pub(super) async fn start_item(
             run_params,
             role,
             now_ms,
+            ephemeral_env: BTreeMap::new(),
         },
     )
     .await

@@ -122,7 +122,7 @@ pub(super) async fn terminal_run_with_role(
     p: RunParams,
     role: RoleCarrier,
 ) -> Result<RunResult, RpcError> {
-    terminal_run_inner(core, p, role, None).await
+    terminal_run_inner(core, p, role, None, BTreeMap::new()).await
 }
 
 #[allow(dead_code)]
@@ -131,8 +131,9 @@ pub(super) async fn terminal_run_preallocated(
     p: RunParams,
     role: RoleCarrier,
     preallocated_id: u32,
+    ephemeral_env: BTreeMap<String, String>,
 ) -> Result<RunResult, RpcError> {
-    terminal_run_inner(core, p, role, Some(preallocated_id)).await
+    terminal_run_inner(core, p, role, Some(preallocated_id), ephemeral_env).await
 }
 
 async fn terminal_run_inner(
@@ -140,6 +141,7 @@ async fn terminal_run_inner(
     mut p: RunParams,
     role: RoleCarrier,
     preallocated_id: Option<u32>,
+    ephemeral_env: BTreeMap<String, String>,
 ) -> Result<RunResult, RpcError> {
     // A template is found only by template lookup, never by terminal name.
     let template = match p.argv.first() {
@@ -200,7 +202,7 @@ async fn terminal_run_inner(
     }
     // Wrap only the PTY child command after adapter transforms, never core or holder.
     apply_sandbox_plan(&mut p.argv, &mut p.env, role.sandbox_plan.as_ref(), None)?;
-    let (started, removal) = start(core, p, template, preallocated_id).await?;
+    let (started, removal) = start(core, p, template, preallocated_id, ephemeral_env).await?;
     let id = started.id();
     let first_message = match first.filter(|text| !text.is_empty()) {
         Some(text) => Some(core.first_message(id, quiet_ready, &text, caller.as_deref()).await),
@@ -289,6 +291,7 @@ async fn start<'a>(
     p: RunParams,
     template: Option<crate::templates::Template>,
     preallocated_id: Option<u32>,
+    ephemeral_env: BTreeMap<String, String>,
 ) -> Result<(Terminal, Option<RemoveAfterRun<'a>>), RpcError> {
     not_stopping(&core.lock())?;
     core.ensure_holder().await.map_err(|e| {
@@ -307,8 +310,11 @@ async fn start<'a>(
     // A caller on another machine has no folder here: home, then.
     let from_afar = p.caller.as_deref().is_some_and(|c| c.contains('/'));
     let cwd = crate::exec::folder(p.cwd.as_deref(), from_afar);
-    let env = child_env(crate::platform::program_env().await, p.env.clone());
+    let mut env = child_env(crate::platform::program_env().await, p.env.clone());
     let identity = terminal_identity(&env);
+    for (key, value) in ephemeral_env {
+        env.insert(key, value);
+    }
     // Set once, at start: an explicit parent, else the calling terminal.
     let parent = match (&p.parent, &p.caller) {
         (Some(parent), _) => Some(crate::terminals::address(resolve(core, parent)?)),

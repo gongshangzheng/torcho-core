@@ -212,7 +212,14 @@ impl Core {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         let token_env = std::env::var("TORCHO_COORDINATOR_TOKEN").ok().filter(|s| !s.trim().is_empty());
-        let secrets: Vec<&str> = [token_file.as_deref(), token_env.as_deref()].into_iter().flatten().collect();
+        let restart_env: Vec<String> = terminal.restart_env.values().cloned().collect();
+        let command_env = st.command_env_secrets.remove(&id).unwrap_or_default();
+        let secrets: Vec<&str> = [token_file.as_deref(), token_env.as_deref()]
+            .into_iter()
+            .flatten()
+            .chain(restart_env.iter().map(String::as_str))
+            .chain(command_env.iter().map(String::as_str))
+            .collect();
         let batch_actions = crate::orchestration::batch_finish::observe_terminal_finish_with_secrets(
             st,
             &terminal,

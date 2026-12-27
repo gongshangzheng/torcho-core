@@ -283,6 +283,8 @@ fn node_graph_rpc_and_cli_get_graph_end_to_end() {
             stderr_summary: Some("warn stderr".into()),
             stdout_truncated: Some(false),
             stderr_truncated: Some(false),
+            cwd: Some("/var/tmp/work".into()),
+            env_keys: vec!["CMD_KEY".into()],
         },
     );
 
@@ -633,6 +635,356 @@ fn cmd_dispatch_captures_separated_bounded_redacted_stdout_and_stderr_logs() {
 }
 
 #[test]
+fn cmd_timeout_records_timeout_and_keeps_first_observation() {
+    let s = session_stopped();
+    start(&s);
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    let ws = workspace_create(&s, &repo, "cmd-timeout", "cmd/timeout");
+    let ws_id = ws["workspace_id"].as_str().expect("workspace id");
+
+    let items = serde_json::to_string(&json!([{
+        "cmd": "sleep 5",
+        "overrides": {"worktree_uuid": ws_id, "timeout_ms": 300}
+    }]))
+    .unwrap();
+    let dispatched = torcho_ok(
+        &s,
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-timeout", "--items", &items],
+    );
+    let item = wait_batch_item(&s, "req-cmd-timeout");
+    assert_eq!(item["ended"], true, "{dispatched} {item}");
+    assert_eq!(item["outcome"], "failed", "{item}");
+    assert_eq!(item["termination_reason"], "timeout", "{item}");
+    assert_eq!(item["failure_reason"], "timeout", "{item}");
+    assert_eq!(item["duration_ms"], 300, "{item}");
+    assert!(item.get("exit_code").is_none() || item["exit_code"].is_null(), "{item}");
+    let node_uuid = item["node_uuid"].as_str().expect("node uuid");
+    let state = core_state(&s);
+    assert_eq!(state["nodes"][node_uuid]["node_kind"], "command", "{state}");
+    assert_eq!(state["nodes"][node_uuid]["state"], "failed", "{state}");
+
+    let run_uuid = item["run_uuid"].as_str().expect("run uuid");
+    let run = torcho_ok(&s, &["--json", "get", run_uuid]);
+    assert_eq!(run["outcome"], "failed", "{run}");
+    assert_eq!(run["termination_reason"], "timeout", "{run}");
+    assert_eq!(run["failure_reason"], "timeout", "{run}");
+
+    let graph = torcho_ok(&s, &["--json", "get", node_uuid, "--graph"]);
+    let gnode = graph_node(&graph, node_uuid);
+    assert_eq!(gnode["node_kind"], "command", "{gnode}");
+    assert_eq!(gnode["command"]["ended"], true, "{gnode}");
+    assert_eq!(gnode["command"]["termination_reason"], "timeout", "{gnode}");
+    assert_eq!(gnode["command"]["failure_reason"], "timeout", "{gnode}");
+    assert!(gnode["command"].get("exit_code").is_none(), "{gnode}");
+    assert!(gnode["command"].get("stdout_path").is_none(), "{gnode}");
+    assert!(gnode["command"].get("stderr_path").is_none(), "{gnode}");
+
+    // A command that exits 0 inside the timeout window but verifies slowly must keep its
+    // succeeded result when the timeout task fires after the first terminal observation.
+    let ws_race = workspace_create(&s, &repo, "cmd-timeout-race", "cmd/timeout-race");
+    let race_items = serde_json::to_string(&json!([{
+        "cmd": "true",
+        "overrides": {
+            "worktree_uuid": ws_race["workspace_id"],
+            "timeout_ms": 500,
+            "accept": "sleep 2"
+        }
+    }]))
+    .unwrap();
+    torcho_ok(
+        &s,
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-timeout-race", "--items", &race_items],
+    );
+    let race = wait_batch_item(&s, "req-cmd-timeout-race");
+    assert_eq!(race["ended"], true, "{race}");
+    assert_eq!(race["outcome"], "succeeded", "{race}");
+    assert_eq!(race["termination_reason"], "succeeded", "{race}");
+    assert_eq!(race["exit_code"], 0, "{race}");
+    let race_node = race["node_uuid"].as_str().expect("race node");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    let settled = core_state(&s);
+    assert!(
+        matches!(settled["nodes"][race_node]["state"].as_str(), Some("verifying" | "completed")),
+        "timeout task must not overwrite a succeeded first observation: {settled}"
+    );
+    let after = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-timeout-race"]);
+    assert_eq!(after["items"][0]["outcome"], "succeeded", "{after}");
+    assert_eq!(after["items"][0]["termination_reason"], "succeeded", "{after}");
+    assert_eq!(after["items"][0]["exit_code"], 0, "{after}");
+    let race_graph = torcho_ok(&s, &["--json", "get", race_node, "--graph"]);
+    assert_eq!(graph_node(&race_graph, race_node)["command"]["termination_reason"], "succeeded");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn cmd_cancel_and_first_terminal_observation_win() {
+    let s = session_stopped();
+    start(&s);
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    let ws = workspace_create(&s, &repo, "cmd-cancel", "cmd/cancel");
+    let ws_id = ws["workspace_id"].as_str().expect("workspace id");
+
+    let items = serde_json::to_string(&json!([{
+        "cmd": "sleep 30",
+        "overrides": {"worktree_uuid": ws_id}
+    }]))
+    .unwrap();
+    let dispatched = torcho_ok(
+        &s,
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel", "--items", &items],
+    );
+    let node_uuid = dispatched["items"][0]["node_uuid"].as_str().expect("node uuid").to_string();
+    wait_node_state(&s, &node_uuid, "active");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let running = loop {
+        let body = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-cancel"]);
+        let row = body["items"][0].clone();
+        if row["terminal"].is_string() {
+            break row;
+        }
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for cmd terminal: {body}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert_eq!(running["attempt"], 1, "{running}");
+    let (run_uuid, attempt, terminal) = node_run(&s, &node_uuid);
+    assert_eq!(attempt, 1);
+    assert_eq!(running["terminal"], terminal.as_str(), "{running}");
+    assert_eq!(running["run_uuid"], run_uuid.as_str(), "{running}");
+
+    let mut conn = long_conn(&s);
+    let kill_params = json!({"run_id": run_uuid, "attempt": attempt, "coordinator_token": COORDINATOR});
+    let cancelled = rpc(&mut conn, 1, "run.kill", kill_params.clone());
+    assert!(cancelled.get("result").is_some(), "run.kill failed: {cancelled}");
+    let view = &cancelled["result"];
+    assert_eq!(view["run_id"], run_uuid.as_str(), "{view}");
+    assert_eq!(view["terminal"], terminal.as_str(), "{view}");
+    assert_eq!(view["state"], "cancelled", "{view}");
+    assert_eq!(view["outcome"], "cancelled", "{view}");
+    assert_eq!(view["termination_reason"], "canceled", "{view}");
+    assert_eq!(view["failure_reason"], "cancelled", "{view}");
+    assert!(view.get("exit_code").is_none() || view["exit_code"].is_null(), "{view}");
+
+    let ended = wait_batch_item(&s, "req-cmd-cancel");
+    assert_eq!(ended["ended"], true, "{ended}");
+    assert_eq!(ended["outcome"], "cancelled", "{ended}");
+    assert_eq!(ended["termination_reason"], "canceled", "{ended}");
+    assert!(ended.get("exit_code").is_none() || ended["exit_code"].is_null(), "{ended}");
+    let state = core_state(&s);
+    assert_eq!(state["nodes"][&node_uuid]["state"], "cancelled", "{state}");
+    let graph = torcho_ok(&s, &["--json", "get", &node_uuid, "--graph"]);
+    let gnode = graph_node(&graph, &node_uuid);
+    assert_eq!(gnode["command"]["ended"], true, "{gnode}");
+    assert_eq!(gnode["command"]["termination_reason"], "canceled", "{gnode}");
+    assert!(gnode["command"].get("exit_code").is_none(), "{gnode}");
+
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let before = std::fs::read(core_state_path(&s)).expect("core-state bytes");
+    let repeated = rpc(&mut conn, 2, "run.kill", kill_params);
+    assert_eq!(repeated["result"], cancelled["result"], "repeated kill is idempotent");
+    let after = std::fs::read(core_state_path(&s)).expect("core-state bytes");
+    assert_eq!(after, before, "repeated cancel of an ended command must not rewrite core-state");
+
+    // A command that already exited 0 and is verifying must keep succeeded on a late kill.
+    let ws_race = workspace_create(&s, &repo, "cmd-cancel-race", "cmd/cancel-race");
+    let race_items = serde_json::to_string(&json!([{
+        "cmd": "true",
+        "overrides": {"worktree_uuid": ws_race["workspace_id"], "accept": "sleep 2"}
+    }]))
+    .unwrap();
+    let race_dispatch = torcho_ok(
+        &s,
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel-race", "--items", &race_items],
+    );
+    let race_node = race_dispatch["items"][0]["node_uuid"].as_str().expect("race node").to_string();
+    let race_run = race_dispatch["items"][0]["run_uuid"].as_str().expect("race run").to_string();
+    let race = wait_batch_item(&s, "req-cmd-cancel-race");
+    assert_eq!(race["outcome"], "succeeded", "{race}");
+    assert_eq!(race["termination_reason"], "succeeded", "{race}");
+    assert_eq!(race["exit_code"], 0, "{race}");
+    let late_kill = rpc(
+        &mut conn,
+        3,
+        "run.kill",
+        json!({"run_id": race_run, "attempt": 1, "coordinator_token": COORDINATOR}),
+    );
+    assert!(late_kill.get("result").is_some(), "late kill failed: {late_kill}");
+    let late = &late_kill["result"];
+    assert_ne!(late["state"], "cancelled", "late kill must not cancel a succeeded command: {late}");
+    assert_eq!(late["outcome"], "succeeded", "{late}");
+    assert_eq!(late["termination_reason"], "succeeded", "{late}");
+    assert_eq!(late["exit_code"], 0, "{late}");
+    let settled = core_state(&s);
+    assert_ne!(settled["nodes"][&race_node]["state"], "cancelled", "{settled}");
+    let result = &settled["deterministic_results"][&race_node];
+    assert_eq!(result["outcome"], "succeeded", "{result}");
+    assert_eq!(result["termination_reason"], "succeeded", "{result}");
+    assert_eq!(result["exit_code"], 0, "{result}");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn cmd_cwd_env_override_and_validation_zero_side_effects() {
+    let s = session_stopped();
+    start(&s);
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    let ws = workspace_create(&s, &repo, "cmd-cwd-env", "cmd/cwd-env");
+    let ws_id = ws["workspace_id"].as_str().expect("workspace id").to_string();
+    let ws_path = PathBuf::from(ws["path"].as_str().expect("workspace path"));
+    let nested = ws_path.join("nested/cmd");
+    std::fs::create_dir_all(&nested).unwrap();
+    let nested_canon = std::fs::canonicalize(&nested).unwrap().display().to_string();
+
+    let shell = "printf 'PWD=%s\\n' \"$PWD\"; printf 'ALPHA=%s\\n' \"$CMD_ALPHA\"; \
+        if [ -n \"$CMD_BETA\" ]; then printf 'ENV_OK\\n'; fi; \
+        printf 'BETA=%s\\n' \"$CMD_BETA\"";
+    let dispatched = torcho_ok(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &repo.display().to_string(),
+            "req-cmd-cwd-env",
+            "--default-worktree",
+            &ws_id,
+            "--cmd",
+            shell,
+            "--cwd",
+            "nested/cmd",
+            "--env",
+            "CMD_ALPHA=short-secret",
+            "--env",
+            "CMD_BETA=visible-ok-value",
+        ],
+    );
+    let node_uuid = dispatched["items"][0]["node_uuid"].as_str().expect("node uuid").to_string();
+    let run_uuid = dispatched["items"][0]["run_uuid"].as_str().expect("run uuid").to_string();
+    let item = wait_batch_item(&s, "req-cmd-cwd-env");
+    assert_eq!(item["outcome"], "succeeded", "{item}");
+    assert_eq!(item["exit_code"], 0, "{item}");
+    assert_eq!(item["cwd"], nested_canon.as_str(), "{item}");
+    assert_eq!(item["env_keys"], json!(["CMD_ALPHA", "CMD_BETA"]), "{item}");
+    let summary = item["output_summary"].as_str().expect("output_summary");
+    assert!(summary.contains("ENV_OK"), "env override reached the child: {summary}");
+    assert!(summary.contains(&format!("PWD={nested_canon}")), "cwd override reached the child: {summary}");
+    assert!(summary.contains("[redacted]"), "{summary}");
+    assert!(!summary.contains("short-secret"), "{summary}");
+    assert!(!summary.contains("visible-ok-value"), "{summary}");
+
+    let stdout_path = PathBuf::from(item["stdout_path"].as_str().expect("stdout_path"));
+    let raw = std::fs::read_to_string(&stdout_path).unwrap();
+    assert!(raw.contains("ALPHA=short-secret"), "raw private log keeps the raw value: {raw}");
+    assert!(raw.contains("BETA=visible-ok-value"), "{raw}");
+
+    let state_bytes = std::fs::read(core_state_path(&s)).expect("core-state");
+    let state_text = String::from_utf8_lossy(&state_bytes);
+    assert!(!state_text.contains("short-secret"), "core-state must not persist env values");
+    assert!(!state_text.contains("visible-ok-value"), "core-state must not persist env values");
+    let terminals_text = std::fs::read_to_string(s.root.join("state/herdr-core/test/terminals.json")).unwrap();
+    assert!(!terminals_text.contains("short-secret"), "terminals.json must not persist cmd env values");
+    assert!(!terminals_text.contains("visible-ok-value"), "terminals.json must not persist cmd env values");
+
+    let run = torcho_ok(&s, &["--json", "get", &run_uuid]);
+    assert_eq!(run["cwd"], nested_canon.as_str(), "{run}");
+    assert_eq!(run["env_keys"], json!(["CMD_ALPHA", "CMD_BETA"]), "{run}");
+    let run_text = run.to_string();
+    assert!(!run_text.contains("short-secret") && !run_text.contains("visible-ok-value"), "{run}");
+    let batch_text = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-cwd-env"]).to_string();
+    assert!(!batch_text.contains("short-secret") && !batch_text.contains("visible-ok-value"), "{batch_text}");
+    let graph = torcho_ok(&s, &["--json", "get", &node_uuid, "--graph"]);
+    let gnode = graph_node(&graph, &node_uuid);
+    assert_eq!(gnode["command"]["env_keys"], json!(["CMD_ALPHA", "CMD_BETA"]), "{gnode}");
+    assert!(gnode["command"].get("cwd").is_none(), "{gnode}");
+    assert!(gnode["command"].get("stdout_path").is_none(), "{gnode}");
+    assert!(gnode["command"].get("stderr_path").is_none(), "{gnode}");
+    let graph_text = graph.to_string();
+    assert!(!graph_text.contains("short-secret") && !graph_text.contains("visible-ok-value"), "{graph_text}");
+    wait_node_state(&s, &node_uuid, "completed");
+
+    // Explicit absolute cwd with no bound worktree works and does not inherit another command's env.
+    let second_items = serde_json::to_string(&json!([{
+        "cmd": "if [ -z \"$CMD_ALPHA\" ]; then printf 'NO_INHERIT\\n'; fi; printf 'CWD=%s\\n' \"$PWD\"",
+        "cwd": nested_canon,
+    }]))
+    .unwrap();
+    let second = torcho_ok(
+        &s,
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-abs-cwd", "--items", &second_items],
+    );
+    let second_node = second["items"][0]["node_uuid"].as_str().expect("second node").to_string();
+    assert!(
+        second["items"][0].get("worktree_uuid").is_none() || second["items"][0]["worktree_uuid"].is_null(),
+        "no worktree binding for absolute cwd: {second}"
+    );
+    let second_item = wait_batch_item(&s, "req-cmd-abs-cwd");
+    assert_eq!(second_item["outcome"], "succeeded", "{second_item}");
+    assert_eq!(second_item["cwd"], nested_canon.as_str(), "{second_item}");
+    let second_summary = second_item["output_summary"].as_str().expect("second summary");
+    assert!(second_summary.contains("NO_INHERIT"), "second command must not inherit first env: {second_summary}");
+    assert!(second_summary.contains(&format!("CWD={nested_canon}")), "{second_summary}");
+    wait_node_state(&s, &second_node, "completed");
+
+    let state_before = std::fs::read(core_state_path(&s)).expect("core-state before invalid");
+    let log_dir = s.root.join("state/herdr-core/test/orchestration/cmd-logs");
+    let logs_before: Vec<_> = std::fs::read_dir(&log_dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+
+    let mut conn = long_conn(&s);
+    let missing = nested.join("does-not-exist").display().to_string();
+    let invalid_cases = [
+        json!({"cmd": "   ", "cwd": nested_canon}),
+        json!({"cmd": "true", "cwd": nested_canon, "env": {"BAD-KEY": "x"}}),
+        json!({"cmd": "true", "cwd": nested_canon, "env": {"CMD_ALPHA": "a\u{0}b"}}),
+        json!({"cmd": "true", "cwd": nested_canon, "overrides": {"timeout_ms": 0}}),
+        json!({"cmd": "true", "cwd": missing}),
+        json!({"cmd": "true", "overrides": {"worktree_uuid": ws_id, "cwd": "/tmp"}}),
+        json!({"cmd": "true", "cwd": "nested/cmd"}),
+        json!({"cmd": "true"}),
+    ];
+    for (index, item) in invalid_cases.iter().enumerate() {
+        let reply = rpc(
+            &mut conn,
+            index as u64 + 10,
+            "batch.dispatch",
+            json!({
+                "checkout": repo.display().to_string(),
+                "request_id": format!("req-cmd-invalid-{index}"),
+                "coordinator_token": COORDINATOR,
+                "items": [item],
+            }),
+        );
+        assert!(reply.get("error").is_some(), "invalid case {index} must be refused: {reply}");
+        assert_eq!(reply["error"]["code"], -32602, "case {index}: {reply}");
+        assert_eq!(reply["error"]["data"]["kind"], "invalid_params", "case {index}: {reply}");
+    }
+    let state_after = std::fs::read(core_state_path(&s)).expect("core-state after invalid");
+    assert_eq!(state_after, state_before, "invalid dispatch requests must not mutate core-state");
+    let logs_after: Vec<_> = std::fs::read_dir(&log_dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(logs_after.len(), logs_before.len(), "invalid dispatch requests must not create cmd logs");
+
+    let cli_bad = torcho_cmd(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &repo.display().to_string(),
+            "req-cmd-bad-cli-env",
+            "--cmd",
+            "true",
+            "--cwd",
+            &nested_canon,
+            "--env",
+            "BAD-KEY=x",
+        ],
+    );
+    assert_eq!(cli_bad.status.code(), Some(12), "stderr={}", String::from_utf8_lossy(&cli_bad.stderr));
+    let cli_err: Value = serde_json::from_slice(&cli_bad.stderr).expect("cli refusal json");
+    assert_eq!(cli_err["status"], "refused", "{cli_err}");
+    assert_eq!(cli_err["error"]["kind"], "invalid_params", "{cli_err}");
+    let state_cli = std::fs::read(core_state_path(&s)).expect("core-state after cli invalid");
+    assert_eq!(state_cli, state_before, "CLI env refusal must not mutate core-state");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
 fn corrupt_persisted_edges_fail_closed_on_load() {
     let dir = ScratchDir::new("corrupt-edges");
     let base_nodes = json!({
@@ -803,6 +1155,60 @@ fn core_state_path(s: &common::Session) -> PathBuf {
 
 fn core_state(s: &common::Session) -> Value {
     serde_json::from_slice(&std::fs::read(core_state_path(s)).expect("core-state")).expect("core-state JSON")
+}
+
+fn wait_batch_item(s: &common::Session, request_id: &str) -> Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let body = torcho_ok(s, &["--json", "get", "--batch", request_id]);
+        let item = body["items"][0].clone();
+        if item["ended"] == true {
+            return item;
+        }
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for batch item {request_id}: {body}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn wait_node_state(s: &common::Session, node_uuid: &str, want: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let state = core_state(s);
+        if state["nodes"][node_uuid]["state"] == want {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for node {node_uuid} state {want}: {state}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn node_run(s: &common::Session, node_uuid: &str) -> (String, u32, String) {
+    let state = core_state(s);
+    let run = state["runs"]
+        .as_object()
+        .expect("runs")
+        .values()
+        .filter(|run| run.get("node_uuid").and_then(Value::as_str) == Some(node_uuid))
+        .max_by_key(|run| run.get("attempt").and_then(Value::as_u64).unwrap_or(0))
+        .unwrap_or_else(|| panic!("no run bound to node {node_uuid}: {state}"));
+    (
+        run["run_uuid"].as_str().expect("run_uuid").to_string(),
+        u32::try_from(run["attempt"].as_u64().expect("attempt")).expect("attempt fits u32"),
+        run["terminal"].as_str().expect("terminal").to_string(),
+    )
+}
+
+fn graph_node(graph: &Value, node_uuid: &str) -> Value {
+    graph["nodes"]
+        .as_array()
+        .expect("graph nodes")
+        .iter()
+        .find(|node| node["node_uuid"] == node_uuid)
+        .cloned()
+        .unwrap_or_else(|| panic!("missing graph node {node_uuid}: {graph}"))
 }
 
 fn edit_core_state(s: &common::Session, edit: impl FnOnce(&mut Value)) {

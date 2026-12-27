@@ -26,6 +26,8 @@ fn sample_commit_input(batch_id: &str, core_id: &str, store_id: &str, request_id
             prompt: None,
             worktree_uuid: None,
             timeout_ms: None,
+            cwd: None,
+            env: Default::default(),
         },
         items: vec![
             BatchCommitItem {

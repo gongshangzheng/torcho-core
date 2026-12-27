@@ -3,6 +3,7 @@ use crate::orchestration::occupancy::AdvisoryDiagnostic;
 use crate::orchestration::types::{CheckoutMode, PreservedLink, ProvisioningReceipt};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub use crate::api::orchestration::batch_read::{
     BatchItemView, BatchView, GraphItem, GraphLeaf, PreflightGate, RunItem, RunMinimal, TerminalItem,
@@ -299,6 +300,12 @@ pub struct RunView {
     /// Whether stderr_summary was truncated at the byte limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_truncated: Option<bool>,
+    /// Canonical working directory a deterministic command ran in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Sorted names of environment overrides applied to a deterministic command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_keys: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -1101,6 +1108,8 @@ pub struct NodeGraphCommandView {
     pub stdout_truncated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_keys: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
@@ -1279,6 +1288,13 @@ pub struct BatchDispatchItemParams {
     /// Run one deterministic shell command without creating an agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmd: Option<String>,
+    /// Working directory for a command item: relative to a bound worktree, or
+    /// an absolute existing directory when no worktree is bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Environment overrides for a command item; values are never persisted.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

@@ -762,7 +762,8 @@ pub(in crate::api) async fn handoff_launch(
         timeout: None,
         caller: None,
     };
-    let spawned = terminal_run_preallocated(core, run_params, RoleCarrier::default(), reserved_id).await;
+    let spawned =
+        terminal_run_preallocated(core, run_params, RoleCarrier::default(), reserved_id, BTreeMap::new()).await;
     if request.mode == HandoffMode::Portable {
         return match spawned {
             Ok(result) => {

@@ -399,7 +399,13 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
     let (id, address) = {
         let st = core.lock();
         let record = get_run(&st, &p.run_id, p.attempt)?;
-        if st.orchestration.core.run_state(&record).is_terminal() {
+        if st.orchestration.core.run_state(&record).is_terminal()
+            || st
+                .orchestration
+                .core
+                .deterministic_result(&record.node_uuid)
+                .is_some_and(|result| result.ended)
+        {
             return Ok(run_view_in_state(Some(&st), &record));
         }
         let Some(address) = record.terminal.clone() else {
@@ -448,6 +454,11 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
             if let Ok(mut record) = get_run(&st, &p.run_id, p.attempt) {
                 let is_terminal = st.orchestration.core.run_state(&record).is_terminal();
                 let is_chain = record.is_chain();
+                let already_ended = st
+                    .orchestration
+                    .core
+                    .deterministic_result(&record.node_uuid)
+                    .is_some_and(|result| result.ended);
                 record.stop_evidence = Some(crate::orchestration::core_sm::StopEvidence {
                     effect: target.effect(),
                     stopped: Some(true),
@@ -457,7 +468,7 @@ pub(in crate::api) async fn run_kill(core: Ctx<'_>, p: RunIdParams) -> Result<Ru
                     error: None,
                 });
                 let _ = st.orchestration.core.put(record);
-                if !is_terminal && !is_chain {
+                if !is_terminal && !is_chain && !already_ended {
                     let observed = crate::orchestration::run::transition::Observed::cancel(
                         now_ms(),
                         crate::orchestration::run::Outcome::Aborted,

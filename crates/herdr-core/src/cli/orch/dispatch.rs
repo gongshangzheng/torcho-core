@@ -1,5 +1,31 @@
 use super::*;
 
+fn parse_env_pairs(entries: &[String]) -> Result<serde_json::Map<String, Value>, RpcError> {
+    let mut map = serde_json::Map::new();
+    for entry in entries {
+        let Some((key, value)) = entry.split_once('=') else {
+            return Err(RpcError::invalid_params(format!("--env {entry:?} must be KEY=VALUE")));
+        };
+        let mut chars = key.chars();
+        let valid_key = match chars.next() {
+            Some(first) if first.is_ascii_alphabetic() || first == '_' => {
+                chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+            }
+            _ => false,
+        };
+        if !valid_key {
+            return Err(RpcError::invalid_params(format!(
+                "--env key {key:?} must be a valid environment variable name"
+            )));
+        }
+        if value.contains('\0') {
+            return Err(RpcError::invalid_params("--env value must not contain NUL"));
+        }
+        map.insert(key.to_string(), Value::String(value.to_string()));
+    }
+    Ok(map)
+}
+
 pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     let DispatchArgs {
         checkout,
@@ -20,6 +46,8 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         independent_acceptance,
         fork,
         cmd,
+        cwd,
+        env,
         task_id,
         direct,
         title,
@@ -38,6 +66,8 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         || independent_acceptance
         || fork.is_some()
         || cmd.is_some()
+        || cwd.is_some()
+        || !env.is_empty()
         || task_id.is_some()
         || direct
         || title.is_some()
@@ -92,6 +122,7 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
             Value::Null
         };
         let prompt = default_prompt.clone();
+        let env_map = parse_env_pairs(&env)?;
         let program_line = if harness.is_some() || model.is_some() || effort.is_some() {
             let Some(harness_name) = harness.as_deref() else {
                 return Err(RpcError::invalid_params("--model and --effort require --harness")
@@ -118,6 +149,8 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
             "prompt": prompt.clone(),
             "worktree_uuid": default_worktree.clone(),
             "title": title,
+            "cwd": cwd,
+            "env": env_map,
         });
         let claim = if whole_repo || !files.is_empty() || !resources.is_empty() {
             let scope = if whole_repo {

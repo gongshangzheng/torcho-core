@@ -611,6 +611,12 @@ struct DispatchArgs {
     /// Single-task target: run one deterministic shell command without an agent.
     #[arg(long = "cmd", value_name = "SHELL")]
     cmd: Option<String>,
+    /// Single-task command working directory (relative to a bound worktree, or absolute without one).
+    #[arg(long = "cwd", value_name = "DIR")]
+    cwd: Option<String>,
+    /// Single-task command environment override, KEY=VALUE (repeatable).
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
     /// Single-task direct identifier (direct:<task_key> item identity).
     #[arg(long = "task-id", value_name = "TASK_KEY")]
     task_id: Option<String>,
@@ -1122,7 +1128,14 @@ fn validate_dispatch_items(items: Vec<Value>, label: &str) -> Result<Vec<Value>,
             task.normalize()
                 .map_err(|error| RpcError::invalid_params(format!("invalid dispatch task: {}", error.message)))?;
         }
-        parsed.overrides.normalize(&label_for_item).map_err(|mut error| {
+        let mut validation_overrides = parsed.overrides.clone();
+        if let Some(cwd) = parsed.cwd.clone() {
+            validation_overrides.cwd = Some(cwd);
+        }
+        for (key, value) in &parsed.env {
+            validation_overrides.env.insert(key.clone(), value.clone());
+        }
+        validation_overrides.normalize(&label_for_item).map_err(|mut error| {
             let hint = error.hint;
             error.message = format!("invalid dispatch overrides: {}", error.message);
             error.hint = hint;
