@@ -201,7 +201,7 @@ Recorder: baseline-sync-565587ec-verifier. Independently verified leaf 565587ec 
 :END:
 Accepted by baseline-sync-565587ec-verifier after independent verification.
 
-* TODO Sync delta specs into baseline after approval
+* VERIFY Sync delta specs into baseline after approval
 :PROPERTIES:
 :ID: a11deac9-173a-4ff6-8df1-9cc5c490ec0a
 :HANDLE: sync-delta-specs-into-baseline-after-approval
@@ -209,6 +209,7 @@ Accepted by baseline-sync-565587ec-verifier after independent verification.
 :FILES: .torcho/tspec/specs/**
 :RESOURCES: docs-only
 :ACCEPTANCE: After approval, delta specs are applied (or the change archived) into .torcho/tspec/specs, MODIFIED/REMOVED requirements are reflected in baseline files, and the baseline validates without stale retired wording; not executed in this change.
+:DRIVER: orca
 :END:
 审阅通过后由后续 apply 步骤把 delta specs 写回 ~.torcho/tspec/specs/~，处理 ~orchestration/write-leases~ 能力退役后的目录归属并重跑基线校验；本阶段不执行该步骤，不改基线文件。
 ** Criteria
@@ -220,6 +221,15 @@ apply 后基线列出八个工作角色、三档权限、Group 三模式、Decis
 :SLUG: pre-apply-audit-on-05b1d59c-format-version-5-drift-and-write-lea
 :END:
 Audit only (task stays TODO pending 565587ec acceptance and post-approval apply; .torcho/tspec/specs/** untouched). (1) core_store/mod.rs:35 is now FORMAT_VERSION=5 (bumped from 4 in bf3b24a5 / 076d8a4a, adding sessions and write_scope_requests at lines 128-130); apply must update format_version=4 references in run-lifecycle/spec.org:6,51, decision-tree/spec.org:65,68, single-core-daemon/spec.org:5,10,31,36, proposal.org:18,31, and design.org:8,17,44,54 to 5 and include sessions and write_scope_requests in the persisted core-state.json field list. (2) write-leases has zero external references under .torcho/tspec/specs/ outside its own spec.org; baseline-specs-sync/specs/orchestration/write-leases/spec.org removes all 14 legacy requirements and adds 1 replacement requirement.
+*** [PASS] 2026-12-27T02:11:33.232Z Applied all 15 baseline-specs-sync deltas (FORMAT_VERSION=5) on 811a2592; 61/61 changes and 15/15 specs pass
+:PROPERTIES:
+:ID: a0f179b7-2f57-4ca2-9d94-3773f6d43974
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: b9c08a5fafd06fbda139a75c1ec883f89ce4a611a590cfaa5b7ced3db427443b
+:RECORDED_AT: 2026-12-27T02:11:33.232Z
+:END:
+Coordinator-approved apply on origin/master 811a2592 (after 565587ec DONE). Updated proposal.org, design.org, run-lifecycle/spec.org, decision-tree/spec.org, and single-core-daemon/spec.org from format_version=4 to format_version=5 (matching core_store/mod.rs:35,128-130 from bf3b24a5, adding sessions and write_scope_requests). Applied all 15 delta specs into .torcho/tspec/specs/: 5 new capabilities (decision-tree +6, group-collaboration +8, semantic-handles +6, single-core-daemon +3, verify-guard +4) and 10 updated capabilities (release-channel +1 ~4, admission-scheduling ~3, direct-delegate +1 ~1, host-bridge +4 ~4 -3, role-profiles +5 ~1 -2, roles-and-reports +10 -10, run-lifecycle +1 ~4 -1, swarm +2 ~5 -2, workspace-management ~2, write-leases +1 -14). Retained .torcho/tspec/specs/orchestration/write-leases/spec.org with its 1 replacement requirement (Write exclusion is owned by worktree binding and admission CAS) because session-worktree-execution-root still references orchestration/write-leases. Carried 7 baseline scenarios verbatim into 5 affected delta specs (group-send-mentions, torcho-cli-convergence x2, torcho-delegation-and-reuse, torcho-planner-visible-interface, torcho-worktree-provisioning) so validate --all stays 61/61. Verified: ~tspec change validate --all --strict --no-cache~ passed 61/61 (0 errors, 0 warnings, 6 pre-existing INFO), ~tspec spec validate --all --strict~ passed 15/15, git diff --check clean, zero Rust files or Cargo touched.
 
 
 * TODO Independent verifier review of the docs-only change

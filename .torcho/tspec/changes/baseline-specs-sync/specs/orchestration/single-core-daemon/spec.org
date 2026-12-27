@@ -2,12 +2,12 @@
 
 * Purpose
 
-固化单一 ~torcho~ 核心守护进程与单一写者 CAS 存储模型：~core-state.json~（~format_version = 4~）是核心实体的唯一事实来源，不启动第二个编排守护进程，旧表文件与旧格式失败关闭。
+固化单一 ~torcho~ 核心守护进程与单一写者 CAS 存储模型：~core-state.json~（~format_version = 5~）是核心实体的唯一事实来源，不启动第二个编排守护进程，旧表文件与旧格式失败关闭。
 
 * ADDED Requirements
 
 ** Requirement: One torcho core daemon owns the single-writer CAS store
-一个 ~torcho~ 核心守护进程 SHALL 独占 ~core-state.json~（~format_version = 4~，~runs~ 替代已拒绝的 ~executions~ 镜像），并持久化 ~nodes~、~agents~、~groups~、~outbox~、~worktree_bindings~、~handoffs~、~handoff_audit~、~decision_trees~、~role_switch_intents~、~queued_notifications~、~handle_seq~、~batches~ 与 ~deterministic_results~。四个命名事务通过行级 ~revision~ CAS 原子提交；失配整事务回滚，过期意图记 ~stale_intent~。系统 MUST NOT 启动第二个编排守护进程或外部 ~swarm~ 进程。
+一个 ~torcho~ 核心守护进程 SHALL 独占 ~core-state.json~（~format_version = 5~，~runs~ 替代已拒绝的 ~executions~ 镜像），并持久化 ~nodes~、~agents~、~groups~、~outbox~、~worktree_bindings~、~handoffs~、~handoff_audit~、~decision_trees~、~role_switch_intents~、~queued_notifications~、~sessions~、~write_scope_requests~、~handle_seq~、~batches~ 与 ~deterministic_results~。四个命名事务通过行级 ~revision~ CAS 原子提交；失配整事务回滚，过期意图记 ~stale_intent~。系统 MUST NOT 启动第二个编排守护进程或外部 ~swarm~ 进程。
 
 *** Scenario: Conflicting transaction rolls back atomically
 - *WHEN* 一个命名事务提交时目标节点或代理的 ~revision~ 已变化
@@ -25,12 +25,12 @@
 - *THEN* 它保持已应用状态，不产生第二次消息投递或唤醒
 
 ** Requirement: Legacy table files and format mismatches fail closed
-~runs.json~ 与 ~leases.json~ 在 ~CoreStore::load~ 中由 ~LEGACY_FILES~ 拒绝，不再作为核心事实来源；~workspaces.json~ 亦不再作为长期基线契约文件名（当前 ~workspace/mod.rs~ 过渡实现仍保留该常量，未纳入 ~CoreStore::LEGACY_FILES~）。加载状态时检测到 ~LEGACY_FILES~、~core-state.json~ 的 ~format_version~ 不等于 4、含已移除的 ~executions~ 镜像字段或含旧 ~decisions~ / ~decision_seq~ 字段 MUST 以 ~legacy_format_refused~、~format_version_mismatch~ 或 ~recovery_required~ 拒绝并进入恢复屏障，不提供静默翻译、默认值回填、双写或兼容回退。
+~runs.json~ 与 ~leases.json~ 在 ~CoreStore::load~ 中由 ~LEGACY_FILES~ 拒绝，不再作为核心事实来源；~workspaces.json~ 亦不再作为长期基线契约文件名（当前 ~workspace/mod.rs~ 过渡实现仍保留该常量，未纳入 ~CoreStore::LEGACY_FILES~）。加载状态时检测到 ~LEGACY_FILES~、~core-state.json~ 的 ~format_version~ 不等于 5、含已移除的 ~executions~ 镜像字段或含旧 ~decisions~ / ~decision_seq~ 字段 MUST 以 ~legacy_format_refused~、~format_version_mismatch~ 或 ~recovery_required~ 拒绝并进入恢复屏障，不提供静默翻译、默认值回填、双写或兼容回退。
 
 *** Scenario: Legacy state files are refused on startup
-- *WHEN* 守护进程启动检测到 ~runs.json~、~leases.json~ 或 ~format_version~ 不等于 4（或含 ~executions~）的 ~core-state.json~
+- *WHEN* 守护进程启动检测到 ~runs.json~、~leases.json~ 或 ~format_version~ 不等于 5（或含 ~executions~）的 ~core-state.json~
 - *THEN* 启动返回类型化格式错误并停留在恢复屏障，要求人工备份或显式切换
 
 *** Scenario: Missing core state starts empty
 - *WHEN* 守护进程启动且没有任何核心状态文件
-- *THEN* 以 ~format_version = 4~ 的空状态启动，读取旧表名不构成契约要求
+- *THEN* 以 ~format_version = 5~ 的空状态启动，读取旧表名不构成契约要求

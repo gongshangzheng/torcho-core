@@ -26,24 +26,23 @@ next command to run.
 - *THEN* the refusal is typed, names the path, and suggests running the command from a checkout
 
 ** Requirement: One fixed worktree root
+工作区根目录 SHALL 只从配置 ~config.toml~ 的 ~worktree_root~ 或环境变量 ~TORCHO_WORKTREE_ROOT~ 解析，环境变量优先；两者都未设置时 ~workspace.create~ 与派发（~run.delegate~ / ~torcho dispatch~）SHALL 以 ~worktree_root_unconfigured~ 拒绝且不创建目录或记录，普通终端与只读操作继续可用。退役变量 ~HC_ORCH_WORKTREE_ROOT~ SHALL NOT 被读取为配置来源，也不提供兼容别名；仅设置旧变量时按未配置处理。
 
-Managed worktrees SHALL resolve the root from ~TORCHO_WORKTREE_ROOT~ before config, and SHALL refuse
-unconfigured or outside roots. The root names the shared parent directory of
-repository slots (for example ~/worktrees~), and each created workspace path
-SHALL be ~<worktree_root>/<repository slot name>/<workspace name>~ with one
-repository segment.
+*** Scenario: Environment override takes precedence over config
+- *WHEN* ~config.toml~ sets ~worktree_root~ and ~TORCHO_WORKTREE_ROOT~ is set to another absolute path
+- *THEN* ~workspace.create~ and dispatch resolve ~worktree_root~ from ~TORCHO_WORKTREE_ROOT~
+
+*** Scenario: Unconfigured root refuses fail-closed
+- *WHEN* neither ~TORCHO_WORKTREE_ROOT~ nor ~worktree_root~ in ~config.toml~ is configured
+- *THEN* ~workspace.create~ and dispatch refuse with ~worktree_root_unconfigured~ without creating directories or records
+
+*** Scenario: The retired worktree-root variable is not consulted
+- *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
+- *THEN* workspace creation and dispatch refuse with ~worktree_root_unconfigured~
 
 *** Scenario: Creation lands under the root
 - *WHEN* ~worktree_root~ is configured as ~/worktrees~ and a workspace is created for repository ~torcho-core~ with name ~mussel~
 - *THEN* its path is ~/worktrees/torcho-core/mussel~ inside the configured root, with no repeated repository segment
-
-*** Scenario: Environment override takes precedence over config
-- *WHEN* ~config.toml~ sets ~worktree_root~ and ~TORCHO_WORKTREE_ROOT~ is set to another absolute path
-- *THEN* ~workspace.create~ and ~run.delegate~ resolve ~worktree_root~ from ~TORCHO_WORKTREE_ROOT~
-
-*** Scenario: Unconfigured root refuses fail-closed
-- *WHEN* neither ~TORCHO_WORKTREE_ROOT~ nor ~worktree_root~ in ~config.toml~ is configured
-- *THEN* ~workspace.create~ and ~run.delegate~ refuse with ~worktree_root_unconfigured~ without creating directories or records, while plain ~hc~ terminal commands and read or lease operations succeed
 
 *** Scenario: Outside path refused
 - *WHEN* a requested path or ~root~ parameter resolves outside the configured ~worktree_root~
@@ -58,7 +57,7 @@ repository segment.
 - *THEN* creation and containment checks execute through the exact production path without any production bypass switch
 
 *** Scenario: The old worktree-root variable is not consulted
-- *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
+- *WHEN* only the retired worktree-root environment variable is set and no config root exists
 - *THEN* workspace creation refuses with ~worktree_root_unconfigured~ and no directory is created
 
 *** Scenario: Existing records keep their recorded paths
@@ -218,18 +217,22 @@ Every operation here SHALL accept workspace identity or a path and SHALL NOT rea
 - *THEN* preflight and removal proceed from workspace, lease, and barrier facts alone (I12)
 
 ** Requirement: Corrupted workspace table fails closed
-When ~orchestration/workspaces.json~ exists and cannot be read or parsed, the
-daemon SHALL preserve the file without renaming it to ~.bad~, SHALL record
-the failure on the table's ~unreadable~ field, and SHALL refuse workspace
-mutations with ~unavailable~ while reporting the diagnostic in ~torcho doctor~.
-Only a missing file SHALL start an empty table.
+当守护进程的工作区表不能读取或解析时，守护进程 SHALL 保留损坏数据在磁盘上不重命名，不创建备份别名，且 ~workspace.create~ 与派发 SHALL 以 ~unavailable~ fail-closed 拒绝并命名不可读的工作区表，~torcho doctor~ 报告该表不可读。只有缺失工作区表 SHALL 以空表启动。基线不再把旧 ~workspaces.json~ 表文件名写成长期契约（当前 ~workspace/mod.rs~ 过渡实现仍保留 ~pub const FILE: &str = "workspaces.json"~，未纳入 ~CoreStore::LEGACY_FILES~）。
+
+*** Scenario: Malformed workspace table stays on disk and blocks mutations
+- *WHEN* the daemon starts with an unreadable or malformed workspace table
+- *THEN* the corrupted data remains un-renamed on disk, ~workspace.create~ and dispatch refuse fail-closed with ~unavailable~, and ~torcho doctor~ reports the unreadable table
+
+*** Scenario: Missing workspace table starts empty
+- *WHEN* the daemon starts with no persisted workspace table
+- *THEN* the workspace table starts empty and ready for repository registration
 
 *** Scenario: Malformed workspaces file stays on disk and blocks mutations
-- *WHEN* the daemon starts with invalid JSON in ~orchestration/workspaces.json~
-- *THEN* ~workspaces.json~ remains unrenamed on disk, ~workspaces.json.bad~ is not created, ~workspace.create~ and ~run.delegate~ refuse fail-closed with ~unavailable~ naming ~workspaces.json~, and ~torcho doctor~ reports the unreadable table
+- *WHEN* the daemon starts with a malformed workspace table
+- *THEN* the corrupted data remains un-renamed on disk with no backup alias, ~workspace.create~ and dispatch refuse fail-closed with ~unavailable~ naming the unreadable table, and ~torcho doctor~ reports it
 
 *** Scenario: Missing workspaces file starts empty
-- *WHEN* the daemon starts with no ~orchestration/workspaces.json~ file on disk
+- *WHEN* the daemon starts with no persisted workspace table
 - *THEN* the workspace table starts empty and ready for repository registration
 
 ** Requirement: Workspace git and occupancy I/O executes asynchronously outside the state lock

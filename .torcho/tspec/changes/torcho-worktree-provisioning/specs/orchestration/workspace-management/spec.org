@@ -49,6 +49,10 @@ Managed worktrees SHALL prefer ~TORCHO_WORKTREE_ROOT~ to ~config.toml~ ~worktree
 - *WHEN* neither ~TORCHO_WORKTREE_ROOT~ nor ~worktree_root~ in ~config.toml~ is configured
 - *THEN* ~workspace.create~ and ~run.delegate~ refuse with ~worktree_root_unconfigured~ without creating directories or records, while plain ~hc~ terminal commands and read operations succeed
 
+*** Scenario: The retired worktree-root variable is not consulted
+- *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
+- *THEN* workspace creation and dispatch refuse with ~worktree_root_unconfigured~
+
 *** Scenario: Unconfigured shared root refuses when repo rules require shared root
 - *WHEN* repository provisioning rules reference the logical ~shared~ root and neither ~TORCHO_SHARED_ROOT~ nor ~shared_root~ in ~config.toml~ is configured
 - *THEN* provisioning planning refuses fail-closed with ~shared_root_unconfigured~ without creating the worktree or any links

@@ -93,6 +93,10 @@ address.
 - *WHEN* a post mentions a target whose terminal delivery fails or is unreachable
 - *THEN* the appended message is already persisted on disk when delivery is attempted
 
+*** Scenario: Waiting group queues history without delivery
+- *WHEN* a message is posted to a ~Waiting~ group
+- *THEN* the message is persisted in history and no member terminal is woken
+
 *** Scenario: A failed write does not send
 - *WHEN* the writer fails to commit a post
 - *THEN* the caller receives ~unavailable~ and the target terminal receives no wakeup from that call or from an automatic write retry
