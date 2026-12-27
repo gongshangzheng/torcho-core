@@ -94,7 +94,7 @@ Recorder: batch1-final-verifier. Verified Criteria for torcho ls attention filte
 :END:
 Accepted by batch1-final-verifier after independent verification.
 
-** VERIFY 实现 torcho read 默认行数与行宽限制及覆盖开关
+** DONE 实现 torcho read 默认行数与行宽限制及覆盖开关
 :PROPERTIES:
 :ID: 86bd32d8-b2fe-42bf-9482-df9c5932f748
 :HANDLE: torcho-read
@@ -116,8 +116,27 @@ Accepted by batch1-final-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:43.271Z
 :END:
 Serial verification passed: tests/cli_output_slimming (6/6, including read_defaults_bound_lines_and_width_and_overrides_lift_them) and cli::tests::read_text_bounds_keep_defaults_and_report_how_to_expand (passed within cli::tests 16/17; only unrelated terminal.label_assign failed). Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
+**** [PASS] 2026-12-27T03:43:05.622Z Independent review PASS by batch1-wave2-verifier on 184e5e61
+:PROPERTIES:
+:ID: 599afd14-e1c3-4a85-955a-125ef3c9476c
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 4613b4320a9caa020a717adecb2ae50df0eaa527955e0603470bf68115223fd5
+:RECORDED_AT: 2026-12-27T03:43:05.622Z
+:END:
+Recorder: batch1-wave2-verifier. Verified Criteria for torcho read default 40-line/200-col bounds and --lines/--max-width overrides against recorded e2fd2270 PASS evidence (tests/cli_output_slimming 6/6, cli::tests::read_text_bounds_keep_defaults_and_report_how_to_expand PASS; unrelated terminal.label_assign failure noted outside scope).
+**** [PASS] 2026-12-27T03:43:06.177Z Accepted by batch1-wave2-verifier
+:PROPERTIES:
+:ID: a316e54f-e5c5-4dd1-94e2-968ac03e243d
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 4613b4320a9caa020a717adecb2ae50df0eaa527955e0603470bf68115223fd5
+:RECORDED_AT: 2026-12-27T03:43:06.177Z
+:RECORDER: batch1-wave2-verifier
+:END:
+Accepted by batch1-wave2-verifier after independent verification.
 
-** TODO 实现 doctor、authority 与 config 默认摘要与 --full 展开
+** VERIFY 实现 doctor、authority 与 config 默认摘要与 --full 展开
 :PROPERTIES:
 :ID: 55e63031-ca64-41a1-8c20-e4c4b5610b11
 :HANDLE: doctor-authority-config-full
