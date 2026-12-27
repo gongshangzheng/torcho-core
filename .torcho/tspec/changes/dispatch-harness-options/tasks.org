@@ -82,7 +82,7 @@ Recorder: dho-debrand-verifier. Independently verified leaf dho00001 against ori
 :RECORDER: dho-debrand-verifier
 :END:
 Accepted by dho-debrand-verifier after independent verification.
-* VERIFY Integrate CLI flags refusals and missing-program hint
+* DONE Integrate CLI flags refusals and missing-program hint
 :PROPERTIES:
 :ID: dho00002-0000-4000-8000-000000000002
 :HANDLE: integrate-cli-flags-refusals-and-missing-program-hint
@@ -104,6 +104,25 @@ Accepted by dho-debrand-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:23:23.405Z
 :END:
 Verified landed implementation at 7767770d: cli/orch/dispatch.rs:95-110 (single-task pre-RPC conflict checks and shell-quoted overrides.program compilation), cli/orch/error.rs (DiagnosticCode::UnknownHarness mapped to exit 2 with field=harness; single-line stderr JSON refusal and plain error:/hint: lines), and api/orchestration/batch_dispatch.rs:119-121 (missing_program_error one-line hint naming --harness codex, --harness pi, -- <command...>, --default-program, and overrides.program). Fixed two missing Slice 8 verb mappings (file read -> worktree.file_read, file write -> worktree.file_write) and extended dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_locally in cli/orch/tests.rs to also cover --harness "", --harness pi --model "" (verifying --model in message), and --harness codex --items-file /tmp/items.json; added missing_program_error_carries_single_line_actionable_hint in api/orchestration/batch_dispatch/tests.rs. Covers Scenario: Unsupported harness and cross-harness effort are rejected locally, Scenario: Explicit program and target flags conflict with harness flags, Scenario: Empty model identifies the rejected field, and Scenario: Single-task missing program hint names harness and explicit program options. Serial verification passed: cargo check --locked -p herdr-core --all-targets (exit 0), cli::orch (19/19), api::orchestration::batch_dispatch (11/11), and tests/batch_dispatch::missing_program_and_harness_conflicts_refuse_with_hint_and_zero_side_effects (1/1, exit 12, empty stdout, stderr JSON hint, zero side effects/no workspaces.json/no batch record). Not transitioned to VERIFY yet because ~tspec task start~ dho00002 refused with unsatisfied_dependency on dho00001 (currently VERIFY).
+*** [PASS] 2026-12-27T03:27:19.046Z Independent verification PASS on 120e46fd (dd0258e1): CLI flags, refusals, and hint verified
+:PROPERTIES:
+:ID: f53f52ee-a469-4297-bf34-56d9a607280b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c0fdceafd4855c9bd15a0b5f2d9230649c7022541e7efbc0f07cdef26bf44820
+:RECORDED_AT: 2026-12-27T03:27:19.046Z
+:END:
+Recorder: dho-debrand-final-verifier. Independently verified leaf dho00002 against origin/master 120e46fd (dd0258e1) without running Cargo or modifying Rust files. Verified cli/orch/dispatch.rs:95-110 (pre-RPC conflict checks for --harness/--model/--effort and shell-quoted overrides.program compilation), api/orchestration/batch_dispatch.rs:119-123 (missing_program_error one-line hint naming --harness codex, --harness pi, -- <command...>, --default-program, and overrides.program), cli/orch/tests.rs:107-108,657, batch_dispatch/tests.rs:521, and tests/batch_dispatch.rs:210. Matches the fresh 31/31 serial Cargo test evidence recorded in dd0258e1 (19/19 cli::orch, 11/11 batch_dispatch, 1/1 tests/batch_dispatch).
+*** [PASS] 2026-12-27T03:27:19.566Z Accepted by dho-debrand-final-verifier
+:PROPERTIES:
+:ID: 1d411f1c-9f43-41f9-b916-2fbdfac84b57
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c0fdceafd4855c9bd15a0b5f2d9230649c7022541e7efbc0f07cdef26bf44820
+:RECORDED_AT: 2026-12-27T03:27:19.566Z
+:RECORDER: dho-debrand-final-verifier
+:END:
+Accepted by dho-debrand-final-verifier after independent verification.
 * TODO Verify installed dispatch harness behavior
 :PROPERTIES:
 :ID: dho00003-0000-4000-8000-000000000003

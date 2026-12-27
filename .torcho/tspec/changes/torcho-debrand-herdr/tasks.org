@@ -216,7 +216,7 @@ Recorder: dho-debrand-verifier. Independently verified leaf 5e6f7a8b against ori
 :END:
 Accepted by dho-debrand-verifier after independent verification.
 
-* VERIFY Regenerate schema and command docs; add brand surface and invariant regression gate
+* DONE Regenerate schema and command docs; add brand surface and invariant regression gate
 :PROPERTIES:
 :ID: 6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8a9b0c
 :HANDLE: regenerate-schema-and-command-docs-add-brand-surface-and-invariant-regression-gate
@@ -239,3 +239,22 @@ Accepted by dho-debrand-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:23:37.530Z
 :END:
 Confirmed 8000a728 is an ancestor of HEAD 7767770d (docs/commands.md, schema/hc.openrpc.json, crates/herdr-core/tests/brand_surface.rs). Updated crates/herdr-core/tests/brand_surface.rs to check crate::terminals::SPACE_LABEL in api/orchestration/window.rs and pub const SPACE_LABEL: &str = "herdr.space"; in src/terminals.rs:12 after the constant extraction (no change to production code or labels). Serial verification passed: cargo check --locked -p herdr-core --all-targets (exit 0), brand_surface (6/6), m0 (13/13, confirming schema/hc.openrpc.json matches code with zero drift), cli_docs (3/3, confirming docs/commands.md, help, and skill match code with zero drift), docs (8/8), skill (25/25), and environment::fresh_restart_warns_inside_a_herdr_terminal (1/1); tests/windows.rs ran 0 tests on macOS (Windows-gated, compiled cleanly and static assertion verified at windows.rs:598). Not transitioned to VERIFY yet because ~tspec task start~ refused with unsatisfied_dependency on 5e6f7a8b (currently VERIFY).
+*** [PASS] 2026-12-27T03:27:20.110Z Independent verification PASS on 120e46fd (dd0258e1): schema/docs/brand_surface 56/56 verified
+:PROPERTIES:
+:ID: c3cb9130-0861-4d52-b5e2-a9badf537179
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 0af8f0f154cddd4415f9e06ddcde544b9ea7970902b117c76c2a37b9e1de4015
+:RECORDED_AT: 2026-12-27T03:27:20.110Z
+:END:
+Recorder: dho-debrand-final-verifier. Independently verified leaf 6f7a8b9c against origin/master 120e46fd (dd0258e1) without running Cargo or modifying Rust files. Verified docs/commands.md, schema/hc.openrpc.json, and crates/herdr-core/tests/brand_surface.rs (SPACE_LABEL in window.rs and herdr.space constant in terminals.rs alongside all 6 brand-surface invariants). Matches the fresh 56/56 serial Cargo test evidence recorded in dd0258e1 (brand_surface 6/6, m0 13/13, cli_docs 3/3, docs 8/8, skill 25/25, environment 1/1; windows.rs Windows-gated and compiled cleanly on macOS). Completes torcho-debrand-herdr 6/6 DONE.
+*** [PASS] 2026-12-27T03:27:20.774Z Accepted by dho-debrand-final-verifier
+:PROPERTIES:
+:ID: 71ecc080-1ab1-46f8-a6ff-e1ddda8cf419
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 0af8f0f154cddd4415f9e06ddcde544b9ea7970902b117c76c2a37b9e1de4015
+:RECORDED_AT: 2026-12-27T03:27:20.774Z
+:RECORDER: dho-debrand-final-verifier
+:END:
+Accepted by dho-debrand-final-verifier after independent verification.
