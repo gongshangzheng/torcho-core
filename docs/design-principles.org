@@ -1,12 +1,12 @@
-#+title: Torcho 与 OpenSpec 状态机设计原则
+#+title: Torcho 与 Torcho Spec（tspec）状态机设计原则
 #+language: zh-CN
 
 * 用途与边界
 
-本文是 Torcho 状态机、实体建模和 OpenSpec 变更设计的权威原则草案。
+本文是 Torcho 状态机、实体建模和 Torcho Spec（tspec）变更设计的权威原则草案。
 每位设计工作者在编写 proposal、design、spec 或 tasks 前先读本文；本文由项目所有者审阅，当前不代表最终批准。
 
-本文规则适用于机器可读的状态机设计及其 OpenSpec 文档，不替代实现代码、Schema 或所有者决定。
+本文规则适用于机器可读的状态机设计及其 tspec 文档，不替代实现代码、Schema 或所有者决定。
 遇到规则冲突或术语存在多种解释时，明确指出问题并请所有者裁定。
 
 * 实体、属性与机器边界
@@ -35,7 +35,7 @@
 | 一对一且只服务所有者 | 一对多/多对多，或合并会扩张状态空间 |
 
 具体建模结果如下，例子帮助区分边界而不是新增规则：Node、Agent、Group 是 class；Worktree 是 child Change 拥有的 class。
-Assignment 被简化为 Node.attempt 和 Agent queue slot；Lease 被移除，因为一个 Worktree 恰好属于一个 Agent。
+Assignment 被简化为 Node.attempt 和 Agent queue slot；独立的 Lease class 并入 Worktree 状态机，由 ~Worktree: Leased~（~W_Leased~）承载单个工作区 generation 的唯一持有者写租约，见 ~.torcho/tspec/fsms/worktree.mmd~。
 
 Node 的 wait 字段是属性，AgentQueue 属于 Agent。
 Message 与 evidence 是仅追加记录，没有自己的状态机；因此记录本身不因存在而成为 class 状态机。
@@ -115,7 +115,7 @@ root 不因旧 Change 曾写过某项需求就自动导入它。
 具名指针让扩展关系可在 root 中直接定位。
 删除理由则留下当前边界的审阅依据。
 
-删除的材料应记录删除理由。这样审阅者能区分有意舍弃与意外遗漏。例：Lease 移除时说明 Worktree 恰好属于一个 Agent。
+删除的材料应记录删除理由。这样审阅者能区分有意舍弃与意外遗漏。例：独立 Lease class 并入 Worktree 时说明单个工作区 generation 仅绑定唯一持有者，写租约语义由 ~Worktree: Leased~ 承载。
 
 * Agent 边界
 
@@ -206,6 +206,18 @@ Proposal 是人审阅目标、范围、权限与验收的入口，Spec 是正式
 
 这让“冻结”表示完成审阅而非作者主观判断，并确保决策可理解。例：说明 guard 是方法前置条件，并用 Node 的事件展示一个 guard。
 
+* 实现与基线 FSM 对齐说明
+
+仓库内 ~.torcho/tspec/fsms/*.mmd~（共 7 份拆分基线 FSM）记录了完整的概念边界与历史/扩展状态图，而 ~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 是当前已裁剪的纯状态机实现。审阅或修改相关 Change 时需按下列差异核对真源，后续收敛由独立变更决定，不在本文静默改写实现或 FSM 图。
+
+| 实体 | ~.torcho/tspec/fsms/*.mmd~ 基线图 | ~crates/herdr-core/src/orchestration/core_sm/mod.rs~ 当前实现 |
+|---|---|---|
+| ~Worktree~ | ~worktree.mmd~ 定义 4 态（~Absent~、~Ready~、~Leased~、~Retained~），~W_Leased~ 表达单 generation 唯一持有者写租约 | 状态机位于独立模块，不在 ~core_sm/mod.rs~ |
+| ~Agent~ | ~agent.mmd~ 定义 8 态（~Created~、~Ready~、~Idle~、~Active~、~Retiring~、~Retired~、~Failed~、~Quarantined~）及 ~CreateAgent~、~ProvisionSucceeded~、~DeliverMessage~、~ConsumeMessage~、~RetireDrained~、~Quarantine~、~ResolveQuarantine~ 事件 | ~AgentState~ 保留 5 态（~Ready~、~Idle~、~Active~、~Failed~、~Retired~），~Retire~ 直接转入 ~Retired~；已裁剪 ~Created~、~Retiring~、~Quarantined~ 及上述 7 个生命周期/消息事件 |
+| ~Group~ | ~group.mmd~ 定义 3 态（~Active~、~Waiting~、~Archived~）及 ~CreateGroup~、~ClaimLeaf~、~LaunchBestOfN~、~Wait~、~Archive~、~QueueMessage~、~Wake~、~AbandonWait~ 事件 | ~GroupState~ 仅保留 ~Active~，不包含 ~Waiting~、~Archived~ 状态或 ~transition_group~ 函数 |
+| ~Node~ | ~node.mmd~ 定义 8 态及边 ~Waiting + Fail -> Failed~、~Verifying + VerificationFailed -> Ready~、~Ready + ClaimBoardClaim~、~Active + HandoffRelease -> Ready~；~VerificationPassed~ guard 额外要求 ~verifier differs from driver~ 与 ~worktree clean~ | ~NodeState~ 保留相同 8 态；已移除 ~Waiting + Fail~、~VerificationFailed~ 与 ~ClaimBoardClaim~；~HandoffRelease~ 为独立辅助函数 ~transition_handoff_release~（不在 ~NodeEvent~ 中）；~VerificationPassed~ 在 ~core_sm~ 内仅校验非空 ~actor_agent_uuid~ 且不在 ~code_writers~ 中（未在 ~core_sm/mod.rs~ 内检查 ~driver~ 差异与干净工作树） |
+| 其他 3 份基线图 | ~decision-cursor.mmd~（~Cleared~、~PendingQuestion~）、~decision-tree.mmd~（~Unregistered~、~Registered~）、~recovery-barrier.mmd~（~Clear~、~Set~） | 由独立模块维护；~core_sm/mod.rs~ 通过 ~KIND_DECISION_PENDING~ 在存在 ~decision_cursor~ 时仅放行 ~Cancel~ 与 ~Fail~ |
+
 * 规则索引
 
-本文覆盖实体与属性、最小字段、后端绑定、UUID、Org 输入、兼容策略、转换闭合、Change 层级、Agent 权限、人的注意力与授权、面向 Agent 的最小必要信息量、示例以及设计流程。规则的具体约束以各节正文为准；本文作为草案供所有者审阅。
+本文覆盖实体与属性、最小字段、后端绑定、UUID、Org 输入、兼容策略、转换闭合、Change 层级、Agent 权限、人的注意力与授权、面向 Agent 的最小必要信息量、示例、设计流程以及实现与基线 FSM 对齐说明。规则的具体约束以各节正文为准；本文作为草案供所有者审阅。
