@@ -130,6 +130,15 @@ Verified Slice 3 (af606573, merged into d1eeef00) covering separated durable cmd
 :RECORDED_AT: 2026-12-27T12:42:59.657Z
 :END:
 Added three unmocked live-RPC tests in crates/herdr-core/tests/runtime_node_graph.rs: cmd_timeout_records_timeout_and_keeps_first_observation (timeout termination_reason/failure_reason/duration_ms=300 and a slow-acceptance race proving timeout never overwrites a succeeded first observation), cmd_cancel_and_first_terminal_observation_win (active Run cancel settles the command Node as cancelled/canceled, repeated kill is idempotent and does not rewrite core-state, and a late kill of a succeeded/verifying command stays succeeded), and cmd_cwd_env_override_and_validation_zero_side_effects (relative cwd inside the bound worktree, top-level absolute cwd without a worktree, sorted env_keys, ephemeral env reached the child without inheriting into a later command, redacted output_summary, raw private stdout log kept raw values, no env values persisted in core-state.json or terminals.json, and eight invalid dispatch cases plus a CLI env refusal returned invalid_params with byte-identical core-state and no new cmd logs). Fixed minimal real gaps found while testing: kept cmd env redaction secrets in memory until finish observation (launch.rs/reconcile.rs) and sorted secrets longest-first before redaction (batch_finish.rs). Serial tests passed: runtime_node_graph 15/15 (28.92s), m0 13/13, cli_docs 3/3, skill 25/25, brand_surface 6/6, orchestration_unified_state 4/4, lib batch::tests 8/8, batch_finish 1/1, batch_read 14/14; schema/hc.openrpc.json regenerated via HC_UPDATE_SCHEMA=1; git diff --check clean. Kept PARTIAL because independent verifier review is required, cancel-before-process-start remains untested, and this worker does not self-accept DONE.
+*** [PARTIAL] 2026-12-27T12:45:19.515Z Addendum: commit 67ff054a and strict validation on d7934d2a
+:PROPERTIES:
+:ID: bff58258-6bf0-40de-8740-267004cc6911
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: c511598d0d967277be8d96789a740133180afeaa6386c4460960cbd6b6365466
+:RECORDED_AT: 2026-12-27T12:45:19.515Z
+:END:
+Committed the runtime-node-graph cmd timeout/cancel/cwd/env tests and minimal redaction fixes as 67ff054a (parent d7934d2a). Post-commit checks: tspec change validate runtime-node-graph --strict --no-cache reports valid, git diff --check is clean, and serial Cargo tests remain runtime_node_graph 15/15, m0 13/13, cli_docs 3/3, skill 25/25, brand_surface 6/6, orchestration_unified_state 4/4, lib batch::tests 8/8, batch_finish 1/1, batch_read 14/14. cargo clippy -p herdr-core --lib --test runtime_node_graph -D warnings fails on 54 pre-existing lints in unrelated files (for example platform/sandbox.rs needless_return and EnforcementState large_enum_variant) under the installed Rust 1.95 toolchain; no clippy diagnostic pointed at the files changed here. Still PARTIAL: independent verifier review and cancel-before-process-start coverage remain open; not self-accepted DONE.
 
 * TODO Expose runtime graph, command view and cancel in RPC, CLI, manuals and schema
 :PROPERTIES:
