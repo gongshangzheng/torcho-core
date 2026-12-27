@@ -1,0 +1,170 @@
+#+TITLE: 设计 — Node 等待原因、暂停事件与返回状态的最小 FSM 差量
+#+LANGUAGE: zh-CN
+
+* Context
+
+本设计落实父 Change ~torcho-human-attention~ 的契约，在现有 ~Node~ 状态机上做最小差量。设计遵循 ~docs/design-principles.org~：实体是 class，属性属于所有者，不复制其他对象的状态，转换表闭合，不做静默兼容与回退。
+
+现有 ~Node~ 机器定义在 ~crates/herdr-core/src/orchestration/core_sm/mod.rs~：八个状态 ~Pending~、~Ready~、~Active~、~Waiting~、~Verifying~、~Completed~、~Failed~、~Cancelled~（~33~ 行），十一个事件（~77~ 行），带四个字符串字段的 ~NodeWaitInfo~（~130~ 行）。未列出的状态×事件组合由 ~_ => Err(invalid_transition)~ 显式拒绝（~279~ 行）。
+
+* 基线与实施依赖核实
+
+** 当前实现状态（以 61fc1df 为准）
+
+- ~core_store/mod.rs:1~ 写明 ~format_version = 3~；~:125~ 仍是 ~executions~ 镜像表，~:250~ 仍有 ~sync_executions~。~unify-run-node-agent-state~ 提出的 ~runs~ 表与 format 4 不在代码中。
+- ~core_sm/mod.rs:97~ 与 ~:270~ 仍保留 ~VerificationFailed~ 事件与 ~Verifying --> Ready~ 转移。
+- ~core_sm/mod.rs:366~ 的 ~AgentState~ 仍有 8 个状态（含 ~Created~、~Retiring~、~Quarantined~）。
+- ~tspec task tree --change unify-run-node-agent-state~ 显示其 ~Implementation~ 及其子任务状态均为 ~TODO~；该 Change 是未实施的规划。
+
+本子 Change 的目标机以 ~unify-run-node-agent-state~ 清理后的机器为基线，并显式声明强制实施顺序：~unify-run-node-agent-state~ 的清理（删除 ~VerificationFailed~ 事件、~Verifying --> Ready~ 与 ~Waiting --> Fail~ 转换）先实施，或与本子 Change 在同一实施波次中先应用。本子 Change 的 spec、FSM 与任务不引入这两个被删除的事件与转换，并要求它们以 ~invalid_transition~ 拒绝。若 ~unify-run-node-agent-state~ 未先落地，本子 Change 的实施任务必须先包含该清理或等待其落地；两者都不改写全局 ~.torcho/tspec/fsms/global-fsm.mmd~。
+
+** 事件命名与线格式
+
+- 既有 FSM 文件 ~global-fsm.mmd~ 与 ~unify-run-node-agent-state/fsms~ 使用与 ~NodeEvent~ 变体一致的 PascalCase 事件名，例如 ~DependenciesSatisfied~、~SignalReady~、~Block~、~Cancel~、~Fail~、~ExecutorLost~、~VerificationPassed~。
+- ~NodeEvent::name()~（~core_sm/mod.rs:108~ 起）与 ~release_event~ 字段使用 snake_case 线格式（~"signal_ready"~、~"cancel"~）。
+- 本设计新增的 Node 事件使用 PascalCase：~HumanPause~、~RequirementsChanged~；~release_event~ 允许值沿用既有线格式 ~"signal_ready"~ 与 ~"cancel"~。
+
+** 实现接触点
+
+- ~core_sm/mod.rs:321~ 的 ~apply_node_event~ 与 ~run/transition.rs:69~ 的 ~apply~、~:83~ 的 ~apply_edge~ 是当前两处套用 Node 转移的位置；~apply_edge~ 目前只在 ~event == NodeEvent::Block~ 时写入 wait（~run/transition.rs:97~）。
+- 既有等待写入点为 ~run/parking.rs:95~、~run/recover.rs:180~、~:197~、~:219~、~run/hooks.rs:69~、~:94~、~:125~、~core_store/decision_tree.rs:126~、~:223~、~:340~；既有 ~return_point~ 写入值包含 ~"decision_tree"~、~"decision_tree:<tree_id>:<chosen_path>"~、~"decide"~、~"chain"~、~"recover"~、~"orphan_converge"~、~"execute"~ 与阶段名（~"merge_step"~、~"push_step"~、~"read_step"~、~"merge"~、~"push"~）。
+- 实施必须同时覆盖这两处套用点与全部等待写入点；~unify-run-node-agent-state~ 落地后 Node 成为唯一状态所有者，届时只保留 Node 一处。
+
+* 等待字段、类型与读取者
+
+~NodeWaitInfo~ 的字段定稿如下。~wait_reason~ 自由字符串被强类型域取代，不保留旧字符串解析。
+
+| 字段 | 类型 | 允许值与规则 | 写入者 | 读取者 | 缺失或非法行为 |
+|---|---|---|---|---|---|
+| ~wait_cause~ | ~WaitReason~ | 闭合集合：~needs_authority~、~decision_pending~、~needs_info~、~needs_signoff~、~paused_by_human~、~orphaned_observed~ | 全部等待写入点与暂停事件 | ~transition_node~ 入口 guard、~park_wait_reason~、~get~ / ~wait~ 投影、载入校验 | 写入拒绝；载入 fail closed 报 ~recovery_required~ |
+| ~wait_detail~ | ~String~ | 可空自由文本，不驱动任何转移 | 同上 | 投影与诊断输出 | 字段必须存在，允许空值 |
+| ~wait_owner~ | ~WaitOwner~ | 闭合域：~Human(id)~、~Agent(uuid)~、~RecoveryOwner(parent|authority)~；按原因规则见下表 | 等待写入点与暂停事件 | 恢复校验、暂停/决策 API、投影 | 未知形式或与原因不匹配拒绝写入；载入 fail closed |
+| ~release_event~ | ~String~ | 闭合线格式：~"signal_ready"~ 或 ~"cancel"~ | 同上 | 释放流程与投影 | 其他取值拒绝写入；载入 fail closed |
+| ~return_point~ | ~String~ | 非空白；既有阶段返回标签协议，见下文 | 停放调用方（~parking~、~recover~、~hooks~、~authority_gate~、~decision_tree~、暂停事件） | 恢复该阶段的调用方；Node 机器不解析 | 空白拒绝写入；载入 fail closed |
+| ~resume_state~ | ~ResumeState~ | ~pending~、~ready~、~active~、~verifying~ | 进入等待时由原 Node 状态唯一确定 | ~transition_node~ 的 ~SignalReady~ 分支 | 缺失或非法拒绝写入；载入 fail closed |
+
+~WaitReason~ 复用 ~types.rs:122~ 的既有枚举名并扩展取值，成为 ~NodeWaitInfo~、~AuthorityWait~（~run/parking.rs:37~）与 ~cleanup~ 共用的唯一等待原因类型；不再存在第二份等待原因枚举或字符串前缀解析。
+
+** WaitOwner 强类型域**
+
+~NodeWaitInfo.wait_owner~ 使用闭合类型 ~WaitOwner~，内部只保存类型化主体：
+
+| ~WaitOwner~ 变体 | 序列化线格式 | 语义 |
+|---|---|---|
+| ~Human(id)~ | ~human:<id>~ | 人主体；可转为 ~Principal::Human~ 参与裁决 |
+| ~Agent(uuid)~ | ~agent:<uuid>~ | 被显式授权的 Agent 主体；可转为 ~Principal::Agent~ |
+| ~RecoveryOwner(Parent)~ | ~parent~ | 运行恢复标记，不是裁决主体 |
+| ~RecoveryOwner(Authority)~ | ~authority~ | 运行恢复标记，不是裁决主体 |
+
+唯一真源是 ~Node.wait~ 内的 ~WaitOwner~。串接边界只有两处：API/CLI 输入把线格式解析为 ~WaitOwner~ 后传入核心，载入把持久化线格式解析为 ~WaitOwner~ 后进入恢复校验；Node 状态机与恢复校验不读取、也不重新解析任意字符串。输出与持久化只经 ~WaitOwner~ 的序列化实现写出线格式，不保留第二份字符串副本。~Principal~ 仍是权限侧主体类型，门禁解析后的 ~Principal~ 在写入等待前转换为 ~WaitOwner::Human~ 或 ~WaitOwner::Agent~；~RecoveryOwner~ 不能转为可裁决的 ~Principal~。
+
+** wait_owner 规则与缺省裁决人**
+
+| wait_cause | wait_owner 允许形式 | 缺省裁决人/所有者 | 找不到时 |
+|---|---|---|---|
+| ~needs_authority~ | ~Human(id)~ 或 ~Agent(uuid)~ | ~AuthorityStore::find_adjudicator~（~authority.rs:625~）检索持有匹配活跃 ~allow~ 授权的主体，边界转换为 ~WaitOwner~ | 门禁直接 ~Deny~ 返回 ~permission_denied~ 且 ~requestable = false~，不进入等待 |
+| ~decision_pending~ | ~Human(id)~ 或 ~Agent(uuid)~ | 启动决策游标时传入的 ~Principal~（~core_store/decision_tree.rs:100~），边界转换为 ~WaitOwner~ | 启动请求被拒绝，不写游标与等待 |
+| ~needs_info~ | ~Human(id)~ 或 ~Agent(uuid)~ | 等待流程声明的信息持有主体 | 拒绝进入等待，不产生匿名信息等待 |
+| ~needs_signoff~ | ~Human(id)~ 或 ~Agent(uuid)~ | 声明的签核主体，且不得在该 ~Node~ 的 ~code_writers~ 集合中 | 拒绝进入等待 |
+| ~paused_by_human~ | ~Human(id)~ | 发起暂停的人类主体 | 缺发起主体或非人类主体时拒绝暂停 |
+| ~orphaned_observed~ | ~RecoveryOwner(parent)~ 或 ~RecoveryOwner(authority)~ | 非唤醒原因，不作裁决人，仅由 ~Cancel~ 释放 | 缺失或错配拒绝写入 |
+
+~AuthorityStore~ 侧的 ~GateDecision::Ask.wait_owner~ 与 ~AuthorityWaitState.wait_owner~ 是解析前的 ~Option<Principal>~；解析结果在门禁边界确定：为 ~None~ 时门禁按上表拒绝，不把 ~None~ 或伪标签写入 ~Node.wait~。门禁解析成功后立即转换为 ~WaitOwner::Human~ 或 ~WaitOwner::Agent~ 再写入等待记录；~NodeWaitInfo~ 不接收未解析的 ~Option~ 或任意字符串。暂停与决策 API 的输入线格式只在入口解析一次，核心方法只接受 ~WaitOwner~。
+
+* return_point 协议复用与 ResumeState
+
+~return_point~ 保持既有字符串协议：它是停放调用方写入、由对应阶段调用方解释的返回标签，既有取值见基线约束；Node 状态机既不解析也不约束它。本设计不新增只允许 Node 状态值的 ~return_point~ 取值域。
+
+~Node~ 状态恢复使用新的强类型属性 ~resume_state: ResumeState~，唯一真源是进入等待前的 ~Node.state~，经唯一转换写入：
+
+| 进入前 Node.state | resume_state |
+|---|---|
+| ~Pending~ | ~pending~ |
+| ~Ready~ | ~ready~ |
+| ~Active~ | ~active~ |
+| ~Verifying~ | ~verifying~ |
+| ~Waiting~ 与三个终态 | 报错，不得进入等待 |
+
+释放时 ~SignalReady~ 只读取 ~resume_state~ 决定下一个 ~Node~ 状态；随后恢复的阶段调用方读取 ~return_point~ 决定自己从哪个阶段继续。两个字段表达不同事实，互不复制：~resume_state~ 是 Node 状态恢复的唯一来源，~return_point~ 是阶段续跑的唯一来源。
+
+现有从 ~Active~ 进入等待的写入点全部设置 ~resume_state = active~；载入缺少 ~resume_state~ 的等待记录按缺字段 fail closed 处理，不默认填 ~active~。
+
+* 事件名称与所有者
+
+| 事件名 | 所有者 | 是否为 Node 事件 | 说明 |
+|---|---|---|---|
+| ~HumanPause~ | ~Node~ | 是 | 人主动暂停 |
+| ~RequirementsChanged~ | ~Node~（每个受影响 Node 一次） | 是 | 需求变更引发的暂停 |
+| ~GrantRevoked~ | ~AuthorityStore~ | 否 | 级联撤销；受影响 Node 在下一次门禁经 ~Block~ 进入 ~needs_authority~ 等待，无裁决人时拒绝 |
+| ~InfoSupplied~ | ~Node.wait~ | 否 | 只追加记录；解除 ~needs_info~ 的释放条件，释放仍经 ~SignalReady~ 重验 |
+| ~SignoffGranted~ | ~Node.wait~ | 否 | 只追加记录；使能 ~SignalReady~ 释放回 ~Verifying~，随后经 ~VerificationPassed~ 门禁 |
+| ~SignoffRejected~ | ~Node.wait~ | 否 | 只追加记录；使能 ~SignalReady~ 释放回 ~Verifying~，随后由 ~Fail~ 或 ~Cancel~ 结束，不经过 ~VerificationFailed~ |
+| ~ScopeConfirmed~ | 确认记录 | 否 | 使能恢复校验，不直接改变 Node 状态 |
+
+* 状态与事件转移表
+
+转移表使用 ~unify-run-node-agent-state~ 清理后保留的事件集，最少包含 11 个事件减去被该清理删除的 ~VerificationFailed~、再加 ~HumanPause~ 与 ~RequirementsChanged~；目标 FSM 中展开为 14 个事件，并保留该清理 FSM 声明的 ~ClaimBoardClaim~ 与 ~HandoffRelease~。未列出的组合全部显式拒绝，~Waiting~ 上的 ~Fail~ 与已删除的 ~VerificationFailed~ 也显式拒绝。
+
+| 状态 | 事件 | guard | 结果 |
+|---|---|---|---|
+| ~Pending~ | ~DependenciesSatisfied~ | 无 | ~Ready~ |
+| ~Pending~ | ~Cancel~ | 无 | ~Cancelled~ |
+| ~Pending~ | ~HumanPause~ / ~RequirementsChanged~ | 发起主体为人类且非空 | ~Waiting(paused_by_human, resume_state=pending)~ |
+| ~Ready~ | ~Activate~ | 队列头匹配、令牌匹配、Agent 就绪或空闲、队列成员数为 1 | ~Active~，~attempt~ 加一 |
+| ~Ready~ | ~ClaimBoardClaim~ | 看板声明有效、叶子无队列预留、节点与 Agent revision 的 CAS 匹配 | 保持 ~Ready~，设置队列预留、绑定 worktree 并 revision 加一 |
+| ~Ready~ | ~Cancel~ | 队列成员数不大于 1 | ~Cancelled~ |
+| ~Ready~ | ~Block~ | 等待记录字段合法 | ~Waiting(wait_cause, resume_state=ready)~ |
+| ~Ready~ | ~HumanPause~ / ~RequirementsChanged~ | 发起主体为人类且非空 | ~Waiting(paused_by_human, resume_state=ready)~ |
+| ~Active~ | ~Block~ | 等待记录字段合法 | ~Waiting(wait_cause, resume_state=active)~ |
+| ~Active~ | ~HumanPause~ / ~RequirementsChanged~ | 发起主体为人类且非空 | ~Waiting(paused_by_human, resume_state=active)~ |
+| ~Active~ | ~NormalTurnEnd~ | 无 | ~Verifying~ |
+| ~Active~ | ~DeterministicCompleted~ | 确定性回执非空 | ~Verifying~，记录回执 |
+| ~Active~ | ~Fail~ | 无 | ~Failed~ |
+| ~Active~ | ~Cancel~ | 无 | ~Cancelled~ |
+| ~Active~ | ~ExecutorLost~ / ~HandoffRelease~ | ~ExecutorLost~ 意图令牌匹配；~HandoffRelease~ 要求当前状态为 ~Active~ | ~Ready~；~ExecutorLost~ 的 ~attempt~ 加一，~HandoffRelease~ 的 ~attempt~ 不变 |
+| ~Waiting~ | ~SignalReady~ | 释放条件重验通过且 ~resume_state=pending~ | ~Pending~，清除等待 |
+| ~Waiting~ | ~SignalReady~ | 释放条件重验通过且 ~resume_state=ready~ | ~Ready~，清除等待 |
+| ~Waiting~ | ~SignalReady~ | 释放条件重验通过且 ~resume_state=active~ | ~Active~，清除等待 |
+| ~Waiting~ | ~SignalReady~ | 释放条件重验通过、存在匹配的只追加释放记录且 ~resume_state=verifying~ | ~Verifying~，清除等待 |
+| ~Waiting~ | ~Cancel~ | 无 | ~Cancelled~，清除等待 |
+| ~Waiting~ | ~HumanPause~ / ~RequirementsChanged~ | 已处于等待，幂等 | 状态与等待不变 |
+| ~Verifying~ | ~VerificationPassed~ | 签署主体存在、不在写入者集合、独立于驱动者 | ~Completed~ |
+| ~Verifying~ | ~Fail~ | 无 | ~Failed~ |
+| ~Verifying~ | ~Cancel~ | 无 | ~Cancelled~ |
+| ~Verifying~ | ~Block~ | 等待记录字段合法 | ~Waiting(wait_cause, resume_state=verifying)~ |
+| ~Verifying~ | ~HumanPause~ / ~RequirementsChanged~ | 发起主体为人类且非空 | ~Waiting(paused_by_human, resume_state=verifying)~ |
+| ~Waiting~ | ~Fail~ / ~VerificationFailed~ | 无 | 显式拒绝 |
+| 任意状态 | ~VerificationFailed~ | 已被 ~unify-run-node-agent-state~ 删除 | 显式拒绝 |
+| ~Completed~ / ~Failed~ / ~Cancelled~ | 任意事件 | 无 | 显式拒绝 |
+
+~Waiting~ 的 ~SignalReady~ 四条边以 ~resume_state~ 取值作为互斥 guard，且都必须存在与 ~wait_cause~ 匹配的只追加释放记录（~InfoSupplied~ 或 ~SignoffGranted~ / ~SignoffRejected~ 等）；同一状态与事件只有一个合法结果。三个终态由终态边进入 ~[*]~，不存在无法到达终态的状态。
+
+* 暂停幂等、取消优先级与持久化边界
+
+- 幂等：~Waiting~ 上重复 ~HumanPause~ 或 ~RequirementsChanged~ 返回成功，不改变状态、~revision~ 或等待字段，不新增重复暂停记录。若当前等待原因是其他取值（非 ~paused_by_human~），原 ~wait_cause~、~wait_owner~ 与 ~release_event~ 保持不变；~RequirementsChanged~ 只追加一条需求变更记录供失效与审计使用。
+- 生效范围：~Pending~、~Ready~、~Active~、~Verifying~ 各只有一次真实转移，重复事件不再转移。
+- 取消优先级：~Cancel~ 在 ~Pending~、~Ready~、~Waiting~、~Active~、~Verifying~ 均可结束任务；~Fail~ 只在 ~Active~ 与 ~Verifying~ 可用，~Waiting~ 上的 ~Fail~ 按 ~unify-run-node-agent-state~ 的清理显式拒绝。暂停或需求变更不阻塞 ~Cancel~ / ~Fail~；单写者事务内若同一事务已含 ~Cancel~ 或 ~Fail~，~SignalReady~ 因状态不再为 ~Waiting~ 被拒绝；人发起的中断事件不覆盖显式取消。
+- 暂停中的待激活拦截：只有 ~Ready~ 能经 ~Activate~ 进入 ~Active~，~Waiting~ 不接收 ~Activate~；调度器跳过等待中的 ~Node~。从 ~Pending~ 暂停的 ~Node~ 释放回 ~Pending~ 后由调度重新评估依赖，依赖满足才再次接收 ~DependenciesSatisfied~。
+- 持久化边界：跨重启保留的是 ~Node.state~、~Node.wait~（六个字段）与只追加的暂停/需求变更记录；重复暂停请求与提示文本不持久化为状态。重启后等待中的 ~Node~ 保持 ~Waiting~，不自动恢复执行；等待记录缺字段或不合法时 fail closed 报 ~recovery_required~，不默认允许恢复。
+
+* 不变式
+
+- ~DecisionCursor~ 未解时 ~Node~ 只接受 ~Cancel~ 与 ~Fail~（沿用 ~core_sm/mod.rs:337~）；暂停事件不绕过该约束。
+- ~VerificationPassed~ 的禁自审检查沿用 ~core_sm/mod.rs:321~ 的 ~apply_node_event~ 与 ~run/transition.rs:60~ 的校验。
+- ~return_point~ 既有取值与阶段续跑语义不变；不引入与它竞争的返回状态字符串。
+- ~wait_owner~ 只以 ~WaitOwner~ 类型存在于 Node 与恢复校验中；线格式字符串只在 API/CLI 输入与序列化边界出现，内部不重新解析。
+- ~VerificationFailed~、~Verifying --> Ready~ 与 ~Waiting --> Fail~ 归 ~unify-run-node-agent-state~ 删除；本子 Change 的 spec、FSM 与测试都拒绝它们。
+- ~Node~ 不保存确认记录、失效集或暂停原因；这些属于父 Change 定义的只追加记录。
+- ~HumanPause~ / ~RequirementsChanged~ 不增加 ~attempt~，不清除原 ~Run~ 的进度与证据。
+
+* FSM 文件
+
+本子 Change 新增 ~fsms/human-attention-node-fsm.mmd~，使用 ~mode=full~ 与 ~target=human-attention-node-fsm~ 描述上述目标机：八个状态、十四个事件、~Ready~ 上的 ~ClaimBoardClaim~ 自环、~Active~ 上 ~ExecutorLost~ 与 ~HandoffRelease~ 合并为同一条回到 ~Ready~ 的边、~Waiting~ 上幂等的自环、按 ~resume_state~ 区分的四条释放边，以及三个终态边；~VerificationFailed~ 与被删除的 ~Waiting --> Fail~ 不在目标机内。文件描述本子 Change 与 ~unify-run-node-agent-state~ 清理组合后的目标机，并保留该清理未删除的 ~ClaimBoardClaim~ 与 ~HandoffRelease~，不替代或修改全局基线 FSM。
+
+* 验证范围说明
+
+本设计阶段不实现代码，不运行 cargo 测试，也不声称运行时行为已验证；实施阶段的验证命令与对应 spec 场景写在 ~tasks.org~ 的 Acceptance Criteria 中。本阶段仅运行 tspec 的规划校验命令。
+
+* 未决项
+
+无属于本子 Change 的未决项；父 Change 的归档粒度已定稿，待决项只涉及过期确认与唤醒载荷持久化，均不改变本子 Change 的等待类型、暂停事件或 FSM 差量。本子 Change 四个任务不因父 Change 的待决项阻塞；若主人裁决改变父 Change 的载荷载体或释放记录保留上界，子 Change 只需按其既有类型继续，不重新定义这些记录字段。

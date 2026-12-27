@@ -1,0 +1,111 @@
+#+TITLE: 人类注意力效率、人机职责与授权唤醒纪律
+#+LANGUAGE: zh-CN
+
+* Why
+
+Torcho 当前已具备权限门禁、决策树与 Node 状态机三块能力，但三块能力之间缺少统一的人机协作纪律。逐项核对现有实现可见以下空白：
+
+- 权限门禁能给出 ~allow~ / ~ask~ / ~deny~，但 ~ask~ 分支把 ~wait_owner~ 设为 ~find_adjudicator~ 的返回值，可能为 ~None~（~crates/herdr-core/src/orchestration/authority.rs:711~），没有规定无裁决人时如何拒绝或暂停。
+- ~Node~ 的等待原因只有 ~WaitReason::NeedsAuthority~ 一个取值（~crates/herdr-core/src/orchestration/types.rs:122~），而 ~NodeWaitInfo.wait_reason~ 是自由字符串（~core_sm/mod.rs:131~），没有区分决策、信息缺口、授权与签核，也没有人主动暂停或变更需求的入口（~core_sm/mod.rs:217~ 只允许 ~Active~ 经 ~Block~ 进入 ~Waiting~）。
+- ~return_point~ 是自由字符串（~core_sm/mod.rs:134~），被 ~decision_tree~、~authority_gate~、~parking~、~recover~、~hooks~ 用作阶段返回标签，没有 Node 状态的强类型返回点。
+- ~DecisionTree~ 已支持 ~continue~/~replan~/~cancel~/~escalate~ 四个叶子动作与超时收敛（~crates/herdr-core/src/orchestration/decision_tree.rs:24~、~375~），但超时收敛只保证有出口，没有规定超时不得变成自授权。
+- ~Run~ 层已有撤销后把在途副作用记为 ~unknown_pending_reconciliation~ 的处理（~run/authority_gate.rs:127~），但没有把“失效后需要按批准范围重审”与“只重做失效部分”写成契约。
+- 面向人的输出没有统一约定：人默认看到什么、被唤醒时收到哪些字段、验收标准与运行结果各归哪里，目前都靠各命令自行决定。
+- 规划阶段缺少明确循环：人提出意图之后，Agent 何时自主调研、如何识别缺口、由谁确认具体版本、哪些假设必须闭合，都没有共同约定。
+
+同时，现有 ~proposal~ 模板与 ~spec~ 模板各自承载一部分文档职责说明，没有一份权威原则把“事实与授权分开”“Proposal 是人审阅目标范围权限与验收的入口”固定下来。主人本轮决定补充这些原则，并明确以人类注意力效率作为衡量与取舍的依据。
+
+本节依据主人本轮决定与 LLM Wiki《人类注意力效率：同样一小时人的注意力能交付多少合格任务》。
+
+* 调研参考（orca 与 t3code）
+
+本次只读定向查阅本地参考仓 ~/Volumes/LEGION_PSSD/code/refs/orca~ 与 ~/Volumes/LEGION_PSSD/code/refs/t3code~ 中与人机交互、审批与中断相关的实现，结论如下。
+
+** orca 的机制与可借鉴部分
+
+- ~src/shared/rpc-contract/orchestration/orchestration-params.ts~ 把 ~escalation~ 与 ~decision_gate~ 作为独立的派发消息类型，二者属于单个 Dispatch，不能用组地址广播；~send --for <message-id>~ 把同一问题的后续答复挂在同一消息线程上；~--interrupt~ 只能发给 worker Dispatch，且不能用于 ~escalation~ 或 ~decision_gate~。
+- 可借鉴两点：需要人处理的事件有独立类型与稳定线程身份；中断与提问分开表达，提问消息不能顺带触发中断。orca 没有定义注意力成本的记录方式，也没有规定未定义规则的裁决人。
+
+** t3code 的机制与可借鉴部分
+
+- ~packages/contracts/src/providerPolicy.ts~ 定义 ~ProviderApprovalPolicy~（~untrusted~、~on-failure~、~on-request~、~never~）、~RuntimeMode~ 上限比较函数 ~isRuntimeModeAbove~、~ProviderRequestKind~（~command~、~file-read~、~file-change~、~mcp-elicitation~、~permission~）与 ~ProviderApprovalDecision~（~accept~、~acceptForSession~、~acceptAlways~、~decline~、~cancel~）。
+- 可借鉴两点：审批请求带类型，决策是有限枚举；权限上限与运行模式分离，越上限的请求在入口处被拒。t3code 的 ~acceptAlways~ 表示长期放宽，Torcho 现有的一次性临时授权已更严格，本变更不引入长期放宽。
+
+* 现状核对（能力证据）
+
+| 能力 | 现有证据 | 与本变更的边界 |
+|---|---|---|
+| Principal 与三档门禁 | ~authority.rs:28~、~73~、~456~、~647~ | 只读消费，不修改权限表语义 |
+| 裁决人检索与自审批禁止 | ~authority.rs:625~、~766~ | 本变更补齐无裁决人时的拒绝或暂停策略 |
+| Run 侧授权门禁与撤销 | ~run/authority_gate.rs:33~、~108~、~127~ | 执行层强制的事实依据 |
+| Node 状态与等待属性 | ~core_sm/mod.rs:33~、~77~、~130~、~181~ | 仅提最小差量，见子 Change ~torcho-human-attention-node-fsm~ |
+| 决策游标与叶子动作 | ~decision_tree.rs:24~、~75~、~375~、~379~；~core_sm/mod.rs:337~ | 决策事件的一种来源 |
+| tspec 决策桥接 | ~tspec_decision.rs:272~、~292~、~320~ | tspec 侧负责合并与闭合，核心只读待决节点 |
+
+* What Changes
+
+- 新增 ~orchestration/human-attention~ 能力，把下列原则写成可验收的行为契约：
+  1. 人类注意力效率以合格产出除以人的注意力成本衡量，成本涵盖阅读、决策、上下文切换与返工，质量与权限是硬约束。
+  2. Agent 在授权范围内先调研事实、协助发现需求并给出取舍；人拥有意图、补充信息、授权与最终裁量。
+  3. 规划按“人提出意图 → Agent 自主调研并识别缺口 → 人回答或增补 → Agent 更新并再调查”的循环推进；没有 Spec 时用可判定的场景、反例、缺失输入与权限拆解提问。
+  4. 规划循环只要求验收依赖的推理链闭合；与验收无关的开放假设可以作为开放项跨 Change 保留，不要求所有假设在单个 Change 内到达终态。
+  5. 事实与授权分开：存在资源不表示授权使用，必须存在覆盖动作与范围的授权记录。
+  6. 每个需要人处理的事件可判定为 ~allow~、~deny~ 或 ~ask~，并携带问题、依据、选项、建议与影响；未定义规则必须有具名裁决人与拒绝或暂停策略；禁止 Agent 自判清楚、改写 Spec 或超时自授权。
+  7. 只在已定义的决策事件、授权请求、不可自行获取的必要信息与签核四类情形唤醒人；人可主动暂停、变更需求、补充信息或撤销授权；等待只影响依赖任务；权限由执行层强制。
+  8. 执行中变更需求时以具名事件 ~RequirementsChanged~ 暂停相关任务并保留进度与证据；确认新范围后只重做失效部分，未受影响任务继续运行；主动暂停使用具名事件 ~HumanPause~，撤销授权使用权限表拥有的 ~GrantRevoked~。
+  9. 撤权立即检查；恢复时核对新范围与验收依赖；过期确认不放行（判定与后续处理属待主人裁决项，见冻结记录）；历史记录保留且不可改写，保留上界属待主人裁决项。
+  10. 明确 Proposal、Spec、Design、Tasks 与 FSM 的职责，实质变更按已批准范围重审，避免两份真源；明确验收标准、验证办法、运行结果与面向人的验收摘要的归属。
+  11. 需求澄清先于 Change，需求生命周期大于 Change：一次澄清可形成 0、1 或多个 Change，长期意图与已确认约束由需求侧保留，不重复嵌入每个 Change；Change 引用已确认版本并实施对应范围，反馈可引发澄清循环。
+  12. Design 面向非软件任务同样适用，模板章节使用“方案”而非“技术方案”，技术决策保留为方案的一部分；Design 不承担范围授权或行为契约。
+  13. 区分人确认的具体版本、机器可验证的事件与 Agent 的主观判断；只有前两类可以作为授权或验收依据。
+  14. 仅将实际需要持久化、恢复或拦截的节点放进运行时；不强制每轮唤醒人，也不把每句提示做成状态。
+  15. 面向 Agent 的提示只给完成当前决策所需的最小信息，其余细节以具名路径或查询入口按需展开（渐进式披露）；授权约束、验收条件与失败可见性属于最小集，不因精简而删除。
+- 核实现有能力后，把 Node 状态机的最小差量放入独立子 Change ~torcho-human-attention-node-fsm~，本 Change 只定义契约并持有具名指针。
+- 与 ~torcho-authority-and-permissions~、~torcho-decision-tree~、~unify-run-node-agent-state~ 保持单向依赖：本能力只读消费它们的事实与裁决结果。
+
+* Non-Goals
+
+不修改权限表、角色模板、单调衰减与级联撤销的语义；不重设计 ~DecisionTree~ 的拓扑与静态校验；不改变 ~Node~、~Agent~、~Run~ 的身份与事实源归属；不实现任何运行时代码、RPC、CLI 或 Schema；不修改 tspec 侧的全局推理实体合并与闭合检查，只在设计中说明与后台权限、运行记录、失效提醒的边界；不新增长期授权类型；不做旧状态或旧格式兼容。
+
+* 子 Change 指针
+
+- ~torcho-human-attention-node-fsm~：承载 ~Node~ 等待原因强类型域、~return_point~ 协议复用与 ~ResumeState~、~HumanPause~ 与 ~RequirementsChanged~ 事件、~Block~ 入口域和 ~SignalReady~ 返回状态扩展，以及对应 FSM。本 Change 不重复定义这些转移。
+
+* 决策结论（主人已确认）
+
+以下结论自本规划冻结，作为 ~design.org~、~specs/~ 与子 Change 的唯一依据：
+
+1. 执行中变更需求时暂停相关任务，保留进度与证据；确认新范围后只重做失效部分，未受影响任务继续运行。
+2. 撤权立即检查；恢复时核对新范围与验收依赖；历史记录保留且不可改写，保留上界仍待主人裁决；过期确认的判定与后续处理仍待主人裁决，不变量是过期确认不放行。
+3. 规划按“人提出意图 → Agent 自主调研并识别缺口 → 人回答或增补 → Agent 更新并再调查”的循环推进。
+4. 只要求验收依赖的推理链闭合，其他开放假设可以跨 Change 保留。
+5. 区分人确认的具体版本、机器可验证的事件与 Agent 的主观判断。
+6. 仅将实际需要持久化、恢复或拦截的节点放进运行时；不强制每轮唤人或把每句提示做成状态。
+7. 与 torcho-spec 规划侧明确分工，不重复维护同一状态。
+8. 最小 Node FSM 差量放入独立子 Change ~torcho-human-attention-node-fsm~。
+9. 需求澄清先于 Change，需求生命周期大于 Change；一次澄清可形成 0、1 或多个 Change，长期意图与已确认约束由需求侧保留，Change 引用已确认版本并实施对应范围，反馈可引发澄清循环。
+10. Design 面向非软件任务同样适用，模板章节使用“方案”而非“技术方案”，技术决策作为方案的一部分。
+11. 面向 Agent 的提示只给完成当前决策所需的最小信息，其余细节以具名路径或查询入口按需展开；授权约束、验收条件与失败可见性属于最小集，不因精简而删除。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/human-attention~：人类注意力效率与质量权限硬约束、人机职责与规划循环、事实与授权分离、可判定三档与无裁决人策略、唤醒类别与载荷、面向 Agent 的最小必要信息量与渐进式披露、需求变更与选择性重做、撤权与恢复、三类证据、文档职责与验收归属、最小运行时集、与 tspec 的分工。
+
+** Modified Capabilities
+
+无已发布主规格的 delta。本 Change 为契约层新增能力；~Node~ 状态机差量由子 Change 以新能力 ~orchestration/human-attention-node-fsm~ 承载。
+
+* Impact
+
+本阶段只更新 ~docs/design-principles.org~ 并落盘本 Change 与子 Change 的规划文档，不修改生产代码、OpenRPC 快照、技能手册或运行态数据。后续实施影响 ~core_sm~ 的 ~Node~ 等待属性与转移、~authority~ 的无裁决人处理、需求变更的暂停与选择性重做、面向人的 ~get~ / ~wait~ 投影与验收摘要输出，以及角色描述与首条任务消息的最小必要信息量和渐进式披露。
+
+* 原开放项的冻结处置
+
+以下四个事项曾是本规划的原开放项，冻结后的逐项处置如下，详见 ~design.org~ 的“冻结记录与实施规划”。本 Change 的其余设计与 Spec 已冻结；归档粒度已定稿，历史保留上界、过期确认的判定与后续处理、唤醒载荷持久化位置仍待裁决。冻结处置写入 ~design.org~，当前默认实现路径同步写入 Spec 与对应任务验收；主人另作裁决后按裁决更新后再合并。
+
+- 归档粒度：已按建议定稿为运行时以 ~Node~ 为单位、条目清单随确认记录保存，见 ~design.org~ 的冻结处置。
+- 过期确认的判定与后续处理：仍待主人裁决；建议按工件版本替代判定过期并保持暂停、转交具名裁决人重新确认，见 ~design.org~ 的冻结处置。
+- 历史保留上界：仍待主人裁决；建议 ~Run.history~ 沿用 32 条上限，授权、确认、决策与释放记录只追加且首个实现不设额外截断；影响是快照随审计记录增长，默认按建议不设额外截断。
+- 唤醒载荷的持久化位置：仍待主人裁决；建议五项载荷作为只追加记录随核心快照持久化并由读取投影；替代方案是读取时从等待记录与运行记录投影，影响是快照体积与双来源漂移风险的取舍，默认按建议持久化。
