@@ -1,6 +1,6 @@
 //! RPC handlers for the `core-engine` surface (`decision.*` and `group.*`)
 //! backed directly by the daemon's single-writer `CoreStore`
-//! (`core-state.json`, `format_version = 4`). Mutating methods verify
+//! (`core-state.json`, `format_version = 5`). Mutating methods verify
 //! `coordinator.token`.
 
 use super::Ctx;

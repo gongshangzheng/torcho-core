@@ -51,7 +51,7 @@ fn edit_core_state(s: &Session, edit: impl FnOnce(&mut Value)) {
     let mut doc: Value = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_else(|| json!({"format_version": 4}));
+        .unwrap_or_else(|| json!({"format_version": 5}));
     edit(&mut doc);
     std::fs::create_dir_all(path.parent().expect("state dir")).expect("state dir");
     std::fs::write(&path, serde_json::to_vec_pretty(&doc).expect("encode")).expect("write core-state");

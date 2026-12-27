@@ -55,7 +55,7 @@ pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
         );
     }
     serde_json::to_vec_pretty(&json!({
-        "format_version": 4,
+        "format_version": 5,
         "runs": runs,
         "nodes": nodes,
         "agents": agents,

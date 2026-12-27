@@ -478,7 +478,9 @@ fn dangling_and_cyclic_parent_pointers_and_legacy_formats_fail_closed() {
     assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
     std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":3,"nodes":{},"agents":{}}"#).unwrap();
     assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
-    std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":4,"executions":{}}"#).unwrap();
+    std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":4,"nodes":{},"agents":{}}"#).unwrap();
+    assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
+    std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":5,"executions":{}}"#).unwrap();
     assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
     std::fs::write(dir_legacy.path().join(CORE_STATE_FILE), br#"{"format_version":1,"extra":1}"#).unwrap();
     assert_eq!(CoreStore::load(dir_legacy.path()).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
