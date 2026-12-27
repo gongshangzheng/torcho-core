@@ -42,7 +42,7 @@ Recorder: core-audit-verifier. Verified commits 1db1f2d9, 3e6c1d54, 96e757de, an
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* TODO Extend dispatch item model, fingerprint and admission for targets and optional Task
+* VERIFY Extend dispatch item model, fingerprint and admission for targets and optional Task
 :PROPERTIES:
 :ID: a69a5cef-5ff7-4eab-a11e-d92967895a61
 :HANDLE: extend-dispatch-item-model-fingerprint-and-admission-for-targets-and-optional-task
@@ -52,6 +52,16 @@ Accepted by core-audit-verifier after independent verification.
 在 ~crates/herdr-core/src/api/types/orchestration.rs~、~crates/herdr-core/src/orchestration/batch.rs~ 与 ~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ 中使派发项的 ~task~ 身份可选，并增加严格互斥的 ~to~ / ~fork~ / ~cmd~ 目标表示。创建运行期 ~Node~ 不必然需要 ~Task~，仅传 ~prompt~ 或 ~cmd~ 的项可被接受，缺少所有身份的项在提交前拒绝。把目标变体与参数、可选任务身份、提示词、命令及输入顺序纳入规范化 ~content_fingerprint~ 与单快照审计，保持既有幂等作用域与 ~0/12/13/14~ 退出码分类；为 ~cmd~ 节点定义并在运行与批次视图类型中暴露 ~ended~、~outcome~、~exit_code~、~duration_ms~、~output_summary~ 与 ~failure_reason~。
 ** Criteria
 单元与准入测试覆盖：同一项同时提供任意两个或更多目标被拒绝（~invalid_params~ 或 ~12~）且零副作用；仅有 ~prompt~ 或仅有 ~cmd~ 的项可进入准入且不调用 OpenSpec、不生成任务键；同 ~request_id~ 同内容重放、异内容冲突与处理中 ~in_progress~ 保持既有结果；目标与输入顺序变化改变指纹；~cmd~ 结果字段在类型与既有视图中可序列化。
+** Evidences
+*** [PASS] 2026-12-27T03:39:51.238Z Dispatch item model, fingerprint, and optional Task admission verified 71/71
+:PROPERTIES:
+:ID: e43ecbc2-ebc4-4b87-8e45-76e0501fd880
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: c1a01aa3d05abb4c85653c9d874e5d61fed10972f7818b8fff215c8903a23375
+:RECORDED_AT: 2026-12-27T03:39:51.238Z
+:END:
+Serial verification passed: orchestration::batch (34/34), api::orchestration::batch_dispatch (11/11), tests/orchestration_cli_convergence (20/20), and tests/orchestration_cli_convergence_dispatch (6/6).
 
 * TODO Implement to, fork and cmd execution targets with queue serialization
 :PROPERTIES:

@@ -50,7 +50,7 @@ Recorder: core-audit-verifier. Verified commits 76a1f3ac, 5329a487, and be5f5836
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-** TODO Extend handoff protocol and transactions for portable and offline sources
+** VERIFY Extend handoff protocol and transactions for portable and offline sources
 :PROPERTIES:
 :ID: 9994ba24-dcef-4357-a0d7-8cbd70782d6a
 :HANDLE: extend-handoff-protocol-and-transactions-for-portable-and-offline-sources
@@ -61,6 +61,16 @@ Accepted by core-audit-verifier after independent verification.
 
 *** Criteria
 运行 ~core_store~ 与 handoff 事务测试，覆盖 spec 场景 ~Managed portable handoff transfers the node and worktree~、~Invalid target grant blocks admission~、~Offline import leaves workspace authority untouched~ 与 ~Offline request carrying source workspace fields is refused~。
+*** Evidences
+**** [PASS] 2026-12-27T03:39:35.557Z Portable handoff transactions, core_store, and offline/managed isolation verified 57/57
+:PROPERTIES:
+:ID: d1e9b95a-79bb-4a77-a80f-5508217c55b2
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 9eea05ff19e81feb11dca346c24ecc46e559deb3fe6dc9eb9c91d505ee36bf12
+:RECORDED_AT: 2026-12-27T03:39:35.557Z
+:END:
+Serial verification passed: orchestration::handoff_portable (9/9), orchestration::handoff (14/14), and orchestration::core_store (37/37), plus tests/orchestration_handoff_portable (6/6) after preserving existing core-state.json v5 worktrees/repos in write_core_state_fixture and registering handoff_delivery_failed/handoff_delivery_unconfirmed in cli/orch/error.rs.
 
 ** TODO Wire pi new-session launch first-message delivery and CLI/API
 :PROPERTIES:
@@ -73,6 +83,16 @@ Accepted by core-audit-verifier after independent verification.
 
 *** Criteria
 运行 ~handoff_portable~ 端到端与 CLI 测试，覆盖 spec 场景 ~Agy to pi portable request is accepted~、~Other agent combinations are refused~、~New pi session identity is created and recorded~、~Existing pi session continuation is refused~、~Confirmed delivery completes the handoff~、~Unconfirmed or failed delivery is not success~ 与 ~Audit shows snapshot metadata and delivery result~。
+*** Evidences
+**** [PASS] 2026-12-27T03:39:37.566Z Portable pi launch, delivery tracking, and CLI/API verified via orchestration_handoff_portable (6/6)
+:PROPERTIES:
+:ID: cec44f47-f33e-4e2f-9b83-ebce5c5a913a
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: f75e02fc2c22eff8b6a07c1246b7a433762900fa256819f6ea30e3f323ebc143
+:RECORDED_AT: 2026-12-27T03:39:37.566Z
+:END:
+Verified handoff conversation CLI, fresh pi --session-id UUID creation, forbidden resume/fork flags, confirmed delivery completion, and failed/unconfirmed delivery refusal with registered handoff_delivery_failed/handoff_delivery_unconfirmed codes in cli/orch/error.rs: tests/orchestration_handoff_portable (6/6) and orchestration::handoff_portable (9/9) passed. Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
 
 ** TODO Add isolated synthetic CLI integration and end-to-end coverage
 :PROPERTIES:
@@ -85,6 +105,16 @@ Accepted by core-audit-verifier after independent verification.
 
 *** Criteria
 运行隔离集成测试，覆盖 spec 场景 ~Only user and assistant text is imported~、~Recognizable credentials never reach artifacts~、~Final rendering overhead counts~、~Offline import leaves workspace authority untouched~、~Confirmed delivery completes the handoff~ 与 ~Unconfirmed or failed delivery is not success~。
+*** Evidences
+**** [PASS] 2026-12-27T03:39:39.157Z Isolated synthetic CLI E2E portable handoff coverage passed 6/6
+:PROPERTIES:
+:ID: 515afdb9-7eba-405a-a7ca-c5e0c6f253ee
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: e3e078ae135287ed43d446af4a474c1262623aef2297f5bbf67e4b3307768c8a
+:RECORDED_AT: 2026-12-27T03:39:39.157Z
+:END:
+Fixed write_core_state_fixture in tests/orchestration_handoff_portable.rs to preserve existing core-state.json v5 worktrees/repos instead of overwriting with CoreStore::empty(). Serial verification passed: tests/orchestration_handoff_portable (6/6) covering credential redaction, oversized bounding, offline authority isolation, managed single-writer transfer, revoked grant refusal, and delivery failure/unconfirmed outcomes. Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
 
 ** TODO Independent verifier review
 :PROPERTIES:
