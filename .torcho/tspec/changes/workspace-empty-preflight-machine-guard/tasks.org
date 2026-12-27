@@ -56,3 +56,13 @@ Accepted by core-audit-verifier after independent verification.
 安装版记录命令、machine、六项及拒绝；不得以空、缺项或不可读取屏障结果通过。~tspec change validate workspace-empty-preflight-machine-guard --strict --full~ 通过。
 对应 Scenario: Clean workspace passes all six、Each blocker names its fact、No checks does not launch、Unreadable status blocks、Barrier stops preflight、Unknown resource stays blocked、Wrong machine is rejected
 对应 Scenario: Undeclared ignored file or directory blocks preflight、Hidden skip-worktree or assume-unchanged index flag blocks preflight、Managed link pointing inside the worktree blocks preflight
+** Evidences
+*** [PARTIAL] 2026-12-27T02:08:19.171Z Audit on 812c1c17: preflight commits intact and strict valid; blocked on Cargo and installed-binary test
+:PROPERTIES:
+:ID: ac1c02fe-5dd7-414e-91be-4f42289dc872
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 305893e90997b6a869f656bb64440cf03883fd254ef4562b81b1eff5b85faa82
+:RECORDED_AT: 2026-12-27T02:08:19.171Z
+:END:
+Audited origin/master@812c1c17 without running Cargo or editing Rust files. Commits acc4650a and 29a36f56 remain ancestors of 812c1c17 and strict validation passes (0 errors, 0 warnings). Kept TODO: blocked on cargo test --locked -p herdr-core --test provisioning_engine -- --test-threads=1 and installed-binary preflight verification (~/.local/share/torcho-core/current -> active/Torcho Core.app dated Dec 23 11:15).
