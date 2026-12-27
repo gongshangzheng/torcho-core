@@ -9,10 +9,14 @@
 :HANDLE: implement-recovery-classification-and-acceptance-gate
 :FILES: crates/herdr-core/src/orchestration/core_sm,crates/herdr-core/src/orchestration/core_store,crates/herdr-core/src/orchestration/run
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 实现启动恢复分类、~turn_ended~/~executor_exited~ 分离和 Run 验收唯一属主。
+** Criteria
 *** Criterion
 :PROPERTIES:
+:ID: 5c2e9a1f-4b7d-4e82-9a31-7f6d2c0b8e41
+:SLUG: recovery-classification-and-acceptance-gate
 :VERIFIER: intelligence
 :END:
 恢复决策用快照可测；无观测 active 被清理；验收证据只能由验收门写入。
@@ -23,10 +27,14 @@
 :DEPENDS_ON: rra00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence recovery -- --test-threads=1
+:DRIVER: orca
 :END:
 在临时状态和真实 PTY 下覆盖等待恢复、执行器丢失、退出零码、验收失败与损坏引用；运行 tspec 严格校验。
+** Criteria
 *** Criterion
 :PROPERTIES:
+:ID: 8a4f1b2e-9c3d-4d65-a127-3e5b9d4c7f02
+:SLUG: restart-and-exit-integration-tests
 :VERIFIER: intelligence
 :END:
 隔离测试通过，损坏状态不被改写，~tspec change validate run-recovery-acceptance-separation --strict --full~ 通过。

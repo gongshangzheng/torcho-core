@@ -50,6 +50,7 @@ Accepted by core-verify-14 after independent verification.
 :DEPENDS_ON: crr00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence -- --test-threads=1
+:DRIVER: orca
 :END:
 待批准付费真实 Agent 冒烟后，使用目标安装版在隔离会话由真实 Worker 经 Torcho 派发 Agent。先验最小权限；再验证 Orca 双向联系与原生回传各自成立，二者不互相代替。覆盖 Child、CMD、wait、远端大小分流、区间日志、撤权和完整流程。
 *** Criteria
