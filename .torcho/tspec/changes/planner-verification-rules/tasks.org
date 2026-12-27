@@ -55,7 +55,7 @@ Recorder: batch4-final-verifier. Verified 0617981f is merged into origin/master@
 :END:
 Accepted by batch4-final-verifier after independent verification.
 
-* TODO Verify planner skill mounting and default config materialization end to end
+* VERIFY Verify planner skill mounting and default config materialization end to end
 :PROPERTIES:
 :ID: 49b56d67-34da-4d4e-aacf-24a20b5724ef
 :HANDLE: verify-planner-skill-mounting-and-default-config-materialization-end-to-end
@@ -66,3 +66,13 @@ Accepted by batch4-final-verifier after independent verification.
 
 *** Criteria
 端到端测试覆盖默认配置根物化与不覆盖用户文件、~planner~ 解析并挂载 ~verification-rules~、多层委派技能集合独立且不衰减、~torcho config skill check~ 兼容通过；测试无 mock，真实文件系统与真实 core/CLI 路径，scratch 清理干净。
+** Evidences
+*** [PASS] 2026-12-27T06:58:16.263Z Verified planner default config materialization, TORCHO_SKILLS mounting, delegation isolation, and skill check coexistence (5/5)
+:PROPERTIES:
+:ID: fdc4150c-8f09-4d56-b103-cb6d26e67326
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 2c419e3d1a65b63c2af41b0ddbd74a10f78ec82509c74a03d4c6bf560cc6d9f2
+:RECORDED_AT: 2026-12-27T06:58:16.263Z
+:END:
+Added planner_materializes_default_config_mounts_verification_rules_and_coexists_with_skill_check in crates/herdr-core/tests/orchestration_planner_dispatch.rs (isolated HOME/XDG_CONFIG_HOME/checkout, real core and CLI, no mocks, scratch child script file). Verified torcho-core/templates/, torcho-core/roles/planner.md matching BUILTIN_PLANNER_PROFILE, all 4 ~/.agents/skills/verification-rules files, planner receiving TORCHO_PERM=planner, TORCHO_SKILLS=verification-rules, and TORCHO_ROLE_FILE mounting verification-rules, delegated executor child receiving independent TORCHO_PERM=worker and empty TORCHO_SKILLS without decaying planner, ~torcho config skill check --global~ exiting 0 both before and after materialization, and user planner.md edits preserved across a second planner dispatch. Serial verification passed on 866efc25: tests/orchestration_planner_dispatch (5/5).

@@ -213,7 +213,7 @@ Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@
 :END:
 Accepted by batch2-final-verifier after independent verification.
 
-** TODO Regenerate schema, CLI, and skill documentation
+** VERIFY Regenerate schema, CLI, and skill documentation
 :PROPERTIES:
 :ID: c116f17d-015a-4f74-adc2-7958ed8d8e4d
 :HANDLE: regenerate-schema-cli-and-skill-documentation
@@ -224,6 +224,16 @@ Accepted by batch2-final-verifier after independent verification.
 
 *** Criteria
 运行 ~m0~ 与 ~cli_docs~ 测试，覆盖 spec 场景 ~Get shows the pending question~、~Wait reports decision wait~ 与 ~Removed Group commands are rejected as unknown methods~。
+*** Evidences
+**** [PASS] 2026-12-27T06:58:14.164Z Verified schema, CLI docs, pending decisions, and removed group.wake rejection (20/20)
+:PROPERTIES:
+:ID: e23d11dc-e68d-4cae-a306-1faddee5f924
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 6d4b8eeb4eedb54177b3a382d8138265918b902df7912f5e4d8414d5bc7aac64
+:RECORDED_AT: 2026-12-27T06:58:14.164Z
+:END:
+Added removed_group_wake_rpc_and_cli_are_rejected in crates/herdr-core/tests/orchestration_unified_state.rs asserting group.wake RPC fails with JSON-RPC -32601 (unknown method) and ~torcho group wake~ CLI exits non-zero with empty stdout and stderr refusal. Serial verification passed on 866efc25: tests/m0 (13/13), tests/cli_docs (3/3), and tests/orchestration_unified_state (4/4, covering pending decision projection in get/wait, fail-edge acceptance, and removed group.wake rejection).
 
 ** TODO Independent verifier review
 :PROPERTIES:
