@@ -14,6 +14,24 @@ pub const LEVEL_PROJECT: &str = "project";
 pub const LEVEL_USER: &str = "user";
 pub const LEVEL_NONE: &str = "none";
 
+pub const BUILTIN_PLANNER_PROFILE: &str = include_str!("../../../../roles/planner.md");
+
+const VERIFICATION_RULES_FILES: &[(&str, &str)] = &[
+    ("SKILL.md", include_str!("../../../../skills/verification-rules/SKILL.md")),
+    (
+        "references/verification-design.md",
+        include_str!("../../../../skills/verification-rules/references/verification-design.md"),
+    ),
+    (
+        "references/runtime-probes.md",
+        include_str!("../../../../skills/verification-rules/references/runtime-probes.md"),
+    ),
+    (
+        "references/spec-and-review.md",
+        include_str!("../../../../skills/verification-rules/references/spec-and-review.md"),
+    ),
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Roots {
     pub home: Option<PathBuf>,
@@ -65,14 +83,49 @@ fn skill_not_found(entry: &str, searched: &[PathBuf]) -> RpcError {
     )
 }
 
-fn user_profile_path(work_role: WorkRole, roots: &Roots) -> Option<PathBuf> {
+pub fn user_torcho_core_root(roots: &Roots) -> Option<PathBuf> {
     let base = roots
         .xdg_config_home
         .as_ref()
         .filter(|path| !path.as_os_str().is_empty())
         .cloned()
         .or_else(|| roots.home.as_ref().map(|home| home.join(".config")))?;
-    Some(base.join("torcho").join("roles").join(format!("{}.md", work_role.name())))
+    Some(base.join("torcho-core"))
+}
+
+fn user_profile_path(work_role: WorkRole, roots: &Roots) -> Option<PathBuf> {
+    Some(user_torcho_core_root(roots)?.join("roles").join(format!("{}.md", work_role.name())))
+}
+
+fn write_if_missing(path: &Path, content: &str) -> Result<(), RpcError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|err| invalid(parent, format!("cannot create default config directory: {err}")))?;
+            }
+            std::fs::write(path, content)
+                .map_err(|err| invalid(path, format!("cannot materialize default file: {err}")))
+        }
+        Err(error) => Err(invalid(path, format!("cannot inspect default file: {error}"))),
+    }
+}
+
+pub fn materialize_default_config(roots: &Roots) -> Result<(), RpcError> {
+    let Some(root) = user_torcho_core_root(roots) else { return Ok(()) };
+    for dir in [root.join("templates"), root.join("roles")] {
+        std::fs::create_dir_all(&dir)
+            .map_err(|err| invalid(&dir, format!("cannot create default config directory: {err}")))?;
+    }
+    write_if_missing(&root.join("roles").join("planner.md"), BUILTIN_PLANNER_PROFILE)?;
+    if let Some(home) = roots.home.as_ref().filter(|path| !path.as_os_str().is_empty()) {
+        let skill_root = home.join(".agents").join("skills").join("verification-rules");
+        for (rel, body) in VERIFICATION_RULES_FILES {
+            write_if_missing(&skill_root.join(rel), body)?;
+        }
+    }
+    Ok(())
 }
 
 fn read_if_present(path: &Path) -> Result<Option<String>, RpcError> {
@@ -219,6 +272,7 @@ fn parse_profile(work_role: WorkRole, path: &Path, text: &str, roots: &Roots) ->
 }
 
 fn select(work_role: WorkRole, roots: &Roots) -> Result<Option<(PathBuf, &'static str, String)>, RpcError> {
+    materialize_default_config(roots)?;
     let project = roots.checkout.join(".torcho").join("roles").join(format!("{}.md", work_role.name()));
     if let Some(text) = read_if_present(&project)? {
         return Ok(Some((project, LEVEL_PROJECT, text)));

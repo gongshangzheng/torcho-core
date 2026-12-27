@@ -110,7 +110,7 @@ fn kill_as_coordinator(conn: &mut Conn, id: u64, run_id: &str) {
 }
 
 fn write_profile(s: &Session, role: &str, text: &str) {
-    let path = s.root.join("config/torcho/roles").join(format!("{role}.md"));
+    let path = s.root.join("config/torcho-core/roles").join(format!("{role}.md"));
     std::fs::create_dir_all(path.parent().expect("role dir")).expect("role dir");
     std::fs::write(path, text).expect("role profile");
 }

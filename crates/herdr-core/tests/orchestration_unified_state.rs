@@ -152,3 +152,46 @@ fn get_and_wait_project_pending_decisions_and_reject_identity_aliases() {
         conn.call(6, "run.kill", json!({"run_id": "agent1", "attempt": 1, "coordinator_token": COORDINATOR}));
     assert_eq!(alias_agent["error"]["data"]["kind"], "not_found", "{alias_agent}");
 }
+
+#[test]
+fn cmd_dispatch_failed_acceptance_records_fail_edge_on_run() {
+    let s = session_stopped();
+    start(&s);
+    let workspace_id = scratch_workspace(&s);
+    let items = json!([{
+        "cmd": "true",
+        "overrides": {"worktree_uuid": workspace_id, "accept": "false", "title": "Failing accept cmd"}
+    }]);
+    let dispatched = torcho_json(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &s.root.join("repo").display().to_string(),
+            "req-unified-fail",
+            "--items",
+            &items.to_string(),
+        ],
+    );
+    let item = &dispatched["items"][0];
+    let run_uuid = item["run_uuid"].as_str().expect("run_uuid on dispatch item").to_string();
+    let node_uuid = item["node_uuid"].as_str().expect("node_uuid").to_string();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let view = torcho_json(&s, &["--json", "get", &run_uuid]);
+        if view["state"] == "failed" {
+            assert_eq!(view["failure_reason"], "acceptance_failed", "{view}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "cmd did not fail acceptance: {view}");
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let core = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let doc: Value = serde_json::from_slice(&std::fs::read(core).expect("core-state")).expect("core json");
+    assert_eq!(doc["nodes"][&node_uuid]["state"], "failed", "{doc}");
+    let run = doc["runs"].get(&run_uuid).unwrap_or_else(|| panic!("run row: {doc}"));
+    let last_edge = run["history"].as_array().unwrap().last().unwrap();
+    assert_eq!(last_edge["event"], "fail", "{run}");
+    assert_eq!(last_edge["from"], "verifying", "{run}");
+    assert_eq!(last_edge["to"], "failed", "{run}");
+}

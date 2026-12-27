@@ -105,7 +105,7 @@ fn torcho_json(s: &common::Session, args: &[&str]) -> Value {
 }
 
 fn write_user_roles(s: &common::Session, text: &str) {
-    let path = s.root.join("config/torcho/roles.json");
+    let path = s.root.join("config/torcho-core/templates/roles.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
@@ -555,17 +555,17 @@ fn role_catalog_does_not_write_profiles_or_expose_prompts() {
         &s,
         r#"[{"name":"PromptRole","permissions":{"base":"Verifier"},"identity_prompt":"TOP-SECRET-PROMPT"}]"#,
     );
-    let profile = s.root.join("config/torcho/roles/verifier.md");
+    let profile = s.root.join("config/torcho-core/roles/verifier.md");
     fs::create_dir_all(profile.parent().unwrap()).unwrap();
     fs::write(&profile, "---\ninvalid: [\n---\nTOP-SECRET-PROFILE").unwrap();
-    let before = fs::metadata(s.root.join("config/torcho/roles.json")).unwrap().len();
+    let before = fs::metadata(s.root.join("config/torcho-core/templates/roles.json")).unwrap().len();
     let listed = torcho_json(&s, &["role", "catalog", "--checkout", checkout.to_str().unwrap(), "--json"]);
     let text = serde_json::to_string(&listed).unwrap();
     assert!(!text.contains("TOP-SECRET-PROMPT"));
     assert!(!text.contains("TOP-SECRET-PROFILE"));
     assert!(!text.contains(COORDINATOR));
     assert!(!text.contains(TOKEN));
-    let after = fs::metadata(s.root.join("config/torcho/roles.json")).unwrap().len();
+    let after = fs::metadata(s.root.join("config/torcho-core/templates/roles.json")).unwrap().len();
     assert_eq!(before, after);
     assert!(text.contains("PromptRole"));
 }

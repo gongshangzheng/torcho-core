@@ -80,7 +80,10 @@ pub fn torcho_config_path(xdg_config_home: Option<&Path>, home: Option<&Path>) -
 }
 
 pub fn user_roles_path(config_dir: &Path) -> PathBuf {
-    config_dir.join("roles.json")
+    match config_dir.parent() {
+        Some(base) => base.join("torcho-core").join("templates").join("roles.json"),
+        None => config_dir.join("torcho-core").join("templates").join("roles.json"),
+    }
 }
 
 pub fn repo_roles_path(checkout: &Path) -> PathBuf {
@@ -414,13 +417,15 @@ mod tests {
         std::fs::write(cfg_a.join("config.toml"), "peers = [\"peer-1\"]\n").unwrap();
         std::fs::write(cfg_b.join("config.toml"), "peers = [\"peer-2\"]\n").unwrap();
 
+        std::fs::create_dir_all(a.join("torcho-core/templates")).unwrap();
+        std::fs::create_dir_all(b.join("torcho-core/templates")).unwrap();
         std::fs::write(
-            cfg_a.join("roles.json"),
+            a.join("torcho-core/templates/roles.json"),
             r#"[{"name":"B","permissions":{"rules":{"repo:read":"allow"}}},{"name":"A","permissions":{"extends":["Verifier","Executor"],"rules":{"test:run":"allow"}}}]"#,
         )
         .unwrap();
         std::fs::write(
-            cfg_b.join("roles.json"),
+            b.join("torcho-core/templates/roles.json"),
             "[\n  {\"name\":\"A\",\"permissions\":{\"extends\":[\"Executor\",\"Verifier\"],\"rules\":{\"test:run\":\"allow\"}}},\n  {\"name\":\"B\",\"permissions\":{\"rules\":{\"repo:read\":\"allow\"}}}\n]\n",
         )
         .unwrap();

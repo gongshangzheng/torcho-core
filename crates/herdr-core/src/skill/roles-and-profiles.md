@@ -7,8 +7,8 @@ and keys `permission` and `skills`. An unknown frontmatter key fails closed as
 `invalid_role_profile` and names the key and the recognized keys; a malformed
 frontmatter, an illegal permission, a permission above the role ceiling, or an
 invalid skill entry fails closed the same way. The two levels are the user
-profile at `$XDG_CONFIG_HOME/torcho/roles/<role>.md` (falling back to
-`$HOME/.config/torcho/roles/<role>.md`) and the project profile at
+profile at `$XDG_CONFIG_HOME/torcho-core/roles/<role>.md` (falling back to
+`$HOME/.config/torcho-core/roles/<role>.md`) and the project profile at
 `<checkout>/.torcho/roles/<role>.md`; the project file overrides the user file.
 
 Every one of the eight legal work roles has a core-owned built-in role contract:
@@ -132,8 +132,8 @@ runtime authorization checks. Runtime gates check active grant records only,
 never role names or prompt text. Role templates resolve in four layers (later
 layers override matching names): built-in presets (`Architect`, `Planner`,
 `Executor`, `Verifier`, `Researcher`), user
-`$XDG_CONFIG_HOME/torcho/roles.json` (falling back to
-`~/.config/torcho/roles.json`), optional repo `<checkout>/.torcho/config/roles.json`,
+`$XDG_CONFIG_HOME/torcho-core/templates/roles.json` (falling back to
+`~/.config/torcho-core/templates/roles.json`), optional repo `<checkout>/.torcho/config/roles.json`,
 and dispatch-time `--role-file <path>` or `--role-json <json>`. Every JSON
 entry uses `deny_unknown_fields` and permits only `name`, `permissions`, and
 optional `identity_prompt`. Delegation enforces strict proper subset attenuation

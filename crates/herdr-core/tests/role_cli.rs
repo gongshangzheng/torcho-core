@@ -82,8 +82,16 @@ fn role_list_is_offline_lists_eight_roles_and_writes_nothing() {
         ["architect", "planner", "executor", "reviewer", "explorer", "verifier", "writer", "researcher"]
     );
     for row in roles {
-        assert_eq!(row["profile"]["level"], "none");
-        assert!(row["profile"]["source"].is_null());
+        if row["work_role"] == "planner" {
+            assert_eq!(row["profile"]["level"], "user");
+            assert_eq!(
+                row["profile"]["source"],
+                root.join("xdg/torcho-core/roles/planner.md").display().to_string()
+            );
+        } else {
+            assert_eq!(row["profile"]["level"], "none");
+            assert!(row["profile"]["source"].is_null());
+        }
         assert!(row["profile"]["error"].is_null());
         assert_eq!(row["effective_permission"], row["default_permission"]);
     }
