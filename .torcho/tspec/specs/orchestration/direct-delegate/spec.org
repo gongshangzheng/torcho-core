@@ -8,10 +8,10 @@
 * Requirements
 
 ** Requirement: Direct delegation has an explicit request mode
-~torcho dispatch~ SHALL 通过 direct 任务选择器或显式 direct 项接受直传任务，取代已删除的 ~torcho delegate~ 命令；~run.delegate~ RPC 保持等义 direct 字段。直传项 SHALL 要求非空程序 argv（仅 ~prompt~ 或 ~cmd~ 的运行期项除外），允许可选 ~--title~、重复 ~--resource~ 与既有 ~--role~、~--accept~ 和生命周期选项；直传 SHALL 拒绝 ~change~ 或 ~leaf_id~ 的图模式字段，图模式 SHALL 拒绝直传专用字段，直传 SHALL NOT 调用规格 CLI。~checkout~ SHALL 解析到已登记仓库的非裸 Git 工作区，该工作区可不含 ~openspec/~。
+~torcho dispatch~ SHALL 通过 direct 任务选择器或显式 direct 项接受直传任务，取代已删除的 ~torcho delegate~ 命令；~run.delegate~ RPC 保持等义 direct 字段。直传项 SHALL 要求非空程序 argv（仅 ~prompt~ 或 ~cmd~ 的运行期项除外），允许可选 ~--title~、重复 ~--resource~ 与既有 ~--role~、~--accept~ 和生命周期选项；直传 SHALL 拒绝 ~change~ 或 ~leaf_id~ 的图模式字段，图模式 SHALL 拒绝直传专用字段，直传 SHALL NOT 调用规格 CLI。~checkout~ SHALL 解析到已登记仓库的非裸 Git 工作区，该工作区可不含 ~.torcho/tspec/~。
 
 *** Scenario: Registered checkout works without OpenSpec
-- *WHEN* 调用方对已登记且不含 ~openspec/~ 的 Git 工作区通过 ~torcho dispatch~ 提交直传项，core 的 ~PATH=~ 中也无 OpenSpec，且准入条件满足
+- *WHEN* 调用方对已登记且不含 ~.torcho/tspec/~ 的 Git 工作区通过 ~torcho dispatch~ 提交直传项，core 的 ~PATH=~ 中也无 ~tspec~，且准入条件满足
 - *THEN* 程序按所给 argv 在独立工作区启动，返回新运行、终端、工作区与写域绑定，记录保留可选标题
 
 *** Scenario: Invalid request mode or checkout refuses before provisioning
@@ -38,7 +38,7 @@
 ** Requirement: Direct task identifiers have a separate namespace
 =task_id= SHALL 为 1 至 128 个 ASCII 字节，以字母或数字开头，其余允许字母、
 数字、点、下划线、连字符，匹配区分大小写。运行键 SHALL 显式区分直传 id 与
-OpenSpec 的 =(change, leaf)=。同一会话中，同一直传 id 有任何非 =Terminated=
+tspec 的 =(change, leaf)=。同一会话中，同一直传 id 有任何非 =Terminated=
 运行时 SHALL 拒绝再次派发；终止后 SHALL 允许重新使用，由新 =run_id= 保留记录历史。
 
 *** Scenario: Concurrent duplicate is rejected and a terminated identity is reusable
@@ -47,7 +47,7 @@ OpenSpec 的 =(change, leaf)=。同一会话中，同一直传 id 有任何非 =
 
 *** Scenario: Equal leaf text does not collide with direct identity
 - *WHEN* 同一仓库的图叶与直传 id 的文本一致，二者的写域和资源互不冲突，窗口充足
-- *THEN* 两个运行都可准入，=torcho graph= 只把图来源的运行关联到该叶
+- *THEN* 两个运行都可准入，=graph.list= 只把图来源的运行关联到该叶
 
 ** Requirement: Direct resources provide mutual exclusion
 =--resource= SHALL 以原字符串作同仓互斥 token，空白 token 或含 NUL 的 token
