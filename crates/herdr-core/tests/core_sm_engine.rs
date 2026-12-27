@@ -50,6 +50,9 @@ fn node(id: &str, state: NodeState) -> NodeRow {
     NodeRow {
         node_uuid: id.into(),
         handle: id.into(),
+        node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+        title: "test node".into(),
+        summary: "test node summary".into(),
         revision: 0,
         state,
         attempt: 0,

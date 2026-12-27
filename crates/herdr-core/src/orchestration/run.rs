@@ -578,6 +578,9 @@ fn test_install_run(
             .insert_node(crate::orchestration::core_sm::NodeRow {
                 node_uuid: run.node_uuid.clone(),
                 handle: run.node_uuid.clone(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state,
                 attempt: run.attempt,
@@ -636,6 +639,9 @@ mod tests {
             .insert_node(crate::orchestration::core_sm::NodeRow {
                 node_uuid: record.node_uuid.clone(),
                 handle: record.node_uuid.clone(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state,
                 attempt: record.attempt,

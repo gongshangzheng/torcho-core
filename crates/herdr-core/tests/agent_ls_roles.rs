@@ -89,9 +89,12 @@ fn seed_role_session(
     let mut core_doc: Value = std::fs::read(&core_path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_else(|| json!({"format_version": 5}));
+        .unwrap_or_else(|| json!({"format_version": 6, "edges": []}));
     core_doc.as_object_mut().unwrap().remove("executions");
-    core_doc["format_version"] = json!(5);
+    core_doc["format_version"] = json!(6);
+    if core_doc.get("edges").is_none() {
+        core_doc["edges"] = json!([]);
+    }
     core_doc["agents"][P_UUID] = agent_row(P_UUID, "planner-p", "active", None, None, Some("t1"), None);
     for agent in &extra_agents {
         core_doc["agents"][agent["agent_uuid"].as_str().unwrap()] = agent.clone();

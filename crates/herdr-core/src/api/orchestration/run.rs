@@ -712,6 +712,9 @@ mod kill_tests {
             NodeRow {
                 node_uuid: node_uuid.clone(),
                 handle: "worker".into(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state: NodeState::Active,
                 attempt: 1,

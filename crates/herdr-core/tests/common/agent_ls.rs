@@ -88,6 +88,9 @@ pub fn node_row(uuid: &str, handle: &str, state: &str) -> Value {
     json!({
         "node_uuid": uuid,
         "handle": handle,
+        "node_kind": "task",
+        "title": handle,
+        "summary": handle,
         "revision": 0,
         "state": state,
         "attempt": 1,

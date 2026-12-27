@@ -47,6 +47,9 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
             .insert_node(NodeRow {
                 node_uuid: "n".into(),
                 handle: "node-1".into(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state: NodeState::Active,
                 attempt: 3,
@@ -208,6 +211,9 @@ fn startup_reconciles_unknown_batch_launches_from_reserved_terminals() {
                 .insert_node(NodeRow {
                     node_uuid: node_uuid.into(),
                     handle: format!("node-{node_uuid}"),
+                    node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                    title: "test node".into(),
+                    summary: "test node summary".into(),
                     revision: 0,
                     state: NodeState::Ready,
                     attempt: 0,
@@ -439,6 +445,9 @@ async fn run_kill_cancels_the_node_through_core_sm_and_reloads_cleanly() {
             NodeRow {
                 node_uuid: node_uuid.clone(),
                 handle: "worker".into(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state: NodeState::Active,
                 attempt: 1,

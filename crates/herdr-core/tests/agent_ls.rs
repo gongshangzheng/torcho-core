@@ -129,7 +129,7 @@ fn rich_session() -> Rich {
     let mut core_doc: Value = std::fs::read(&core_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_else(|| json!({"format_version": 5}));
+        .unwrap_or_else(|| json!({"format_version": 6, "edges": []}));
     let ws_name_alpha = core_doc["worktrees"][&ws_alpha]["name"].as_str().unwrap().to_string();
     let repo_id = core_doc["worktrees"][&ws_alpha]["repo_id"].clone();
     let common_dir = core_doc["worktrees"][&ws_alpha]["common_dir"].clone();
@@ -153,7 +153,10 @@ fn rich_session() -> Rich {
         });
     }
     core_doc.as_object_mut().unwrap().remove("executions");
-    core_doc["format_version"] = json!(5);
+    core_doc["format_version"] = json!(6);
+    if core_doc.get("edges").is_none() {
+        core_doc["edges"] = json!([]);
+    }
     let agents = [
         agent_row(P_UUID, "planner-p", "active", None, None, Some("t1"), Some("node-p-uuid")),
         agent_row(A_UUID, "executor-alpha", "active", Some(P_UUID), Some(&ws_alpha), Some("t2"), Some("node-a-uuid")),

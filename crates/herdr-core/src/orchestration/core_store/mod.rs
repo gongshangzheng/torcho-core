@@ -1,4 +1,4 @@
-//! Single-writer CAS store (`core-state.json`, `format_version = 5`), the four
+//! Single-writer CAS store (`core-state.json`, `format_version = 6`), the four
 //! named backend transactions, idempotent outbox replay, legacy format refusal,
 //! and startup reconciliation for `Node`, `Agent`, `Group`, `Session`,
 //! `WriteScopeRequest`, and `Worktree`.
@@ -7,7 +7,8 @@ use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey, Ba
 use crate::orchestration::core_sm::{
     AgentEvent, AgentRow, AgentState, AgentTransitionContext, GroupRow, KIND_INVALID_TRANSITION,
     KIND_RESERVATION_CONFLICT, KIND_STALE_INTENT, NodeEvent, NodeRow, NodeState, NodeTransitionContext, QueueEntry,
-    QueueReservation, transition_agent, transition_node, validate_group_creation, validate_parent_tree,
+    QueueReservation, RuntimeEdge, transition_agent, transition_node, validate_group_creation,
+    validate_node_summary, validate_node_title, validate_parent_tree,
 };
 use crate::orchestration::sandbox::EnforcementState;
 use crate::rpc::RpcError;
@@ -41,7 +42,7 @@ pub use handoff::{
 };
 
 pub const CORE_STATE_FILE: &str = "core-state.json";
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 pub const LEGACY_FILES: [&str; 3] = ["runs.json", "leases.json", "workspaces.json"];
 
 pub const KIND_LEGACY_FORMAT_REFUSED: &str = "legacy_format_refused";
@@ -116,6 +117,8 @@ pub struct CoreStateFile {
     #[serde(default)]
     pub nodes: BTreeMap<String, NodeRow>,
     #[serde(default)]
+    pub edges: Vec<RuntimeEdge>,
+    #[serde(default)]
     pub agents: BTreeMap<String, AgentRow>,
     #[serde(default)]
     pub groups: BTreeMap<String, GroupRow>,
@@ -170,6 +173,7 @@ impl Default for CoreStateFile {
         Self {
             format_version: FORMAT_VERSION,
             nodes: BTreeMap::new(),
+            edges: Vec::new(),
             agents: BTreeMap::new(),
             groups: BTreeMap::new(),
             outbox: BTreeMap::new(),
@@ -574,7 +578,7 @@ impl CoreStore {
                 return Err(RpcError::new(
                     KIND_LEGACY_FORMAT_REFUSED,
                     format!("refusing legacy orchestration state file {}", path.display()),
-                    "back up legacy files and cut over explicitly to core-state.json format_version=5",
+                    "back up legacy files and cut over explicitly to core-state.json format_version=6",
                 ));
             }
         }
@@ -584,7 +588,14 @@ impl CoreStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::empty()),
             Err(e) => return Err(RpcError::internal(format!("cannot read {}: {e}", path.display()))),
         };
-        let state: CoreStateFile = serde_json::from_slice(&bytes).map_err(|e| {
+        let raw: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+            RpcError::new(
+                KIND_RECOVERY_REQUIRED,
+                format!("{} is corrupt JSON: {e}", path.display()),
+                "stop startup in recovery barrier and inspect core-state.json",
+            )
+        })?;
+        let state: CoreStateFile = serde_json::from_value(raw.clone()).map_err(|e| {
             RpcError::new(
                 KIND_RECOVERY_REQUIRED,
                 format!("{} is corrupt or has unsupported fields: {e}", path.display()),
@@ -594,8 +605,8 @@ impl CoreStore {
         if state.legacy_executions.is_some() {
             return Err(RpcError::new(
                 KIND_FORMAT_VERSION_MISMATCH,
-                format!("{} carries the removed executions mirror; format_version=5 stores runs", path.display()),
-                "do not auto-migrate; back up and provide format_version=5 state",
+                format!("{} carries the removed executions mirror; format_version=6 stores runs", path.display()),
+                "do not auto-migrate; back up and provide format_version=6 state",
             ));
         }
         if state.format_version != FORMAT_VERSION {
@@ -606,7 +617,14 @@ impl CoreStore {
                     path.display(),
                     state.format_version
                 ),
-                "do not auto-migrate; back up and provide format_version=5 state",
+                "do not auto-migrate; back up and provide format_version=6 state",
+            ));
+        }
+        if raw.get("edges").is_none() {
+            return Err(RpcError::new(
+                KIND_RECOVERY_REQUIRED,
+                format!("{} is missing required runtime graph field edges", path.display()),
+                "stop startup in recovery barrier and inspect core-state.json",
             ));
         }
         state.batches.check_integrity()?;
@@ -614,6 +632,7 @@ impl CoreStore {
             tree.validate()?;
         }
         let store = Self { state };
+        store.validate_node_graph()?;
         store.validate_decision_cursors()?;
         store.validate_needs_you_links()?;
         store.validate_runs()?;
@@ -628,6 +647,7 @@ impl CoreStore {
 
     pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
         self.state.batches.check_integrity()?;
+        self.validate_node_graph()?;
         self.validate_sessions()?;
         self.validate_write_scope_requests()?;
         self.validate_shared_scope()?;
@@ -746,6 +766,8 @@ impl CoreStore {
                 "allocate a fresh handle instead of reusing an existing one",
             ));
         }
+        validate_node_title(&row.title)?;
+        validate_node_summary(&row.summary)?;
         self.state.nodes.insert(row.node_uuid.clone(), row);
         Ok(())
     }
@@ -838,8 +860,11 @@ impl CoreStore {
     }
 }
 
+mod node_graph;
 mod outbox;
 mod transactions;
+
+pub use node_graph::{NodeGraphSlice, build_node_graph_slice};
 
 #[cfg(test)]
 mod tests;

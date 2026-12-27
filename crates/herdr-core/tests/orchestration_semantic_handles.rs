@@ -52,6 +52,9 @@ fn handles_resolve_and_survive_restart() {
         .insert_node(NodeRow {
             node_uuid: NODE.into(),
             handle: node,
+            node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+            title: "test node".into(),
+            summary: "test node summary".into(),
             revision: 0,
             state: NodeState::Active,
             attempt: 1,
@@ -119,6 +122,9 @@ fn duplicate_import_reports_all_candidates() {
             NodeRow {
                 node_uuid: id.into(),
                 handle: "node-1".into(),
+                node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state: NodeState::Active,
                 attempt: 1,

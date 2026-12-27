@@ -22,6 +22,9 @@ pub(super) fn node(id: &str, state: NodeState) -> NodeRow {
     NodeRow {
         node_uuid: id.into(),
         handle: format!("node-{id}"),
+        node_kind: crate::orchestration::core_sm::NodeKind::Task,
+        title: "test node".into(),
+        summary: "test node summary".into(),
         revision: 0,
         state,
         attempt: 0,
@@ -580,6 +583,12 @@ fn load_refuses_legacy_files_and_mismatched_format_version() {
     std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":4}"#).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
 
+    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":5}"#).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
+
+    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":6}"#).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
     std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":3,"legacy_field":true}"#).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
 
@@ -980,7 +989,7 @@ fn session_records_persist_round_trip_enforce_cas_replay_and_fail_closed_on_load
 
     let dir = scratch("session-v5");
     let mut store = CoreStore::empty();
-    assert_eq!(store.state().format_version, 5);
+    assert_eq!(store.state().format_version, 6);
     store.insert_node(node("root", NodeState::Active)).unwrap();
     store.insert_node(node("child-a", NodeState::Active)).unwrap();
     store.insert_node(node("child-b", NodeState::Active)).unwrap();
@@ -1090,7 +1099,7 @@ fn session_records_persist_round_trip_enforce_cas_replay_and_fail_closed_on_load
 
     store.save(&dir).unwrap();
     let mut reloaded = CoreStore::load(&dir).unwrap();
-    assert_eq!(reloaded.state().format_version, 5);
+    assert_eq!(reloaded.state().format_version, 6);
     assert_eq!(reloaded.session("sess-1"), Some(&rec));
 
     let closed = reloaded

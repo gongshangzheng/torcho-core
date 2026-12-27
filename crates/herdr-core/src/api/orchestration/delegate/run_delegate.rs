@@ -639,9 +639,31 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         }
         if !st.orchestration.core.state().nodes.contains_key(&node_uuid) {
             let handle = st.orchestration.core.allocate_node_handle();
+            let node_kind = if work_role == crate::orchestration::roles::WorkRole::Verifier {
+                crate::orchestration::core_sm::NodeKind::Verify
+            } else {
+                crate::orchestration::core_sm::NodeKind::Task
+            };
+            let fallback = if !record.task.change.is_empty() && !record.task.leaf.is_empty() {
+                format!("{}:{}", record.task.change, record.task.leaf)
+            } else if !record.task.leaf.is_empty() {
+                record.task.leaf.clone()
+            } else {
+                work_role.name().to_string()
+            };
+            let (title, summary) = crate::orchestration::core_sm::normalize_node_metadata(
+                node_kind,
+                record.task.title.as_deref(),
+                None,
+                &fallback,
+                record.task.title.as_deref().unwrap_or(&fallback),
+            )?;
             st.orchestration.core.insert_node(crate::orchestration::core_sm::NodeRow {
                 node_uuid: node_uuid.clone(),
                 handle,
+                node_kind,
+                title,
+                summary,
                 revision: 0,
                 state: NodeState::Pending,
                 attempt,
@@ -658,6 +680,11 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             })?;
         }
         st.orchestration.core.put_run(record)?;
+        st.orchestration.core.append_spawned_for_caller(
+            p.caller.as_deref(),
+            &node_uuid,
+            &format!("delegate:{node_uuid}"),
+        )?;
         st.orchestration.sync_workspaces_to_core();
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);

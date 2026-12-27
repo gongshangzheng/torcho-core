@@ -158,6 +158,21 @@ pub(super) fn batch_view(st: &crate::runtime::State, record: &crate::orchestrati
                 task: item.task.clone(),
                 target: item.target.clone(),
                 node_uuid: item.node_uuid.clone(),
+                node_kind: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|id| state.nodes.get(id))
+                    .map(|node| node.node_kind),
+                title: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|id| state.nodes.get(id))
+                    .map(|node| node.title.clone()),
+                summary: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|id| state.nodes.get(id))
+                    .map(|node| node.summary.clone()),
                 agent_uuid: item.agent_uuid.clone(),
                 node_handle: item
                     .node_uuid

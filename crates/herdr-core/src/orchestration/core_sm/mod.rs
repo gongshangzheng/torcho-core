@@ -171,11 +171,154 @@ impl ParkCause {
     }
 }
 
+pub const MAX_NODE_TITLE_CHARS: usize = 120;
+pub const MAX_NODE_SUMMARY_CHARS: usize = 1024;
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeKind {
+    Root,
+    Task,
+    Prompt,
+    Verify,
+    Command,
+    Decision,
+}
+
+impl NodeKind {
+    pub const ALL: [NodeKind; 6] =
+        [NodeKind::Root, NodeKind::Task, NodeKind::Prompt, NodeKind::Verify, NodeKind::Command, NodeKind::Decision];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            NodeKind::Root => "root",
+            NodeKind::Task => "task",
+            NodeKind::Prompt => "prompt",
+            NodeKind::Verify => "verify",
+            NodeKind::Command => "command",
+            NodeKind::Decision => "decision",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeEdgeKind {
+    Spawned,
+    Verifies,
+    RetryOf,
+    Supersedes,
+    DependsOn,
+    HandedOffTo,
+}
+
+impl RuntimeEdgeKind {
+    pub const ALL: [RuntimeEdgeKind; 6] = [
+        RuntimeEdgeKind::Spawned,
+        RuntimeEdgeKind::Verifies,
+        RuntimeEdgeKind::RetryOf,
+        RuntimeEdgeKind::Supersedes,
+        RuntimeEdgeKind::DependsOn,
+        RuntimeEdgeKind::HandedOffTo,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RuntimeEdgeKind::Spawned => "spawned",
+            RuntimeEdgeKind::Verifies => "verifies",
+            RuntimeEdgeKind::RetryOf => "retry_of",
+            RuntimeEdgeKind::Supersedes => "supersedes",
+            RuntimeEdgeKind::DependsOn => "depends_on",
+            RuntimeEdgeKind::HandedOffTo => "handed_off_to",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeEdge {
+    pub edge_uuid: String,
+    pub kind: RuntimeEdgeKind,
+    pub from_node_uuid: String,
+    pub to_node_uuid: String,
+    pub created_ms: u64,
+    pub origin: String,
+}
+
+pub fn validate_node_title(raw: &str) -> Result<String, RpcError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(RpcError::invalid_params("node title must not be empty"));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(RpcError::invalid_params("node title must be a single line without control characters"));
+    }
+    if trimmed.chars().count() > MAX_NODE_TITLE_CHARS {
+        return Err(RpcError::invalid_params(format!("node title exceeds {MAX_NODE_TITLE_CHARS} characters")));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_node_summary(raw: &str) -> Result<String, RpcError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(RpcError::invalid_params("node summary must not be empty"));
+    }
+    if trimmed.chars().count() > MAX_NODE_SUMMARY_CHARS {
+        return Err(RpcError::invalid_params(format!("node summary exceeds {MAX_NODE_SUMMARY_CHARS} characters")));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn fallback_single_line(raw: &str, max_chars: usize) -> String {
+    let first_non_empty = raw.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+    let mut out = String::new();
+    for word in first_non_empty.split_whitespace() {
+        let cleaned: String = word.chars().filter(|c| !c.is_control()).collect();
+        if cleaned.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&cleaned);
+    }
+    out.chars().take(max_chars).collect::<String>().trim().to_string()
+}
+
+pub fn normalize_node_metadata(
+    kind: NodeKind,
+    explicit_title: Option<&str>,
+    explicit_summary: Option<&str>,
+    fallback_title: &str,
+    fallback_summary: &str,
+) -> Result<(String, String), RpcError> {
+    let title = match explicit_title {
+        Some(raw) if !raw.trim().is_empty() => validate_node_title(raw)?,
+        _ => {
+            let candidate = fallback_single_line(fallback_title, MAX_NODE_TITLE_CHARS);
+            if candidate.is_empty() { kind.name().to_string() } else { candidate }
+        }
+    };
+    let summary = match explicit_summary {
+        Some(raw) if !raw.trim().is_empty() => validate_node_summary(raw)?,
+        _ => {
+            let candidate: String = fallback_summary.trim().chars().take(MAX_NODE_SUMMARY_CHARS).collect();
+            let candidate = candidate.trim();
+            if candidate.is_empty() { title.clone() } else { candidate.to_string() }
+        }
+    };
+    Ok((title, summary))
+}
+
 /// Core `Node` row. Carries `attempt`, intentionally omitting `generation`.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct NodeRow {
     pub node_uuid: String,
     pub handle: String,
+    pub node_kind: NodeKind,
+    pub title: String,
+    pub summary: String,
     pub revision: u64,
     pub state: NodeState,
     pub attempt: u32,

@@ -79,6 +79,9 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
     let mut row = NodeRow {
         node_uuid: "n-1".into(),
         handle: "node-1".into(),
+        node_kind: crate::orchestration::core_sm::NodeKind::Task,
+        title: "test node".into(),
+        summary: "test node summary".into(),
         revision: 1,
         state: NodeState::Active,
         attempt: 1,
@@ -123,6 +126,9 @@ fn handoff_continues_same_attempt_and_rejects_stale_intents() {
     let mut row = NodeRow {
         node_uuid: "node-1".into(),
         handle: "n1".into(),
+        node_kind: crate::orchestration::core_sm::NodeKind::Task,
+        title: "test node".into(),
+        summary: "test node summary".into(),
         revision: 4,
         state: NodeState::Active,
         attempt: 3,
@@ -354,6 +360,9 @@ fn waiting_decision_row() -> NodeRow {
     NodeRow {
         node_uuid: "node-1".into(),
         handle: "n1".into(),
+        node_kind: crate::orchestration::core_sm::NodeKind::Task,
+        title: "test node".into(),
+        summary: "test node summary".into(),
         revision: 1,
         state: NodeState::Waiting,
         attempt: 1,

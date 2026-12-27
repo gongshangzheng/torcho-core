@@ -344,12 +344,19 @@ pub(super) fn stage_entities(
         let task = normalized_item.task.clone();
         let admission_id = format!("batch:{}:{index}", prepared.input.batch_id);
         match &normalized_item.target {
-            batch::BatchExecutionTarget::Cmd { .. } => {
+            batch::BatchExecutionTarget::Cmd { shell } => {
                 let worktree_uuid = config
                     .worktree_uuid
                     .clone()
                     .ok_or_else(|| RpcError::invalid_params("cmd batch item requires an existing worktree_uuid"))?;
                 validate_cmd_target(&snapshot.core, &worktree_uuid, normalized_item.claim.as_ref(), &admission_id)?;
+                let (title, summary) = crate::orchestration::core_sm::normalize_node_metadata(
+                    crate::orchestration::core_sm::NodeKind::Command,
+                    config.title.as_deref(),
+                    None,
+                    shell,
+                    shell,
+                )?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
                 let agent_uuid = crate::platform::random_hex();
@@ -357,6 +364,9 @@ pub(super) fn stage_entities(
                 snapshot.core.insert_node(NodeRow {
                     node_uuid: node_uuid.clone(),
                     handle: node_handle,
+                    node_kind: crate::orchestration::core_sm::NodeKind::Command,
+                    title,
+                    summary,
                     revision: 0,
                     state: NodeState::Ready,
                     attempt: 0,
@@ -367,6 +377,11 @@ pub(super) fn stage_entities(
                     deterministic_receipt: None,
                     decision_cursor: None,
                 })?;
+                snapshot.core.append_spawned_for_caller(
+                    caller_terminal,
+                    &node_uuid,
+                    &format!("batch_dispatch:{admission_id}"),
+                )?;
                 snapshot.core.insert_agent(AgentRow {
                     agent_uuid: agent_uuid.clone(),
                     handle: agent_handle,
@@ -423,11 +438,33 @@ pub(super) fn stage_entities(
                 })?;
                 let work_role = WorkRole::parse(&config.role)?;
                 validate_reused_worktree(&snapshot.core, &agent_uuid, &worktree_uuid, &admission_id)?;
+                let node_kind = if work_role == WorkRole::Verifier {
+                    crate::orchestration::core_sm::NodeKind::Verify
+                } else if task.is_some() {
+                    crate::orchestration::core_sm::NodeKind::Task
+                } else {
+                    crate::orchestration::core_sm::NodeKind::Prompt
+                };
+                let task_label = match &task {
+                    Some(BatchTaskIdentity::OpenSpec { change, org_id }) => format!("{change}:{org_id}"),
+                    Some(BatchTaskIdentity::Direct { task_key }) => task_key.clone(),
+                    None => work_role.name().to_string(),
+                };
+                let (title, summary) = crate::orchestration::core_sm::normalize_node_metadata(
+                    node_kind,
+                    config.title.as_deref(),
+                    None,
+                    &task_label,
+                    config.title.as_deref().unwrap_or(&task_label),
+                )?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
                 snapshot.core.insert_node(NodeRow {
                     node_uuid: node_uuid.clone(),
                     handle: node_handle,
+                    node_kind,
+                    title,
+                    summary,
                     revision: 0,
                     state: NodeState::Ready,
                     attempt: 0,
@@ -442,6 +479,11 @@ pub(super) fn stage_entities(
                     deterministic_receipt: None,
                     decision_cursor: None,
                 })?;
+                snapshot.core.append_spawned_for_caller(
+                    caller_terminal,
+                    &node_uuid,
+                    &format!("batch_dispatch:{admission_id}"),
+                )?;
                 stage_dispatch_run(
                     snapshot,
                     graphs,
@@ -475,12 +517,34 @@ pub(super) fn stage_entities(
                 let work_role = WorkRole::parse(&config.role)?;
                 let role_token = crate::orchestration::handles::role_token(work_role.name())?;
                 let agent_uuid = fork.map(|fork| fork.agent_uuid.clone()).unwrap_or_else(crate::platform::random_hex);
+                let node_kind = if work_role == WorkRole::Verifier {
+                    crate::orchestration::core_sm::NodeKind::Verify
+                } else if task.is_some() {
+                    crate::orchestration::core_sm::NodeKind::Task
+                } else {
+                    crate::orchestration::core_sm::NodeKind::Prompt
+                };
+                let task_label = match &task {
+                    Some(BatchTaskIdentity::OpenSpec { change, org_id }) => format!("{change}:{org_id}"),
+                    Some(BatchTaskIdentity::Direct { task_key }) => task_key.clone(),
+                    None => work_role.name().to_string(),
+                };
+                let (title, summary) = crate::orchestration::core_sm::normalize_node_metadata(
+                    node_kind,
+                    config.title.as_deref(),
+                    None,
+                    &task_label,
+                    config.title.as_deref().unwrap_or(&task_label),
+                )?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
                 let agent_handle = snapshot.core.allocate_agent_handle(&role_token)?;
                 snapshot.core.insert_node(NodeRow {
                     node_uuid: node_uuid.clone(),
                     handle: node_handle,
+                    node_kind,
+                    title,
+                    summary,
                     revision: 0,
                     state: NodeState::Ready,
                     attempt: 0,
@@ -495,6 +559,11 @@ pub(super) fn stage_entities(
                     deterministic_receipt: None,
                     decision_cursor: None,
                 })?;
+                snapshot.core.append_spawned_for_caller(
+                    caller_terminal,
+                    &node_uuid,
+                    &format!("batch_dispatch:{admission_id}"),
+                )?;
                 snapshot.core.insert_agent(AgentRow {
                     agent_uuid: agent_uuid.clone(),
                     handle: agent_handle,
@@ -547,12 +616,34 @@ pub(super) fn stage_entities(
                 let work_role = WorkRole::parse(&config.role)?;
                 let role_token = crate::orchestration::handles::role_token(work_role.name())?;
                 let agent_uuid = crate::platform::random_hex();
+                let node_kind = if work_role == WorkRole::Verifier {
+                    crate::orchestration::core_sm::NodeKind::Verify
+                } else if task.is_some() {
+                    crate::orchestration::core_sm::NodeKind::Task
+                } else {
+                    crate::orchestration::core_sm::NodeKind::Prompt
+                };
+                let task_label = match &task {
+                    Some(BatchTaskIdentity::OpenSpec { change, org_id }) => format!("{change}:{org_id}"),
+                    Some(BatchTaskIdentity::Direct { task_key }) => task_key.clone(),
+                    None => work_role.name().to_string(),
+                };
+                let (title, summary) = crate::orchestration::core_sm::normalize_node_metadata(
+                    node_kind,
+                    config.title.as_deref(),
+                    None,
+                    &task_label,
+                    config.title.as_deref().unwrap_or(&task_label),
+                )?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
                 let agent_handle = snapshot.core.allocate_agent_handle(&role_token)?;
                 snapshot.core.insert_node(NodeRow {
                     node_uuid: node_uuid.clone(),
                     handle: node_handle,
+                    node_kind,
+                    title,
+                    summary,
                     revision: 0,
                     state: NodeState::Ready,
                     attempt: 0,
@@ -567,6 +658,11 @@ pub(super) fn stage_entities(
                     deterministic_receipt: None,
                     decision_cursor: None,
                 })?;
+                snapshot.core.append_spawned_for_caller(
+                    caller_terminal,
+                    &node_uuid,
+                    &format!("batch_dispatch:{admission_id}"),
+                )?;
                 snapshot.core.insert_agent(AgentRow {
                     agent_uuid: agent_uuid.clone(),
                     handle: agent_handle,
