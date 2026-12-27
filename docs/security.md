@@ -169,8 +169,8 @@ Sandbox rules come solely from a read-only `ReadOnlyPermissionSnapshot`
 
 ### Honest enforcement state
 
-Orchestration persists per-run enforcement state in `sandbox-states.json` with
-three distinct variants:
+Orchestration persists per-run enforcement state in `core-state.json`
+(`Agent.sandbox_state`) with three distinct variants:
 
 - `disabled`: no sandbox was requested.
 - `enforced`: the OS sandbox wrapped the PTY child process; records `backend`,

@@ -15,6 +15,7 @@ Core actions:
 - Decisions: `torcho decision tree-put/start/answer/escalate/tick/status`.
 - Handoffs: `torcho handoff request ... --mode full_session|compact|portable`, `torcho handoff conversation ...` (agy to new pi session), `torcho handoff launch/get/ls/cancel`.
 - Groups: `torcho group create`, `torcho group claim`, `torcho group send`, `torcho group join`, `torcho group roster`, `torcho group state`, `torcho group wait`, `torcho group monitor`. Runs use `run_uuid`; `get`/`wait` report `node_uuid` and `agent_uuid`.
+- Worktree files: `torcho file read --worktree <uuid> <path> --caller <agent>`, `torcho file write --worktree <uuid> <path> --caller <agent>` (stdin bytes).
 - Self check: `torcho role self` reports effective grants in a run terminal; `torcho role catalog` lists resolved role templates.
 
 Stay within the recorded role and write scope, keep parent-child links immutable, and use decision and group state machines instead of side channels.

@@ -6,7 +6,10 @@ Admission planning runs on demand for `torcho dispatch`, and the `graph.list` RP
 
 Model-facing output stays compact: `torcho ls` lists active, waiting, verifying, and failed runs unless `--all` expands history; `torcho read` keeps the last 40 lines clipped at 200 characters unless `--lines all` or `--max-width 0` lift them; `torcho doctor`, `torcho authority`, and `torcho config` print anomalies plus a one-line summary unless `--full` expands the complete record.
 If startup audit scanning (`recovery-audit.jsonl`, `authority-audit.jsonl`),
-table loading (`workspaces.json`, `core-state.json`), or reconciliation failed, both
+table loading (`core-state.json` at `format_version = 5`, holding `worktrees`,
+`repos`, `sessions`, and run tables; legacy `runs.json`, `leases.json`, and
+`workspaces.json` fail closed with `legacy_format_refused`), or reconciliation
+failed, both
 commands refuse with `startup_reconcile_pending` until `torcho doctor` resolves
 the cause or clears the recovery barrier with a recorded reason. Run records
 must have the current required fields (`work_role`, `claim`, `task.source`,
