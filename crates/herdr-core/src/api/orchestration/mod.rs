@@ -383,6 +383,7 @@ pub(in crate::api) mod launch;
 mod role_mount;
 mod run;
 mod sandbox_transition;
+mod shared_scope;
 mod swarm;
 pub(in crate::api) mod terminal_io;
 mod window;
@@ -398,6 +399,7 @@ pub(in crate::api) use core_sm_api::{
 pub(in crate::api) use delegate::*;
 pub(in crate::api) use handoff::*;
 pub(in crate::api) use run::*;
+pub(in crate::api) use shared_scope::*;
 pub(in crate::api) use swarm::*;
 pub(in crate::api) use terminal_io::*;
 pub(in crate::api) use workspace::*;
