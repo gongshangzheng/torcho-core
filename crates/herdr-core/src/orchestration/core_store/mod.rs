@@ -1,7 +1,7 @@
 //! Single-writer CAS store (`core-state.json`, `format_version = 5`), the four
 //! named backend transactions, idempotent outbox replay, legacy format refusal,
-//! and startup reconciliation for `Node`, `Agent`, `Group`, `Session`, and
-//! `WriteScopeRequest`.
+//! and startup reconciliation for `Node`, `Agent`, `Group`, `Session`,
+//! `WriteScopeRequest`, and `Worktree`.
 
 use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey, BatchStatus, BatchTaskIdentity};
 use crate::orchestration::core_sm::{
@@ -22,9 +22,11 @@ pub mod handoff;
 pub mod handoff_portable;
 pub mod role_switch;
 pub mod session_scope;
+pub mod worktree;
 
 pub use role_switch::{RoleSwitchIntent, RoleSwitchIntentStatus};
 pub use session_scope::{SessionRecord, WriteScopeRequestRecord};
+pub use worktree::{WorkspaceCutoverReport, WorktreeRecord};
 
 pub use handoff::{
     HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,
@@ -128,6 +130,8 @@ pub struct CoreStateFile {
     pub sessions: BTreeMap<String, session_scope::SessionRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub write_scope_requests: BTreeMap<String, session_scope::WriteScopeRequestRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub worktrees: BTreeMap<String, worktree::WorktreeRecord>,
 
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
@@ -159,6 +163,7 @@ impl Default for CoreStateFile {
             queued_notifications: BTreeMap::new(),
             sessions: BTreeMap::new(),
             write_scope_requests: BTreeMap::new(),
+            worktrees: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
             batches: crate::orchestration::batch::BatchTable::default(),
             deterministic_results: BTreeMap::new(),
@@ -591,6 +596,7 @@ impl CoreStore {
         store.validate_runs()?;
         store.validate_sessions()?;
         store.validate_write_scope_requests()?;
+        store.validate_worktrees()?;
         Ok(store)
     }
 
@@ -598,6 +604,7 @@ impl CoreStore {
         self.state.batches.check_integrity()?;
         self.validate_sessions()?;
         self.validate_write_scope_requests()?;
+        self.validate_worktrees()?;
         std::fs::create_dir_all(dir)
             .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;
         let path = dir.join(CORE_STATE_FILE);

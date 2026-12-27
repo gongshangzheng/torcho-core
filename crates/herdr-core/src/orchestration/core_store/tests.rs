@@ -1308,3 +1308,199 @@ fn write_scope_requests_persist_round_trip_preserve_pending_on_conflict_and_vali
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn worktree_records_round_trip_without_run_field_guard_protection_and_swapped_checkout() {
+    use crate::orchestration::core_store::worktree::KIND_WORKSPACE_MISMATCH;
+    use crate::orchestration::session_root::{KIND_PROTECTED_CHECKOUT, SessionGraph, SessionState};
+
+    let dir = scratch("worktree-v5");
+    let mut store = CoreStore::empty();
+    let main_wt = WorktreeRecord {
+        worktree_uuid: "wt-main".into(),
+        generation: 1,
+        repo_id: "repo-1".into(),
+        path: "/repo".into(),
+        branch: "main".into(),
+        created_ms: 100,
+        common_dir: "/repo/.git".into(),
+        name: "main".into(),
+        machine_id: "m1".into(),
+        protected: true,
+        remote_identity: Some("git@example.com:org/repo.git".into()),
+    };
+    let task_wt = WorktreeRecord {
+        worktree_uuid: "wt-task".into(),
+        generation: 2,
+        repo_id: "repo-1".into(),
+        path: "/worktrees/task".into(),
+        branch: "feat/a".into(),
+        created_ms: 200,
+        common_dir: "/repo/.git".into(),
+        name: "task".into(),
+        machine_id: "m1".into(),
+        protected: false,
+        remote_identity: None,
+    };
+    store.insert_worktree(main_wt.clone()).unwrap();
+    store.insert_worktree(task_wt.clone()).unwrap();
+    assert_eq!(store.insert_worktree(task_wt).unwrap_err().kind, KIND_INVALID_TRANSITION);
+
+    let json = serde_json::to_value(store.worktree("wt-main").unwrap()).unwrap();
+    assert!(json.get("run_id").is_none() && json.get("run").is_none());
+
+    assert_eq!(
+        store.tx_worktree_update_branch("wt-task", 1, "feat/b".into()).unwrap_err().kind,
+        KIND_WORKSPACE_MISMATCH
+    );
+    let updated = store.tx_worktree_update_branch("wt-task", 2, "feat/b".into()).unwrap();
+    assert_eq!(updated.worktree_uuid, "wt-task");
+    assert_eq!(updated.generation, 3);
+    assert_eq!(updated.branch, "feat/b");
+
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.worktree("wt-main"), Some(&main_wt));
+    assert_eq!(reloaded.worktree("wt-task"), Some(&updated));
+
+    assert_eq!(reloaded.tx_worktree_remove("wt-main", 1, "/repo/.git").unwrap_err().kind, KIND_PROTECTED_CHECKOUT);
+    assert_eq!(
+        reloaded.tx_worktree_remove("wt-task", 3, "/other/.git").unwrap_err().kind,
+        KIND_WORKSPACE_MISMATCH
+    );
+
+    reloaded.insert_node(node("root", NodeState::Active)).unwrap();
+    reloaded
+        .insert_session(SessionRecord {
+            session_uuid: "sess-wt".into(),
+            state: SessionState::Active,
+            worktree_uuid: "wt-task".into(),
+            graph: SessionGraph {
+                root_node: "root".into(),
+                nodes: BTreeSet::from(["root".into()]),
+                edges: Vec::new(),
+            },
+            revision: 0,
+            recovery_reason: None,
+        })
+        .unwrap();
+    assert_eq!(reloaded.tx_worktree_remove("wt-task", 3, "/repo/.git").unwrap_err().kind, KIND_RESERVATION_CONFLICT);
+    reloaded.state_mut().sessions.get_mut("sess-wt").unwrap().state = SessionState::Closed;
+
+    let removed = reloaded.tx_worktree_remove("wt-task", 3, "/repo/.git").unwrap();
+    assert_eq!(removed.worktree_uuid, "wt-task");
+    assert!(reloaded.worktree("wt-task").is_none());
+
+    let bad_key = CoreStateFile {
+        format_version: FORMAT_VERSION,
+        worktrees: BTreeMap::from([("wrong-key".into(), main_wt)]),
+        ..Default::default()
+    };
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&bad_key).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cutover_workspaces_file_preserves_identity_is_idempotent_and_fails_closed_without_mutating_source() {
+    use crate::orchestration::core_store::worktree::KIND_UNAVAILABLE;
+    use crate::orchestration::types::{RepoRecord, WorkspaceFile, WorkspaceRecord};
+
+    let dir = scratch("cutover-v5");
+    let ws_path = dir.join("workspaces.json");
+    let protected = BTreeSet::from(["/repo".to_string()]);
+
+    let malformed = b"{not-valid-json";
+    std::fs::write(&ws_path, malformed).unwrap();
+    let mut store = CoreStore::empty();
+    let err = store.cutover_workspaces_file(&ws_path, "m1", &protected).unwrap_err();
+    assert_eq!(err.kind, KIND_UNAVAILABLE);
+    assert!(err.message.contains("workspaces.json"));
+    assert_eq!(std::fs::read(&ws_path).unwrap(), malformed);
+    assert!(store.worktrees().is_empty());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    let dangling_repo = WorkspaceFile {
+        repos: BTreeMap::new(),
+        workspaces: BTreeMap::from([(
+            "ws-1".into(),
+            WorkspaceRecord {
+                workspace_id: "ws-1".into(),
+                generation: 4,
+                repo_id: "repo-missing".into(),
+                path: "/repo".into(),
+                branch: "main".into(),
+                created_ms: 10,
+                common_dir: "/repo/.git".into(),
+                name: "main".into(),
+            },
+        )]),
+    };
+    std::fs::write(&ws_path, serde_json::to_vec_pretty(&dangling_repo).unwrap()).unwrap();
+    assert_eq!(store.cutover_workspaces_file(&ws_path, "m1", &protected).unwrap_err().kind, KIND_UNAVAILABLE);
+    assert!(store.worktrees().is_empty());
+
+    let valid = WorkspaceFile {
+        repos: BTreeMap::from([(
+            "repo-1".into(),
+            RepoRecord { repo_id: "repo-1".into(), name: "repo".into(), common_dir: "/repo/.git".into(), registered_ms: 1 },
+        )]),
+        workspaces: BTreeMap::from([
+            (
+                "ws-main".into(),
+                WorkspaceRecord {
+                    workspace_id: "ws-main".into(),
+                    generation: 2,
+                    repo_id: "repo-1".into(),
+                    path: "/repo".into(),
+                    branch: "main".into(),
+                    created_ms: 10,
+                    common_dir: "/repo/.git".into(),
+                    name: "main".into(),
+                },
+            ),
+            (
+                "ws-sub".into(),
+                WorkspaceRecord {
+                    workspace_id: "ws-sub".into(),
+                    generation: 5,
+                    repo_id: "repo-1".into(),
+                    path: "/worktrees/sub".into(),
+                    branch: "feat/sub".into(),
+                    created_ms: 20,
+                    common_dir: "/repo/.git".into(),
+                    name: "sub".into(),
+                },
+            ),
+        ]),
+    };
+    let valid_bytes = serde_json::to_vec_pretty(&valid).unwrap();
+    std::fs::write(&ws_path, &valid_bytes).unwrap();
+
+    store.insert_agent(agent("a-dangling", AgentState::Idle, None, Some("ws-unknown"))).unwrap();
+    assert_eq!(store.check_worktree_references().unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+    assert_eq!(store.cutover_workspaces_file(&ws_path, "m1", &protected).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+    assert!(store.worktrees().is_empty());
+
+    store.state_mut().agents.remove("a-dangling");
+    store.insert_agent(agent("a-sub", AgentState::Active, None, Some("ws-sub"))).unwrap();
+    let report = store.cutover_workspaces_file(&ws_path, "m1", &protected).unwrap();
+    assert_eq!(report, WorkspaceCutoverReport { migrated: 2, skipped_existing: 0, total: 2 });
+    assert_eq!(store.worktree("ws-main").unwrap().protected, true);
+    assert_eq!(store.worktree("ws-sub").unwrap().generation, 5);
+    assert_eq!(store.worktree("ws-sub").unwrap().protected, false);
+    assert_eq!(store.check_worktree_references(), Ok(()));
+    assert_eq!(std::fs::read(&ws_path).unwrap(), valid_bytes);
+
+    let replay = store.cutover_workspaces_file(&ws_path, "m1", &protected).unwrap();
+    assert_eq!(replay, WorkspaceCutoverReport { migrated: 0, skipped_existing: 2, total: 2 });
+
+    let mut conflicting = valid;
+    conflicting.workspaces.get_mut("ws-sub").unwrap().branch = "feat/conflict".into();
+    std::fs::write(&ws_path, serde_json::to_vec_pretty(&conflicting).unwrap()).unwrap();
+    assert_eq!(store.cutover_workspaces_file(&ws_path, "m1", &protected).unwrap_err().kind, KIND_UNAVAILABLE);
+    assert_eq!(store.worktree("ws-sub").unwrap().branch, "feat/sub");
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

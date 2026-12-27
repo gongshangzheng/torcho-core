@@ -152,9 +152,9 @@ fn rich_session() -> Rich {
     let mut core_doc: Value = std::fs::read(&core_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_else(|| json!({"format_version": 4}));
+        .unwrap_or_else(|| json!({"format_version": 5}));
     core_doc.as_object_mut().unwrap().remove("executions");
-    core_doc["format_version"] = json!(4);
+    core_doc["format_version"] = json!(5);
     let agents = [
         agent_row(P_UUID, "planner-p", "active", None, None, Some("t1"), Some("node-p-uuid")),
         agent_row(A_UUID, "executor-alpha", "active", Some(P_UUID), Some(&ws_alpha), Some("t2"), Some("node-a-uuid")),

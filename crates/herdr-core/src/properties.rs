@@ -195,7 +195,7 @@ fn rejected_core_state_is_not_overwritten_by_dirty_save() {
     let dir = state.join(crate::orchestration::DIR);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(crate::orchestration::core_store::CORE_STATE_FILE);
-    let original = br#"{"format_version":4,"executions":{"run-keep":{"run_id":"run-keep"}}}"#;
+    let original = br#"{"format_version":5,"executions":{"run-keep":{"run_id":"run-keep"}}}"#;
     std::fs::write(&path, original).unwrap();
 
     let tables = crate::orchestration::Tables::load(&state).expect("loads fail-closed");
@@ -239,7 +239,7 @@ fn valid_core_state_can_save_without_dropping_records() {
     let path = dir.join(crate::orchestration::core_store::CORE_STATE_FILE);
     std::fs::write(
         &path,
-        br#"{"format_version":4,"nodes":{"node-keep":{"node_uuid":"node-keep","handle":"node-keep","revision":0,"state":"ready","attempt":0}}}"#,
+        br#"{"format_version":5,"nodes":{"node-keep":{"node_uuid":"node-keep","handle":"node-keep","revision":0,"state":"ready","attempt":0}}}"#,
     )
     .unwrap();
 
