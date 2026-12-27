@@ -33,6 +33,15 @@ Audited successor changes on origin/master a938c680 without running Cargo, editi
 :RECORDED_AT: 2026-12-27T03:17:04.662Z
 :END:
 Audited design-principles-runtime-boundary/dpr00001 on origin/master 72a37b1b without running Cargo, editing Rust files, or touching docs/skills owned by cusk. Newly completed foundations since record-1 (a938c680): (1) baseline-specs-sync 6/6 DONE (4709691c, state: completed; 15/15 baseline specs strict valid, format_version=5); (2) global-fsm 2/2 DONE (7e2428d6, state: completed; 7 split FSMs verified lossless 29/81/6); (3) design-233-core-master-index 2/2 DONE (1480915d, state: completed; 32-item mapping locked); (4) session-worktree-execution-root Slices 1-9 merged on 56db91e9 (swe00001/swe00002 still open). Remaining gaps keeping dpr00001 honestly in DOING: (a) zero successor changes explicitly declare the six-class decision routing taxonomy (FactQuery/ComplexJudgment/ExternalInfoRequired/AuthorizedDefault/AuthorityRequested/GateOrShapeFailed); (b) zero-bypass migration remains open in unify-run-node-agent-state leaf 461f6e4b, run-recovery-acceptance-separation (rra00001), and task-submit-verifier-runtime (501dbca2); (c) Agent-facing docs owned by cusk/torcho-cli-entity-discovery (e67938bb) still mention hc --skill / hc (crates/herdr-core/src/skill/supervision.md:14,87 and skills/torcho/SKILL.md:8).
+*** [PARTIAL] 2026-12-27T10:44:16.054Z Docs/spec taxonomy aligned at d7934d2a; cross-Change work remains
+:PROPERTIES:
+:ID: ba6fa4ea-3d5d-42f9-b771-5cf635e2ebfd
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 430f0adcc0341715658b830c798e198699398a04b5e0a28f788fa0b4599c115a
+:RECORDED_AT: 2026-12-27T10:44:16.054Z
+:END:
+Docs/spec-only alignment on branch gongshangzheng/docs-specs-only at HEAD d7934d2a. Updated docs/design-principles.org, design-principles-runtime-boundary/proposal.org, design.org, spec.org, and fsms/runtime-decision.mmd to make the canonical request classes FactQuery, ComplexJudgment, ExternalInfoRequired, AuthorizedDefault, AuthorityRequested, and GateOrShapeFailed. Recovery is a state-owner transition reached from AuthorityRequested after an approved plan. No Rust source, runtime_node_graph.rs, retarget.rs, workspace/provisioning, or torcho-core-state-machine-impl/tasks.org was edited. Remaining cross-Change gaps: no successor Change explicitly declares the six-class taxonomy; run-recovery-acceptance-separation rra00001 and task-submit-verifier-runtime 501dbca2 remain TODO; torcho-cli-entity-discovery task fe252b1a remains TODO and its e67938bb Criterion slug is guidance-worktree-file-route, while pinned Agent-facing hc mentions remain at crates/herdr-core/src/skill/supervision.md:14,87 and skills/torcho/SKILL.md:8. unify-run-node-agent-state leaf 461f6e4b is DONE.
 * TODO Verify guidance and authority surfaces
 :PROPERTIES:
 :ID: dpr00002-0000-4000-8000-000000000002
@@ -44,5 +53,5 @@ Audited design-principles-runtime-boundary/dpr00001 on origin/master 72a37b1b wi
 :END:
 用离线 Help、Skill 样稿、受限主体和底层 API 对照覆盖发现、授权、缺信息与恢复路径；最终验收用目标安装版实跑。
 *** Criteria
-安装版输出预算、稳定错误、实体 scope 和同一门禁可回放；~tspec change validate design-principles-runtime-boundary --strict --full~ 通过。
+安装版输出预算、稳定错误、实体 scope 和同一门禁可回放；~tspec change validate design-principles-runtime-boundary --strict --no-cache~ 通过。
 对应 Scenario: Missing evidence cannot become a fact、Recovery is owned by state、Direct API cannot bypass dispatch guards、Agent output does not recommend bare hc、Retired handle is never reused、Empty context finds the next surface、Discovered actions are revalidated

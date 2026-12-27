@@ -5,7 +5,7 @@
 
 ** Requirement: Decisions stay with their owning layer
 
-确定性推导、实体绑定、状态转换、授权判定和异常恢复 SHALL 由拥有状态或资源的底层执行。请求 SHALL 分流为事实查询、自主判断、复杂判断、缺外部信息、授权和异常恢复；上层 MUST NOT 用提示词或自报字段替代底层 guard。
+确定性推导、实体绑定、状态转换、授权判定和异常恢复 SHALL 由拥有状态或资源的底层执行。请求 SHALL 分流为 ~FactQuery~、~ComplexJudgment~、~ExternalInfoRequired~、~AuthorizedDefault~、~AuthorityRequested~ 和 ~GateOrShapeFailed~ 六类；异常恢复（~Recovery~）SHALL 由状态属主作为恢复转换执行。上层 MUST NOT 用提示词或自报字段替代底层 guard。
 
 *** Scenario: Missing evidence cannot become a fact
 
@@ -19,7 +19,7 @@
 
 ** Requirement: Every entry uses the same authority gate
 
-所有入口 SHALL 按已认证 Principal、动作、资源和有效权限执行同一门禁。Agent 面向实体 scope 的编排入口；人类可继续使用 ~hc~。通过底层路径、CLI 子进程或自报 caller MUST NOT 获得额外权限或绕过编排前置条件。
+所有入口 SHALL 按已认证 Principal、动作、资源、状态和有效权限执行同一门禁。Agent 面向实体 scope 的编排入口；人类可继续使用 ~hc~。通过底层路径、CLI 子进程或自报 caller MUST NOT 获得额外权限或绕过编排前置条件。
 
 *** Scenario: Direct API cannot bypass dispatch guards
 
