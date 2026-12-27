@@ -127,6 +127,36 @@ pub(in crate::api) async fn worktree_file_read(
     p: WorktreeFileReadParams,
 ) -> Result<FileReadResult, RpcError> {
     let local_machine = core.core.info.id.clone();
+    let remote = if from_afar(core) {
+        None
+    } else {
+        let st = core.lock();
+        check_core_ready(&st)?;
+        st.orchestration.core.worktree(&p.worktree).and_then(|wt| {
+            if wt.machine_id == local_machine {
+                None
+            } else {
+                let machine = st
+                    .machines
+                    .iter()
+                    .find(|m| m.id == wt.machine_id || m.name == wt.machine_id)
+                    .cloned();
+                Some((wt.machine_id.clone(), machine))
+            }
+        })
+    };
+    if let Some((target_id, machine)) = remote {
+        let Some(machine) = machine else {
+            return Err(RpcError::new(
+                "machine_unknown",
+                format!("worktree {} lives on remote machine {target_id}, which is not registered", p.worktree),
+                "ensure the remote machine is joined and reachable before retrying",
+            ));
+        };
+        let body = serde_json::to_value(&p).map_err(|e| RpcError::internal(e.to_string()))?;
+        let reply = crate::remote::forward(core.core, &machine, "worktree.file_read", body).await?;
+        return serde_json::from_value(reply).map_err(|e| RpcError::internal(e.to_string()));
+    }
     let auth = {
         let st = core.lock();
         check_core_ready(&st)?;
@@ -156,6 +186,36 @@ pub(in crate::api) async fn worktree_file_write(
     p: WorktreeFileWriteParams,
 ) -> Result<FileResult, RpcError> {
     let local_machine = core.core.info.id.clone();
+    let remote = if from_afar(core) {
+        None
+    } else {
+        let st = core.lock();
+        check_core_ready(&st)?;
+        st.orchestration.core.worktree(&p.worktree).and_then(|wt| {
+            if wt.machine_id == local_machine {
+                None
+            } else {
+                let machine = st
+                    .machines
+                    .iter()
+                    .find(|m| m.id == wt.machine_id || m.name == wt.machine_id)
+                    .cloned();
+                Some((wt.machine_id.clone(), machine))
+            }
+        })
+    };
+    if let Some((target_id, machine)) = remote {
+        let Some(machine) = machine else {
+            return Err(RpcError::new(
+                "machine_unknown",
+                format!("worktree {} lives on remote machine {target_id}, which is not registered", p.worktree),
+                "ensure the remote machine is joined and reachable before retrying",
+            ));
+        };
+        let body = serde_json::to_value(&p).map_err(|e| RpcError::internal(e.to_string()))?;
+        let reply = crate::remote::forward(core.core, &machine, "worktree.file_write", body).await?;
+        return serde_json::from_value(reply).map_err(|e| RpcError::internal(e.to_string()));
+    }
     let auth = {
         let st = core.lock();
         check_core_ready(&st)?;

@@ -109,6 +109,7 @@ async fn park_step(core: &Core, run_id: &str, attempt: u32, step: &str, err: &Rp
 
 mod fork;
 mod mode;
+pub(in crate::api::orchestration) mod placement;
 mod run_delegate;
 mod sandbox;
 mod validation;

@@ -883,7 +883,7 @@ pub struct FileReadParams {
     pub limit: Option<usize>,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct FileReadResult {
     /// The lines as they are in the file, line ends kept.
     pub text: String,
@@ -931,7 +931,7 @@ pub struct Edit {
     pub new: String,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct FileResult {
     /// The file written, absolute.
     pub path: String,

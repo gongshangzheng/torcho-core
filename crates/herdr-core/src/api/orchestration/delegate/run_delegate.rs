@@ -361,6 +361,44 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     "pass a workspace belonging to the target repository checkout",
                 ));
             }
+            let caller_agent_id = p.caller.as_deref().and_then(|caller| {
+                st.orchestration
+                    .core
+                    .state()
+                    .agents
+                    .values()
+                    .find(|agent| agent.terminal_address.as_deref() == Some(caller) || agent.agent_uuid == caller)
+                    .map(|agent| agent.agent_uuid.as_str())
+            });
+            let placement = super::placement::decide_delegate_placement(
+                &st.orchestration.core,
+                caller_agent_id,
+                Some(ws_id),
+                None,
+                fork.is_some(),
+                true,
+                &admitted_claim,
+            )?;
+            let declared_scopes = super::placement::scopes_from_claim(&admitted_claim)?;
+            if matches!(placement, crate::orchestration::write_scope::PlacementDecision::ShareParentCheckout { .. })
+                && !declared_scopes.is_empty()
+            {
+                let caller_handle = caller_agent_id
+                    .and_then(|id| st.orchestration.core.state().agents.get(id))
+                    .map(|agent| agent.handle.as_str())
+                    .or(p.caller.as_deref())
+                    .unwrap_or("delegate");
+                super::placement::check_shared_claim_conflicts(
+                    &st.orchestration.core,
+                    ws_id,
+                    ws.generation,
+                    &node_uuid,
+                    caller_handle,
+                    &declared_scopes,
+                    false,
+                    true,
+                )?;
+            }
             if st.orchestration.workspaces.reserving_workspaces.contains(ws_id)
                 || st.orchestration.workspaces.removing_workspaces.contains(ws_id)
             {
