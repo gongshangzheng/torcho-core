@@ -39,6 +39,7 @@ pub(super) enum DiagnosticCode {
     HandoffDeliveryUnconfirmed,
     InvalidRoleProfile,
     RoleSkillNotFound,
+    RecoveryRequired,
     InternalError,
 }
 
@@ -77,6 +78,7 @@ impl DiagnosticCode {
         Self::HandoffDeliveryUnconfirmed,
         Self::InvalidRoleProfile,
         Self::RoleSkillNotFound,
+        Self::RecoveryRequired,
         Self::InternalError,
     ];
 
@@ -114,6 +116,7 @@ impl DiagnosticCode {
             Self::HandoffDeliveryUnconfirmed => "handoff_delivery_unconfirmed",
             Self::InvalidRoleProfile => "invalid_role_profile",
             Self::RoleSkillNotFound => "role_skill_not_found",
+            Self::RecoveryRequired => "recovery_required",
             Self::InternalError => "internal_error",
         }
     }
@@ -152,6 +155,7 @@ impl DiagnosticCode {
             "handoff_delivery_unconfirmed" => Self::HandoffDeliveryUnconfirmed,
             "invalid_role_profile" => Self::InvalidRoleProfile,
             "role_skill_not_found" => Self::RoleSkillNotFound,
+            "recovery_required" => Self::RecoveryRequired,
             "internal" | "internal_error" | _ => Self::InternalError,
         }
     }
@@ -189,6 +193,7 @@ impl DiagnosticCode {
             | Self::HandoffDeliveryUnconfirmed
             | Self::InvalidRoleProfile
             | Self::RoleSkillNotFound
+            | Self::RecoveryRequired
             | Self::InternalError => 1,
         }
     }
