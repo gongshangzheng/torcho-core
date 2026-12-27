@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* DOING Implementation
+* DONE Implementation
 :PROPERTIES:
 :ID: 1877e7d9-7e23-4a73-808f-3e7b20fc9e75
 :HANDLE: implementation
@@ -173,7 +173,7 @@ Independently inspected commit e2fd2270 (write_core_state_fixture preserves core
 :END:
 Accepted by batch1-wave3-verifier after independent verification.
 
-** VERIFY Independent verifier review
+** DONE Independent verifier review
 :PROPERTIES:
 :ID: 2885a4be-54bb-4adb-b405-7970b4b1084c
 :HANDLE: independent-verifier-review
@@ -194,3 +194,13 @@ Accepted by batch1-wave3-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:45:53.687Z
 :END:
 Reviewed crates/herdr-core/src/orchestration/handoff_portable.rs (9 unit tests recorded PASS), crates/herdr-core/src/api/orchestration/handoff.rs:780-808 (tx_handoff_portable_started, tx_handoff_record_delivery, handoff_delivery_failed/handoff_delivery_unconfirmed), crates/herdr-core/src/cli/orch/error.rs (diagnostic codes registered in e2fd2270), and crates/herdr-core/tests/orchestration_handoff_portable.rs (6 isolated synthetic CLI E2E tests recorded PASS, zero mocks). All 10 Criteria spec scenarios are covered: agy-to-pi acceptance, user/assistant filtering, credential redaction, oversized bounding, managed single-writer transfer, offline authority isolation, fresh pi session UUID, confirmed delivery completion, failed/unconfirmed delivery refusal, and snapshot/delivery audit metadata. Left in VERIFY for independent acceptance by a distinct recorder (and subsequent .tspec.yaml completion).
+**** [PASS] 2026-12-27T03:46:36.291Z Accepted by handoff-portable-final-verifier
+:PROPERTIES:
+:ID: aa133d30-98eb-410c-adf3-4d28a6361395
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: b28f8be94f6e065158069888f36d8d2e19b06349fcbd2c207f435a4425dc4732
+:RECORDED_AT: 2026-12-27T03:46:36.291Z
+:RECORDER: handoff-portable-final-verifier
+:END:
+Accepted by handoff-portable-final-verifier after independent verification.
