@@ -91,7 +91,7 @@ Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@
 :END:
 Accepted by batch2-final-verifier after independent verification.
 
-** TODO Execute acceptance from Run records
+** VERIFY Execute acceptance from Run records
 :PROPERTIES:
 :ID: 338608b6-e482-481d-98d9-07dd1c4e6a21
 :HANDLE: execute-acceptance-from-run-records
@@ -102,6 +102,16 @@ Accepted by batch2-final-verifier after independent verification.
 
 *** Criteria
 运行验收与报告路径集成测试，覆盖 spec 场景 ~Dispatch with acceptance commands verifies~ 与 ~Acceptance has one owner~。
+*** Evidences
+**** [PASS] 2026-12-27T03:50:47.497Z Submitted on 07d31536 using verified 9e40798e orchestration_unified_state 2/2 PASS (with Fail-branch test note)
+:PROPERTIES:
+:ID: eddb9e91-4fb1-4c4b-be3a-9241c1563090
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 3031acb97f19ac943cc0da1e8dcbe2d7f865627bf61ff9cf4dbfa16cf9f42c4a
+:RECORDED_AT: 2026-12-27T03:50:47.497Z
+:END:
+All 5 audited files are unchanged between 9e40798e and 07d31536: core_sm/mod.rs:176-195 omits Node acceptance, batch_finish.rs:257,294,304-335 runs all run.acceptance commands, records evidence on Run, and emits VerificationPassed or Fail, core_store/mod.rs:349-354 enforces run.acceptance immutability, batch_read.rs:494 projects from Run, and orchestration_unified_state.rs:26,71-74 (2/2 PASS recorded in b300e9ec) asserts Acceptance has one owner and the VerificationPassed branch. Caveat for independent verifier: orchestration_unified_state.rs covers the pass branch only (no integration test found asserting non-zero acceptance command -> NodeEvent::Fail on a Run), and lib unit tests orchestration::report / orchestration::batch_finish were not part of b300e9ec recorded runs. Cargo not re-run in this docs-only submission; kept VERIFY (not self-accepted).
 
 ** DONE Surface pending decisions in get and wait
 :PROPERTIES:
