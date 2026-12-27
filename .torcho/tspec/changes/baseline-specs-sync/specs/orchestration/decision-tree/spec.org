@@ -62,10 +62,10 @@
 - *THEN* 后续流转与状态输出只出现一条单行提示，包含 ~tree_id~、~question_id~、深度、折叠后的 ~prompt~、按确定顺序排列的选项与 ~expires_at~，不重放历史问题或 ~chosen_path~
 
 ** Requirement: Old decision path and tspec bridge are replaced without compatibility
-旧 ~DecisionRecord~ 系列类型、旧 ~core-state.json~ 的 ~decisions~ / ~decision_seq~ 表与 ~format_version~ 2 状态 MUST 被一步替换：~FORMAT_VERSION~ 升为 3，旧状态与旧字段 MUST 显式报错拒绝且不迁移。外部 ~tspec~ 边界适配 SHALL 只保留 CLI 解析，并把外部 pending decision 编译为深度 1、~tree_id = "tspec:<change>"~、~root_id = "tspec_pending"~、~timeout_action = escalate~ 的单问题树，全部外部 slug 映射为叶子动作 ~continue~；旧专用等待结构与直接改写 ~NodeRow~ 的路径 MUST 删除，不保留旧参数别名或兼容回退。
+旧 ~DecisionRecord~ 系列类型、旧 ~core-state.json~ 的 ~decisions~ / ~decision_seq~ 表与非 4 的 ~format_version~ 状态（含已移除的 ~executions~ 镜像）MUST 被一步替换：~FORMAT_VERSION~ 现为 4，旧状态与旧字段 MUST 显式报错拒绝且不迁移。外部 ~tspec~ 边界适配 SHALL 只保留 CLI 解析，并把外部 pending decision 编译为深度 1、~tree_id = "tspec:<change>"~、~root_id = "tspec_pending"~、~timeout_action = escalate~ 的单问题树，全部外部 slug 映射为叶子动作 ~continue~；旧专用等待结构与直接改写 ~NodeRow~ 的路径 MUST 删除，不保留旧参数别名或兼容回退。
 
 *** Scenario: Legacy core state and legacy decision payloads are refused
-- *WHEN* 启动时 ~core-state.json~ 的 ~format_version~ 不为 3 或仍包含旧 ~decisions~ / ~decision_seq~ 字段
+- *WHEN* 启动时 ~core-state.json~ 的 ~format_version~ 不为 4 或仍包含旧 ~decisions~ / ~decision_seq~ / ~executions~ 字段
 - *THEN* 载入以 ~format_version_mismatch~ 或 ~recovery_required~ 显式拒绝，不执行迁移、翻译或默认值回填
 
 *** Scenario: External tspec pending decision compiles into a depth-one tree

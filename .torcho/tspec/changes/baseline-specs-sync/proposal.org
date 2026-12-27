@@ -13,9 +13,9 @@
 
 ** 清理基线规格中的退役表述
 
-- 删除 ~coordinator~ 作为权限档位或角色词的表述：权限档位闭集为 ~planner~、~reviewer~、~worker~ 三档；~coordinator~ 只是经校验的 ~coordinator.token~ 凭证或匹配的显式 ~PermissionGrant~ 能力，不是第四档，也不是工作角色词；工作角色闭集为 ~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~ 八个，当前代码尚保留 ~WorkRole::Worker~ 与 ~WorkRole::Tester~，本变更把移除 ~worker~ 与将 ~tester~ 改名为 ~verifier~ 登记为待对齐的代码项。
+- 删除 ~coordinator~ 作为权限档位或角色词的表述：权限档位闭集为 ~planner~、~reviewer~、~worker~ 三档；~coordinator~ 只是经校验的 ~coordinator.token~ 凭证或匹配的显式 ~PermissionGrant~ 能力，不是第四档，也不是工作角色词；工作角色闭集为 ~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~ 八个。源码已在提交 ~59273163~（~origin/master@4d0a7d42~ 可见）完成 ~WorkRole~ 收敛，~crates/herdr-core/src/~ 内已不存在 ~WorkRole::Worker~、~WorkRole::Tester~ 或 ~"tester"~；~WorkRole::Verifier~ 使用 ~Role::Worker~ 档位。
 - 退役 ~swarm~ 命名：面向用户与规格的看板术语统一为 ~Group~ 看板，CLI 只使用 ~torcho group~ 子命令；不再保留已退役的外部 ~orch swarm~ 进程、~torcho swarm~ 命令或独立的第二个守护进程。
-- 退役旧表文件表述：核心运行态归 ~core-state.json~（~format_version = 3~）单一写者 CAS 存储，~runs.json~、~leases.json~、~workspaces.json~ 不再作为基线契约中的事实来源，旧文件在加载时被拒绝并进入恢复屏障。
+- 退役旧表文件表述：核心运行态归 ~core-state.json~（~format_version = 4~，运行记录字段为 ~runs~，旧 ~executions~ 镜像被拒绝）单一写者 CAS 存储，~runs.json~、~leases.json~ 在 ~core_store::CoreStore::load~ 中由 ~LEGACY_FILES~ 拒绝并进入恢复屏障；~workspaces.json~ 不再作为基线契约中的长期文件名，当前 ~workspace/mod.rs~ 仍保留过渡文件常量 ~pub const FILE: &str = "workspaces.json"~。
 - 退役 ~HC_ORCH_*~ 环境变量：对外契约只使用 ~TORCHO_*~ 名称；环境构造仅防御性清除旧名称，不再把任何 ~HC_ORCH_*~ 变量写成契约。
 - 退役安装产物名 ~Herdr Core.app~：macOS 安装包与活动路径改为 ~Torcho Core.app~，用户入口为 ~hc~ 与 ~torcho~；安装默认在 ~/.local/bin/herdr-core~ 不存在时创建软链指向 ~/.local/share/torcho-core/current/Contents/MacOS/herdr-core~，若已存在则原样保留、绝不覆盖或删除并输出提示；默认不覆盖不相关的 ~hc~ 软链。
 - 退役 ~torcho delegate~ CLI 命令：唯一派发命令是 ~torcho dispatch~（~run.delegate~ RPC 保持），基线中的示例与要求改为 ~torcho dispatch~。
@@ -23,17 +23,17 @@
 
 ** 补齐已实现但基线缺失的能力
 
-- ~Group~ 三模式与协作域：~hierarchical~、~claim_board~、~best_of_n~；~claim_board~ 与 ~best_of_n~ 创建前必须绑定客观验收标准；~claim_board~ 只认领 ~Ready~ 且未预留的叶子，认领必须同时有依赖/~newlyReady~ 链接或模块/文件亲和度且权限匹配，并经 ~AdmissionTx~ 行级 revision CAS 原子提交；~best_of_n~ 要求至少两个互异隔离候选 Worktree 并行探索并按客观门禁择优；~joined_seq~ 水位限制默认读取；~Waiting~ 组只写历史且仅群主可唤醒；默认查询与回报使用不超过 120 字符的轻量状态指针；协作选型只在允许的表面输出一行提示。
+- ~Group~ 三模式与协作域：~hierarchical~、~claim_board~、~best_of_n~；~claim_board~ 与 ~best_of_n~ 创建前必须绑定客观验收标准；~claim_board~ 只认领 ~Ready~ 且未预留的叶子，认领必须同时有依赖/~newlyReady~ 链接或模块/文件亲和度且权限匹配，并经 ~AdmissionTx~ 行级 revision CAS 原子提交；~best_of_n~ 要求至少两个互异隔离候选 Worktree 并行探索并按客观门禁择优；~joined_seq~ 水位限制默认读取（重入群保留既有 ~joined_seq~）；~core_sm::GroupRow~ 当前仅含 ~GroupState::Active~，而 ~swarm::BoardRecord~ 承载 ~GroupState::{Active, Waiting, Archived}~、~title~ 与 ~description~（~Waiting~ 组只写历史且仅群主可唤醒）；默认查询与回报使用不超过 120 字符的轻量状态指针；协作选型只在 ~report~ 与 ~decide~ 两个表面输出一行提示（~torcho graph~ 已退役）。
 - 三档 ~Role~ 与八个 ~WorkRole~：工作角色 ~architect~/~planner~/~executor~/~reviewer~/~explorer~/~verifier~/~writer~/~researcher~ 到权限档位的固定映射（~verifier~ 沿用原 ~tester~ 的 ~worker~ 档位，命名变更不改档位）、准入时固化且不可变、~:ROLE:~ 提示只是建议、审阅类角色封顶 ~reviewer~、两级角色画像解析与内置角色契约、画像只能追加 ~## Profile supplement~、未知 frontmatter 键 fail-closed、权限下调治理运行内操作。
-- ~DecisionTree~ 与原子认领：新增 ~orchestration/decision-tree~ 能力，固化四类型、四条静态校验规则、未决游标保持 ~Waiting~、三个确定出口、可打断的固定一行未决提示，以及旧 decision 路径与 format_version 2 的硬切替换。
-- 语义句柄：新增 ~orchestration/semantic-handles~ 能力，UUID 保持唯一主键，~<role>-<seq>~ 与 ~node-<seq>~ 句柄按类别单调分配，句柄仅在输入边界解析一次、歧义显式拒绝，模型输出并列呈现句柄与 UUID。
+- ~DecisionTree~ 与原子认领：新增 ~orchestration/decision-tree~ 能力，固化四类型、四条静态校验规则、未决游标保持 ~Waiting~、三个确定出口、可打断的固定一行未决提示，以及旧 decision 路径与旧 ~format_version~（含 1、2、3 及已移除的 ~executions~ 镜像）的硬切替换。
+- 语义句柄：新增 ~orchestration/semantic-handles~ 能力，UUID 保持唯一主键，~<role>-<seq>~、~node-<seq>~ 与 ~needs-you-<seq>~ 句柄按类别单调分配，句柄仅在输入边界解析一次、歧义显式拒绝，模型输出并列呈现句柄与 UUID。
 - ~VERIFY~ 守卫：新增 ~orchestration/verify-guard~ 能力，进入验证与签核时绑定 Worktree 必须干净（~worktree_dirty~），记录完整提交与主题摘要，标题行为 ~[VERIFY] <handle> · <summary> · Ready for independent verifier.~，验证者 principal 必须不同于驱动者（~self_verification_denied~）。
-- 单一守护进程：新增 ~orchestration/single-core-daemon~ 能力，一个 ~torcho~ 核心守护进程以单写者 CAS 事务拥有 ~core-state.json~（~format_version = 3~），不启动第二个编排守护进程，旧表文件与不匹配格式失败关闭。
+- 单一守护进程：新增 ~orchestration/single-core-daemon~ 能力，一个 ~torcho~ 核心守护进程以单写者 CAS 事务拥有 ~core-state.json~（~format_version = 4~），不启动第二个编排守护进程，旧表文件与不匹配格式失败关闭。
 
 * Non-Goals
 
 - 不修改基线 ~.torcho/tspec/specs/~ 文件本身，不归档本 change，不调用 ~tspec sync~；基线写回是审阅通过后的 apply 步骤。
-- 不修改 Rust 源码、测试、技能手册、脚本或 ~schema/hc.openrpc.json~，不实现 ~WorkRole::Worker~ 移除与 ~WorkRole::Tester~ 改名 ~verifier~ 的代码改动；这些只登记为对齐项。
+- 不修改 Rust 源码、测试、技能手册、脚本或 ~schema/hc.openrpc.json~；~WorkRole~ 收敛已在提交 ~59273163~ 落地于源码，本变更只同步文档表述。
 - 不运行任何 Cargo 构建或测试，不执行 merge、rebase 或 push。
 - 不把尚未落入源码的能力（例如本任务清单之外的后续提案）写入基线；未列出的既有变更继续由各自 change 承载。
 - 不新增状态机状态、事件或兼容翻译层；旧文件格式与旧命名一律显式退役。
@@ -63,7 +63,7 @@
 
 * Impact
 
-本阶段只新增 ~.torcho/tspec/changes/baseline-specs-sync/~ 下的 ~.openspec.yaml~、~proposal.org~、~design.org~、~tasks.org~ 与各能力的 delta specs，不改动业务源码、基线 specs、测试、手册或 schema，也不运行 Cargo。apply 阶段将按 delta specs 更新 ~.torcho/tspec/specs/orchestration/~ 与 ~.torcho/tspec/specs/distribution/release-channel/spec.org~；源码侧登记的对齐项是移除 ~WorkRole::Worker~ 并将 ~WorkRole::Tester~ 改名为 ~WorkRole::Verifier~，连同内置契约、档位映射、拒绝文案、测试与文档引用。
+本阶段只维护 ~.torcho/tspec/changes/baseline-specs-sync/~ 下的 ~.tspec.yaml~、~proposal.org~、~design.org~、~tasks.org~ 与各能力的 delta specs，不改动业务源码、基线 specs、测试、手册或 schema，也不运行 Cargo。apply 阶段将按 delta specs 更新 ~.torcho/tspec/specs/orchestration/~ 与 ~.torcho/tspec/specs/distribution/release-channel/spec.org~（含补齐原未覆盖的 ~Successor delegation reuses an existing workspace~、~Local packaging, installation, and one-command rollback~、~The record carries the master's field list~ 与 ~Member and board name constraints~）。
 
 * Open Questions
 

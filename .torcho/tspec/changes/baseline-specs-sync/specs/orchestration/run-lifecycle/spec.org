@@ -3,11 +3,11 @@
 * MODIFIED Requirements
 
 ** Requirement: The run file holds one record per attempt
-守护进程 SHALL 把运行记录持久化在单一写者存储 ~core-state.json~（~format_version = 3~）的内嵌 executions 映射中，每次派发尝试一条记录，以 ~run_id~ 为键并携带 ~attempt~ 号。持久化 SHALL 通过核心单写者 CAS 路径在状态锁外排队与刷新，不在持有状态锁时做磁盘 IO。基线的旧 ~orchestration/runs.json~ 表文件 SHALL 退役，不再作为运行记录的事实来源。
+守护进程 SHALL 把运行记录持久化在单一写者存储 ~core-state.json~（~format_version = 4~）的 ~runs~ 映射中，每次派发尝试一条记录，以 ~run_id~ 为键并携带 ~attempt~ 号（已移除的 ~executions~ 镜像字段以 ~format_version_mismatch~ 拒绝）。持久化 SHALL 通过核心单写者 CAS 路径在状态锁外排队与刷新，不在持有状态锁时做磁盘 IO。基线的旧 ~orchestration/runs.json~ 表文件 SHALL 退役，不再作为运行记录的事实来源。
 
 *** Scenario: The record lives in the single core state
 - *WHEN* a run is admitted and the daemon saves
-- *THEN* ~core-state.json~ contains the record and no separate ~runs.json~ table is written as the source of truth
+- *THEN* ~core-state.json~ contains the record in its ~runs~ map and no separate ~runs.json~ table is written as the source of truth
 
 *** Scenario: One attempt is one record
 - *WHEN* a run is retried after a park
@@ -15,7 +15,7 @@
 
 *** Scenario: The record lives in its own file
 - *WHEN* a run is admitted and the daemon saves
-- *THEN* ~core-state.json~ contains the record in its embedded executions map and no separate run table write is required
+- *THEN* ~core-state.json~ contains the record in its ~runs~ map and no separate run table write is required
 
 ** Requirement: Admitted record is durable before workspace creation or terminal spawn
 During ~run.delegate~ / ~torcho dispatch~, the daemon SHALL durably commit the ~Admitted~ run record in the single-writer core state strictly before creating any git worktree or starting any terminal. A failure to flush ~Admitted~ SHALL abort delegation before any workspace or terminal side effect occurs.
@@ -46,6 +46,41 @@ During ~run.delegate~ / ~torcho dispatch~, the daemon SHALL durably commit the ~
 *** Scenario: Reporting cannot verify a settled run
 - *WHEN* a preserved report is recorded for a settled run whose acceptance has not passed
 - *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
+
+** Requirement: The record carries the master's field list
+~Run~ SHALL 保留原有字段（包括 ~acceptance~、~parent_terminal~、~parent_exited_ms~ 与 ~handover~）与 ~park_reason~ 只在停放时出现的约束，持久化在 ~core-state.json~（~format_version = 4~）的 ~runs~ 映射中，不再使用已退役的 ~runs.json~ 文件名。~TaskRef~ SHALL 保留必填字符串 ~change~、~leaf~ 与 ~source~ 以区分 OpenSpec 与直传。所有记录 SHALL 持久化必填 ~work_role~、~claim~、~acceptance~ 与 ~history~；缺少任一当前必填字段或引用不一致的记录 SHALL 被 ~CoreStore::load~ / ~validate_runs~ 拒绝并进入恢复屏障。
+
+*** Scenario: A park reason exists exactly while parked
+- *WHEN* 调用方读取停放的运行记录
+- *THEN* 记录具有停放类型、具体原因与解除条件
+
+*** Scenario: An unparked record carries no park reason
+- *WHEN* 调用方读取未停放的运行记录
+- *THEN* 记录省略停放原因
+
+*** Scenario: Acceptance is written at admission and immutable
+- *WHEN* 调用方派发带验收命令的运行，之后尝试改写验收命令
+- *THEN* 运行保留准入时的命令，后续请求被拒绝并指出字段
+
+*** Scenario: Load refuses park fields that disagree with the state
+- *WHEN* ~core-state.json~ 的 ~runs~ 映射持有停放字段与对应节点状态不一致的记录
+- *THEN* ~CoreStore::load~ 以恢复屏障拒绝该状态文件，不静默覆盖
+
+*** Scenario: Load refuses two live runs bound to one terminal
+- *WHEN* ~core-state.json~ 的 ~runs~ 映射持有两条绑定到同一终端与机器的非终态记录
+- *THEN* ~CoreStore::load~ / ~validate_runs~ 拒绝该状态文件而不是任选一条
+
+*** Scenario: Rounds are bounded like history
+- *WHEN* a long-lived run records more than 32 ended turns
+- *THEN* the record keeps the 32 newest rounds and the file stays bounded
+
+*** Scenario: Load refuses records missing current required fields
+- *WHEN* ~core-state.json~ 的 ~runs~ 映射持有缺少 ~work_role~、~claim~、~task.source~、~acceptance~ 或 ~history~ 的记录
+- *THEN* ~CoreStore::load~ 将其拒绝并进入恢复屏障，不回落权限词、不补默认声明、不重写旧形状
+
+*** Scenario: Optional current fields may be omitted
+- *WHEN* ~core-state.json~ 的 ~runs~ 映射持有省略可选接手、标题或声明位置字段的当前记录
+- *THEN* 记录正常加载，可选字段读作缺失，重序列化后保持省略
 
 * REMOVED Requirements
 

@@ -22,7 +22,7 @@
 
 *** Scenario: Unix script install places torcho beside the core and passes skill check
 - *WHEN* ~distribution/install.sh~ runs against a fake release server in an isolated home with an isolated install directory
-- *THEN* the core entry, ~hc~, and ~torcho~ exist in the install directory, the global skill tree exists under the isolated home, and ~torcho skill check --global~ exits zero afterwards
+- *THEN* the core entry, ~hc~, and ~torcho~ exist in the install directory, the global skill tree exists under the isolated home, and ~torcho config skill check --global~ exits zero afterwards
 
 *** Scenario: macOS bundle install creates hc, torcho and absent herdr-core links
 - *WHEN* ~distribution/install.sh~ installs a ~Torcho Core.app~ archive in an isolated home where ~$HOME/.local/bin/herdr-core~ does not exist
@@ -46,7 +46,7 @@
 
 *** Scenario: Unix script install places torcho beside herdr-core and passes skill check
 - *WHEN* ~distribution/install.sh~ runs against a fake release server in an isolated home with an isolated install directory
-- *THEN* ~herdr-core~, ~hc~, and ~torcho~ exist in the install directory, the global skill tree exists under the isolated home, and ~torcho skill check --global~ exits zero afterwards
+- *THEN* ~herdr-core~, ~hc~, and ~torcho~ exist in the install directory, the global skill tree exists under the isolated home, and ~torcho config skill check --global~ exits zero afterwards
 
 ** Requirement: macOS preinstall packages are unsigned with documented handling
 GitHub Releases macOS archives SHALL carry ad-hoc signed ~Torcho Core.app~ bundles and executables with ~dev.herdr.core~ identity. Documentation SHALL name the ~xattr -dr com.apple.quarantine~ command, the ~scripts/mac-sign~ re-signing route, and the source-build route through ~scripts/setup-codesign-cert.sh~ and ~scripts/install-local.sh~ as the primary macOS path.
