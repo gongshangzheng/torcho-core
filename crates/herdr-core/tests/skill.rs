@@ -68,6 +68,7 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho ls",
         "torcho get",
         "torcho get --batch",
+        "torcho get --graph",
         "torcho read",
         "torcho send",
         "torcho wait",
@@ -177,6 +178,7 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "torcho ls",
         "torcho get <id...> [--full]",
         "torcho get --batch <batch_id>",
+        "torcho get --graph",
         "torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]",
         "torcho send <run_id> <text>",
         "torcho wait <run_id>",
@@ -205,6 +207,8 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "Conclusion:",
         "Evidence:",
         "Uncovered:",
+        "node.graph",
+        "format_version = 6",
     ] {
         assert!(SKILL.contains(needle), "model-facing manual misses {needle:?}");
     }
@@ -354,7 +358,15 @@ fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
         assert!(SKILL.contains(needle), "model-facing manual misses batch text {needle:?}");
     }
     let stub = include_str!("../../../skills/torcho/SKILL.md");
-    for needle in ["torcho get", "torcho get --batch", "torcho ls", "torcho read", "torcho dispatch"] {
+    for needle in [
+        "torcho get",
+        "torcho get --batch",
+        "torcho get --graph",
+        "node.graph",
+        "torcho ls",
+        "torcho read",
+        "torcho dispatch",
+    ] {
         assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
     assert!(!SKILL.contains("Retry"), "supervision manual keeps retired Retry semantics out");
@@ -454,6 +466,10 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
     assert!(ADMISSION_AND_GRAPH.contains("startup_reconcile_pending"));
     assert!(ADMISSION_AND_GRAPH.contains("Chain delegation"));
     assert!(ADMISSION_AND_GRAPH.contains("incomplete chain cannot be adopted"));
+    for needle in ["node.graph", "torcho get --graph", "format_version = 6"] {
+        assert!(ADMISSION_AND_GRAPH.contains(needle), "admission reference misses {needle:?}");
+    }
+    assert!(SWARM.contains("format_version = 6"), "swarm reference misses v6 format version");
     assert!(WORKED_EXAMPLES.contains("## Normal dispatched run"));
     assert!(WORKED_EXAMPLES.contains("## Direct task"));
     assert!(WORKED_EXAMPLES.contains("## Orphan handover"));

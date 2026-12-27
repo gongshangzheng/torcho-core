@@ -1,11 +1,12 @@
 //! Shared-checkout task write-domain admission, explicit `--force` overlap
 //! grants with once-only notifications, claim release, and durable
-//! `WriteScopeRequest` queuing/CAS transactions inside `core-state.json` v5.
+//! `WriteScopeRequest` queuing/CAS transactions inside `core-state.json` v6.
 
 use super::{CoreStore, KIND_RECOVERY_REQUIRED, not_found, revision_conflict};
 use crate::orchestration::core_sm::{
     AgentEvent, AgentTransitionContext, KIND_INVALID_TRANSITION, KIND_RESERVATION_CONFLICT, NodeEvent, NodeRow,
-    NodeState, NodeTransitionContext, NodeWaitInfo, QueueEntry, QueueReservation, transition_agent, transition_node,
+    NodeState, NodeTransitionContext, NodeWaitInfo, QueueEntry, QueueReservation, RuntimeEdge, RuntimeEdgeKind,
+    transition_agent, transition_node,
 };
 use crate::orchestration::write_scope::{
     ClaimParticipant, ConflictPair, ConflictVerdict, KIND_FORCE_UNAUTHORIZED, KIND_INVALID_SCOPE, KIND_WRITE_CONFLICT,
@@ -591,7 +592,7 @@ impl CoreStore {
             state: WriteScopeRequestState::Pending,
             revision: 0,
             requester_agent_uuid: req.requester_agent_uuid,
-            node_uuid: req.node_uuid,
+            node_uuid: req.node_uuid.clone(),
             worktree_uuid: req.worktree_uuid,
             worktree_generation: req.worktree_generation,
             scope_version: req.scope_version,
@@ -602,11 +603,25 @@ impl CoreStore {
             approved_overlaps: Vec::new(),
             reason: None,
         };
-        if let Some((decision_node, approver)) = decision_insert {
-            self.state.nodes.insert(decision_node.node_uuid.clone(), decision_node);
+        let created_decision_uuid = if let Some((decision_node, approver)) = decision_insert {
+            let decision_uuid = decision_node.node_uuid.clone();
+            self.state.nodes.insert(decision_uuid.clone(), decision_node);
             self.state.agents.insert(approver.agent_uuid.clone(), approver);
-        }
+            Some(decision_uuid)
+        } else {
+            None
+        };
         self.state.nodes.insert(requester_node.node_uuid.clone(), requester_node);
+        if let Some(decision_uuid) = created_decision_uuid {
+            self.append_edge(RuntimeEdge {
+                edge_uuid: crate::platform::random_hex(),
+                kind: RuntimeEdgeKind::Spawned,
+                from_node_uuid: req.node_uuid.clone(),
+                to_node_uuid: decision_uuid,
+                created_ms: crate::runtime::now_ms(),
+                origin: format!("write_scope_request:{}", record.request_id),
+            })?;
+        }
         self.state.write_scope_requests.insert(record.request_id.clone(), record.clone());
         Ok(QueueWriteScopeRequestReceipt { record, reused: false, queued_decision_node })
     }

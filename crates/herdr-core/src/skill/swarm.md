@@ -4,7 +4,7 @@ Read this reference when coordinating several agents or terminals on one
 shared board, diagnosing wait or wake behavior, or interpreting stall monitor
 results. Swarm is native to torcho core: rosters and messages persist in
 `<state>/orchestration/swarm.json` through the same ordered single-writer path
-as `core-state.json` (`format_version = 5`). There is no external orch process,
+as `core-state.json` (`format_version = 6`). There is no external orch process,
 no daemon, no MagicDNS lookup, and no orch compatibility layer.
 
 A member name is 1 to 24 lowercase ASCII characters matching

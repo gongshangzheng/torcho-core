@@ -91,6 +91,15 @@ Closed gaps from 20eb69a3 on d1eeef00: (1) added #[serde(deny_unknown_fields)] t
 :RECORDED_AT: 2026-12-27T08:22:45.081Z
 :END:
 Added three unmocked live-RPC tests in crates/herdr-core/tests/runtime_node_graph.rs: batch_dispatch_emits_depends_on_and_verifies_edges_from_openspec_graph (DependsOn origin batch_dispatch:batch:edge-batch:0:dep:leaf-a and Verifies origin batch_dispatch:batch:edge-batch:1:verifies), run_delegate_verifier_emits_verifies_edge_to_prior_run (Verifies origin delegate:{node}:verifies), and run_retarget_emits_retry_of_supersedes_and_verifies_edges (RetryOf for failed and cancelled priors with retarget:{node}:retry, Supersedes for completed prior with retarget:{node}:supersedes, Verifies for verifier role with retarget:{node}:verifies). Each asserts persisted v6 core-state.json edges and node.graph RPC output. Serial cargo test --locked -p herdr-core --test runtime_node_graph -- --test-threads=1 passed 9/9 in 15.16s; git diff --check clean. Prior installed 418c0325 smoke on ~/.local/bin/torcho 0.1.23 and hc 0.1.23 confirmed v6 core-state.json, node.graph RPC, RPC_OK cmd dispatch, and torcho get --graph. Remaining for 17f6edec acceptance: edge-site coverage in core_sm_api.rs/launch.rs and independent verifier review; not self-accepted.
+*** [PARTIAL] 2026-12-27T09:11:52.059Z Live RPC edge-site tests and write-scope spawned edge fix; partial pending verifier
+:PROPERTIES:
+:ID: 0c56f686-c44c-4522-b7bc-3a5d7826fd4e
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 38cc01b49deae0c97c35375789105fa62891ddd1fbf8a1eb560217285176e139
+:RECORDED_AT: 2026-12-27T09:11:52.059Z
+:END:
+Inspected core_sm_api.rs and launch.rs: core_sm_api handles group.*/decision.* without NodeRow creation or edge emission, and launch_batch_item only binds/launches existing nodes. Added three unmocked live-RPC tests in crates/herdr-core/tests/runtime_node_graph.rs: core_sm_group_and_decision_rpcs_do_not_create_runtime_edges; write_scope_request_decision_node_gets_spawned_edge_and_node_graph_visibility (v6, spawned edge, node.graph, idempotent replay); and cmd_dispatch_launch_emits_spawned_edge_from_authenticated_parent (authenticated planner capability -> batch.dispatch command node). Fixed a real missing edge in crates/herdr-core/src/orchestration/core_store/shared_scope.rs: write-scope decision nodes now emit a spawned edge from the requester node after both nodes are inserted, with origin write_scope_request:{request_id}. Serial tests passed: runtime_node_graph 12/12, shared_scope unit tests 3/3; git diff --check clean. Kept partial because independent verifier review is still required, handoff successor spawned-edge semantics remain to be decided, and this worker does not self-accept DONE.
 
 * TODO Implement --cmd command Node execution, output capture, timeout and cancellation
 :PROPERTIES:
@@ -142,6 +151,15 @@ Added NodeGraphParams (deny_unknown_fields), NodeGraphNodeView (separate parent_
 :RECORDED_AT: 2026-12-27T07:27:31.217Z
 :END:
 Recorder: rng-slice2-verifier. Inspected 8f3b8ff5 and 7a3d62c0 merged into origin/master@f3e34eea (no Cargo, no Rust edits). Confirmed read-only node.graph RPC, deny_unknown_fields NodeGraphParams, torcho get --graph CLI flag (torcho graph verb absent), regenerated schema/hc.openrpc.json, and runtime_node_graph.rs end-to-end checks (role_denied, unknown edge_kind rejected, worktree/session scoping, omitted_edge_count, stable ordering, CLI parity, flag conflicts). Gaps keeping 2583492e TODO: (1) prerequisite leaf 4e19e209 (--cmd output capture, timeout, cancel) is not implemented yet; (2) crates/herdr-core/src/skill/*.md and skills/torcho/SKILL.md have no node.graph or get --graph documentation updates in 8f3b8ff5 or 7a3d62c0; (3) separate graph-vs-log permission test and 235 Core mapping check remain pending.
+*** [PARTIAL] 2026-12-27T09:12:01.915Z Manuals and pinned tests updated for node.graph, get --graph, and v6; partial pending verifier and 4e19e209
+:PROPERTIES:
+:ID: 432ef1ab-5207-48fb-b0ef-8f2624443f58
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 4db88f12b7aad7423dd7eaffefca6d9dea9cb71424a46a1569f0cd5c942ff42d
+:RECORDED_AT: 2026-12-27T09:12:01.915Z
+:END:
+Updated crates/herdr-core/src/skill/supervision.md (torcho get --graph [<node>] via read-only node.graph, format_version = 6), crates/herdr-core/src/skill/admission-and-graph.md (node.graph + torcho get --graph scoping/omitted-edge counts, v6), crates/herdr-core/src/skill/swarm.md (v6), and skills/torcho/SKILL.md (torcho get --graph [<node>], node.graph). Added matching pinned assertions in crates/herdr-core/tests/skill.rs, cli_docs.rs (get --graph flag and examples), and brand_surface.rs, while keeping torcho graph absent. Serial tests passed: skill 25/25, brand_surface 6/6, cli_docs 3/3, m0 13/13. Prior installed 418c0325 smoke on ~/.local/bin/torcho 0.1.23 and hc 0.1.23 confirmed v6 core-state.json, node.graph RPC, RPC_OK cmd dispatch, and torcho get --graph CLI output. Kept partial because prerequisite 4e19e209 timeout/cancel tests, the separate graph-vs-log permission and 235 Core mapping checks, and independent verifier review remain open; this worker does not self-accept DONE.
 
 * TODO Verify runtime graph, metadata and --cmd end to end in isolated sessions
 :PROPERTIES:

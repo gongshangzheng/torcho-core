@@ -1234,3 +1234,288 @@ fn run_retarget_emits_retry_of_supersedes_and_verifies_edges() {
         let _ = s.hc(&["server", "stop"]);
     }
 }
+
+#[test]
+fn core_sm_group_and_decision_rpcs_do_not_create_runtime_edges() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = CoreStore::empty();
+    for id in ["parent-1", "child-1", "peer-1"] {
+        store.insert_agent(mk_agent(id, None, None)).unwrap();
+    }
+    store.insert_node(mk_node("node-1", "h-1", NodeKind::Task, "task one", "summary one", NodeState::Active)).unwrap();
+    store.insert_node(mk_node("node-ready", "h-2", NodeKind::Task, "task two", "summary two", NodeState::Ready)).unwrap();
+    store.save(&dir).unwrap();
+    start(&s);
+
+    let mut conn = long_conn(&s);
+    let created = rpc(
+        &mut conn,
+        1,
+        "group.create",
+        json!({
+            "group_uuid": "grp-edge",
+            "mode": "claim_board",
+            "owner_agent_uuid": "parent-1",
+            "initial_members": ["child-1", "peer-1"],
+            "acceptance_gate": "cargo test",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(created.get("result").is_some(), "group.create failed: {created}");
+    let claimed = rpc(
+        &mut conn,
+        2,
+        "group.claim",
+        json!({
+            "group_uuid": "grp-edge",
+            "node_uuid": "node-ready",
+            "expected_node_revision": 0,
+            "claimant_agent_uuid": "peer-1",
+            "expected_agent_revision": 0,
+            "admission_id": "adm-edge",
+            "has_dependency_link": true,
+            "permission_matches": true,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(claimed.get("result").is_some(), "group.claim failed: {claimed}");
+
+    let tree = json!({
+        "tree_id": "triage",
+        "root_id": "q1",
+        "max_depth": 3,
+        "timeout_action": "escalate",
+        "questions": {
+            "q1": {
+                "id": "q1",
+                "prompt": "Keep the API shape?",
+                "options": {
+                    "keep_shape": {"kind": "question", "id": "q2"},
+                    "cancel_now": {"kind": "leaf", "action": "cancel"}
+                }
+            },
+            "q2": {
+                "id": "q2",
+                "prompt": "Who signs off?",
+                "options": {
+                    "proceed": {"kind": "leaf", "action": "continue"}
+                }
+            }
+        }
+    });
+    let put = rpc(&mut conn, 3, "decision.tree_put", json!({"tree": tree, "coordinator_token": COORDINATOR}));
+    assert!(put.get("result").is_some(), "decision.tree_put failed: {put}");
+    let started = rpc(
+        &mut conn,
+        4,
+        "decision.start",
+        json!({
+            "node_uuid": "node-1",
+            "tree_id": "triage",
+            "wait_owner": "human:owner-1",
+            "ttl_seconds": 3600,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(started.get("result").is_some(), "decision.start failed: {started}");
+
+    let state = core_state(&s);
+    assert_eq!(state["format_version"], 6);
+    assert_eq!(state["edges"].as_array().map(Vec::len).unwrap_or_default(), 0, "{state}");
+    assert_eq!(state["nodes"].as_object().unwrap().len(), 2);
+    assert_eq!(state["nodes"]["node-1"]["state"], "waiting", "{state}");
+    assert_eq!(state["nodes"]["node-1"]["decision_cursor"]["tree_id"], "triage", "{state}");
+    assert_eq!(state["nodes"]["node-ready"]["revision"], 1, "{state}");
+    assert_eq!(state["agents"]["peer-1"]["node_queue"].as_array().unwrap().len(), 1, "{state}");
+    let graph = rpc(&mut conn, 5, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    assert!(graph.get("result").is_some(), "node.graph failed: {graph}");
+    assert!(graph_edges(&graph["result"]).is_empty(), "{graph}");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn write_scope_request_decision_node_gets_spawned_edge_and_node_graph_visibility() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    let wt_path = s.root.join("wt-wsr");
+    let common_dir = s.root.join("repo/.git");
+    std::fs::create_dir_all(&wt_path).unwrap();
+    std::fs::create_dir_all(&common_dir).unwrap();
+    let mut store = CoreStore::empty();
+    store
+        .insert_worktree(WorktreeRecord {
+            worktree_uuid: "wt-1".into(),
+            generation: 1,
+            repo_id: "repo-1".into(),
+            path: wt_path.display().to_string(),
+            branch: "feat/wsr".into(),
+            created_ms: 1,
+            common_dir: common_dir.display().to_string(),
+            name: "wt-1".into(),
+            machine_id: "local".into(),
+            protected: false,
+            remote_identity: None,
+        })
+        .unwrap();
+    store.insert_agent(mk_agent("approver", None, Some("wt-1"))).unwrap();
+    store.insert_agent(mk_agent("child", Some("approver"), Some("wt-1"))).unwrap();
+    store
+        .insert_node(mk_node("n-child", "h-child", NodeKind::Task, "child task", "child summary", NodeState::Active))
+        .unwrap();
+    store.save(&dir).unwrap();
+    start(&s);
+
+    let mut conn = long_conn(&s);
+    let request = json!({
+        "request_id": "wsr-rpc-1",
+        "requester_agent_uuid": "child",
+        "node_uuid": "n-child",
+        "worktree_uuid": "wt-1",
+        "worktree_generation": 1,
+        "scope_version": 1,
+        "permission_epoch": 0,
+        "delta_digest": "d1",
+        "requested_scopes": [{"kind": "file", "value": "tests/ab.rs"}],
+        "approver_agent_uuid": "approver",
+        "coordinator_token": COORDINATOR,
+    });
+    let submitted = rpc(&mut conn, 1, "authority.write_scope_request", request.clone());
+    assert!(submitted.get("result").is_some(), "write_scope_request failed: {submitted}");
+    let decision_uuid = submitted["result"]["queued_decision_node"].as_str().expect("queued_decision_node");
+    assert_eq!(decision_uuid, "decision-wsr-rpc-1", "{submitted}");
+    assert_eq!(submitted["result"]["reused"], false, "{submitted}");
+
+    let state = core_state(&s);
+    assert_eq!(state["format_version"], 6);
+    assert_eq!(state["nodes"][decision_uuid]["node_kind"], "decision", "{state}");
+    assert_eq!(state["nodes"][decision_uuid]["state"], "ready", "{state}");
+    assert_eq!(state["nodes"]["n-child"]["state"], "waiting", "{state}");
+    assert_eq!(state["agents"]["approver"]["node_queue"].as_array().unwrap().len(), 1, "{state}");
+    let edges: Vec<&Value> = state["edges"].as_array().expect("edges").iter().collect();
+    let spawned = find_edge(&edges, "spawned", "n-child", decision_uuid);
+    assert_eq!(spawned["origin"], "write_scope_request:wsr-rpc-1", "{spawned}");
+
+    let graph = rpc(&mut conn, 2, "node.graph", json!({"coordinator_token": COORDINATOR, "node_id": "n-child"}));
+    assert!(graph.get("result").is_some(), "node.graph failed: {graph}");
+    let graph_edges = graph_edges(&graph["result"]);
+    let graph_edge = find_edge(&graph_edges, "spawned", "n-child", decision_uuid);
+    assert_eq!(graph_edge["origin"], spawned["origin"]);
+
+    let replay = rpc(&mut conn, 3, "authority.write_scope_request", request);
+    assert!(replay.get("result").is_some(), "replay failed: {replay}");
+    assert_eq!(replay["result"]["reused"], true, "{replay}");
+    assert_eq!(replay["result"]["queued_decision_node"], decision_uuid, "{replay}");
+    let state = core_state(&s);
+    assert_eq!(
+        state["edges"].as_array().unwrap().iter().filter(|e| e["kind"] == "spawned").count(),
+        1,
+        "replay must not duplicate the spawned edge: {state}"
+    );
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn cmd_dispatch_launch_emits_spawned_edge_from_authenticated_parent() {
+    let mut s = session_stopped();
+    assert!(common::orchestration::attach_tspec_bin(&mut s).is_some(), "tspec and node must be on PATH");
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let _seed = workspace_create(&s, &repo, "planner-seed", "planner/seed");
+
+    let mut conn = long_conn(&s);
+    let cap_file = s.root.join("planner-cap.txt");
+    let program = format!(
+        "printf '%s|%s' \"$TORCHO_LEASE_TOKEN\" \"$TORCHO_LEASE_GENERATION\" > '{}'; sleep 60",
+        cap_file.display()
+    );
+    let planner_reply = common::orchestration::delegate_call(
+        &mut conn,
+        1,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "planner-parent",
+            "title": "Planner parent",
+            "files": ["f.txt"],
+            "role": "planner",
+            "program": ["sh", "-c", program],
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(planner_reply.get("result").is_some(), "planner delegate failed: {planner_reply}");
+    let planner = &planner_reply["result"];
+    let planner_node = planner["run"]["node_uuid"].as_str().expect("planner node").to_string();
+    let planner_terminal = planner["terminal"].as_str().expect("planner terminal").to_string();
+    let planner_run = planner["run"]["run_id"].as_str().expect("planner run").to_string();
+    assert_eq!(planner["run"]["work_role"], "planner", "{planner_reply}");
+    common::wait_until("planner writes capability", || {
+        std::fs::read_to_string(&cap_file).is_ok_and(|text| text.contains('|'))
+    });
+    let cap_text = std::fs::read_to_string(&cap_file).expect("capability file");
+    let (planner_token, planner_generation) = cap_text.split_once('|').expect("token|generation");
+    assert_eq!(planner_token.len(), 64, "{cap_text}");
+    let planner_generation: u64 = planner_generation.parse().expect("generation");
+
+    let cmd_ws = workspace_create(&s, &repo, "cmd-spawn-ws", "cmd/spawn");
+    let cmd_ws_id = cmd_ws["workspace_id"].as_str().expect("cmd workspace id").to_string();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+    let dispatched = loop {
+        let reply = rpc(
+            &mut conn,
+            2,
+            "batch.dispatch",
+            json!({
+                "checkout": repo.display().to_string(),
+                "request_id": "req-cmd-spawn",
+                "batch_id": "cmd-spawn",
+                "caller": planner_terminal,
+                "run_capability": planner_token,
+                "run_generation": planner_generation,
+                "items": [{
+                    "cmd": "true",
+                    "overrides": {"worktree_uuid": cmd_ws_id, "accept": "true"}
+                }],
+            }),
+        );
+        if reply.get("result").is_some() {
+            break reply;
+        }
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        let resource_held =
+            message.contains("resource_pressure") || message.contains("window") || message.contains("floor");
+        assert!(resource_held && std::time::Instant::now() < deadline, "batch.dispatch failed: {reply}");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    };
+    let item = &dispatched["result"]["items"][0];
+    assert_eq!(item["node_kind"], "command", "{dispatched}");
+    let cmd_node = item["node_uuid"].as_str().expect("cmd node").to_string();
+
+    let state = core_state(&s);
+    assert_eq!(state["format_version"], 6);
+    assert_eq!(state["nodes"][&cmd_node]["node_kind"], "command", "{state}");
+    let edges: Vec<&Value> = state["edges"].as_array().expect("edges").iter().collect();
+    let spawned = find_edge(&edges, "spawned", &planner_node, &cmd_node);
+    assert_eq!(spawned["origin"], "batch_dispatch:batch:cmd-spawn:0", "{spawned}");
+    assert_eq!(
+        edges.iter().filter(|edge| edge["kind"] == "spawned" && edge["to_node_uuid"] == cmd_node).count(),
+        1,
+        "command node has exactly one spawned parent: {edges:?}"
+    );
+
+    let graph = rpc(&mut conn, 3, "node.graph", json!({"coordinator_token": COORDINATOR, "node_id": planner_node}));
+    assert!(graph.get("result").is_some(), "node.graph failed: {graph}");
+    let graph_edges = graph_edges(&graph["result"]);
+    let graph_edge = find_edge(&graph_edges, "spawned", &planner_node, &cmd_node);
+    assert_eq!(graph_edge["origin"], spawned["origin"]);
+    let killed = rpc(
+        &mut conn,
+        4,
+        "run.kill",
+        json!({"run_id": planner_run, "attempt": 1, "coordinator_token": COORDINATOR}),
+    );
+    assert!(killed.get("result").is_some(), "planner kill failed: {killed}");
+    let _ = s.hc(&["server", "stop"]);
+}

@@ -2,11 +2,11 @@
 
 Read this reference when tuning the admission resource window or headroom checks, diagnosing startup reconciliation, or reviewing delegate admission examples and flags.
 
-Admission planning runs on demand for `torcho dispatch`, and the `graph.list` RPC remains available to `torcho-viewer` and admission scheduling without a CLI verb.
+Admission planning runs on demand for `torcho dispatch`, and the `graph.list` RPC remains available to `torcho-viewer` and admission scheduling without a CLI verb. The read-only `node.graph` RPC exposes the persisted runtime causal graph through `torcho get --graph [<node>]`, with optional node, worktree, or session scoping and omitted-edge counts for authorized slices.
 
 Model-facing output stays compact: `torcho ls` lists active, waiting, verifying, and failed runs unless `--all` expands history; `torcho read` keeps the last 40 lines clipped at 200 characters unless `--lines all` or `--max-width 0` lift them; `torcho doctor`, `torcho authority`, and `torcho config` print anomalies plus a one-line summary unless `--full` expands the complete record.
 If startup audit scanning (`recovery-audit.jsonl`, `authority-audit.jsonl`),
-table loading (`core-state.json` at `format_version = 5`, holding `worktrees`,
+table loading (`core-state.json` at `format_version = 6`, holding `worktrees`,
 `repos`, `sessions`, and run tables; legacy `runs.json`, `leases.json`, and
 `workspaces.json` fail closed with `legacy_format_refused`), or reconciliation
 failed, both

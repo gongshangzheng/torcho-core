@@ -74,7 +74,9 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   fresh context.
 - `torcho get <id...> [--full]` reads run ids via `run.get_batch`, or reads a
   batch record via `torcho get --batch <batch_id> [--store-id <store>]`
-  (`batch.get`; unknown ids return `not_found`).
+  (`batch.get`; unknown ids return `not_found`). `torcho get --graph [<node>]`
+  reads the read-only `node.graph` runtime causal graph, optionally rooted at
+  one node id or handle.
 - `torcho agent ls --children` lists direct child agents via `agent.list`:
   `HANDLE`, `ROLE`, `STATE`, `COMMIT`, `TITLE`. Only a verified run capability
   or coordinator token authorizes it (never caller address alone). `--all` adds
@@ -106,7 +108,7 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   `authority.write_scope_approve`, `authority.write_scope_confirm`,
   `authority.write_scope_refuse`, `session.personal_dir`,
   `worktree.file_grant`, and `worktree.file_revoke` (`core-state.json`
-  `format_version = 5`; `workspaces.json` is refused as legacy).
+  `format_version = 6`; `workspaces.json` is refused as legacy).
 
 ## Decision and group actions
 
