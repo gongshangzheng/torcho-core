@@ -478,6 +478,24 @@ fn recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_ret
     assert!(cross["result"]["reuse_candidates"].as_array().is_none_or(Vec::is_empty), "{cross}");
     let independent = list_target(&mut conn, 31, &repo, json!({"independent_acceptance": true}));
     assert!(independent["result"]["reuse_candidates"].as_array().is_none_or(Vec::is_empty), "{independent}");
+    let ls_independent = torcho(
+        &s,
+        &[
+            "--json",
+            "ls",
+            "--checkout",
+            repo.to_str().unwrap(),
+            "--change",
+            "reuse",
+            "--leaf-id",
+            LEAF_ID,
+            "--independent-acceptance",
+        ],
+    );
+    assert!(ls_independent.status.success(), "{}", String::from_utf8_lossy(&ls_independent.stderr));
+    let ls_independent_json: Value = serde_json::from_slice(&ls_independent.stdout).expect("ls JSON");
+    assert_eq!(ls_independent_json["reuse_candidates"], json!([]), "{ls_independent_json}");
+    assert_eq!(ls_independent_json["reuse_target"]["independent_acceptance"], json!(true), "{ls_independent_json}");
     let independent_retarget = rpc(
         &mut conn,
         33,
