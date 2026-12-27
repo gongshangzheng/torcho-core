@@ -37,7 +37,7 @@
 
 ** 机器硬门禁排除边界
 
-以下条目由机器、CI 或状态机强制，~verification-rules~ 的入口与所有 references 均不写入、不重复、不替代：~cargo check~、~tsc~、~sh -n~、~eslint~、~tspec validate~、~verifier != driver~ 或 ~KIND_SELF_VERIFICATION_DENIED~、~git status~ 或干净 worktree guard、schema 生成与类型检查、lint/format 检查。技能只描述如何设计能被证据证明的验收，以及何时需要真机或端到端探针。
+以下条目由机器、CI 或状态机强制，~verification-rules~ 的入口与所有 references 均不写入、不重复、不替代：~cargo check~、~tsc~、~sh -n~、~eslint~、~tspec change validate~、~verifier != driver~ 或 ~KIND_SELF_VERIFICATION_DENIED~、~git status~ 或干净 worktree guard、schema 生成与类型检查、lint/format 检查。技能只描述如何设计能被证据证明的验收，以及何时需要真机或端到端探针。
 
 * Technical Trade-offs
 

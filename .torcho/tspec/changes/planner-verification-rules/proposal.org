@@ -15,7 +15,7 @@
 - 为 ~planner~ 挂载 ~verification-rules~ 技能，受管来源位于 ~skills/verification-rules/~，本机物化到 ~$HOME/.agents/skills/verification-rules/~。技能采用渐进式披露：~SKILL.md~ 入口只保留极简核心原则与按需触发路由，详细规则、示例与场景拆到 ~references/~ 按需读取。
 - ~verification-rules~ 只书写机器、CI 与状态机无法判断的语义验收规则：删除项分层覆盖扫描、UI 与 WebView 隔离运行态探针、白名单正例加直拒不弹窗负例、安装器非受管旧文件残留检查、跨仓契约同步、不流于形式的验证手段设计、真机或端到端探针的触发条件、引用 spec 场景而不复述正文、高风险变更独立复核。
 - 技能按角色独立装配，不逐级衰减：每个角色的 skill 集合只由该角色自身的契约与 profile 解析，不因委派层级而继承、稀释或丢失；~planner~ 的 ~verification-rules~ 在各层委派中保持完整。
-- 硬边界：凡是机器、CI 或状态机自动校验的项一律不写入 ~verification-rules~，包括 ~cargo check~、~tsc~、~sh -n~、~eslint~、~tspec validate~、~KIND_SELF_VERIFICATION_DENIED~、~verifier != driver~ 与干净 worktree guard；这些行为继续由对应工具与状态机强制，不在技能中重复描述或替代执行。
+- 硬边界：凡是机器、CI 或状态机自动校验的项一律不写入 ~verification-rules~，包括 ~cargo check~、~tsc~、~sh -n~、~eslint~、~tspec change validate~、~KIND_SELF_VERIFICATION_DENIED~、~verifier != driver~ 与干净 worktree guard；这些行为继续由对应工具与状态机强制，不在技能中重复描述或替代执行。
 
 * Non-Goals
 
