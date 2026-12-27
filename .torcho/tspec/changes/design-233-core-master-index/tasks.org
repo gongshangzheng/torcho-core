@@ -41,7 +41,7 @@ Recorder: design-233-verifier. Reviewed commit 71d7c05c (in origin/master ce00d5
 :RECORDER: design-233-verifier
 :END:
 Accepted by design-233-verifier after independent verification.
-* TODO Lock reviewable package set
+* VERIFY Lock reviewable package set
 :PROPERTIES:
 :ID: idx00002-0000-4000-8000-000000000002
 :HANDLE: lock-reviewable-package-set
@@ -52,3 +52,13 @@ Accepted by design-233-verifier after independent verification.
 *** Criteria
 生成可复核清单：新增包、复用包、分支引用、失败原文、未决项和所有未跟踪文件；不运行构建。
 对应 Scenario: Core behavior stays in Core、External owner stays external、Branch citation can expire
+** Evidences
+*** [PASS] 2026-12-27T02:04:36.262Z Locked reviewable package set at c0cca17a in review-lock.org: 35/35 strict clean, 13/13 FSMs parsed, 6 branch refs checked, 0 untracked
+:PROPERTIES:
+:ID: 581d8804-da89-4cc8-90a0-4dd3c0295aae
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 3f9e5b3e0b84a2b3a0816a37044143eec55727d5b80238a46200c381ece25478
+:RECORDED_AT: 2026-12-27T02:04:36.262Z
+:END:
+Generated .torcho/tspec/changes/design-233-core-master-index/review-lock.org at origin/master@c0cca17a without running Cargo or editing Rust files. Ran TSPEC_DIR=.torcho/tspec ~tspec change validate~ --strict --no-cache --report findings on all 35 Core packages (21 successor + 14 reused/merged): 35 pass clean, 0 errors, 0 warnings (including torcho-cli-entity-discovery now passing; torcho-debrand-herdr updated to 3 DONE / 1 VERIFY / 2 TODO). Verified all 13 .mmd FSM files across 10 packages via ~tspec fsm list~ --change --json (all rc=0; ~tspec~ has no standalone fsm validate subcommand). Recorded all 6 local branch/worktree citations with exact SHAs, ancestor_of_c0cca17a=false, and clean/no-worktree state (handoff-research@f8e437df, staghorn@b2abd963, conversation-search-change@da74b607, task-subagent-continuation@79a1ffa6, agent-list-cli@a12d4079, review-agent-ls-bbdb131@bbdb1310). External cross-repo citations (torcho-spec 72efecbe, torcho-app bad705f, sidebar-subagents@57c019f, webview-react-flow@82ba530) marked external/not re-scanned. git diff --check exited 0 and 0 untracked files existed prior to adding review-lock.org.
