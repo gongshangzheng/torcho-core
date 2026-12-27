@@ -55,7 +55,7 @@ Recorder: batch4-final-verifier. Verified 0617981f is merged into origin/master@
 :END:
 Accepted by batch4-final-verifier after independent verification.
 
-* VERIFY Verify planner skill mounting and default config materialization end to end
+* DONE Verify planner skill mounting and default config materialization end to end
 :PROPERTIES:
 :ID: 49b56d67-34da-4d4e-aacf-24a20b5724ef
 :HANDLE: verify-planner-skill-mounting-and-default-config-materialization-end-to-end
@@ -76,3 +76,22 @@ Accepted by batch4-final-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T06:58:16.263Z
 :END:
 Added planner_materializes_default_config_mounts_verification_rules_and_coexists_with_skill_check in crates/herdr-core/tests/orchestration_planner_dispatch.rs (isolated HOME/XDG_CONFIG_HOME/checkout, real core and CLI, no mocks, scratch child script file). Verified torcho-core/templates/, torcho-core/roles/planner.md matching BUILTIN_PLANNER_PROFILE, all 4 ~/.agents/skills/verification-rules files, planner receiving TORCHO_PERM=planner, TORCHO_SKILLS=verification-rules, and TORCHO_ROLE_FILE mounting verification-rules, delegated executor child receiving independent TORCHO_PERM=worker and empty TORCHO_SKILLS without decaying planner, ~torcho config skill check --global~ exiting 0 both before and after materialization, and user planner.md edits preserved across a second planner dispatch. Serial verification passed on 866efc25: tests/orchestration_planner_dispatch (5/5).
+*** [PASS] 2026-12-27T06:59:10.329Z Independent verifier PASS on 6fbf52a2 (3ccc8b35 E2E + 5/5 orchestration_planner_dispatch; 25/25 total)
+:PROPERTIES:
+:ID: 6deed751-4d0c-4cce-b24b-d9fdc705c8b9
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 2c419e3d1a65b63c2af41b0ddbd74a10f78ec82509c74a03d4c6bf560cc6d9f2
+:RECORDED_AT: 2026-12-27T06:59:10.329Z
+:END:
+Recorder: batch6-verifier. Verified 3ccc8b35 is merged into origin/master@6fbf52a2. Audited planner_materializes_default_config_mounts_verification_rules_and_coexists_with_skill_check in crates/herdr-core/tests/orchestration_planner_dispatch.rs: isolated HOME/XDG_CONFIG_HOME/checkout, real core and CLI, no mocks; asserts torcho-core/templates/, roles/planner.md matching BUILTIN_PLANNER_PROFILE, all 4 ~/.agents/skills/verification-rules files, planner TORCHO_PERM=planner / TORCHO_SKILLS=verification-rules / TORCHO_ROLE_FILE, delegated executor child keeping independent TORCHO_PERM=worker and empty TORCHO_SKILLS, torcho config skill check --global exiting 0 before and after materialization, and user planner.md edits preserved on second planner dispatch. Reviewed recorded serial PASS evidence (5/5 orchestration_planner_dispatch; 25/25 batch-6 total). Cargo not re-run in this audit.
+*** [PASS] 2026-12-27T06:59:10.580Z Accepted by batch6-verifier
+:PROPERTIES:
+:ID: cce2c53a-e166-4bcf-8867-48e4e4ee2944
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 2c419e3d1a65b63c2af41b0ddbd74a10f78ec82509c74a03d4c6bf560cc6d9f2
+:RECORDED_AT: 2026-12-27T06:59:10.580Z
+:RECORDER: batch6-verifier
+:END:
+Accepted by batch6-verifier after independent verification.
