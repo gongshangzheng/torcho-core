@@ -127,7 +127,7 @@ Recorder: batch1-final-verifier. Verified Criteria for atomic handoff store tran
 :RECORDER: batch1-final-verifier
 :END:
 Accepted by batch1-final-verifier after independent verification.
-** VERIFY Integrate process lifecycle and public interface
+** DONE Integrate process lifecycle and public interface
 :PROPERTIES:
 :ID: d8a88642-e647-4f94-8023-1fe260b827d3
 :HANDLE: integrate-process-lifecycle-and-public-interface
@@ -148,7 +148,26 @@ Tests confirm observed exit before successor start, authorization and documented
 :RECORDED_AT: 2026-12-27T06:55:32.798Z
 :END:
 Fixed tests/orchestration_handoff.rs write_core_state_fixture to preserve existing core-state.json v5 worktrees/repos instead of overwriting with CoreStore::empty(). Serial verification passed: tests/orchestration_handoff (6/6), runtime::tests_orchestration::tests_orchestration_handoff (4/4), orchestration::core_sm handoff (1/1), orchestration::core_store handoff (3/3), orchestration::handoff (5/5), and orchestration::handoff_portable (9/9); api::orchestration::handoff has 0 lib unit tests.
-** TODO Verify handoff end to end
+**** [PASS] 2026-12-27T06:57:13.469Z Independent verifier PASS on 837ca404 (58ec5bc5 v5 fixture + 28/28 handoff + 4/4 planner_dispatch = 32/32)
+:PROPERTIES:
+:ID: e333e924-830e-4ad4-ba44-1e207eadceae
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 6add4974eadb4d2f54a70e24cd540b011c3d0ceb515be151323b0a2b057b9cee
+:RECORDED_AT: 2026-12-27T06:57:13.469Z
+:END:
+Recorder: handoff-batch5-verifier. Verified 58ec5bc5 is merged into origin/master@837ca404 via 866efc25. Audited crates/herdr-core/tests/orchestration_handoff.rs:117-123 (write_core_state_fixture now reads existing core-state.json so v5 worktrees/repos are preserved when updating nodes, agents, and worktree_bindings) and confirmed all 6 integration test functions cover exit-before-successor, model switching, concurrency conflict, revoked grant refusal, restart persistence, and failed spawn retry. Reviewed recorded serial PASS evidence: 28/28 handoff tests in record-1 (orchestration_handoff 6/6, runtime tests_orchestration_handoff 4/4, core_sm 1/1, core_store 3/3, handoff 5/5, handoff_portable 9/9) plus 4/4 orchestration_planner_dispatch (32/32 total). Cargo not re-run in this audit.
+**** [PASS] 2026-12-27T06:57:13.713Z Accepted by handoff-batch5-verifier
+:PROPERTIES:
+:ID: 7e235b07-52b6-4b42-9052-f8cd5f4237cb
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 6add4974eadb4d2f54a70e24cd540b011c3d0ceb515be151323b0a2b057b9cee
+:RECORDED_AT: 2026-12-27T06:57:13.713Z
+:RECORDER: handoff-batch5-verifier
+:END:
+Accepted by handoff-batch5-verifier after independent verification.
+** VERIFY Verify handoff end to end
 :PROPERTIES:
 :ID: 7b980a19-b7aa-4876-979d-aac47edf79be
 :HANDLE: verify-handoff-end-to-end
