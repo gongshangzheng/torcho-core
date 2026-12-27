@@ -842,9 +842,18 @@ fn candidates(core: &Arc<crate::runtime::Core>) -> Vec<VerificationCandidate> {
                 attempt: key.1,
                 revision,
                 acceptance: record.acceptance.iter().cloned().map(|command| DeclaredCommand { command }).collect(),
-                workspace_path: record.workspace_id.as_deref().and_then(|id| {
-                    st.orchestration.workspaces.workspaces.get(id).map(|workspace| workspace.path.clone())
-                }),
+                workspace_path: record
+                    .workspace_id
+                    .as_deref()
+                    .and_then(|id| {
+                        st.orchestration.workspaces.workspaces.get(id).map(|workspace| workspace.path.clone())
+                    })
+                    .or_else(|| {
+                        st.orchestration
+                            .core
+                            .deterministic_result(&record.node_uuid)
+                            .and_then(|result| result.cwd.clone())
+                    }),
                 chain: record.chain.is_some(),
                 last_exit: record.last_exit.clone(),
             })

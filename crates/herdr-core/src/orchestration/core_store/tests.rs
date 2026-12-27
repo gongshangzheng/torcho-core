@@ -141,19 +141,34 @@ fn verifier_assignments_require_both_runs_and_detect_execution_and_verify_runs()
     assert_eq!(replay.bind_verifier_assignment(row.clone()).unwrap(), row);
 
     let mut conflicting = store.clone();
-    let mut other = row.clone();
-    other.assignment_key = "snap:chg:1.2".into();
-    other.verify_run_id = "verify-run-2".into();
-    other.verifier_agent_uuid = "verify-agent-2".into();
+    let other = crate::orchestration::verifier_assignment::VerifierAssignment::new(
+        "snap:chg:1.2",
+        &"a".repeat(64),
+        "openspec:chg:id:1.1",
+        "exec-run",
+        "verify-run-2",
+        "verify-agent-2",
+        "verify-node",
+        vec!["crit-1".into()],
+        10,
+    )
+    .unwrap();
     let error = conflicting.bind_verifier_assignment(other).unwrap_err();
     assert_eq!(error.kind, crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT);
 
     let mut replaced = store.clone();
-    let mut replacement = row.clone();
-    replacement.assignment_key = "snap:chg:1.1:reassigned".into();
-    replacement.verify_run_id = "verify-run-2".into();
-    replacement.verifier_agent_uuid = "verify-agent-2".into();
-    replacement.verifier_node_uuid = "verify-node-2".into();
+    let replacement = crate::orchestration::verifier_assignment::VerifierAssignment::new(
+        "snap:chg:1.1:reassigned",
+        &"a".repeat(64),
+        "openspec:chg:id:1.1",
+        "exec-run",
+        "verify-run-2",
+        "verify-agent-2",
+        "verify-node-2",
+        vec!["crit-1".into()],
+        10,
+    )
+    .unwrap();
     let closed = replaced.replace_verifier_assignment(replacement, "verify-run", 20).unwrap();
     assert!(closed.is_active());
     let old = replaced.verifier_assignment("snap:chg:1.1").unwrap();

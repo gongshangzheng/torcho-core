@@ -40,6 +40,17 @@ pub(super) enum DiagnosticCode {
     InvalidRoleProfile,
     RoleSkillNotFound,
     RecoveryRequired,
+    InvalidBoard,
+    InvalidBinding,
+    InvalidMemberName,
+    InvalidMember,
+    InvalidMessage,
+    MemberKilled,
+    MemberNotFound,
+    HistoricalReadDenied,
+    RevisionConflict,
+    GroupArchived,
+    Unresolved,
     InternalError,
 }
 
@@ -79,6 +90,17 @@ impl DiagnosticCode {
         Self::InvalidRoleProfile,
         Self::RoleSkillNotFound,
         Self::RecoveryRequired,
+        Self::InvalidBoard,
+        Self::InvalidBinding,
+        Self::InvalidMemberName,
+        Self::InvalidMember,
+        Self::InvalidMessage,
+        Self::MemberKilled,
+        Self::MemberNotFound,
+        Self::HistoricalReadDenied,
+        Self::RevisionConflict,
+        Self::GroupArchived,
+        Self::Unresolved,
         Self::InternalError,
     ];
 
@@ -117,6 +139,17 @@ impl DiagnosticCode {
             Self::InvalidRoleProfile => "invalid_role_profile",
             Self::RoleSkillNotFound => "role_skill_not_found",
             Self::RecoveryRequired => "recovery_required",
+            Self::InvalidBoard => "invalid_board",
+            Self::InvalidBinding => "invalid_binding",
+            Self::InvalidMemberName => "invalid_member_name",
+            Self::InvalidMember => "invalid_member",
+            Self::InvalidMessage => "invalid_message",
+            Self::MemberKilled => "member_killed",
+            Self::MemberNotFound => "member_not_found",
+            Self::HistoricalReadDenied => "historical_read_denied",
+            Self::RevisionConflict => "revision_conflict",
+            Self::GroupArchived => "group_archived",
+            Self::Unresolved => "unresolved",
             Self::InternalError => "internal_error",
         }
     }
@@ -156,6 +189,17 @@ impl DiagnosticCode {
             "invalid_role_profile" => Self::InvalidRoleProfile,
             "role_skill_not_found" => Self::RoleSkillNotFound,
             "recovery_required" => Self::RecoveryRequired,
+            "invalid_board" => Self::InvalidBoard,
+            "invalid_binding" => Self::InvalidBinding,
+            "invalid_member_name" => Self::InvalidMemberName,
+            "invalid_member" => Self::InvalidMember,
+            "invalid_message" => Self::InvalidMessage,
+            "member_killed" => Self::MemberKilled,
+            "member_not_found" => Self::MemberNotFound,
+            "historical_read_denied" => Self::HistoricalReadDenied,
+            "revision_conflict" => Self::RevisionConflict,
+            "group_archived" => Self::GroupArchived,
+            "unresolved" => Self::Unresolved,
             "internal" | "internal_error" | _ => Self::InternalError,
         }
     }
@@ -194,6 +238,17 @@ impl DiagnosticCode {
             | Self::InvalidRoleProfile
             | Self::RoleSkillNotFound
             | Self::RecoveryRequired
+            | Self::InvalidBoard
+            | Self::InvalidBinding
+            | Self::InvalidMemberName
+            | Self::InvalidMember
+            | Self::InvalidMessage
+            | Self::MemberKilled
+            | Self::MemberNotFound
+            | Self::HistoricalReadDenied
+            | Self::RevisionConflict
+            | Self::GroupArchived
+            | Self::Unresolved
             | Self::InternalError => 1,
         }
     }

@@ -796,16 +796,16 @@ fn cmd_cancel_and_first_terminal_observation_win() {
         &["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel-race", "--items", &race_items],
     );
     let race_node = race_dispatch["items"][0]["node_uuid"].as_str().expect("race node").to_string();
-    let race_run = race_dispatch["items"][0]["run_uuid"].as_str().expect("race run").to_string();
     let race = wait_batch_item(&s, "req-cmd-cancel-race");
     assert_eq!(race["outcome"], "succeeded", "{race}");
     assert_eq!(race["termination_reason"], "succeeded", "{race}");
     assert_eq!(race["exit_code"], 0, "{race}");
+    let (race_run, race_attempt, _) = node_run(&s, &race_node);
     let late_kill = rpc(
         &mut conn,
         3,
         "run.kill",
-        json!({"run_id": race_run, "attempt": 1, "coordinator_token": COORDINATOR}),
+        json!({"run_id": race_run, "attempt": race_attempt, "coordinator_token": COORDINATOR}),
     );
     assert!(late_kill.get("result").is_some(), "late kill failed: {late_kill}");
     let late = &late_kill["result"];
@@ -1504,11 +1504,55 @@ fn run_delegate_verifier_emits_verifies_edge_to_prior_run() {
     let _ = s.hc(&["server", "stop"]);
 }
 
+fn enforced_verifier_sandbox(workspace: &Value) -> Value {
+    use herdr_core::orchestration::authority::{EffectivePermissionSnapshot, Principal};
+    use herdr_core::orchestration::sandbox::{SandboxMode, SandboxOptions, SandboxPlan, SandboxRuntimePaths};
+    use herdr_core::orchestration::types::ReadOnlyPermissionSnapshot;
+
+    let workspace_dir = std::fs::canonicalize(workspace["path"].as_str().expect("workspace path"))
+        .expect("canonical workspace path");
+    let paths = SandboxRuntimePaths {
+        workspace_dir: workspace_dir.clone(),
+        git_dir: workspace_dir.join(".git"),
+        git_common_dir: workspace_dir.join(".git"),
+        target_dir: workspace_dir.join("target"),
+        rustup_home: workspace_dir.join(".rustup"),
+        cargo_home: workspace_dir.join(".cargo"),
+        cargo_registry_dir: None,
+        cargo_window_lock: None,
+        sandbox_tmpdir: workspace_dir.join(".sandbox-tmp"),
+        state_root: workspace_dir.join(".state"),
+        coordinator_token: workspace_dir.join(".coordinator-token"),
+        role_file: workspace_dir.join(".role.md"),
+        user_secret_dirs: Vec::new(),
+    };
+    let snapshot = ReadOnlyPermissionSnapshot::new(EffectivePermissionSnapshot {
+        principal: Principal::Agent("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".into()),
+        active_grant_ids: Vec::new(),
+        max_revocation_epoch: 0,
+        effective_rules: Vec::new(),
+    });
+    let plan = SandboxPlan::project(
+        &snapshot,
+        &SandboxOptions { mode: SandboxMode::ReadOnly, ..Default::default() },
+        &paths,
+    )
+    .expect("read-only verifier sandbox plan");
+    serde_json::to_value(EnforcementState::Enforced {
+        backend: "seatbelt".into(),
+        max_revocation_epoch: 0,
+        active_grant_ids: Vec::new(),
+        plan: Some(plan),
+    })
+    .expect("enforced sandbox state")
+}
+
 fn seed_idle_retarget_agent(
     s: &common::Session,
     workspace: &Value,
     prior_state: &str,
     prior_role: &str,
+    verifier_sandbox: bool,
 ) -> (String, String) {
     let agent_uuid = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     let node_uuid = "ffffffffffffffffffffffffffffffff";
@@ -1530,7 +1574,7 @@ fn seed_idle_retarget_agent(
             "node_queue": [],
             "inbox": [],
             "revocation_epoch": 0,
-            "sandbox_state": {"state": "disabled"},
+            "sandbox_state": if verifier_sandbox { enforced_verifier_sandbox(workspace) } else { json!({"state": "disabled"}) },
             "window_mode": "visible",
             "terminal_address": "t1",
         });
@@ -1621,7 +1665,8 @@ fn run_retarget_emits_retry_of_supersedes_and_verifies_edges() {
         let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
         start(&s);
         let ws = workspace_create(&s, &repo, "retarget-edges", "retarget/edges");
-        let (prior_node, _prior_run) = seed_idle_retarget_agent(&s, &ws, prior_state, "executor");
+        let (prior_node, _prior_run) =
+            seed_idle_retarget_agent(&s, &ws, prior_state, "executor", role == Some("verifier"));
         let reply = retarget_delegate(&s, &repo, role, 2);
         assert!(reply.get("result").is_some(), "retarget failed ({prior_state}/{role:?}): {reply}");
         let new_node = reply["result"]["run"]["node_uuid"].as_str().expect("new node");

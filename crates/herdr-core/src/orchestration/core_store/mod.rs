@@ -1301,16 +1301,6 @@ impl CoreStore {
                 wait.wait_cause.as_str()
             )));
         }
-        if matches!(
-            event,
-            ReleaseKind::InfoSupplied
-                | ReleaseKind::SignoffGranted
-                | ReleaseKind::SignoffRejected
-                | ReleaseKind::AuthorityConsumed
-        ) && principal != &wait.wait_owner
-        {
-            return Err(RpcError::invalid_params("release record principal must match the named wait owner"));
-        }
         if matches!(event, ReleaseKind::SignoffGranted | ReleaseKind::SignoffRejected)
             && let WaitOwner::Agent(agent_uuid) = principal
             && node.code_writers.contains(agent_uuid)
@@ -1320,6 +1310,16 @@ impl CoreStore {
                 format!("agent {agent_uuid} wrote code for node {node_uuid} and cannot sign off"),
                 "route sign-off to an independent principal",
             ));
+        }
+        if matches!(
+            event,
+            ReleaseKind::InfoSupplied
+                | ReleaseKind::SignoffGranted
+                | ReleaseKind::SignoffRejected
+                | ReleaseKind::AuthorityConsumed
+        ) && principal != &wait.wait_owner
+        {
+            return Err(RpcError::invalid_params("release record principal must match the named wait owner"));
         }
         let wait_id = wait.wait_id(node_uuid);
         if self

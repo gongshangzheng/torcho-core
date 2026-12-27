@@ -193,6 +193,41 @@ fn sorted_unique(field: &str, values: Vec<String>) -> Result<Vec<String>, RpcErr
     Ok(out)
 }
 
+fn immutable_record_digest(
+    assignment_key: &str,
+    snapshot_sha256: &str,
+    task_key: &str,
+    execution_run_id: &str,
+    verify_run_id: &str,
+    verifier_agent_uuid: &str,
+    verifier_node_uuid: &str,
+    criterion_ids: &[String],
+    created_ms: u64,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let created_ms = created_ms.to_string();
+    let mut hasher = Sha256::new();
+    hasher.update((criterion_ids.len() as u64).to_be_bytes());
+    for part in [
+        assignment_key,
+        snapshot_sha256,
+        task_key,
+        execution_run_id,
+        verify_run_id,
+        verifier_agent_uuid,
+        verifier_node_uuid,
+        created_ms.as_str(),
+    ] {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    for criterion_id in criterion_ids {
+        hasher.update((criterion_id.len() as u64).to_be_bytes());
+        hasher.update(criterion_id.as_bytes());
+    }
+    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// One Core-owned binding for a pending verifier assignment.
 ///
 /// `key` is the authenticated snapshot identity, selected by the trusted
@@ -211,6 +246,8 @@ pub struct VerifierAssignment {
     pub verifier_node_uuid: String,
     pub criterion_ids: Vec<String>,
     pub created_ms: u64,
+    #[serde(default)]
+    pub record_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_by_verify_run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,16 +273,35 @@ impl VerifierAssignment {
         if criterion_ids.is_empty() {
             return Err(RpcError::invalid_params("verified assignment requires at least one pending criterion id"));
         }
+        let assignment_key = non_empty("assignment_key", assignment_key)?;
+        let snapshot_sha256 = non_empty("snapshot_sha256", snapshot_sha256)?;
+        let task_key = non_empty("task_key", task_key)?;
+        let execution_run_id = non_empty("execution_run_id", execution_run_id)?;
+        let verify_run_id = non_empty("verify_run_id", verify_run_id)?;
+        let verifier_agent_uuid = non_empty("verifier_agent_uuid", verifier_agent_uuid)?;
+        let verifier_node_uuid = non_empty("verifier_node_uuid", verifier_node_uuid)?;
+        let record_digest = immutable_record_digest(
+            &assignment_key,
+            &snapshot_sha256,
+            &task_key,
+            &execution_run_id,
+            &verify_run_id,
+            &verifier_agent_uuid,
+            &verifier_node_uuid,
+            &criterion_ids,
+            created_ms,
+        );
         Ok(Self {
-            assignment_key: non_empty("assignment_key", assignment_key)?,
-            snapshot_sha256: non_empty("snapshot_sha256", snapshot_sha256)?,
-            task_key: non_empty("task_key", task_key)?,
-            execution_run_id: non_empty("execution_run_id", execution_run_id)?,
-            verify_run_id: non_empty("verify_run_id", verify_run_id)?,
-            verifier_agent_uuid: non_empty("verifier_agent_uuid", verifier_agent_uuid)?,
-            verifier_node_uuid: non_empty("verifier_node_uuid", verifier_node_uuid)?,
+            assignment_key,
+            snapshot_sha256,
+            task_key,
+            execution_run_id,
+            verify_run_id,
+            verifier_agent_uuid,
+            verifier_node_uuid,
             criterion_ids,
             created_ms,
+            record_digest,
             replaced_by_verify_run_id: None,
             closed_ms: None,
             close_reason: None,
@@ -447,8 +503,18 @@ mod tests {
     #[test]
     fn assignment_validation_rejects_duplicate_active_verify_runs() {
         let row = assignment();
-        let mut second = row.clone();
-        second.assignment_key = "snap:change:other".into();
+        let second = VerifierAssignment::new(
+            "snap:change:other",
+            &"a".repeat(64),
+            "openspec:change:task",
+            "exec-run",
+            "verify-run",
+            "verify-agent",
+            "verify-node",
+            vec!["criterion-a".into(), "criterion-b".into()],
+            10,
+        )
+        .unwrap();
         let mut map = VerifierAssignments::new();
         map.insert(row.assignment_key.clone(), row);
         map.insert(second.assignment_key.clone(), second);
