@@ -54,6 +54,11 @@ enum Cmd {
         #[command(subcommand)]
         action: WorkspaceCmd,
     },
+    /// Confined Worktree working-file read and write (routed through grants and write-domain checks).
+    File {
+        #[command(subcommand)]
+        action: file::WorktreeFileCmd,
+    },
     /// Holder, barrier, startup status, git locks, and host identity, as observed (read-only).
     Doctor(DoctorArgs),
     /// Explicit recovery barrier operations.
@@ -911,6 +916,7 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
         },
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
+        Cmd::File { action } => return Ok((file::run_file(&paths, action)?, 0)),
         Cmd::Agent { action } => super::agent::run(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
         Cmd::Barrier { action } => match action {
@@ -1161,6 +1167,7 @@ mod automation;
 mod dispatch;
 mod doctor;
 mod error;
+mod file;
 mod format;
 mod role_cmd;
 #[cfg(test)]

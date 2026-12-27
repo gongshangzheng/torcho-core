@@ -401,6 +401,18 @@ methods! { Ctx<'_>;
     "session.personal_dir" => orchestration::session_personal_dir, SessionPersonalDirParams => SessionPersonalDirResult,
         "Resolve, validate, and optionally create an isolated per-Change personal work directory (<change>/workspace/<agent-handle>/) strictly inside the agent's bound Worktree. Creation requires coordinator credentials.",
         errors ["role_denied", "permission_denied", "not_found", "invalid_params", "recovery_required", "internal"];
+    "worktree.file_grant" => orchestration::worktree_file_grant, WorktreeFileGrantParams => WorktreeFileGrantResult,
+        "Record a scoped downward Worktree file read/write grant for a direct child after enforcing strict permission-subset and sandbox-policy inheritance guards. Requires coordinator credentials.",
+        errors ["role_denied", "permission_denied", "not_found", "workspace_mismatch", "machine_unknown", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "worktree.file_revoke" => orchestration::worktree_file_revoke, WorktreeFileRevokeParams => WorktreeFileRevokeResult,
+        "Revoke a Worktree file grant only after sandbox enforcement confirmation. Requires coordinator credentials.",
+        errors ["role_denied", "permission_denied", "not_found", "recovery_required", "internal"];
+    "worktree.file_read" => orchestration::worktree_file_read, WorktreeFileReadParams => FileReadResult,
+        "Read a working file inside a Worktree after verifying caller grant or direct-parent derivation, path boundaries, and symlink confinement.",
+        errors ["permission_denied", "not_found", "machine_unknown", "invalid_params", "io", "recovery_required", "internal"];
+    "worktree.file_write" => orchestration::worktree_file_write, WorktreeFileWriteParams => FileResult,
+        "Write a working file inside a Worktree after verifying caller grant or direct-parent derivation, protected checkout, task write-domain claims, path boundaries, and symlink confinement.",
+        errors ["permission_denied", "protected_checkout", "write_domain_held", "not_found", "machine_unknown", "invalid_params", "io", "recovery_required", "internal"];
     "rpc.discover" => rpc_discover, Empty => serde_json::Value,
         "The whole API as an OpenRPC document: every method with its params, result and errors in JSON Schema.",
         errors [];
