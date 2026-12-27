@@ -27,6 +27,15 @@
 :RECORDED_AT: 2026-12-26T19:02:01.054Z
 :END:
 Added ~crates/herdr-core/src/orchestration/session_root.rs~ (matching ~fsms/session-root.mmd~, closed main-parent vs association edge tree validator, ~RemoteGitIdentityPolicy::NoCache~, protected-checkout guard, per-Change personal directory isolation) and ~crates/herdr-core/src/orchestration/write_scope.rs~ (matching ~fsms/write-scope-request.mmd~, segment-aware path normalization and intersection math, exclusive vs shared placement engine, explicit ~--force~ conflict-pair evaluator with once-only overlap/release notifications, strict permission subset and sandbox-policy guards). Updated ~proposal.org~ and ~design.org~ with the coordinator decision to disable remote Git identity caching (~NoCache~). Left ~core-state.json~ v4 and ~workspaces.json~ unchanged. Serial tests: ~cargo test --locked -p herdr-core --lib orchestration::session_root::tests -- --test-threads=1~ (3/3), ~orchestration::write_scope::tests~ (4/4), ~orchestration::core_store::tests~ (28/28), ~orchestration::workspace::tests~ (39/39). Remaining slices for ~swe00001~: wire ~CoreStore~ v4-to-v5 and ~Worktree~ cutover migration, shared-checkout admission and ~--force~ notifications, ~WriteScopeRequest~ queuing, personal work dir runtime wiring, and local/remote HC Worktree file grants.
+*** [PARTIAL] 2026-12-27T02:04:02.000Z Slice 2 complete: CoreStore v5 Session and WriteScopeRequest persistence verified 39/39
+:PROPERTIES:
+:ID: 1e087be8-5857-4017-8173-8316daca2e2a
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: fa182102cc1616fba04421e83880ffce1f543eb72e1f8a6f613bb5d0cae3732e
+:RECORDED_AT: 2026-12-27T02:04:02.000Z
+:END:
+Added ~crates/herdr-core/src/orchestration/core_store/session_scope.rs~ and wired ~sessions: BTreeMap<String, SessionRecord>~ and ~write_scope_requests: BTreeMap<String, WriteScopeRequestRecord>~ into ~CoreStateFile~ with an explicit ~FORMAT_VERSION~ bump from ~4~ to ~5~ in ~crates/herdr-core/src/orchestration/core_store/mod.rs~. Kept zero-fallback loading: ~format_version = 4~ (and 1/2/3/99) fails closed with ~format_version_mismatch~ and no auto-migration; ~load~ and ~save~ validate session tree closure, node/agent existence, and normalized scope paths. Updated ~crates/herdr-core/src/orchestration/core_store/tests.rs~ to assert v4 refusal and cover round-trip, CAS, idempotent edge replay, pending-preserving conflict refusal, and fail-closed load checks for both record types. Serial checks passed: ~cargo check --locked -p herdr-core --tests~ (exit 0), ~orchestration::core_store~ (32/32), ~orchestration::session_root~ (3/3), ~orchestration::write_scope~ (4/4). Left ~workspaces.json~ unchanged for Slice 3. Remaining slices for ~swe00001~: ~workspaces.json~ to ~Worktree~ cutover migration (and updating external tests/properties that still hardcode ~format_version: 4~), shared-checkout admission and ~--force~ notifications, ~WriteScopeRequest~ queuing, personal work dir runtime wiring, and local/remote HC Worktree file grants.
 * TODO Verify roots, remote leases and sandbox inheritance
 :PROPERTIES:
 :ID: swe00002-0000-4000-8000-000000000002

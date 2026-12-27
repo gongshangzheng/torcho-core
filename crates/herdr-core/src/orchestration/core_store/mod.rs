@@ -1,6 +1,7 @@
-//! Single-writer CAS store (`core-state.json`, `format_version = 4`), the four
+//! Single-writer CAS store (`core-state.json`, `format_version = 5`), the four
 //! named backend transactions, idempotent outbox replay, legacy format refusal,
-//! and startup reconciliation for `Node`, `Agent`, and `Group`.
+//! and startup reconciliation for `Node`, `Agent`, `Group`, `Session`, and
+//! `WriteScopeRequest`.
 
 use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey, BatchStatus, BatchTaskIdentity};
 use crate::orchestration::core_sm::{
@@ -20,8 +21,10 @@ pub mod decision_tree;
 pub mod handoff;
 pub mod handoff_portable;
 pub mod role_switch;
+pub mod session_scope;
 
 pub use role_switch::{RoleSwitchIntent, RoleSwitchIntentStatus};
+pub use session_scope::{SessionRecord, WriteScopeRequestRecord};
 
 pub use handoff::{
     HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,
@@ -29,7 +32,7 @@ pub use handoff::{
 };
 
 pub const CORE_STATE_FILE: &str = "core-state.json";
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 pub const LEGACY_FILES: [&str; 2] = ["runs.json", "leases.json"];
 
 pub const KIND_LEGACY_FORMAT_REFUSED: &str = "legacy_format_refused";
@@ -121,6 +124,10 @@ pub struct CoreStateFile {
     pub role_switch_intents: BTreeMap<String, role_switch::RoleSwitchIntent>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub queued_notifications: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sessions: BTreeMap<String, session_scope::SessionRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub write_scope_requests: BTreeMap<String, session_scope::WriteScopeRequestRecord>,
 
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
@@ -150,6 +157,8 @@ impl Default for CoreStateFile {
             decision_trees: BTreeMap::new(),
             role_switch_intents: BTreeMap::new(),
             queued_notifications: BTreeMap::new(),
+            sessions: BTreeMap::new(),
+            write_scope_requests: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
             batches: crate::orchestration::batch::BatchTable::default(),
             deterministic_results: BTreeMap::new(),
@@ -537,7 +546,7 @@ impl CoreStore {
                 return Err(RpcError::new(
                     KIND_LEGACY_FORMAT_REFUSED,
                     format!("refusing legacy orchestration state file {}", path.display()),
-                    "back up legacy files and cut over explicitly to core-state.json format_version=4",
+                    "back up legacy files and cut over explicitly to core-state.json format_version=5",
                 ));
             }
         }
@@ -557,8 +566,8 @@ impl CoreStore {
         if state.legacy_executions.is_some() {
             return Err(RpcError::new(
                 KIND_FORMAT_VERSION_MISMATCH,
-                format!("{} carries the removed executions mirror; format_version=4 stores runs", path.display()),
-                "do not auto-migrate; back up and provide format_version=4 state",
+                format!("{} carries the removed executions mirror; format_version=5 stores runs", path.display()),
+                "do not auto-migrate; back up and provide format_version=5 state",
             ));
         }
         if state.format_version != FORMAT_VERSION {
@@ -569,7 +578,7 @@ impl CoreStore {
                     path.display(),
                     state.format_version
                 ),
-                "do not auto-migrate; back up and provide format_version=4 state",
+                "do not auto-migrate; back up and provide format_version=5 state",
             ));
         }
         state.batches.check_integrity()?;
@@ -580,11 +589,15 @@ impl CoreStore {
         store.validate_decision_cursors()?;
         store.validate_needs_you_links()?;
         store.validate_runs()?;
+        store.validate_sessions()?;
+        store.validate_write_scope_requests()?;
         Ok(store)
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
         self.state.batches.check_integrity()?;
+        self.validate_sessions()?;
+        self.validate_write_scope_requests()?;
         std::fs::create_dir_all(dir)
             .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;
         let path = dir.join(CORE_STATE_FILE);

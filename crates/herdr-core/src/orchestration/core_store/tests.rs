@@ -573,6 +573,9 @@ fn load_refuses_legacy_files_and_mismatched_format_version() {
     std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":2}"#).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
 
+    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":4}"#).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
+
     std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":3,"legacy_field":true}"#).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
 
@@ -960,6 +963,348 @@ fn handles_allocate_monotonically_without_reuse_and_validate_uniqueness() {
     dup_loaded_node.handle = "node-1".into();
     reloaded.state_mut().nodes.insert(dup_loaded_node.node_uuid.clone(), dup_loaded_node);
     assert_eq!(reloaded.node_uuid_by_handle("node-1"), vec!["uuid-n1", "uuid-n1-dup"]);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn session_records_persist_round_trip_enforce_cas_replay_and_fail_closed_on_load() {
+    use crate::orchestration::session_root::{
+        KIND_SESSION_TREE_INVALID, SessionEdge, SessionEdgeKind, SessionEvent, SessionGraph, SessionState,
+        SessionTransitionContext,
+    };
+
+    let dir = scratch("session-v5");
+    let mut store = CoreStore::empty();
+    assert_eq!(store.state().format_version, 5);
+    store.insert_node(node("root", NodeState::Active)).unwrap();
+    store.insert_node(node("child-a", NodeState::Active)).unwrap();
+    store.insert_node(node("child-b", NodeState::Active)).unwrap();
+
+    let session = SessionRecord {
+        session_uuid: "sess-1".into(),
+        state: SessionState::Active,
+        worktree_uuid: "wt-1".into(),
+        graph: SessionGraph {
+            root_node: "root".into(),
+            nodes: BTreeSet::from(["root".into()]),
+            edges: Vec::new(),
+        },
+        revision: 0,
+        recovery_reason: None,
+    };
+    store.insert_session(session.clone()).unwrap();
+    assert_eq!(store.insert_session(session).unwrap_err().kind, KIND_INVALID_TRANSITION);
+
+    let main_a = SessionEdge {
+        from_node: "root".into(),
+        to_node: "child-a".into(),
+        kind: SessionEdgeKind::MainParent,
+        reason: "dispatch".into(),
+    };
+    let s1 = store.tx_session_add_edge("sess-1", 0, main_a.clone()).unwrap();
+    assert_eq!(s1.revision, 1);
+    let replay = store.tx_session_add_edge("sess-1", 1, main_a).unwrap();
+    assert_eq!(replay.revision, 1);
+    assert_eq!(replay.graph.edges.len(), 1);
+
+    assert_eq!(
+        store
+            .tx_session_add_edge(
+                "sess-1",
+                0,
+                SessionEdge {
+                    from_node: "root".into(),
+                    to_node: "child-b".into(),
+                    kind: SessionEdgeKind::MainParent,
+                    reason: "stale".into(),
+                },
+            )
+            .unwrap_err()
+            .kind,
+        KIND_REVISION_CONFLICT
+    );
+
+    let s2 = store
+        .tx_session_add_edge(
+            "sess-1",
+            1,
+            SessionEdge {
+                from_node: "root".into(),
+                to_node: "child-b".into(),
+                kind: SessionEdgeKind::MainParent,
+                reason: "dispatch".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(s2.revision, 2);
+
+    assert_eq!(
+        store
+            .tx_session_add_edge(
+                "sess-1",
+                2,
+                SessionEdge {
+                    from_node: "child-a".into(),
+                    to_node: "child-b".into(),
+                    kind: SessionEdgeKind::MainParent,
+                    reason: "duplicate-parent".into(),
+                },
+            )
+            .unwrap_err()
+            .kind,
+        KIND_SESSION_TREE_INVALID
+    );
+    assert_eq!(store.session("sess-1").unwrap().revision, 2);
+
+    let s3 = store
+        .tx_session_add_edge(
+            "sess-1",
+            2,
+            SessionEdge {
+                from_node: "child-a".into(),
+                to_node: "child-b".into(),
+                kind: SessionEdgeKind::Association,
+                reason: "verify".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(s3.revision, 3);
+    assert_eq!(s3.graph.edges.len(), 3);
+
+    let rec = store
+        .tx_session_event(
+            "sess-1",
+            3,
+            SessionEvent::Restart,
+            SessionTransitionContext { unresolved_child_or_edge: true, ..Default::default() },
+            Some("restart edge audit".into()),
+        )
+        .unwrap();
+    assert_eq!(rec.state, SessionState::Recovering);
+    assert_eq!(rec.recovery_reason.as_deref(), Some("restart edge audit"));
+
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.state().format_version, 5);
+    assert_eq!(reloaded.session("sess-1"), Some(&rec));
+
+    let closed = reloaded
+        .tx_session_event(
+            "sess-1",
+            4,
+            SessionEvent::Unrecoverable,
+            SessionTransitionContext { owner_approval_and_evidence_retained: true, ..Default::default() },
+            Some("owner approved closure".into()),
+        )
+        .unwrap();
+    assert_eq!(closed.state, SessionState::Closed);
+    assert_eq!(
+        reloaded
+            .tx_session_add_edge(
+                "sess-1",
+                5,
+                SessionEdge {
+                    from_node: "root".into(),
+                    to_node: "child-a".into(),
+                    kind: SessionEdgeKind::Association,
+                    reason: "after-close".into(),
+                },
+            )
+            .unwrap_err()
+            .kind,
+        KIND_INVALID_TRANSITION
+    );
+
+    let orphan_state = CoreStateFile {
+        format_version: FORMAT_VERSION,
+        nodes: BTreeMap::from([
+            ("root".into(), node("root", NodeState::Active)),
+            ("orphan".into(), node("orphan", NodeState::Active)),
+        ]),
+        sessions: BTreeMap::from([(
+            "sess-bad".into(),
+            SessionRecord {
+                session_uuid: "sess-bad".into(),
+                state: SessionState::Active,
+                worktree_uuid: "wt-1".into(),
+                graph: SessionGraph {
+                    root_node: "root".into(),
+                    nodes: BTreeSet::from(["root".into(), "orphan".into()]),
+                    edges: vec![SessionEdge {
+                        from_node: "root".into(),
+                        to_node: "orphan".into(),
+                        kind: SessionEdgeKind::Association,
+                        reason: "handoff".into(),
+                    }],
+                },
+                revision: 0,
+                recovery_reason: None,
+            },
+        )]),
+        ..Default::default()
+    };
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&orphan_state).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_SESSION_TREE_INVALID);
+
+    let missing_node_state = CoreStateFile {
+        format_version: FORMAT_VERSION,
+        sessions: BTreeMap::from([(
+            "sess-missing".into(),
+            SessionRecord {
+                session_uuid: "sess-missing".into(),
+                state: SessionState::Active,
+                worktree_uuid: "wt-1".into(),
+                graph: SessionGraph {
+                    root_node: "ghost".into(),
+                    nodes: BTreeSet::from(["ghost".into()]),
+                    edges: Vec::new(),
+                },
+                revision: 0,
+                recovery_reason: None,
+            },
+        )]),
+        ..Default::default()
+    };
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&missing_node_state).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn write_scope_requests_persist_round_trip_preserve_pending_on_conflict_and_validate_on_load() {
+    use crate::orchestration::write_scope::{
+        ConflictPair, KIND_WRITE_CONFLICT, ScopeEntry, WriteScopeRequestContext, WriteScopeRequestEvent,
+        WriteScopeRequestState,
+    };
+
+    let dir = scratch("write-scope-v5");
+    let mut store = CoreStore::empty();
+    store.insert_agent(agent("a1", AgentState::Active, None, Some("wt-1"))).unwrap();
+    store.insert_node(node("n1", NodeState::Waiting)).unwrap();
+    store.insert_node(node("dec-1", NodeState::Ready)).unwrap();
+
+    let req = WriteScopeRequestRecord {
+        request_id: "wsr-1".into(),
+        state: WriteScopeRequestState::Pending,
+        revision: 0,
+        requester_agent_uuid: "a1".into(),
+        node_uuid: "n1".into(),
+        worktree_uuid: "wt-1".into(),
+        worktree_generation: 2,
+        scope_version: 1,
+        permission_epoch: 3,
+        delta_digest: "sha256:abc".into(),
+        requested_scopes: vec![ScopeEntry::File("tests/audio.rs".into())],
+        decision_node_uuid: Some("dec-1".into()),
+        approved_overlaps: Vec::new(),
+        reason: None,
+    };
+    store.insert_write_scope_request(req.clone()).unwrap();
+    assert_eq!(store.insert_write_scope_request(req).unwrap_err().kind, KIND_INVALID_TRANSITION);
+
+    let conflict_err = store
+        .tx_write_scope_request_event(
+            "wsr-1",
+            0,
+            WriteScopeRequestEvent::Approve,
+            WriteScopeRequestContext {
+                valid: true,
+                disjoint: false,
+                forced_with_all_pairs_authorized: false,
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(conflict_err.kind, KIND_WRITE_CONFLICT);
+    assert_eq!(store.write_scope_request("wsr-1").unwrap().state, WriteScopeRequestState::Pending);
+    assert_eq!(store.write_scope_request("wsr-1").unwrap().revision, 0);
+
+    let pair = ConflictPair {
+        left_task: "n1".into(),
+        left_handle: "worker-a1".into(),
+        right_task: "n2".into(),
+        right_handle: "worker-a2".into(),
+        worktree_uuid: "wt-1".into(),
+        generation: 2,
+        intersection: "tests/audio.rs".into(),
+        uncertain: false,
+    };
+    let applying = store
+        .tx_write_scope_request_event(
+            "wsr-1",
+            0,
+            WriteScopeRequestEvent::Approve,
+            WriteScopeRequestContext { valid: true, forced_with_all_pairs_authorized: true, ..Default::default() },
+            Some(vec![pair.clone()]),
+            None,
+        )
+        .unwrap();
+    assert_eq!(applying.state, WriteScopeRequestState::Applying);
+    assert_eq!(applying.revision, 1);
+    assert_eq!(applying.approved_overlaps, vec![pair]);
+
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.write_scope_request("wsr-1"), Some(&applying));
+
+    let applied = reloaded
+        .tx_write_scope_request_event(
+            "wsr-1",
+            1,
+            WriteScopeRequestEvent::Confirm,
+            WriteScopeRequestContext { sandbox_confirmed_and_current: true, ..Default::default() },
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(applied.state, WriteScopeRequestState::Applied);
+    assert_eq!(applied.revision, 2);
+    assert_eq!(
+        reloaded
+            .tx_write_scope_request_event(
+                "wsr-1",
+                2,
+                WriteScopeRequestEvent::Refuse,
+                WriteScopeRequestContext { rejected_or_revoked_or_expired_or_stale: true, ..Default::default() },
+                None,
+                Some("late".into()),
+            )
+            .unwrap_err()
+            .kind,
+        KIND_INVALID_TRANSITION
+    );
+
+    let bad_path_state = CoreStateFile {
+        format_version: FORMAT_VERSION,
+        agents: BTreeMap::from([("a1".into(), agent("a1", AgentState::Active, None, Some("wt-1")))]),
+        nodes: BTreeMap::from([("n1".into(), node("n1", NodeState::Waiting))]),
+        write_scope_requests: BTreeMap::from([(
+            "wsr-bad".into(),
+            WriteScopeRequestRecord {
+                request_id: "wsr-bad".into(),
+                state: WriteScopeRequestState::Pending,
+                revision: 0,
+                requester_agent_uuid: "a1".into(),
+                node_uuid: "n1".into(),
+                worktree_uuid: "wt-1".into(),
+                worktree_generation: 1,
+                scope_version: 1,
+                permission_epoch: 0,
+                delta_digest: "sha256:bad".into(),
+                requested_scopes: vec![ScopeEntry::File("../escape".into())],
+                decision_node_uuid: None,
+                approved_overlaps: Vec::new(),
+                reason: None,
+            },
+        )]),
+        ..Default::default()
+    };
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&bad_path_state).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
 
     std::fs::remove_dir_all(dir).unwrap();
 }
