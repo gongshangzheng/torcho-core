@@ -274,17 +274,28 @@ Accepted by core-audit-verifier after independent verification.
 :END:
 依赖 Wave 1 与 Wave 2 完成，并依赖 item 197 ~torcho-cli-convergence~ 先落地。
 
-** TODO 清理 torcho 帮助中的 OpenSpec、tspec 与 delegate 旧词
+** VERIFY 清理 torcho 帮助中的 OpenSpec、tspec 与 delegate 旧词
 :PROPERTIES:
 :ID: c728cd78-9c7b-4aa4-93f8-bc310435b1d3
 :HANDLE: torcho-open-spec-tspec-delegate
 :DEPENDS_ON: 55e63031-ca64-41a1-8c20-e4c4b5610b11, e25b8374-3089-40f0-8cef-8906523ffcfe
 :FILES: crates/herdr-core/src/cli
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 item 197 收敛后的 ~cli/orch.rs~、~cli/config.rs~ 与 ~cli/core_sm.rs~ 中清理根 about 与子命令说明中的 ~OpenSpec~、~tspec~ 与 ~delegate~ 旧词，例如把 about 改为不含量化动作词的监督说明；保留输入选择器字面命名空间 ~openspec:<change>:<org_id>~ 与 ~direct:<task_key>~ 以及 RPC 方法名原样。确保帮助不把 ~delegate~、顶层 ~batch~ 或 ~graph~ 列为命令，并记录 ~ls~ 的 ~--all~、~read~ 的 ~--lines~ / ~--max-width~ 与 ~doctor~/~authority~/~config~ 的 ~--full~。
 *** Criteria
 ~torcho --help~ 与所有子命令帮助的 about 行与命令说明不含 ~delegate~、~OpenSpec~ 或 ~tspec~ 字样；帮助命令列表不含 ~graph~、~delegate~ 与顶层 ~batch~；选择器字面命名空间与方法名保持原样；覆盖 torcho help drops legacy OpenSpec and delegate wording 与 Removed verbs do not appear as commands 场景。
+*** Evidences
+**** [PASS] 2026-12-27T03:53:25.319Z Replaced openspec selector wording in cli/orch.rs:614; CLI/doc/slimming tests passed 28/28
+:PROPERTIES:
+:ID: 12ca8c09-5e34-442e-a904-6da0509a7837
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: f29f3c2af816f842423c1aada4650a84e3e80d23ec8801026d2714ed6d93848c
+:RECORDED_AT: 2026-12-27T03:53:25.319Z
+:END:
+Replaced 'without an openspec selector' with 'without a task-file selector' at crates/herdr-core/src/cli/orch.rs:614 while preserving the literal openspec:<change>:<org_id> selector prefix at line 596. Serial verification passed: cargo check --locked -p herdr-core --all-targets (exit 0), cli::orch (19/19), tests/cli_docs (3/3), and tests/cli_output_slimming (6/6).
 
 ** DONE 更新 CLI 文档与手册契约测试
 :PROPERTIES:

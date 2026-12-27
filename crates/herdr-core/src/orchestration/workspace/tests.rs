@@ -827,7 +827,7 @@ fn unreadable_file_fails_closed() {
     let s = scratch();
     let orch = s.0.join(crate::orchestration::DIR);
     std::fs::create_dir_all(&orch).expect("orch dir");
-    let ws_file = orch.join(FILE);
+    let ws_file = orch.join("workspaces.json");
     std::fs::write(&ws_file, b"{corrupt json").expect("write corrupt");
 
     let tables = crate::orchestration::Tables::load(&s.0).expect("Tables::load is infallible");

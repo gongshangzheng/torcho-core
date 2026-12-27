@@ -611,7 +611,7 @@ struct DispatchArgs {
     /// Single-task direct identifier (direct:<task_key> item identity).
     #[arg(long = "task-id", value_name = "TASK_KEY")]
     task_id: Option<String>,
-    /// Single-task direct item without an openspec selector.
+    /// Single-task direct item without a task-file selector.
     #[arg(long)]
     direct: bool,
     /// Optional display title for a direct single-task item.
@@ -1032,23 +1032,6 @@ fn add_auth_keys(mut params: Value) -> Value {
         }
     }
     params
-}
-
-#[allow(dead_code)]
-fn parse_json_text(raw: &str, label: &str) -> Result<Value, RpcError> {
-    let text = match raw.strip_prefix('@') {
-        Some(path) => std::fs::read_to_string(path)
-            .map_err(|error| RpcError::invalid_params(format!("cannot read {label} {path}: {error}")))?,
-        None => raw.to_string(),
-    };
-    serde_json::from_str(&text).map_err(|error| RpcError::invalid_params(format!("invalid {label} JSON: {error}")))
-}
-
-#[allow(dead_code)]
-fn read_json_file(path: &Path, label: &str) -> Result<Value, RpcError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| RpcError::invalid_params(format!("cannot read {label} {}: {error}", path.display())))?;
-    serde_json::from_str(&text).map_err(|error| RpcError::invalid_params(format!("invalid {label} JSON: {error}")))
 }
 
 fn task_selector(raw: &str) -> Result<Value, RpcError> {
