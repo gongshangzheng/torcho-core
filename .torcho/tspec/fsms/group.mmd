@@ -1,0 +1,20 @@
+%% tspec-fsm: mode=full slug=group lifecycle=terminating
+stateDiagram-v2
+    direction TB
+
+    state "Group: Active" as G_Active
+    state "Group: Waiting" as G_Waiting
+    state "Group: Archived" as G_Archived
+
+    [*] --> G_Active : CreateGroup [owner_agent_uuid nonempty and mode guards pass] / persist Active GroupRow revision 0
+    G_Active --> G_Active : ClaimLeaf | LaunchBestOfN [claim_board Active acceptance_gate member affinity permission CAS revisions match; best_of_n Active acceptance_gate at least two distinct candidate worktrees] / Group state unchanged
+    G_Active --> G_Waiting : Wait / Waiting
+    G_Active --> G_Archived : Archive / Archived terminal
+    G_Waiting --> G_Waiting : QueueMessage [Waiting] / record history only no delivery
+    G_Waiting --> G_Active : Wake [actor_agent_uuid==owner_agent_uuid] / Active
+    G_Waiting --> G_Archived : AbandonWait / Archived terminal
+    G_Archived --> [*] : Terminal / rejects members messages and claims
+
+    note right of G_Active
+        GroupMode is an immutable attribute, not a state: hierarchical requires a nonempty owner and has no acceptance_gate requirement; claim_board requires an objective acceptance_gate and only Active groups accept atomic leaf claims under CAS expected_node_revision and expected_agent_revision with no existing queue_reservation; best_of_n requires an objective acceptance_gate and at least two distinct candidate worktrees and selects the accepted candidate through independent verification. Only the owner may Wake a Waiting group.
+    end note
