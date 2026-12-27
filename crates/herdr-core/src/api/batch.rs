@@ -103,7 +103,8 @@ pub(super) async fn workspace_preflight_batch(
         p.caller.as_deref(),
         crate::orchestration::roles::Operation::WorkspacePreflight,
     )?;
-    let result = orchestration::batch_read::workspace_preflight_batch_from_core(core, &p.worktree_uuids)?;
+    orchestration::space_guard(core, p.run_capability.as_deref(), p.run_generation)?;
+    let result = orchestration::batch_read::workspace_preflight_batch_from_core(core, &p.worktree_uuids).await?;
     Ok(WorkspacePreflightBatchResult { items: result.items })
 }
 

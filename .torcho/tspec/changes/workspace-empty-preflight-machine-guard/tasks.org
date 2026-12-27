@@ -76,3 +76,12 @@ Audited origin/master@812c1c17 without running Cargo or editing Rust files. Comm
 :RECORDED_AT: 2026-12-27T07:06:02.979Z
 :END:
 Tested freshly installed ~/.local/bin/torcho (sha256 d2d943d433ca3a3f1e098bdfef679bcb2f75dd4b1facfe2d7805a3f79f8b7fae) and ~/.local/bin/hc (sha256 bb82ea67532c4f7b554bdf8d7d75cf9323d0687567fd913008bf6e58ab1cffeb) in isolated /var/tmp/torcho-accept-* session (scratch cleaned, exists=False). Live torcho --json workspace remove gates passed: ignored.log rc=1 (preflight item ignored blocked); assume-unchanged README.md rc=1 (uncommitted hidden index flags); skip-worktree README.md rc=1 (uncommitted hidden index flags); untracked symlink self-link rc=1 (uncommitted ?? self-link); .recovery-barrier.json rc=1 (blocked by recovery barrier); clean workspace rc=0 removed; workspace preflight ws-does-not-exist rc=3 (not_found). ~tspec change validate workspace-empty-preflight-machine-guard --strict --no-cache~ passed. Gaps keeping wpg00002 TODO: (1) cargo test --locked -p herdr-core --test provisioning_engine -- --test-threads=1 has not been recorded on 6fbf52a2; (2) Wrong machine is rejected, No checks does not launch, Unreadable status blocks, and Unknown resource stays blocked were not exercised in this single-machine live run; (3) note that non-mutating torcho --json workspace preflight <ws_id> returned empty preflight:[] snapshot even while ignored/hidden/barrier blockers existed (only workspace remove evaluated the 6-item gate).
+*** [PARTIAL] 2026-12-27T12:03:45.000Z Workspace preflight batch evaluates all six gates; Cargo and installed-binary checks still pending
+:PROPERTIES:
+:ID: 967918ca-ea16-4229-bfed-c8263cb1f554
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 305893e90997b6a869f656bb64440cf03883fd254ef4562b81b1eff5b85faa82
+:RECORDED_AT: 2026-12-27T12:03:45.000Z
+:END:
+Code-only fix in progress: workspace_preflight_batch_from_core now runs the machine space guard, awaits the async builder, evaluates the six mandatory gates for registered workspaces, and returns six blocked gates for referenced-only workspaces without a registered record. Added unmocked coverage in provisioning_engine for clean, empty/partial, barrier, unreadable status, unknown occupancy/git-lock facts, ignored blockers, and foreign caller/run credentials, plus batch remote rejection and CLI batch assertions. Kept TODO because no Cargo build/check/test was run in this phase and installed-binary verification of the fixed preflight_batch path remains pending.

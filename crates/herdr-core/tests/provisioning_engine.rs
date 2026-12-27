@@ -1,7 +1,8 @@
 use herdr_core::config::{
     HostProvisioningRoots, KIND_PROVISIONING_OVERRIDE_UNCONFIGURED, KIND_SHARED_ROOT_UNCONFIGURED,
 };
-use herdr_core::orchestration::git::{current_branch, status_porcelain};
+use herdr_core::orchestration::git::{self, current_branch, status_porcelain};
+use herdr_core::orchestration::occupancy::AuthoritativeFacts;
 use herdr_core::orchestration::provisioning::{
     CheckoutConfig, DepsConfig, DepsStrategy, ENV_NPM_CACHE, ENV_NPM_PREFER_OFFLINE, ENV_NPM_STORE_DIR, ENV_PNPM_HOME,
     KIND_ABSOLUTE_PATH_FORBIDDEN, KIND_COPY_CONFLICT, KIND_DEPS_WRITEBACK, KIND_FORBIDDEN_PRESENT, KIND_INVALID_PATH,
@@ -11,7 +12,10 @@ use herdr_core::orchestration::provisioning::{
     UndoEntry, WARNING_SHARED_LINK_NOT_OS_READONLY, apply_checkout, apply_provision, load_repo_config,
     load_repo_config_file, parse_repo_config, plan_checkout, plan_provision, validate_partition_key,
 };
-use herdr_core::orchestration::types::{CheckoutMode, ManagedLinkMode, WorktreeHolderKey};
+use herdr_core::orchestration::types::{CheckoutMode, ManagedLinkMode, WorkspaceRecord, WorktreeHolderKey};
+use herdr_core::orchestration::workspace::{
+    KIND_MISSING_CHECKS, KIND_SPACE_MISMATCH, MANDATORY_ITEMS, PreflightItem, PreflightReport, check_space,
+};
 use herdr_core::platform::fs_link::{self, EntryKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,6 +71,25 @@ fn seed_repo(base: &Path) -> PathBuf {
     git(&main, &["add", "."]);
     git(&main, &["commit", "-m", "initial"]);
     main
+}
+
+async fn preflight_workspace(s: &Scratch, label: &str, branch: &str) -> (PathBuf, PathBuf, WorkspaceRecord) {
+    let main = seed_repo(&s.0);
+    let worktree = s.0.join(format!("wt-{label}"));
+    let plan = plan_checkout(&CheckoutConfig::default(), None, &[]).expect("checkout plan");
+    apply_checkout(&main, &worktree, branch, Some("main"), &plan).await.expect("checkout");
+    let common = git::common_dir(&main).await.expect("common dir");
+    let record = WorkspaceRecord {
+        workspace_id: format!("ws-{label}"),
+        generation: 1,
+        repo_id: "repo-main".into(),
+        path: worktree.to_string_lossy().into_owned(),
+        branch: branch.into(),
+        created_ms: 1_000,
+        common_dir: common.to_string_lossy().into_owned(),
+        name: label.into(),
+    };
+    (main, worktree, record)
 }
 
 fn host_roots(shared: &Path) -> HostProvisioningRoots {
@@ -818,4 +841,204 @@ async fn shared_deps_lockfile_drift_isolated_writeback_and_python_editable_bound
     let py_receipt = apply_provision(&py_plan, 700).expect("apply python venv");
     assert!(fs_link::inspect_link(&wt.join(".venv")).unwrap().is_link());
     assert_eq!(py_receipt.managed_links[0].worktree_rel_path, ".venv");
+}
+
+#[tokio::test]
+async fn preflight_clean_real_workspace_passes_six_mandatory_gates() {
+    let s = scratch();
+    let (_main, worktree, record) = preflight_workspace(&s, "clean", "topic/clean").await;
+    let barrier = s.0.join(".recovery-barrier.json");
+    let report = PreflightReport::evaluate(
+        &record,
+        None,
+        &AuthoritativeFacts::default(),
+        &barrier,
+        "main",
+        &[std::process::id()],
+    )
+    .await
+    .expect("preflight runs");
+    assert_eq!(report.items.iter().map(|item| item.name).collect::<Vec<_>>(), MANDATORY_ITEMS.to_vec());
+    assert!(report.passed(), "clean workspace must pass: {:?}", report.first_blocked());
+    assert!(report.refusal().is_none());
+    let barrier_item = report.item("barrier").expect("barrier item");
+    assert!(!barrier_item.blocked);
+    assert!(barrier_item.fact.contains(".recovery-barrier.json"), "{}", barrier_item.fact);
+    assert!(!worktree.join(".worktree.json").exists());
+    assert!(status_porcelain(&worktree).await.expect("status").trim().is_empty());
+}
+
+#[test]
+fn preflight_empty_and_partial_reports_refuse_with_missing_preflight_checks() {
+    let empty = PreflightReport {
+        workspace_id: "ws-empty".into(),
+        items: Vec::new(),
+        preserved: Vec::new(),
+        advisory_diagnostics: Vec::new(),
+    };
+    assert!(!empty.passed());
+    let refusal = empty.refusal().expect("empty report refuses");
+    assert_eq!(refusal.kind, KIND_MISSING_CHECKS);
+    assert!(refusal.message.contains("ws-empty"), "{}", refusal.message);
+    for name in MANDATORY_ITEMS {
+        assert!(refusal.message.contains(name), "missing {name}: {}", refusal.message);
+    }
+
+    let partial = PreflightReport {
+        workspace_id: "ws-partial".into(),
+        items: vec![PreflightItem {
+            name: "uncommitted",
+            kind: PreflightItem::KIND_WORKSPACE_DIRTY,
+            hint: String::new(),
+            blocked: false,
+            fact: "clean".into(),
+        }],
+        preserved: Vec::new(),
+        advisory_diagnostics: Vec::new(),
+    };
+    assert!(!partial.passed());
+    let refusal = partial.refusal().expect("partial report refuses");
+    assert_eq!(refusal.kind, KIND_MISSING_CHECKS);
+    assert!(refusal.message.contains("ws-partial"), "{}", refusal.message);
+    assert!(refusal.message.contains("ignored"), "{}", refusal.message);
+}
+
+#[tokio::test]
+async fn preflight_barrier_refuses_before_probes_and_fails_closed_when_unreadable() {
+    let s = scratch();
+    let (_main, worktree, record) = preflight_workspace(&s, "barrier", "topic/barrier").await;
+    std::fs::write(worktree.join(".git"), "gitdir: /nonexistent/torcho-missing-gitdir\n").expect("corrupt git");
+    std::fs::write(worktree.join("Cargo.toml"), "dirty\n").expect("dirty worktree");
+    let barrier = s.0.join(".recovery-barrier.json");
+    std::fs::write(&barrier, "{}").expect("write barrier");
+
+    let err = PreflightReport::evaluate(
+        &record,
+        None,
+        &AuthoritativeFacts::default(),
+        &barrier,
+        "main",
+        &[std::process::id()],
+    )
+    .await
+    .expect_err("barrier refuses preflight");
+    assert_eq!(err.kind, PreflightItem::KIND_RECOVERY_REQUIRED);
+    assert!(err.message.contains(".recovery-barrier.json"), "{}", err.message);
+
+    let unreadable = s.0.join("barrier-dir").join("\0barrier");
+    let err = PreflightReport::evaluate(
+        &record,
+        None,
+        &AuthoritativeFacts::default(),
+        &unreadable,
+        "main",
+        &[std::process::id()],
+    )
+    .await
+    .expect_err("unreadable barrier state refuses preflight");
+    assert_eq!(err.kind, PreflightItem::KIND_RECOVERY_REQUIRED);
+    assert!(err.message.contains("cannot establish"), "{}", err.message);
+}
+
+#[tokio::test]
+async fn preflight_unreadable_git_status_blocks_uncommitted_with_observed_error() {
+    let s = scratch();
+    let (_main, worktree, record) = preflight_workspace(&s, "status", "topic/status").await;
+    std::fs::write(worktree.join(".git"), "gitdir: /nonexistent/torcho-missing-gitdir\n").expect("corrupt git");
+
+    let report = PreflightReport::evaluate(
+        &record,
+        None,
+        &AuthoritativeFacts::default(),
+        &s.0.join(".recovery-barrier.json"),
+        "main",
+        &[std::process::id()],
+    )
+    .await
+    .expect("preflight returns report");
+    assert!(!report.passed());
+    let uncommitted = report.item("uncommitted").expect("uncommitted item");
+    assert!(uncommitted.blocked);
+    assert_eq!(uncommitted.kind, git::KIND_GIT);
+    assert!(uncommitted.fact.contains("git status --porcelain"), "{}", uncommitted.fact);
+    let refusal = report.refusal().expect("blocked preflight refuses");
+    assert_eq!(refusal.kind, git::KIND_GIT);
+}
+
+#[tokio::test]
+async fn preflight_unknown_authoritative_resources_block_occupancy_and_git_lock() {
+    let s = scratch();
+    let (_main, _worktree, record) = preflight_workspace(&s, "unknown", "topic/unknown").await;
+    let barrier = s.0.join(".recovery-barrier.json");
+
+    let unreadable =
+        AuthoritativeFacts { unreadable: Some("authority store not observable".into()), ..Default::default() };
+    let report = PreflightReport::evaluate(&record, None, &unreadable, &barrier, "main", &[std::process::id()])
+        .await
+        .expect("preflight runs");
+    let occupancy = report.item("occupancy").expect("occupancy item");
+    assert!(occupancy.blocked);
+    assert!(occupancy.fact.contains("authority store not observable"), "{}", occupancy.fact);
+    assert!(!report.passed());
+
+    let holder = WorktreeHolderKey {
+        agent_uuid: "agent-unknown".into(),
+        worktree_uuid: record.workspace_id.clone(),
+        generation: record.generation,
+    };
+    let bound = AuthoritativeFacts { agent_bindings: vec![holder.clone()], ..Default::default() };
+    let report = PreflightReport::evaluate(&record, None, &bound, &barrier, "main", &[std::process::id()])
+        .await
+        .expect("preflight runs");
+    let occupancy = report.item("occupancy").expect("occupancy item");
+    assert!(occupancy.blocked);
+    assert_eq!(occupancy.kind, PreflightItem::KIND_WORKSPACE_OCCUPIED);
+    assert!(occupancy.fact.contains("agent-unknown"), "{}", occupancy.fact);
+
+    let lock_facts = AuthoritativeFacts { git_lock_holders: vec![holder], ..Default::default() };
+    let report = PreflightReport::evaluate(&record, None, &lock_facts, &barrier, "main", &[std::process::id()])
+        .await
+        .expect("preflight runs");
+    let lock = report.item("git lock").expect("git lock item");
+    assert!(lock.blocked);
+    assert_eq!(lock.kind, PreflightItem::KIND_WORKSPACE_LOCKED);
+    assert!(lock.fact.contains("agent-unknown"), "{}", lock.fact);
+}
+
+#[tokio::test]
+async fn preflight_ignored_blocker_names_the_path_while_other_items_report() {
+    let s = scratch();
+    let (_main, worktree, record) = preflight_workspace(&s, "ignored", "topic/ignored").await;
+    std::fs::create_dir_all(worktree.join("ignored_runs")).expect("ignored dir");
+    std::fs::write(worktree.join("ignored_runs/rogue.log"), "rogue\n").expect("ignored file");
+
+    let report = PreflightReport::evaluate(
+        &record,
+        None,
+        &AuthoritativeFacts::default(),
+        &s.0.join(".recovery-barrier.json"),
+        "main",
+        &[std::process::id()],
+    )
+    .await
+    .expect("preflight runs");
+    assert!(!report.passed());
+    let ignored = report.item("ignored").expect("ignored item");
+    assert!(ignored.blocked);
+    assert_eq!(ignored.kind, PreflightItem::KIND_UNDECLARED_IGNORED);
+    assert!(ignored.fact.contains("ignored_runs/rogue.log"), "{}", ignored.fact);
+    assert!(!report.item("uncommitted").expect("uncommitted item").blocked);
+    assert!(!report.item("barrier").expect("barrier item").blocked);
+    assert_eq!(report.refusal().expect("refusal").kind, PreflightItem::KIND_UNDECLARED_IGNORED);
+}
+
+#[test]
+fn preflight_check_space_rejects_foreign_caller_and_run_credential_machine() {
+    check_space(None, None).expect("local preflight stays in its space");
+    let caller = check_space(Some("remote-caller"), None).expect_err("foreign caller rejected");
+    assert_eq!(caller.kind, KIND_SPACE_MISMATCH);
+    assert!(caller.message.contains("remote-caller"), "{}", caller.message);
+    let credential = check_space(None, Some("remote-run")).expect_err("foreign run credential rejected");
+    assert_eq!(credential.kind, KIND_SPACE_MISMATCH);
+    assert!(credential.message.contains("remote-run"), "{}", credential.message);
 }

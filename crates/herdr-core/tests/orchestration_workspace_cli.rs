@@ -167,6 +167,13 @@ fn workspace_create_preflight_and_remove_e2e() {
     let preflight = torcho_ok(&s, &["workspace", "preflight", &ws_id, "--json"]);
     assert_eq!(preflight["worktree_uuid"], ws_id);
     assert_eq!(preflight["state"], "retained");
+    let gates = preflight["preflight"].as_array().expect("six preflight gates");
+    assert_eq!(
+        gates.iter().map(|gate| gate["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["uncommitted", "ignored", "unmerged", "git lock", "occupancy", "barrier"]
+    );
+    assert!(gates.iter().all(|gate| gate["blocked"] == false), "{preflight}");
+    assert!(gates[5]["fact"].as_str().unwrap().contains(".recovery-barrier.json"), "{preflight}");
 
     let removed = torcho_ok(&s, &["workspace", "remove", &ws_id, "main", "--json"]);
     assert_eq!(removed["workspace_id"], ws_id);
@@ -181,6 +188,52 @@ fn workspace_create_preflight_and_remove_e2e() {
         "run-a-result\n",
         "per-task output must be preserved by default after worktree removal"
     );
+}
+
+#[test]
+fn workspace_preflight_batch_reports_ignored_blockers_and_refuses_on_barrier() {
+    let (s, repo, _shared) = provisioned_session();
+    let repo_s = repo.display().to_string();
+    let created = torcho_ok(
+        &s,
+        &[
+            "workspace",
+            "create",
+            &repo_s,
+            "ws-preflight",
+            "feat/preflight",
+            "main",
+            "--run-id",
+            "run-preflight",
+            "--json",
+        ],
+    );
+    let ws_id = created["workspace_id"].as_str().unwrap().to_string();
+    let ws_path = PathBuf::from(created["path"].as_str().unwrap());
+
+    std::fs::write(ws_path.join("undeclared.tmp"), "rogue\n").unwrap();
+    let blocked = torcho_ok(&s, &["workspace", "preflight", &ws_id, "--json"]);
+    let gates = blocked["preflight"].as_array().expect("six preflight gates");
+    assert_eq!(gates.len(), 6, "{blocked}");
+    let ignored = gates.iter().find(|gate| gate["name"] == "ignored").expect("ignored gate");
+    assert_eq!(ignored["blocked"], true, "{blocked}");
+    assert!(ignored["fact"].as_str().is_some_and(|fact| fact.contains("undeclared.tmp")), "{blocked}");
+    assert_eq!(gates.iter().filter(|gate| gate["blocked"] == true).count(), 1, "{blocked}");
+    std::fs::remove_file(ws_path.join("undeclared.tmp")).unwrap();
+
+    git(&repo, &["checkout", "--detach"]);
+    let barrier = s.root.join("state/herdr-core/test/orchestration/.recovery-barrier.json");
+    std::fs::create_dir_all(barrier.parent().unwrap()).unwrap();
+    std::fs::write(&barrier, "{}").unwrap();
+    let out = torcho_raw(&s, &["workspace", "preflight", &ws_id, "--json"]);
+    assert!(!out.status.success(), "barrier must refuse preflight before target resolution");
+    let error: Value = serde_json::from_slice(&out.stderr).expect("json error");
+    assert_eq!(error["error"]["kind"], "recovery_required", "{error}");
+    assert!(
+        error["error"]["message"].as_str().is_some_and(|message| message.contains(".recovery-barrier.json")),
+        "{error}"
+    );
+    std::fs::remove_file(&barrier).unwrap();
 }
 
 #[test]
