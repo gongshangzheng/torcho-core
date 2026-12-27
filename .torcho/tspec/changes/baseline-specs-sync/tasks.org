@@ -149,7 +149,7 @@ Recorder: baseline-sync-wave2-verifier. Independently verified commit ae1ccc88 (
 :END:
 Accepted by baseline-sync-wave2-verifier after independent verification.
 
-* VERIFY Record WorkRole alignment items without touching source code
+* DONE Record WorkRole alignment items without touching source code
 :PROPERTIES:
 :ID: 565587ec-b92a-499e-8e43-5833b330f64a
 :HANDLE: record-work-role-alignment-items-without-touching-source-code
@@ -181,6 +181,25 @@ Audited crates/herdr-core/src/orchestration/roles.rs, role_defaults.rs, and role
 :RECORDED_AT: 2026-12-27T02:07:20.608Z
 :END:
 Base commit: 05b1d59c (origin/master). Confirmed zero matches for WorkRole::Worker, WorkRole::Tester, and "tester" across crates/herdr-core/src/. Confirmed roles.rs:34-36 defines LEGAL_ROLES with 8 roles (architect, planner, executor, reviewer, explorer, verifier, writer, researcher), roles.rs:126 maps WorkRole::Executor|Verifier|Writer to Role::Worker, role_defaults.rs:88 maps WorkRole::Verifier to VERIFIER, and role_config/tests.rs:129,270-271 exercises WorkRole::Verifier on Role::Worker tier. Confirmed proposal.org:16,36, design.org:38,42, and tasks.org record commit 59273163, the 8 roles, Verifier on Role::Worker tier, and the no-source-edit boundary; roles-and-reports/spec.org and role-profiles/spec.org carry the matching 8-role behavioral contracts. Verified =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ passes (exit 0). No Rust files edited and no Cargo commands run.
+*** [PASS] 2026-12-27T02:08:43.262Z Independent verification PASS on a0e84944: 8 WorkRoles verified, zero legacy Worker/Tester/tester
+:PROPERTIES:
+:ID: 1793a55c-7ae9-4e23-bf07-025b88fa6be6
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 28389929adeded5d6cb3d103b6be170ae306f2666a2d3013e3b619d0d97aaf95
+:RECORDED_AT: 2026-12-27T02:08:43.262Z
+:END:
+Recorder: baseline-sync-565587ec-verifier. Independently verified leaf 565587ec (submitted VERIFY in 7c9548af) against origin/master commit a0e84944 (worktree fast-forwarded to 630253b6; git diff --stat a0e84944..630253b6 touches only dispatch-harness-options/spec.org). Confirmed commit 59273163 (refactor(orchestration): converge work roles to eight with verifier) is an ancestor of a0e84944. Searches in crates/herdr-core/src/ returned zero matches for WorkRole::Worker, WorkRole::Tester, and case-insensitive \btester\b. Verified roles.rs:34-36 defines LEGAL_ROLES (8 roles: architect, planner, executor, reviewer, explorer, verifier, writer, researcher), roles.rs:124-129 maps WorkRole::Executor|Verifier|Writer to Role::Worker, role_defaults.rs:88 maps WorkRole::Verifier to VERIFIER, and role_config/tests.rs:129,270-271 tests WorkRole::Verifier on Role::Worker tier. Confirmed proposal.org:16,27,36,70, design.org:15,36,40,67, roles-and-reports/spec.org:39, role-profiles/spec.org:33,79, and tasks.org accurately document commit 59273163, the 8 roles, verifier on worker tier, and no-source-edit boundary. No Rust files edited and no Cargo commands run.
+*** [PASS] 2026-12-27T02:08:44.005Z Accepted by baseline-sync-565587ec-verifier
+:PROPERTIES:
+:ID: f8509d39-94fc-4b4e-b0b7-a67651f67745
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 28389929adeded5d6cb3d103b6be170ae306f2666a2d3013e3b619d0d97aaf95
+:RECORDED_AT: 2026-12-27T02:08:44.005Z
+:RECORDER: baseline-sync-565587ec-verifier
+:END:
+Accepted by baseline-sync-565587ec-verifier after independent verification.
 
 * TODO Sync delta specs into baseline after approval
 :PROPERTIES:
