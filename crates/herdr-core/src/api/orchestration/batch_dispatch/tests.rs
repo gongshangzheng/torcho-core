@@ -516,3 +516,14 @@ fn batch_admission_facts_receive_the_experimental_reuse_switch() {
     super::super::delegate::apply_reuse_idle_switch(&mut facts, true);
     assert!(facts.reuse_idle_agent_by_write_scope, "true reaches Facts");
 }
+
+#[test]
+fn missing_program_error_carries_single_line_actionable_hint() {
+    let err = missing_program_error("direct:leaf-a");
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("direct:leaf-a"), "{}", err.message);
+    assert!(!err.hint.is_empty() && !err.hint.contains('\n'), "{}", err.hint);
+    for token in ["--harness codex", "--harness pi", "-- <command...>", "--default-program", "overrides.program"] {
+        assert!(err.hint.contains(token), "hint missing {token:?}: {}", err.hint);
+    }
+}

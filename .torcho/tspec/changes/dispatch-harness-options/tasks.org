@@ -70,10 +70,21 @@ Audited crates/herdr-core/src/orchestration/role_adapters.rs:76-111 (launch_argv
 :DEPENDS_ON: dho00001-0000-4000-8000-000000000001
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/tests/batch_dispatch.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 整合三旗标、RPC 前冲突拒绝、缺 program hint 和零副作用回归；输出断言遵循已裁决的 229/231 契约。
 *** Criteria
 对应 Scenario: Unsupported harness and cross-harness effort are rejected locally、Explicit program and target flags conflict with harness flags、Empty model identifies the rejected field、Single-task missing program hint names harness and explicit program options
+** Evidences
+*** [PASS] 2026-12-27T03:23:23.405Z CLI harness flags, pre-RPC refusals, stderr JSON diagnostics, and missing-program hint verified 31/31 (awaiting dho00001 DONE for submit)
+:PROPERTIES:
+:ID: 16f7afe9-92a6-49e5-9588-1b8cec7a5bb8
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: c0fdceafd4855c9bd15a0b5f2d9230649c7022541e7efbc0f07cdef26bf44820
+:RECORDED_AT: 2026-12-27T03:23:23.405Z
+:END:
+Verified landed implementation at 7767770d: cli/orch/dispatch.rs:95-110 (single-task pre-RPC conflict checks and shell-quoted overrides.program compilation), cli/orch/error.rs (DiagnosticCode::UnknownHarness mapped to exit 2 with field=harness; single-line stderr JSON refusal and plain error:/hint: lines), and api/orchestration/batch_dispatch.rs:119-121 (missing_program_error one-line hint naming --harness codex, --harness pi, -- <command...>, --default-program, and overrides.program). Fixed two missing Slice 8 verb mappings (file read -> worktree.file_read, file write -> worktree.file_write) and extended dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_locally in cli/orch/tests.rs to also cover --harness "", --harness pi --model "" (verifying --model in message), and --harness codex --items-file /tmp/items.json; added missing_program_error_carries_single_line_actionable_hint in api/orchestration/batch_dispatch/tests.rs. Covers Scenario: Unsupported harness and cross-harness effort are rejected locally, Scenario: Explicit program and target flags conflict with harness flags, Scenario: Empty model identifies the rejected field, and Scenario: Single-task missing program hint names harness and explicit program options. Serial verification passed: cargo check --locked -p herdr-core --all-targets (exit 0), cli::orch (19/19), api::orchestration::batch_dispatch (11/11), and tests/batch_dispatch::missing_program_and_harness_conflicts_refuse_with_hint_and_zero_side_effects (1/1, exit 12, empty stdout, stderr JSON hint, zero side effects/no workspaces.json/no batch record). Not transitioned to VERIFY yet because ~tspec task start~ dho00002 refused with unsatisfied_dependency on dho00001 (currently VERIFY).
 * TODO Verify installed dispatch harness behavior
 :PROPERTIES:
 :ID: dho00003-0000-4000-8000-000000000003

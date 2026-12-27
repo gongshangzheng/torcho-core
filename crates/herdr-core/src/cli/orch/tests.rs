@@ -104,6 +104,8 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("barrier clear".into(), "barrier.clear"),
         ("role catalog".into(), "authority.roles_list"),
         ("role self".into(), "authority.self"),
+        ("file read".into(), "worktree.file_read"),
+        ("file write".into(), "worktree.file_write"),
     ]
 }
 
@@ -698,10 +700,12 @@ fn dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_loc
 
     let cases: &[&[&str]] = &[
         &["--harness", "claude"],
+        &["--harness", ""],
         &["--harness", "codex", "--effort", "off"],
         &["--harness", "pi", "--effort", "none"],
         &["--model", "gpt-5.5"],
         &["--effort", "high"],
+        &["--harness", "pi", "--model", ""],
         &["--harness", "pi", "--model", " "],
         &["--harness", "pi", "--cmd", "true"],
         &["--harness", "pi", "--to", "node-1"],
@@ -709,19 +713,28 @@ fn dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_loc
         &["--harness", "pi", "--default-program", "pi"],
         &["--harness", "pi", "--", "pi"],
         &["--harness", "codex", "--items", r#"[{"cmd":"true"}]"#],
+        &["--harness", "codex", "--items-file", "/tmp/items.json"],
     ];
     for &extra in cases {
         let mut args = vec!["dispatch", "/repo", "req-bad"];
-        if extra.contains(&"--items") {
+        if extra.contains(&"--items") || extra.contains(&"--items-file") {
             args.extend_from_slice(extra);
         } else {
             args.extend_from_slice(&["--task", "direct:task-1"]);
             args.extend_from_slice(extra);
         }
         let error = build(&args).expect_err("ambiguous harness input must fail before RPC");
-        let expected_kind = if extra == ["--harness", "claude"] { "unknown_harness" } else { "invalid_params" };
+        let expected_kind =
+            if extra == ["--harness", "claude"] || extra == ["--harness", ""] {
+                "unknown_harness"
+            } else {
+                "invalid_params"
+            };
         assert_eq!(error.kind, expected_kind, "{args:?}: {error:?}");
-        if !extra.contains(&"--items") {
+        if extra.contains(&"--model") && (extra.contains(&"") || extra.contains(&" ")) {
+            assert!(error.message.contains("--model"), "{args:?}: {}", error.message);
+        }
+        if !extra.contains(&"--items") && !extra.contains(&"--items-file") {
             assert!(!error.hint.is_empty(), "{args:?} needs an actionable hint");
         }
     }
