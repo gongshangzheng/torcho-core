@@ -138,7 +138,16 @@ Added three unmocked live-RPC tests in crates/herdr-core/tests/runtime_node_grap
 :CRITERIA_SHA256: c511598d0d967277be8d96789a740133180afeaa6386c4460960cbd6b6365466
 :RECORDED_AT: 2026-12-27T12:45:19.515Z
 :END:
-Committed the runtime-node-graph cmd timeout/cancel/cwd/env tests and minimal redaction fixes as 67ff054a (parent d7934d2a). Post-commit checks: tspec change validate runtime-node-graph --strict --no-cache reports valid, git diff --check is clean, and serial Cargo tests remain runtime_node_graph 15/15, m0 13/13, cli_docs 3/3, skill 25/25, brand_surface 6/6, orchestration_unified_state 4/4, lib batch::tests 8/8, batch_finish 1/1, batch_read 14/14. cargo clippy -p herdr-core --lib --test runtime_node_graph -D warnings fails on 54 pre-existing lints in unrelated files (for example platform/sandbox.rs needless_return and EnforcementState large_enum_variant) under the installed Rust 1.95 toolchain; no clippy diagnostic pointed at the files changed here. Still PARTIAL: independent verifier review and cancel-before-process-start coverage remain open; not self-accepted DONE.
+Committed the runtime-node-graph cmd timeout/cancel/cwd/env tests and minimal redaction fixes as 67ff054a (parent d7934d2a). Post-commit checks: ~tspec change validate runtime-node-graph --strict --no-cache~ reports valid, git diff --check is clean, and serial Cargo tests remain runtime_node_graph 15/15, m0 13/13, cli_docs 3/3, skill 25/25, brand_surface 6/6, orchestration_unified_state 4/4, lib batch::tests 8/8, batch_finish 1/1, batch_read 14/14. cargo clippy -p herdr-core --lib --test runtime_node_graph -D warnings fails on 54 pre-existing lints in unrelated files (for example platform/sandbox.rs needless_return and EnforcementState large_enum_variant) under the installed Rust 1.95 toolchain; no clippy diagnostic pointed at the files changed here. Still PARTIAL: independent verifier review and cancel-before-process-start coverage remain open; not self-accepted DONE.
+*** [PARTIAL] 2026-12-27T12:45:59.843Z Commit 67ff054a and post-commit validation on d7934d2a
+:PROPERTIES:
+:ID: e47df8b0-e1be-4541-8378-b525df1d98c4
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: c511598d0d967277be8d96789a740133180afeaa6386c4460960cbd6b6365466
+:RECORDED_AT: 2026-12-27T12:45:59.843Z
+:END:
+Committed the runtime-node-graph cmd timeout/cancel/cwd/env tests and minimal redaction fixes as 67ff054a (parent d7934d2a). Post-commit checks: strict no-cache change validation reports valid, git diff --check is clean, and serial Cargo tests remain runtime_node_graph 15/15, m0 13/13, cli_docs 3/3, skill 25/25, brand_surface 6/6, orchestration_unified_state 4/4, lib batch::tests 8/8, batch_finish 1/1, batch_read 14/14. cargo clippy -p herdr-core --lib --test runtime_node_graph -D warnings fails on 54 pre-existing lints in unrelated files (for example platform/sandbox.rs needless_return and EnforcementState large_enum_variant) under the installed Rust 1.95 toolchain; no clippy diagnostic pointed at the files changed here. Still PARTIAL: independent verifier review and cancel-before-process-start coverage remain open; not self-accepted DONE.
 
 * TODO Expose runtime graph, command view and cancel in RPC, CLI, manuals and schema
 :PROPERTIES:
