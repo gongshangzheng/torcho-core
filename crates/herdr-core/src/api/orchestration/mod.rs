@@ -301,7 +301,14 @@ pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run
         exit_code: deterministic.as_ref().and_then(|result| result.exit_code),
         duration_ms: deterministic.as_ref().and_then(|result| result.duration_ms),
         output_summary: deterministic.as_ref().and_then(|result| result.output_summary.clone()),
-        failure_reason: deterministic.and_then(|result| result.failure_reason),
+        failure_reason: deterministic.as_ref().and_then(|result| result.failure_reason.clone()),
+        termination_reason: deterministic.as_ref().and_then(|result| result.termination_reason.clone()),
+        stdout_path: deterministic.as_ref().and_then(|result| result.stdout_path.clone()),
+        stderr_path: deterministic.as_ref().and_then(|result| result.stderr_path.clone()),
+        stdout_summary: deterministic.as_ref().and_then(|result| result.stdout_summary.clone()),
+        stderr_summary: deterministic.as_ref().and_then(|result| result.stderr_summary.clone()),
+        stdout_truncated: deterministic.as_ref().and_then(|result| result.stdout_truncated),
+        stderr_truncated: deterministic.and_then(|result| result.stderr_truncated),
     }
 }
 

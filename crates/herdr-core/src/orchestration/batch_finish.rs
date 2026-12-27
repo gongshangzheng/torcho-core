@@ -10,8 +10,81 @@ use crate::terminals::Terminal;
 use std::sync::Arc;
 
 pub const OUTPUT_SUMMARY_LIMIT: usize = 1024;
+pub const CMD_STREAM_SUMMARY_LIMIT: usize = 4096;
+pub const CMD_LOG_READ_WINDOW: usize = 64 * 1024;
+pub const TRUNCATED_MARKER: &str = "[truncated]\n";
 pub const CMD_TAIL_MAX_LINES: usize = 2;
 pub const CMD_TAIL_MAX_COLS: usize = 120;
+
+pub fn bounded_redacted_stream_tail(text: &str, limit: usize, secrets: &[&str]) -> (String, bool) {
+    let mut redacted = crate::orchestration::handoff_portable::redact_credentials(text);
+    for secret in secrets {
+        if !secret.is_empty() {
+            redacted = redacted.replace(secret, "[redacted]");
+        }
+    }
+    if redacted.len() <= limit {
+        return (redacted, false);
+    }
+    let budget = limit.saturating_sub(TRUNCATED_MARKER.len());
+    let mut start = redacted.len().saturating_sub(budget);
+    while start < redacted.len() && !redacted.is_char_boundary(start) {
+        start += 1;
+    }
+    (format!("{TRUNCATED_MARKER}{}", &redacted[start..]), true)
+}
+
+pub fn read_stream_tail(path: &std::path::Path, limit: usize, secrets: &[&str]) -> Option<(String, bool)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let window = limit.max(CMD_LOG_READ_WINDOW) as u64;
+    let file_truncated = len > window;
+    let read_len = len.min(window);
+    if read_len > 0 {
+        file.seek(SeekFrom::End(-(read_len as i64))).ok()?;
+    }
+    let mut buf = Vec::with_capacity(read_len as usize);
+    file.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    let (summary, text_truncated) = bounded_redacted_stream_tail(&text, limit, secrets);
+    if !file_truncated && summary.is_empty() {
+        return None;
+    }
+    let truncated = file_truncated || text_truncated;
+    if file_truncated && !text_truncated {
+        let budget = limit.saturating_sub(TRUNCATED_MARKER.len());
+        let mut start = summary.len().saturating_sub(budget);
+        while start < summary.len() && !summary.is_char_boundary(start) {
+            start += 1;
+        }
+        return Some((format!("{TRUNCATED_MARKER}{}", &summary[start..]), true));
+    }
+    Some((summary, truncated))
+}
+
+pub fn capture_cmd_streams(
+    existing: Option<&DeterministicResult>,
+    secrets: &[&str],
+) -> (Option<String>, Option<String>, Option<String>, Option<String>, Option<bool>, Option<bool>) {
+    let stdout_path = existing.and_then(|r| r.stdout_path.clone());
+    let stderr_path = existing.and_then(|r| r.stderr_path.clone());
+    let stdout_obs = stdout_path
+        .as_deref()
+        .and_then(|p| read_stream_tail(std::path::Path::new(p), CMD_STREAM_SUMMARY_LIMIT, secrets));
+    let stderr_obs = stderr_path
+        .as_deref()
+        .and_then(|p| read_stream_tail(std::path::Path::new(p), CMD_STREAM_SUMMARY_LIMIT, secrets));
+    let (stdout_summary, stdout_truncated) = match stdout_obs {
+        Some((s, t)) => (Some(s), Some(t)),
+        None => (None, None),
+    };
+    let (stderr_summary, stderr_truncated) = match stderr_obs {
+        Some((s, t)) => (Some(s), Some(t)),
+        None => (None, None),
+    };
+    (stdout_path, stderr_path, stdout_summary, stderr_summary, stdout_truncated, stderr_truncated)
+}
 
 /// Produces the CMD child projection tail: credential-redacted, at most two
 /// lines, and at most 120 total characters across those lines.
@@ -83,6 +156,16 @@ pub fn observe_terminal_finish(
     output: Option<String>,
     now_ms: u64,
 ) -> BatchFinishActions {
+    observe_terminal_finish_with_secrets(st, terminal, output, now_ms, &[])
+}
+
+pub fn observe_terminal_finish_with_secrets(
+    st: &mut State,
+    terminal: &Terminal,
+    output: Option<String>,
+    now_ms: u64,
+    secrets: &[&str],
+) -> BatchFinishActions {
     let mut actions = BatchFinishActions::default();
     let located = st.orchestration.core.state().batches.records.values().find_map(|record| {
         record
@@ -95,7 +178,9 @@ pub fn observe_terminal_finish(
     let Some(node_uuid) = item.node_uuid.clone() else { return actions };
     let node = st.orchestration.core.state().nodes.get(&node_uuid).cloned();
     let Some(node) = node else { return actions };
-    if node.state.is_terminal() {
+    if node.state.is_terminal()
+        || st.orchestration.core.deterministic_result(&node_uuid).is_some_and(|result| result.ended)
+    {
         return actions;
     }
     let is_cmd = matches!(item.target, BatchExecutionTarget::Cmd { .. });
@@ -106,24 +191,37 @@ pub fn observe_terminal_finish(
         .saturating_sub(terminal.program_started_ms.unwrap_or(terminal.created_ms));
     let output_summary = output.map(|text| bounded_redacted_summary(&text)).filter(|text| !text.trim().is_empty());
     if is_cmd {
-        let (result_outcome, failure_reason) = if reason == "killed" {
-            ("cancelled", Some("cancelled".to_string()))
+        let existing = st.orchestration.core.deterministic_result(&node_uuid).cloned();
+        let (stdout_path, stderr_path, stdout_summary, stderr_summary, stdout_truncated, stderr_truncated) =
+            capture_cmd_streams(existing.as_ref(), secrets);
+        let output_summary = output_summary
+            .or_else(|| stdout_summary.clone().map(|s| bounded_redacted_summary(&s)).filter(|s| !s.trim().is_empty()))
+            .or_else(|| stderr_summary.clone().map(|s| bounded_redacted_summary(&s)).filter(|s| !s.trim().is_empty()));
+        let (result_outcome, termination_reason, failure_reason) = if reason == "killed" {
+            ("cancelled", "canceled", Some("cancelled".to_string()))
         } else if reason == "exited" && terminal.exit_code == Some(0) {
-            ("succeeded", None)
+            ("succeeded", "succeeded", None)
         } else if reason == "exited" && terminal.exit_code.is_some() {
-            ("failed", Some("nonzero_exit".to_string()))
+            ("failed", "failed", Some("nonzero_exit".to_string()))
         } else {
-            ("failed", Some("terminal_lost".to_string()))
+            ("failed", "failed", Some("terminal_lost".to_string()))
         };
         st.orchestration.core.set_deterministic_result(
             &node_uuid,
             DeterministicResult {
                 ended: true,
                 outcome: result_outcome.to_string(),
+                termination_reason: Some(termination_reason.to_string()),
                 exit_code: terminal.exit_code,
                 duration_ms: Some(duration_ms),
                 output_summary,
                 failure_reason,
+                stdout_path,
+                stderr_path,
+                stdout_summary,
+                stderr_summary,
+                stdout_truncated,
+                stderr_truncated,
             },
         );
         let applied = match result_outcome {

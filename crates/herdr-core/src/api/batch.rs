@@ -224,6 +224,41 @@ pub(super) fn batch_view(st: &crate::runtime::State, record: &crate::orchestrati
                     .as_deref()
                     .and_then(|node| state.deterministic_results.get(node))
                     .and_then(|result| result.failure_reason.clone()),
+                termination_reason: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.termination_reason.clone()),
+                stdout_path: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.stdout_path.clone()),
+                stderr_path: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.stderr_path.clone()),
+                stdout_summary: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.stdout_summary.clone()),
+                stderr_summary: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.stderr_summary.clone()),
+                stdout_truncated: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.stdout_truncated),
+                stderr_truncated: item
+                    .node_uuid
+                    .as_deref()
+                    .and_then(|node| state.deterministic_results.get(node))
+                    .and_then(|result| result.stderr_truncated),
             })
             .collect(),
     }

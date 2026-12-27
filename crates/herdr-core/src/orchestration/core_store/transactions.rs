@@ -334,15 +334,23 @@ impl CoreStore {
                     }
                     node.revision = node.revision.saturating_add(1);
                     self.state.nodes.insert(node_uuid.clone(), node.clone());
+                    let prev_result = self.state.deterministic_results.get(&node_uuid).cloned();
                     self.state.deterministic_results.insert(
                         node_uuid.to_string(),
                         crate::orchestration::run::DeterministicResult {
                             ended: false,
                             outcome: "running".into(),
+                            termination_reason: None,
                             exit_code: None,
                             duration_ms: None,
                             output_summary: None,
                             failure_reason: None,
+                            stdout_path: prev_result.as_ref().and_then(|r| r.stdout_path.clone()),
+                            stderr_path: prev_result.as_ref().and_then(|r| r.stderr_path.clone()),
+                            stdout_summary: None,
+                            stderr_summary: None,
+                            stdout_truncated: None,
+                            stderr_truncated: None,
                         },
                     );
                 }
@@ -442,15 +450,23 @@ impl CoreStore {
                             let node = self.state.nodes.get_mut(&node_uuid).expect("node checked above");
                             node.state = NodeState::Failed;
                             node.revision = node.revision.saturating_add(1);
+                            let prev_result = self.state.deterministic_results.get(&node_uuid).cloned();
                             self.state.deterministic_results.insert(
                                 node_uuid.clone(),
                                 crate::orchestration::run::DeterministicResult {
                                     ended: true,
                                     outcome: "failed".into(),
+                                    termination_reason: Some("failed".into()),
                                     exit_code: None,
                                     duration_ms: None,
                                     output_summary: None,
                                     failure_reason: Some(reason.clone().unwrap_or_else(|| "start_failed".into())),
+                                    stdout_path: prev_result.as_ref().and_then(|r| r.stdout_path.clone()),
+                                    stderr_path: prev_result.as_ref().and_then(|r| r.stderr_path.clone()),
+                                    stdout_summary: None,
+                                    stderr_summary: None,
+                                    stdout_truncated: None,
+                                    stderr_truncated: None,
                                 },
                             );
                         }
