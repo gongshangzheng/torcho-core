@@ -55,3 +55,13 @@ Accepted by core-audit-verifier after independent verification.
 *** Criteria
 安装版记录实际二进制、命令、正文、版本、摘要和无 sidecar；页面可用性与 App 验收由 torcho-spec/App 作者分别交付。
 对应 Scenario: Build rejects a missing or changed source、Installed binary returns consistent facts offline、Unsupported output fails without a fallback
+** Evidences
+*** [PARTIAL] 2026-12-27T02:08:18.740Z Audit on 812c1c17: source embedding and zero sidecar intact; blocked on Cargo, fresh install, and external pages
+:PROPERTIES:
+:ID: cc8d8bb0-9569-4cae-86f6-96631aa8c599
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: bed7a41d8dde5722c491e68be0ee9bdaaaa8c2e66b03c15fc7f635990077253b
+:RECORDED_AT: 2026-12-27T02:08:18.740Z
+:END:
+Audited origin/master@812c1c17 without running Cargo or editing Rust files. crates/herdr-core/src/cli/design_principles.rs exists (fde0a71c is ancestor of 812c1c17) and zero design-principles sidecar refs appear in scripts/ or distribution/. Kept TODO: blocked on cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1, installed-binary verification (~/.local/share/torcho-core/current -> active/Torcho Core.app dated Dec 23 11:15), and external torcho-spec/App page delivery. Strict validation passed (0 errors, 0 warnings).

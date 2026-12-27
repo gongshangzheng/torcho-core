@@ -35,6 +35,16 @@
 从 crates/herdr-core/src/cli/config.rs 删除 Kind::Sidebar 组件、sidebar_row、sidebar_present、sidebar_root、sidebar_assets、sidebar_matches、enable_sidebar、disable_sidebar 及回滚日志中的 herdr-sidebar 记录；删除 crates/herdr-core/src/skill/mod.rs 中的 SIDEBAR 与 SIDEBAR_PATH 常量及 crates/herdr-core/src/skill/sidebar.md；删除 packaging/herdr-sidebar 整目录、scripts/install-sidebar.sh 与 scripts/install-sidebar.ps1。不新增替代环境变量或兼容分支。
 *** Criteria
 cargo test -p herdr-core --lib cli 通过且 config 组件清单不再包含 herdr-sidebar；仓库中 packaging/herdr-sidebar、scripts/install-sidebar.sh、scripts/install-sidebar.ps1 已不存在，crates/herdr-core/src 下无 HC_INSTALL_NO_SIDEBAR、HERDR_SIDEBAR_BUNDLE、HERDR_APP_CONFIG_DIR 与 herdr-app 引用。
+*** Evidences
+**** [PARTIAL] 2026-12-27T02:08:25.835Z Audit on 812c1c17: sidebar files and refs removed (5112196b/a05c0e0a); blocked on Wave 0 and Cargo test
+:PROPERTIES:
+:ID: b60f38a9-a4f0-4755-9bf5-7c429af120e8
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: d11b25f167305c9d05b09108ab56074cae99ca55666ce0db4169ddf8e21459bb
+:RECORDED_AT: 2026-12-27T02:08:25.835Z
+:END:
+Audited origin/master@812c1c17 without running Cargo or editing Rust files. packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent (5112196b and a05c0e0a are ancestors of 812c1c17), and git grep shows zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-sidebar, install-sidebar, or sheet-side-roles across crates/herdr-core/src/, scripts/, distribution/, .github/, README.md, and skills/. Kept TODO: Wave 0 (5cbf8c87) owner confirmation and external torcho-app repo URL are still open in design.org, and cargo test -p herdr-core --lib cli was not run.
 ** TODO 清理安装器、发布归档与回滚流程中的侧边栏步骤
 :PROPERTIES:
 :ID: 697b6bcf-0b1c-4383-9682-901070c9b528
@@ -45,6 +55,16 @@ cargo test -p herdr-core --lib cli 通过且 config 组件清单不再包含 her
 从 scripts/install-local.sh、scripts/install-local.ps1、scripts/rollback-local.sh、scripts/package、distribution/install.sh、distribution/install.ps1 与 .github/workflows/release.yml 移除 install-sidebar 脚本、herdr-sidebar 资源条目与 HC_INSTALL_NO_SIDEBAR 分支；发布归档只携带 herdr-core、torcho、conpty（Windows）、LICENSE 与 THIRD-PARTY-NOTICES；保留 herdr-core 与 torcho 的安装、签名与回滚路径不变。
 *** Criteria
 sh -n scripts/install-local.sh scripts/package distribution/install.sh scripts/rollback-local.sh 语法检查通过；上述文件中无 install-sidebar、herdr-sidebar、HC_INSTALL_NO_SIDEBAR 匹配；scripts/package 与 .github/workflows/release.yml 的归档清单独占 herdr-core、torcho、conpty、LICENSE、THIRD-PARTY-NOTICES。
+*** Evidences
+**** [PARTIAL] 2026-12-27T02:08:26.222Z Audit on 812c1c17: sidebar refs removed and sh -n OK on all 4 scripts; blocked on Wave 0
+:PROPERTIES:
+:ID: 64d291b3-4b05-48d1-a966-2d963ddd8093
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: b23f81e0768c11cdd13c8b5e080b35fb8915ab721d988479a9c17d510abad3b0
+:RECORDED_AT: 2026-12-27T02:08:26.222Z
+:END:
+Audited origin/master@812c1c17 without running Cargo or editing Rust files. sh -n passed on scripts/install-local.sh, scripts/package, distribution/install.sh, and scripts/rollback-local.sh; zero matches for install-sidebar, herdr-sidebar, or HC_INSTALL_NO_SIDEBAR exist in scripts/, distribution/, or .github/. Kept TODO: Wave 0 (5cbf8c87) owner confirmation and external torcho-app repo URL are still open in design.org.
 * TODO Wave 2: torcho-core 测试与手册清理
 :PROPERTIES:
 :ID: 584ec663-8e14-48a3-bb23-d981f2dcac85
@@ -62,6 +82,16 @@ sh -n scripts/install-local.sh scripts/package distribution/install.sh scripts/r
 删除 crates/herdr-core/tests/sidebar_install.rs 与 crates/herdr-core/tests/sidebar_install_windows.rs；从 config_cli.rs 删除 herdr-sidebar 组件与 enable/disable 用例，从 cli_docs.rs 删除侧边栏指针断言，从 distribution.rs 删除侧边栏归档断言，从 skill.rs 删除侧边栏技能断言；从 crates/herdr-core/src/skill/supervision.md、README.md、skills/herdr-core/SKILL.md 与 skills/torcho/SKILL.md 删除侧边栏部署说明，仅保留一句 herdr-app 为独立外部工具的指引。不修改业务代码与 Schema。
 *** Criteria
 cargo test -p herdr-core --test config_cli --test cli_docs --test distribution --test skill 全部通过；仓库测试、手册、README 与 skills 下无 sidebar 部署说明、HC_INSTALL_NO_SIDEBAR、HERDR_APP_CONFIG_DIR 或 sheet-side-roles 匹配。
+*** Evidences
+**** [PARTIAL] 2026-12-27T02:08:26.592Z Audit on 812c1c17: sidebar tests and docs removed (a05c0e0a); blocked on Wave 0/1 and Cargo tests
+:PROPERTIES:
+:ID: 9d53af38-68f7-455d-918a-20cbc5e9b511
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: dbd31c236d6d4674f224f71e9a65a5a4221acbe3801162c0959e309274820b02
+:RECORDED_AT: 2026-12-27T02:08:26.592Z
+:END:
+Audited origin/master@812c1c17 without running Cargo or editing Rust files. crates/herdr-core/tests/sidebar_install.rs and sidebar_install_windows.rs are absent (a05c0e0a is ancestor of 812c1c17), and zero sidebar deployment refs remain in README.md, skills/, or crates/herdr-core/src/. Kept TODO: DEPENDS_ON Wave 1 leaves remain TODO pending Wave 0 (5cbf8c87), and cargo test -p herdr-core --test config_cli --test cli_docs --test distribution --test skill were not run.
 * TODO Wave 3: torcho-app 独立仓 fork 基线与品牌替换
 :PROPERTIES:
 :ID: ba933902-183d-4bab-87be-23d9eae7de94
