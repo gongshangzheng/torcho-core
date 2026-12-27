@@ -201,7 +201,7 @@ Recorder: baseline-sync-565587ec-verifier. Independently verified leaf 565587ec 
 :END:
 Accepted by baseline-sync-565587ec-verifier after independent verification.
 
-* VERIFY Sync delta specs into baseline after approval
+* DONE Sync delta specs into baseline after approval
 :PROPERTIES:
 :ID: a11deac9-173a-4ff6-8df1-9cc5c490ec0a
 :HANDLE: sync-delta-specs-into-baseline-after-approval
@@ -230,6 +230,25 @@ Audit only (task stays TODO pending 565587ec acceptance and post-approval apply;
 :RECORDED_AT: 2026-12-27T02:11:33.232Z
 :END:
 Coordinator-approved apply on origin/master 811a2592 (after 565587ec DONE). Updated proposal.org, design.org, run-lifecycle/spec.org, decision-tree/spec.org, and single-core-daemon/spec.org from format_version=4 to format_version=5 (matching core_store/mod.rs:35,128-130 from bf3b24a5, adding sessions and write_scope_requests). Applied all 15 delta specs into .torcho/tspec/specs/: 5 new capabilities (decision-tree +6, group-collaboration +8, semantic-handles +6, single-core-daemon +3, verify-guard +4) and 10 updated capabilities (release-channel +1 ~4, admission-scheduling ~3, direct-delegate +1 ~1, host-bridge +4 ~4 -3, role-profiles +5 ~1 -2, roles-and-reports +10 -10, run-lifecycle +1 ~4 -1, swarm +2 ~5 -2, workspace-management ~2, write-leases +1 -14). Retained .torcho/tspec/specs/orchestration/write-leases/spec.org with its 1 replacement requirement (Write exclusion is owned by worktree binding and admission CAS) because session-worktree-execution-root still references orchestration/write-leases. Carried 7 baseline scenarios verbatim into 5 affected delta specs (group-send-mentions, torcho-cli-convergence x2, torcho-delegation-and-reuse, torcho-planner-visible-interface, torcho-worktree-provisioning) so validate --all stays 61/61. Verified: ~tspec change validate --all --strict --no-cache~ passed 61/61 (0 errors, 0 warnings, 6 pre-existing INFO), ~tspec spec validate --all --strict~ passed 15/15, git diff --check clean, zero Rust files or Cargo touched.
+*** [PASS] 2026-12-27T02:12:55.064Z Independent verification PASS on ae7b8922 (33a4c4bf): 61/61 changes, 15/15 specs, format_version=5, 0 retired terms
+:PROPERTIES:
+:ID: aadaac3b-68df-4eaa-9784-39195f337964
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: b9c08a5fafd06fbda139a75c1ec883f89ce4a611a590cfaa5b7ced3db427443b
+:RECORDED_AT: 2026-12-27T02:12:55.064Z
+:END:
+Recorder: baseline-sync-apply-verifier. Independently verified commit 33a4c4bf (merged at ae7b8922) against a11deac9 Criteria: 27 docs/spec files modified (928 insertions, 796 deletions, zero Rust files), git diff --check clean. Baseline .torcho/tspec/specs/ now contains 15 valid specs (5 new: decision-tree 6 reqs, group-collaboration 8, semantic-handles 6, single-core-daemon 3, verify-guard 4; 10 updated incl. write-leases retained with 1 replacement req). Verified format_version=4 has 0 hits across all 15 baseline specs and all baseline-specs-sync proposal/design/delta specs (only historical evidence lines in tasks.org remain); format_version=5 has 6 hits in baseline specs (decision-tree:68, run-lifecycle:24,54, single-core-daemon:5,10,36) with sessions and write_scope_requests documented in decision-tree:65 and single-core-daemon:10. Verified 0 Herdr Core.app hits in baseline specs, 17 Torcho Core.app hits, 9 torcho delegate hits (all explicitly marking it deleted/replaced), and 5 HC_ORCH_ hits (all defensive stripping/rejection); all required capabilities (8 work roles/verifier, 3 tiers, Group modes, DecisionTree, needs-you-<seq>, worktree_dirty, self_verification_denied, core-state.json) are present. Executed =TSPEC_DIR=.torcho/tspec= ~tspec change validate --all --strict --no-cache~ (61 passed, 0 failed, exit 0) and =TSPEC_DIR=.torcho/tspec= ~tspec spec validate --all --strict~ (15 passed, 0 failed, exit 0). No Rust edits and no Cargo commands run.
+*** [PASS] 2026-12-27T02:12:55.353Z Accepted by baseline-sync-apply-verifier
+:PROPERTIES:
+:ID: 4e21a8ce-17b8-46e3-a7eb-3f4918de7d5f
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: b9c08a5fafd06fbda139a75c1ec883f89ce4a611a590cfaa5b7ced3db427443b
+:RECORDED_AT: 2026-12-27T02:12:55.353Z
+:RECORDER: baseline-sync-apply-verifier
+:END:
+Accepted by baseline-sync-apply-verifier after independent verification.
 
 
 * TODO Independent verifier review of the docs-only change
