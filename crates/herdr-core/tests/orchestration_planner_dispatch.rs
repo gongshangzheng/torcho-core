@@ -690,3 +690,127 @@ fn lowered_planner_profile_loses_delegate_and_workspace_create_but_keeps_lifecyc
 
     kill_as_coordinator(&mut conn, 130, &planner_id);
 }
+
+#[test]
+fn planner_materializes_default_config_mounts_verification_rules_and_coexists_with_skill_check() {
+    let s = delegate_session();
+    let (repo, leaf) = repo_with_leaf(&s, "repo-planner-materialize", 1, None);
+    let install = s.program(torcho_bin()).args(["config", "skill", "install", "--global"]).output().expect("install");
+    assert!(
+        install.status.success(),
+        "skill install failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&install.stdout),
+        String::from_utf8_lossy(&install.stderr)
+    );
+    let check_before = s.program(torcho_bin()).args(["config", "skill", "check", "--global"]).output().expect("check");
+    assert!(
+        check_before.status.success(),
+        "skill check before failed: {}",
+        String::from_utf8_lossy(&check_before.stderr)
+    );
+
+    let planner_env = s.root.join("planner-env.txt");
+    let child_env = s.root.join("child-env.txt");
+    let child_done = s.root.join("child-done");
+    let planner_done = s.root.join("planner-done");
+    let torcho = torcho_bin().display().to_string();
+    let repo_arg = repo.display().to_string();
+    let child_script_path = s.root.join("child-exec.sh");
+    std::fs::write(
+        &child_script_path,
+        format!(
+            "#!/bin/sh\nprintf 'PERM=%s\\nSKILLS=%s\\nROLE_FILE=%s\\n' \"$TORCHO_PERM\" \"$TORCHO_SKILLS\" \"$TORCHO_ROLE_FILE\" > '{}'\nprintf ok > '{}'\nsleep 60\n",
+            child_env.display(),
+            child_done.display()
+        ),
+    )
+    .expect("child script");
+    let planner_script = format!(
+        "printf 'PERM=%s\\nSKILLS=%s\\nROLE_FILE=%s\\n' \"$TORCHO_PERM\" \"$TORCHO_SKILLS\" \"$TORCHO_ROLE_FILE\" > '{pe}'; \
+         '{torcho}' --json dispatch '{repo_arg}' child-exec --direct --task-id child-exec --files child.txt --role executor -- sh '{cs}' > '{out}' 2> '{err}'; \
+         printf '%s' $? > '{pd}'; sleep 60",
+        pe = planner_env.display(),
+        cs = child_script_path.display(),
+        out = s.root.join("child-dispatch-out.json").display(),
+        err = s.root.join("child-dispatch-err.json").display(),
+        pd = planner_done.display()
+    );
+
+    let mut conn = long_conn(&s);
+    let planner = delegate_leaf(&mut conn, 10, &repo, &leaf, Some("planner"), json!(["sh", "-c", planner_script]));
+    let planner_id = planner["run"]["run_id"].as_str().expect("planner id").to_string();
+    wait_until_for("planner finishes dispatch", Duration::from_secs(45), || planner_done.exists());
+    assert_eq!(std::fs::read_to_string(&planner_done).unwrap(), "0", "child dispatch stderr: {:?}", std::fs::read_to_string(s.root.join("child-dispatch-err.json")));
+    wait_until_for("child executor records env", Duration::from_secs(30), || child_done.exists());
+
+    let core_root = s.root.join("config/torcho-core");
+    let planner_profile = core_root.join("roles/planner.md");
+    assert!(core_root.join("templates").is_dir(), "templates dir materialized");
+    assert!(planner_profile.is_file(), "planner.md materialized");
+    assert_eq!(
+        std::fs::read_to_string(&planner_profile).unwrap(),
+        herdr_core::orchestration::role_config::BUILTIN_PLANNER_PROFILE
+    );
+    let skill_root = s.root.join(".agents/skills/verification-rules");
+    for rel in [
+        "SKILL.md",
+        "references/verification-design.md",
+        "references/runtime-probes.md",
+        "references/spec-and-review.md",
+    ] {
+        assert!(skill_root.join(rel).is_file(), "missing materialized skill file {rel}");
+    }
+
+    let p_env = std::fs::read_to_string(&planner_env).expect("planner env");
+    assert!(p_env.contains("PERM=planner\n"), "{p_env}");
+    assert!(p_env.contains("SKILLS=verification-rules\n"), "{p_env}");
+    let p_role_file = p_env
+        .lines()
+        .find_map(|line| line.strip_prefix("ROLE_FILE="))
+        .expect("ROLE_FILE line");
+    assert!(
+        std::fs::read_to_string(p_role_file).expect("role file").contains("verification-rules"),
+        "planner role file mounts verification-rules"
+    );
+
+    let c_env = std::fs::read_to_string(&child_env).expect("child env");
+    assert!(c_env.contains("PERM=worker\n"), "{c_env}");
+    assert!(c_env.contains("SKILLS=\n"), "executor child keeps independent skill set: {c_env}");
+
+    let check_after = s.program(torcho_bin()).args(["config", "skill", "check", "--global"]).output().expect("check");
+    assert!(
+        check_after.status.success(),
+        "skill check after materialization failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&check_after.stdout),
+        String::from_utf8_lossy(&check_after.stderr)
+    );
+
+    let custom = "---\npermission: planner\nskills: verification-rules\n---\ncustom planner note\n";
+    std::fs::write(&planner_profile, custom).expect("customize planner profile");
+    let planner2 = delegate_call(
+        &mut conn,
+        20,
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "planner-custom",
+            "files": ["p2.txt"],
+            "role": "planner",
+            "program": ["sleep", "60"],
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let planner2_id = planner2["result"]["run"]["run_id"].as_str().expect("planner2 id").to_string();
+    assert_eq!(
+        std::fs::read_to_string(&planner_profile).unwrap(),
+        custom,
+        "materialization must not overwrite existing user planner.md"
+    );
+
+    let child_dispatch: Value =
+        serde_json::from_str(&std::fs::read_to_string(s.root.join("child-dispatch-out.json")).unwrap()).unwrap();
+    let child_id = child_dispatch["items"][0]["run_uuid"].as_str().expect("child id").to_string();
+    kill_as_coordinator(&mut conn, 140, &planner2_id);
+    kill_as_coordinator(&mut conn, 141, &child_id);
+    kill_as_coordinator(&mut conn, 142, &planner_id);
+}

@@ -195,3 +195,26 @@ fn cmd_dispatch_failed_acceptance_records_fail_edge_on_run() {
     assert_eq!(last_edge["from"], "verifying", "{run}");
     assert_eq!(last_edge["to"], "failed", "{run}");
 }
+
+#[test]
+fn removed_group_wake_rpc_and_cli_are_rejected() {
+    let s = session_stopped();
+    start(&s);
+    let mut conn = s.connect();
+    let reply = conn.call(
+        1,
+        "group.wake",
+        json!({"group_id": "g1", "coordinator_token": COORDINATOR}),
+    );
+    assert_eq!(reply["error"]["code"], -32601, "removed group.wake RPC must be unknown method: {reply}");
+    assert!(
+        reply["error"]["message"].as_str().is_some_and(|m| m.contains("group.wake") || m.to_lowercase().contains("unknown")),
+        "{reply}"
+    );
+
+    let out = torcho(&s, &["--json", "group", "wake", "g1"]);
+    assert!(!out.status.success(), "removed group wake CLI must fail: {:?}", out.status);
+    assert!(out.stdout.is_empty(), "CLI error stdout must be empty: {}", String::from_utf8_lossy(&out.stdout));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.trim().is_empty(), "CLI error stderr must report refusal");
+}
