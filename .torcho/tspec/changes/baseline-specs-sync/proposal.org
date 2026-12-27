@@ -15,7 +15,7 @@
 
 - 删除 ~coordinator~ 作为权限档位或角色词的表述：权限档位闭集为 ~planner~、~reviewer~、~worker~ 三档；~coordinator~ 只是经校验的 ~coordinator.token~ 凭证或匹配的显式 ~PermissionGrant~ 能力，不是第四档，也不是工作角色词；工作角色闭集为 ~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~ 八个。源码已在提交 ~59273163~（~origin/master@4d0a7d42~ 可见）完成 ~WorkRole~ 收敛，~crates/herdr-core/src/~ 内已不存在 ~WorkRole::Worker~、~WorkRole::Tester~ 或 ~"tester"~；~WorkRole::Verifier~ 使用 ~Role::Worker~ 档位。
 - 退役 ~swarm~ 命名：面向用户与规格的看板术语统一为 ~Group~ 看板，CLI 只使用 ~torcho group~ 子命令；不再保留已退役的外部 ~orch swarm~ 进程、~torcho swarm~ 命令或独立的第二个守护进程。
-- 退役旧表文件表述：核心运行态归 ~core-state.json~（~format_version = 4~，运行记录字段为 ~runs~，旧 ~executions~ 镜像被拒绝）单一写者 CAS 存储，~runs.json~、~leases.json~ 在 ~core_store::CoreStore::load~ 中由 ~LEGACY_FILES~ 拒绝并进入恢复屏障；~workspaces.json~ 不再作为基线契约中的长期文件名，当前 ~workspace/mod.rs~ 仍保留过渡文件常量 ~pub const FILE: &str = "workspaces.json"~。
+- 退役旧表文件表述：核心运行态归 ~core-state.json~（~format_version = 5~，运行记录字段为 ~runs~，另含 ~sessions~ 与 ~write_scope_requests~，旧 ~executions~ 镜像被拒绝）单一写者 CAS 存储，~runs.json~、~leases.json~ 在 ~core_store::CoreStore::load~ 中由 ~LEGACY_FILES~ 拒绝并进入恢复屏障；~workspaces.json~ 不再作为基线契约中的长期文件名，当前 ~workspace/mod.rs~ 仍保留过渡文件常量 ~pub const FILE: &str = "workspaces.json"~。
 - 退役 ~HC_ORCH_*~ 环境变量：对外契约只使用 ~TORCHO_*~ 名称；环境构造仅防御性清除旧名称，不再把任何 ~HC_ORCH_*~ 变量写成契约。
 - 退役安装产物名 ~Herdr Core.app~：macOS 安装包与活动路径改为 ~Torcho Core.app~，用户入口为 ~hc~ 与 ~torcho~；安装默认在 ~/.local/bin/herdr-core~ 不存在时创建软链指向 ~/.local/share/torcho-core/current/Contents/MacOS/herdr-core~，若已存在则原样保留、绝不覆盖或删除并输出提示；默认不覆盖不相关的 ~hc~ 软链。
 - 退役 ~torcho delegate~ CLI 命令：唯一派发命令是 ~torcho dispatch~（~run.delegate~ RPC 保持），基线中的示例与要求改为 ~torcho dispatch~。
@@ -28,7 +28,7 @@
 - ~DecisionTree~ 与原子认领：新增 ~orchestration/decision-tree~ 能力，固化四类型、四条静态校验规则、未决游标保持 ~Waiting~、三个确定出口、可打断的固定一行未决提示，以及旧 decision 路径与旧 ~format_version~（含 1、2、3 及已移除的 ~executions~ 镜像）的硬切替换。
 - 语义句柄：新增 ~orchestration/semantic-handles~ 能力，UUID 保持唯一主键，~<role>-<seq>~、~node-<seq>~ 与 ~needs-you-<seq>~ 句柄按类别单调分配，句柄仅在输入边界解析一次、歧义显式拒绝，模型输出并列呈现句柄与 UUID。
 - ~VERIFY~ 守卫：新增 ~orchestration/verify-guard~ 能力，进入验证与签核时绑定 Worktree 必须干净（~worktree_dirty~），记录完整提交与主题摘要，标题行为 ~[VERIFY] <handle> · <summary> · Ready for independent verifier.~，验证者 principal 必须不同于驱动者（~self_verification_denied~）。
-- 单一守护进程：新增 ~orchestration/single-core-daemon~ 能力，一个 ~torcho~ 核心守护进程以单写者 CAS 事务拥有 ~core-state.json~（~format_version = 4~），不启动第二个编排守护进程，旧表文件与不匹配格式失败关闭。
+- 单一守护进程：新增 ~orchestration/single-core-daemon~ 能力，一个 ~torcho~ 核心守护进程以单写者 CAS 事务拥有 ~core-state.json~（~format_version = 5~，含 ~sessions~ 与 ~write_scope_requests~），不启动第二个编排守护进程，旧表文件与不匹配格式失败关闭。
 
 * Non-Goals
 

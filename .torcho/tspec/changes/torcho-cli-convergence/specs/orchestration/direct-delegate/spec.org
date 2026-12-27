@@ -13,6 +13,10 @@
 - *WHEN* CLI 或直接 RPC 混用图模式参数与直传参数、省略必要的标识或程序，或者直传使用未登记的非裸 Git 工作区
 - *THEN* 请求拒绝并命名问题；未登记仓库返回 ~repo_not_registered~，上述拒绝均不创建运行、工作区、终端或租约
 
+*** Scenario: Legacy torcho delegate command is gone
+- *WHEN* 用户运行 ~torcho delegate~
+- *THEN* CLI 报告未知子命令，直传只通过 ~torcho dispatch~ 提交，不提供兼容别名或静默回退
+
 * ADDED Requirements
 
 ** Requirement: Runtime Nodes without a Task identity stay outside direct task namespace

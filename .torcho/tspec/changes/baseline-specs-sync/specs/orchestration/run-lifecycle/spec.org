@@ -3,7 +3,7 @@
 * MODIFIED Requirements
 
 ** Requirement: The run file holds one record per attempt
-守护进程 SHALL 把运行记录持久化在单一写者存储 ~core-state.json~（~format_version = 4~）的 ~runs~ 映射中，每次派发尝试一条记录，以 ~run_id~ 为键并携带 ~attempt~ 号（已移除的 ~executions~ 镜像字段以 ~format_version_mismatch~ 拒绝）。持久化 SHALL 通过核心单写者 CAS 路径在状态锁外排队与刷新，不在持有状态锁时做磁盘 IO。基线的旧 ~orchestration/runs.json~ 表文件 SHALL 退役，不再作为运行记录的事实来源。
+守护进程 SHALL 把运行记录持久化在单一写者存储 ~core-state.json~（~format_version = 5~）的 ~runs~ 映射中，每次派发尝试一条记录，以 ~run_id~ 为键并携带 ~attempt~ 号（已移除的 ~executions~ 镜像字段以 ~format_version_mismatch~ 拒绝）。持久化 SHALL 通过核心单写者 CAS 路径在状态锁外排队与刷新，不在持有状态锁时做磁盘 IO。基线的旧 ~orchestration/runs.json~ 表文件 SHALL 退役，不再作为运行记录的事实来源。
 
 *** Scenario: The record lives in the single core state
 - *WHEN* a run is admitted and the daemon saves
@@ -48,7 +48,7 @@ During ~run.delegate~ / ~torcho dispatch~, the daemon SHALL durably commit the ~
 - *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
 
 ** Requirement: The record carries the master's field list
-~Run~ SHALL 保留原有字段（包括 ~acceptance~、~parent_terminal~、~parent_exited_ms~ 与 ~handover~）与 ~park_reason~ 只在停放时出现的约束，持久化在 ~core-state.json~（~format_version = 4~）的 ~runs~ 映射中，不再使用已退役的 ~runs.json~ 文件名。~TaskRef~ SHALL 保留必填字符串 ~change~、~leaf~ 与 ~source~ 以区分 OpenSpec 与直传。所有记录 SHALL 持久化必填 ~work_role~、~claim~、~acceptance~ 与 ~history~；缺少任一当前必填字段或引用不一致的记录 SHALL 被 ~CoreStore::load~ / ~validate_runs~ 拒绝并进入恢复屏障。
+~Run~ SHALL 保留原有字段（包括 ~acceptance~、~parent_terminal~、~parent_exited_ms~ 与 ~handover~）与 ~park_reason~ 只在停放时出现的约束，持久化在 ~core-state.json~（~format_version = 5~）的 ~runs~ 映射中，不再使用已退役的 ~runs.json~ 文件名。~TaskRef~ SHALL 保留必填字符串 ~change~、~leaf~ 与 ~source~ 以区分 OpenSpec 与直传。所有记录 SHALL 持久化必填 ~work_role~、~claim~、~acceptance~ 与 ~history~；缺少任一当前必填字段或引用不一致的记录 SHALL 被 ~CoreStore::load~ / ~validate_runs~ 拒绝并进入恢复屏障。
 
 *** Scenario: A park reason exists exactly while parked
 - *WHEN* 调用方读取停放的运行记录

@@ -21,19 +21,19 @@ requirements below name them rather than repeat them.
 * Requirements
 
 ** Requirement: The run file holds one record per attempt
-The daemon SHALL persist run records in ~orchestration/runs.json~ under the
-session state directory, one record per dispatch attempt, keyed by ~run_id~ and
-carrying its ~attempt~ number. The file SHALL be written through the ordered
-writer pattern child 1 established, so a snapshot is queued under the state lock
-and no disk IO happens while that lock is held.
+守护进程 SHALL 把运行记录持久化在单一写者存储 ~core-state.json~（~format_version = 5~）的 ~runs~ 映射中，每次派发尝试一条记录，以 ~run_id~ 为键并携带 ~attempt~ 号（已移除的 ~executions~ 镜像字段以 ~format_version_mismatch~ 拒绝）。持久化 SHALL 通过核心单写者 CAS 路径在状态锁外排队与刷新，不在持有状态锁时做磁盘 IO。基线的旧 ~orchestration/runs.json~ 表文件 SHALL 退役，不再作为运行记录的事实来源。
 
-*** Scenario: The record lives in its own file
+*** Scenario: The record lives in the single core state
 - *WHEN* a run is admitted and the daemon saves
-- *THEN* ~orchestration/runs.json~ contains the record and the workspace, lease, and terminal files are unchanged by the run write
+- *THEN* ~core-state.json~ contains the record in its ~runs~ map and no separate ~runs.json~ table is written as the source of truth
 
 *** Scenario: One attempt is one record
 - *WHEN* a run is retried after a park
 - *THEN* the new attempt is a record of its own with its own ~attempt~ number, and the earlier attempt's record is not rewritten
+
+*** Scenario: The record lives in its own file
+- *WHEN* a run is admitted and the daemon saves
+- *THEN* ~core-state.json~ contains the record in its ~runs~ map and no separate run table write is required
 
 ** Requirement: The record stores no capability and no duplicated terminal fact
 The record SHALL hold no lease token and no capability digest, and no terminal
@@ -51,13 +51,7 @@ decision needs them.
 - *THEN* the record carries no exit code, signal, pid, or screen content
 
 ** Requirement: The record carries the master's field list
-=Run= SHALL 保留原有字段（包括 =acceptance=、=parent_terminal=、
-=parent_exited_ms= 和 =handover=）与 =park_reason= 只在停放时出现的约束。
-=TaskRef= SHALL 保留必填字符串 =change=、=leaf= 和 =source=，以显式来源区分
-OpenSpec 与直传。所有记录 SHALL 持久化必填 =work_role=、=claim=、=acceptance=
-和 =history=；直传记录 SHALL 保存 id 和传入的可选标题。可选的接手与标题字段在
-缺失时保持省略，读取时按当前可选字段语义加载；缺少任一当前必填字段的记录 SHALL
-被 =Table::load= 拒绝为不可读表，不回落权限词、不补默认声明、不重写旧形状。
+~Run~ SHALL 保留原有字段（包括 ~acceptance~、~parent_terminal~、~parent_exited_ms~ 与 ~handover~）与 ~park_reason~ 只在停放时出现的约束，持久化在 ~core-state.json~（~format_version = 5~）的 ~runs~ 映射中，不再使用已退役的 ~runs.json~ 文件名。~TaskRef~ SHALL 保留必填字符串 ~change~、~leaf~ 与 ~source~ 以区分 OpenSpec 与直传。所有记录 SHALL 持久化必填 ~work_role~、~claim~、~acceptance~ 与 ~history~；缺少任一当前必填字段或引用不一致的记录 SHALL 被 ~CoreStore::load~ / ~validate_runs~ 拒绝并进入恢复屏障。
 
 *** Scenario: A park reason exists exactly while parked
 - *WHEN* 调用方读取停放的运行记录
@@ -72,24 +66,24 @@ OpenSpec 与直传。所有记录 SHALL 持久化必填 =work_role=、=claim=、
 - *THEN* 运行保留准入时的命令，后续请求被拒绝并指出字段
 
 *** Scenario: Load refuses park fields that disagree with the state
-- *WHEN* =runs.json= holds a terminated record carrying =parked_from= or =park_reason=, or a parked record missing either
-- *THEN* =Table::load= treats the file as unreadable, =unreadable_tables= reports it, and no write replaces it
+- *WHEN* ~core-state.json~ 的 ~runs~ 映射持有停放字段与对应节点状态不一致的记录
+- *THEN* ~CoreStore::load~ 以恢复屏障拒绝该状态文件，不静默覆盖
 
 *** Scenario: Load refuses two live runs bound to one terminal
-- *WHEN* =runs.json= holds two non-terminal records bound to the same terminal and machine
-- *THEN* =Table::load= treats the file as unreadable rather than picking one
+- *WHEN* ~core-state.json~ 的 ~runs~ 映射持有两条绑定到同一终端与机器的非终态记录
+- *THEN* ~CoreStore::load~ / ~validate_runs~ 拒绝该状态文件而不是任选一条
 
 *** Scenario: Rounds are bounded like history
 - *WHEN* a long-lived run records more than 32 ended turns
 - *THEN* the record keeps the 32 newest rounds and the file stays bounded
 
 *** Scenario: Load refuses records missing current required fields
-- *WHEN* =runs.json= holds a record without =work_role=, =claim=, =task.source=, =acceptance=, or =history=
-- *THEN* =Table::load= treats the file as unreadable, =unreadable_tables= reports it, and no write replaces it
+- *WHEN* ~core-state.json~ 的 ~runs~ 映射持有缺少 ~work_role~、~claim~、~task.source~、~acceptance~ 或 ~history~ 的记录
+- *THEN* ~CoreStore::load~ 将其拒绝并进入恢复屏障，不回落权限词、不补默认声明、不重写旧形状
 
 *** Scenario: Optional current fields may be omitted
-- *WHEN* =runs.json= holds a current record with omitted optional handover, title, or claim-position fields
-- *THEN* the record loads clean, the optional fields read as absent, and a rewritten snapshot keeps them omitted
+- *WHEN* ~core-state.json~ 的 ~runs~ 映射持有省略可选接手、标题或声明位置字段的当前记录
+- *THEN* 记录正常加载，可选字段读作缺失，重序列化后保持省略
 
 ** Requirement: Transition history is bounded to the last 32 edges
 The record SHALL keep a transition history of at most 32 edges, each edge naming
@@ -449,11 +443,7 @@ belongs to. The worker SHALL NOT be required to call any reporting command.
 - *THEN* the trailing output is persisted atomically to ~reports/<run_id>-<attempt>.txt~ outside ~Core.state~ and recorded as ~preserved~ before the run closes ~Terminated(orphaned)~
 
 ** Requirement: A verified run needs both the exit fact and passed acceptance
-Verification SHALL require the confirmed exit fact and the passed acceptance
-commands of that attempt. A zero exit code with a failing acceptance command
-SHALL NOT verify a run, and passing acceptance with an unconfirmed exit SHALL NOT
-verify a run. The failing command with its code, or the missing exit fact, SHALL
-be reported. A report disposition SHALL change no state.
+验证 SHALL 要求该尝试已确认退出事实且验收命令通过。进入验证与签核还 SHALL 要求绑定 Worktree 干净（脏文件返回 ~worktree_dirty~）且验证者 principal 不同于驱动者（~self_verification_denied~）。失败命令与退出码、缺失退出事实或守卫拒绝 SHALL 被报告；报告处置不改变状态。
 
 *** Scenario: Zero exit with failing acceptance is not verified
 - *WHEN* the worker exits zero and a declared acceptance command exits non-zero
@@ -463,20 +453,13 @@ be reported. A report disposition SHALL change no state.
 - *WHEN* acceptance commands pass while the terminal record carries no confirmed exit
 - *THEN* the run is not verified and the missing exit fact is named
 
+*** Scenario: Dirty worktree or self verification blocks the transition
+- *WHEN* a run with uncommitted files or an identical driver/verifier principal attempts to enter verified
+- *THEN* the guard refuses with ~worktree_dirty~ or ~self_verification_denied~ and the run does not complete
+
 *** Scenario: Reporting cannot verify a settled run
 - *WHEN* a preserved report is recorded for a settled run whose acceptance has not passed
 - *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
-
-** Requirement: The surface is eleven methods and eleven flat verbs
-The run surface SHALL be reachable through ~run.delegate~, ~run.list~,
-~run.get~, ~run.wait~, ~run.kill~, ~run.reap~, ~run.close~, ~run.resume~,
-~run.decide~, ~run.report~, and ~run.recover~, and through the flat verbs
-~delegate~, ~ls~, ~get~, ~wait~, ~kill~, ~reap~, ~close~, ~resume~, ~decide~,
-~report~, and ~recover~.
-
-*** Scenario: The mapping is one to one
-- *WHEN* the verb table in this change's ~design.org~ is read
-- *THEN* each verb maps to exactly one method name of the list above and each method has exactly one verb
 
 ** Requirement: Run is not a verb and this child registers nothing
 ~run~ SHALL NOT be a verb, because ~hc run~ already starts a terminal with an
@@ -636,19 +619,15 @@ handover metadata, and enter the pending-handover view.
 - *THEN* ~parent_exited_ms~ is persisted on the child run before ~Job::Orphaned~ kills the child terminal
 
 ** Requirement: Admitted record is durable before workspace creation or terminal spawn
-During ~run.delegate~, the daemon SHALL enqueue ~save_dirty~ and await durable
-~flush_saved~ of the ~Admitted~ run record outside ~Core.state~ lock strictly
-before creating any git worktree or starting any terminal. A failure to flush
-~Admitted~ SHALL abort delegation before any workspace or terminal side effect
-occurs.
+During ~run.delegate~ / ~torcho dispatch~, the daemon SHALL durably commit the ~Admitted~ run record in the single-writer core state strictly before creating any git worktree or starting any terminal. A failure to flush ~Admitted~ SHALL abort delegation before any workspace or terminal side effect occurs.
 
 *** Scenario: Admitted flush completes before provisioning begins
-- *WHEN* a leaf is admitted during ~run.delegate~
-- *THEN* ~orchestration/runs.json~ on disk already contains the ~Admitted~ record before ~git worktree add~ or ~terminal.run~ begins
+- *WHEN* a leaf is admitted during ~torcho dispatch~
+- *THEN* ~core-state.json~ on disk already contains the ~Admitted~ record before ~git worktree add~ or ~terminal.run~ begins
 
 *** Scenario: Failed Admitted flush prevents worktree creation and terminal start
 - *WHEN* flushing the newly inserted ~Admitted~ record fails
-- *THEN* ~run.delegate~ returns ~unavailable~ without creating a worktree directory or spawning a terminal
+- *THEN* dispatch returns ~unavailable~ without creating a worktree directory or spawning a terminal
 
 ** Requirement: Direct runs retain the existing acceptance semantics
 直传验收 SHALL 留空或按顺序记录所给命令，准入后保持不可变。空集合 SHALL 在
@@ -676,3 +655,14 @@ occurs.
 *** Scenario: Refused handover leaves its predecessor and audit unchanged
 - *WHEN* 直传接手的声明不合法、与其他运行冲突，或目标工作区有活跃或阻塞写租约
 - *THEN* 请求拒绝，前任声明及接手标记不变，且没有后继的声明变更审计
+
+** Requirement: Dispatch runtime Nodes and commands use the existing Node lifecycle
+~torcho dispatch~ 的单任务与批量项 SHALL 在既有 ~Node~ 生命周期（~pending~、~ready~、~active~、~waiting~、~verifying~、~completed~、~failed~、~cancelled~）中运行。确定性命令目标 SHALL NOT 创建 ~Agent~；观察到退出码 ~0~ 时写入非空确定性回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~，非零退出、启动失败、超时或取消沿既有失败或取消转换进入 ~Failed~ 或 ~Cancelled~，不伪造成功或退出码。
+
+*** Scenario: Zero-exit command node enters Verifying
+- *WHEN* a command dispatch target is observed exiting with code zero
+- *THEN* the node records a non-empty deterministic receipt and enters ~Verifying~ without creating an Agent
+
+*** Scenario: Non-zero or canceled command node takes its terminal path
+- *WHEN* a command dispatch target exits non-zero or is canceled
+- *THEN* the node enters ~Failed~ or ~Cancelled~ with the observed exit fact or cancellation reason, never ~Completed~

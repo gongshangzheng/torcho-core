@@ -10,6 +10,18 @@ SHALL be treated as declaring the whole repository and SHALL conflict with
 every other leaf.
 无 ~:FILES:~ 的叶子 SHALL 只能被 ~write_scope~ 为整个仓库的 Agent 认领；~write_scope~ 为模式集合或空集的 Agent 认领它时 SHALL 以 ~write_scope_out_of_scope~ 挂起。
 
+*** Scenario: Missing leaf scope declares no write domain
+- *WHEN* a ready leaf declares no ~:FILES:~ entries
+- *THEN* it is reported with no write-domain conflict against any non-terminal run or other ready leaf, and only its ~:RESOURCES:~ tokens can serialize it
+
+*** Scenario: An unprovable leaf scope conflicts with everything
+- *WHEN* a declared ~:FILES:~ entry is absolute, leaves the repository root, or contains an exclusion marker
+- *THEN* the leaf's whole scope is reported as unprovable and it conflicts with every other leaf
+
+*** Scenario: Direct task without write scope is refused
+- *WHEN* a direct selection declares neither ~files~ nor ~whole_repository~, or declares both
+- *THEN* admission refuses with ~invalid_params~ before creating any run, worktree, or reservation
+
 *** Scenario: Missing scope declares no write domain
 - *WHEN* a ready leaf declares no ~:FILES:~ entries
 - *THEN* it is reported with no write-domain conflict against any non-terminal run or other ready leaf, and only its ~:RESOURCES:~ tokens can serialize it
