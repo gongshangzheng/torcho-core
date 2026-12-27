@@ -1359,6 +1359,10 @@
         ],
         "type": "object"
       },
+      "BoardId": {
+        "description": "A board identifier: a plain `[A-Za-z0-9][A-Za-z0-9._-]*` name without\n`..`. It is the value type shared by `Group.board_id` and `Board.board_id`.",
+        "type": "string"
+      },
       "ChainProgressView": {
         "properties": {
           "complete": {
@@ -1646,6 +1650,14 @@
         ],
         "type": "object"
       },
+      "ConfirmationStatus": {
+        "enum": [
+          "active",
+          "expired",
+          "consumed"
+        ],
+        "type": "string"
+      },
       "ConflictPair": {
         "properties": {
           "generation": {
@@ -1684,6 +1696,253 @@
           "generation",
           "intersection",
           "uncertain"
+        ],
+        "type": "object"
+      },
+      "ConversationItemView": {
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "board_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locator": {
+            "type": "string"
+          },
+          "matched_terms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "thread_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "ts_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "turn_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "locator",
+          "snippet",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "ConversationSearchResult": {
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationItemView"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "source_version": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "source",
+          "target",
+          "source_version",
+          "items",
+          "has_more"
+        ],
+        "type": "object"
+      },
+      "ConversationShowItem": {
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "board_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locator": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "thread_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "ts_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "turn_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "locator",
+          "body",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "ConversationShowResult": {
+        "properties": {
+          "after": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationItemView"
+            },
+            "type": "array"
+          },
+          "before": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationItemView"
+            },
+            "type": "array"
+          },
+          "item": {
+            "$ref": "#/components/schemas/ConversationShowItem"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "source_version": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "truncated_after": {
+            "type": "boolean"
+          },
+          "truncated_before": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scope",
+          "source",
+          "target",
+          "source_version",
+          "item",
+          "truncated_before",
+          "truncated_after"
         ],
         "type": "object"
       },
@@ -2522,6 +2781,17 @@
               "string",
               "null"
             ]
+          },
+          "board_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Immutable owning-board reference; the Group class owns `board_id` as\na typed attribute. Legacy rows without it stay unresolved rather than\nbeing guessed from titles, `history_ref`, or member sets."
           },
           "group_uuid": {
             "type": "string"
@@ -4296,6 +4566,60 @@
           }
         ]
       },
+      "NodeAttentionResult": {
+        "properties": {
+          "node_state": {
+            "$ref": "#/components/schemas/NodeState"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "pause_records": {
+            "items": {
+              "$ref": "#/components/schemas/PauseRecord"
+            },
+            "type": "array"
+          },
+          "release_records": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseRecord"
+            },
+            "type": "array"
+          },
+          "wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeWaitInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wake_payloads": {
+            "items": {
+              "$ref": "#/components/schemas/WakePayload"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "node_uuid",
+          "node_state"
+        ],
+        "type": "object"
+      },
+      "NodeConfirmScopeResult": {
+        "properties": {
+          "confirmation": {
+            "$ref": "#/components/schemas/ScopeConfirmation"
+          }
+        },
+        "required": [
+          "confirmation"
+        ],
+        "type": "object"
+      },
       "NodeGraphCommandView": {
         "properties": {
           "duration_ms": {
@@ -4511,6 +4835,44 @@
         ],
         "type": "string"
       },
+      "NodeWaitInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "needs_you_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_event": {
+            "type": "string"
+          },
+          "resume_state": {
+            "$ref": "#/components/schemas/ResumeState"
+          },
+          "return_point": {
+            "type": "string"
+          },
+          "wait_cause": {
+            "$ref": "#/components/schemas/WaitReason"
+          },
+          "wait_detail": {
+            "type": "string"
+          },
+          "wait_owner": {
+            "$ref": "#/components/schemas/WaitOwner"
+          }
+        },
+        "required": [
+          "wait_cause",
+          "wait_detail",
+          "wait_owner",
+          "release_event",
+          "return_point",
+          "resume_state"
+        ],
+        "type": "object"
+      },
       "NotificationChannel": {
         "enum": [
           "first_task_message",
@@ -4542,6 +4904,51 @@
           "recipient_task",
           "channel",
           "body"
+        ],
+        "type": "object"
+      },
+      "PauseKind": {
+        "enum": [
+          "human_pause",
+          "requirements_changed"
+        ],
+        "type": "string"
+      },
+      "PauseRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/PauseKind"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/WaitOwner"
+          },
+          "recorded_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "resume_state": {
+            "$ref": "#/components/schemas/ResumeState"
+          },
+          "wait_detail": {
+            "type": "string"
+          },
+          "wait_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "node_uuid",
+          "wait_id",
+          "principal",
+          "wait_detail",
+          "resume_state",
+          "recorded_ms"
         ],
         "type": "object"
       },
@@ -5216,6 +5623,43 @@
         ],
         "type": "object"
       },
+      "ReleaseKind": {
+        "enum": [
+          "info_supplied",
+          "signoff_granted",
+          "signoff_rejected",
+          "scope_confirmed",
+          "authority_consumed",
+          "resumed"
+        ],
+        "type": "string"
+      },
+      "ReleaseRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/ReleaseKind"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/WaitOwner"
+          },
+          "recorded_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wait_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "principal",
+          "wait_id",
+          "recorded_ms"
+        ],
+        "type": "object"
+      },
       "RemoveResult": {
         "properties": {
           "removed": {
@@ -5251,6 +5695,15 @@
           "registered_ms"
         ],
         "type": "object"
+      },
+      "ResumeState": {
+        "enum": [
+          "pending",
+          "ready",
+          "active",
+          "verifying"
+        ],
+        "type": "string"
       },
       "ReuseCandidateView": {
         "properties": {
@@ -6106,8 +6559,20 @@
             ]
           },
           "park_reason": true,
+          "pause_records": {
+            "items": {
+              "$ref": "#/components/schemas/PauseRecord"
+            },
+            "type": "array"
+          },
           "reclaim_policy": {
             "type": "string"
+          },
+          "release_records": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseRecord"
+            },
+            "type": "array"
           },
           "report_location": {
             "type": [
@@ -6232,6 +6697,12 @@
               "null"
             ]
           },
+          "wake_payloads": {
+            "items": {
+              "$ref": "#/components/schemas/WakePayload"
+            },
+            "type": "array"
+          },
           "work_role": {
             "type": "string"
           },
@@ -6347,6 +6818,62 @@
           "handed_off_to"
         ],
         "type": "string"
+      },
+      "ScopeConfirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "confirmer": {
+            "$ref": "#/components/schemas/WaitOwner"
+          },
+          "consumed_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expired_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expires_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "scope_version": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConfirmationStatus"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "node_uuid",
+          "scope_version",
+          "confirmer",
+          "confirmed_ms",
+          "expires_at_ms",
+          "status"
+        ],
+        "type": "object"
       },
       "ScopeEntry": {
         "oneOf": [
@@ -7556,6 +8083,7 @@
       },
       "VerifierDispatchBinding": {
         "additionalProperties": false,
+        "description": "Input supplied only by the trusted tspec submit service above the RPC\nboundary. Every field is validated against the staged execution and verify\nRuns before the assignment is committed with admission.",
         "properties": {
           "assignment_key": {
             "type": "string"
@@ -7590,6 +8118,22 @@
           "criterion_ids"
         ],
         "type": "object"
+      },
+      "WaitOwner": {
+        "pattern": "^(?:human:.+|agent:.+|parent|authority)$",
+        "type": "string"
+      },
+      "WaitReason": {
+        "description": "Node waiting reason; callers record a typed, closed set of causes.",
+        "enum": [
+          "needs_authority",
+          "decision_pending",
+          "needs_info",
+          "needs_signoff",
+          "paused_by_human",
+          "orphaned_observed"
+        ],
+        "type": "string"
       },
       "WaitResult": {
         "properties": {
@@ -7729,6 +8273,115 @@
           "wait_mentions_only",
           "unread_seqs",
           "unread_mentions"
+        ],
+        "type": "object"
+      },
+      "WakeDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/WakeOption"
+            },
+            "type": "array"
+          },
+          "question": {
+            "type": "string"
+          },
+          "recommendation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "basis",
+          "options",
+          "recommendation",
+          "impact"
+        ],
+        "type": "object"
+      },
+      "WakeEventKind": {
+        "enum": [
+          "decision",
+          "authority",
+          "info",
+          "signoff"
+        ],
+        "type": "string"
+      },
+      "WakeOption": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "impact"
+        ],
+        "type": "object"
+      },
+      "WakePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WakeEventKind"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/WakeOption"
+            },
+            "type": "array"
+          },
+          "question": {
+            "type": "string"
+          },
+          "recommendation": {
+            "type": "string"
+          },
+          "recorded_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wake_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "wake_id",
+          "node_uuid",
+          "kind",
+          "question",
+          "basis",
+          "options",
+          "recommendation",
+          "impact",
+          "recorded_ms"
         ],
         "type": "object"
       },
@@ -13703,7 +14356,6 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/VerifierDispatchBinding"
             },
-            "default": {},
             "description": "RPC-only trusted-submit verifier bindings keyed by task key.",
             "type": "object"
           }
@@ -15376,11 +16028,11 @@
           }
         },
         {
-          "description": "Optional display description for the Group.",
+          "description": "Refused on join: group.create is the only Board creation entry point.",
           "name": "description",
           "required": false,
           "schema": {
-            "description": "Optional display description for the Group.",
+            "description": "Refused on join: group.create is the only Board creation entry point.",
             "type": [
               "string",
               "null"
@@ -15407,11 +16059,11 @@
           }
         },
         {
-          "description": "Group owner agent UUID (required when creating a new Group).",
+          "description": "Refused on join: group.create is the only Board creation entry point.",
           "name": "owner_agent_uuid",
           "required": false,
           "schema": {
-            "description": "Group owner agent UUID (required when creating a new Group).",
+            "description": "Refused on join: group.create is the only Board creation entry point.",
             "type": [
               "string",
               "null"
@@ -15477,11 +16129,11 @@
           }
         },
         {
-          "description": "Non-empty display title (required when creating a new Group).",
+          "description": "Refused on join: group.create is the only Board creation entry point.",
           "name": "title",
           "required": false,
           "schema": {
-            "description": "Non-empty display title (required when creating a new Group).",
+            "description": "Refused on join: group.create is the only Board creation entry point.",
             "type": [
               "string",
               "null"
@@ -17791,6 +18443,686 @@
       }
     },
     {
+      "description": "Pause a non-terminal node through HumanPause, recording the typed human owner and resume state. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "node.pause",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "reason",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Human initiator recorded as `wait_owner`, as `human:<id>`.",
+          "name": "wait_owner",
+          "required": true,
+          "schema": {
+            "description": "Human initiator recorded as `wait_owner`, as `human:<id>`.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/NodeAttentionResult"
+        }
+      }
+    },
+    {
+      "description": "Record a human requirements-change pause on a node, preserving its resume state and append-only audit record. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "node.requirements_changed",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "detail",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Human initiator recorded as `wait_owner`, as `human:<id>`.",
+          "name": "wait_owner",
+          "required": true,
+          "schema": {
+            "description": "Human initiator recorded as `wait_owner`, as `human:<id>`.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/NodeAttentionResult"
+        }
+      }
+    },
+    {
+      "description": "Park a Ready, Active, or Verifying node in Waiting with a typed wait cause, typed owner, resume state, and optional five-field wake payload. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "node.block",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "return_point",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "wait_cause",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/WaitReason"
+          }
+        },
+        {
+          "name": "wait_detail",
+          "required": false,
+          "schema": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Typed wait owner, as `human:<id>`, `agent:<uuid>`, `parent`, or `authority`.",
+          "name": "wait_owner",
+          "required": true,
+          "schema": {
+            "description": "Typed wait owner, as `human:<id>`, `agent:<uuid>`, `parent`, or `authority`.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "wake",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WakeDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/NodeAttentionResult"
+        }
+      }
+    },
+    {
+      "description": "Record an append-only human scope confirmation token for a paused node; a newer scope version expires older active confirmations. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "node.confirm_scope",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Human confirmer, as `human:<id>`.",
+          "name": "confirmer",
+          "required": true,
+          "schema": {
+            "description": "Human confirmer, as `human:<id>`.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "expires_at_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "scope_version",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/NodeConfirmScopeResult"
+        }
+      }
+    },
+    {
+      "description": "Resume a paused node after revalidating its matching release evidence; expired or consumed confirmation tokens are rejected explicitly. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "confirmation_expired"
+          },
+          "message": "confirmation_expired"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "confirmation_not_found"
+          },
+          "message": "confirmation_not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "node.resume",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "confirmation_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/NodeAttentionResult"
+        }
+      }
+    },
+    {
+      "description": "Append an authorization release record for a node wait without changing node state. Resumed and scope-confirmed records are machine-written. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "self_verification_denied"
+          },
+          "message": "self_verification_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "node.record_release",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "event",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "now_ms",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Principal recorded on the append-only release record, as `human:<id>` or `agent:<uuid>`.",
+          "name": "principal",
+          "required": true,
+          "schema": {
+            "description": "Principal recorded on the append-only release record, as `human:<id>` or `agent:<uuid>`.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/NodeAttentionResult"
+        }
+      }
+    },
+    {
       "description": "Create a mode-bound Group; claim_board and best_of_n require an objective acceptance_gate. Requires coordinator credentials.",
       "errors": [
         {
@@ -17900,6 +19232,507 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/GroupView"
+        }
+      }
+    },
+    {
+      "description": "Search a group Board or a verified Codex subagent conversation. Read-only, scope-specific filters, compact summaries, stable locators and bound cursors.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unresolved"
+          },
+          "message": "unresolved"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_binding"
+          },
+          "message": "invalid_binding"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unsupported"
+          },
+          "message": "unsupported"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "historical_read_denied"
+          },
+          "message": "historical_read_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "stale_cursor"
+          },
+          "message": "stale_cursor"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "incomplete"
+          },
+          "message": "incomplete"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "orchestration.conversation.search",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Message author (group scope only).",
+          "name": "author",
+          "required": false,
+          "schema": {
+            "description": "Message author (group scope only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Opaque cursor returned by a previous page of the same query.",
+          "name": "cursor",
+          "required": false,
+          "schema": {
+            "description": "Opaque cursor returned by a previous page of the same query.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Explicit audited grant allowing reads at or before the member's `joined_seq`.",
+          "name": "historical_read_grant",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Explicit audited grant allowing reads at or before the member's `joined_seq`.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Message kind (group scope only).",
+          "name": "kind",
+          "required": false,
+          "schema": {
+            "description": "Message kind (group scope only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Page size, 1 through 100.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 20,
+            "description": "Page size, 1 through 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Group member author (group scope only).",
+          "name": "member",
+          "required": false,
+          "schema": {
+            "description": "Group member author (group scope only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Ordering: `desc` (default) or `asc`.",
+          "name": "order",
+          "required": false,
+          "schema": {
+            "default": "desc",
+            "description": "Ordering: `desc` (default) or `asc`.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Local lexical query; whitespace-separated terms are all required.",
+          "name": "query",
+          "required": false,
+          "schema": {
+            "description": "Local lexical query; whitespace-separated terms are all required.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Message role (subagent scope only: user or assistant).",
+          "name": "role",
+          "required": false,
+          "schema": {
+            "description": "Message role (subagent scope only: user or assistant).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Explicit scope: `group` or `subagent`.",
+          "name": "scope",
+          "required": true,
+          "schema": {
+            "description": "Explicit scope: `group` or `subagent`.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Source filter: group accepts `group`, subagent accepts `codex`.",
+          "name": "source",
+          "required": false,
+          "schema": {
+            "description": "Source filter: group accepts `group`, subagent accepts `codex`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Stable target: group UUID, board id, agent UUID, or agent handle.",
+          "name": "target",
+          "required": true,
+          "schema": {
+            "description": "Stable target: group UUID, board id, agent UUID, or agent handle.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Inclusive upper bound in Unix milliseconds.",
+          "name": "time_end_ms",
+          "required": false,
+          "schema": {
+            "description": "Inclusive upper bound in Unix milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Inclusive lower bound in Unix milliseconds.",
+          "name": "time_start_ms",
+          "required": false,
+          "schema": {
+            "description": "Inclusive lower bound in Unix milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ConversationSearchResult"
+        }
+      }
+    },
+    {
+      "description": "Read one conversation locator's original body with optional bounded before/after context. Read-only and scope-specific.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unresolved"
+          },
+          "message": "unresolved"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_binding"
+          },
+          "message": "invalid_binding"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unsupported"
+          },
+          "message": "unsupported"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "historical_read_denied"
+          },
+          "message": "historical_read_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_locator"
+          },
+          "message": "invalid_locator"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "incomplete"
+          },
+          "message": "incomplete"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "orchestration.conversation.show",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Number of following messages to include (0 through 50).",
+          "name": "after",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "description": "Number of following messages to include (0 through 50).",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Number of preceding messages to include (0 through 50).",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "description": "Number of preceding messages to include (0 through 50).",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Do not summarize adjacent context bodies locally.",
+          "name": "full",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Do not summarize adjacent context bodies locally.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Explicit audited grant allowing reads at or before the member's `joined_seq`.",
+          "name": "historical_read_grant",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Explicit audited grant allowing reads at or before the member's `joined_seq`.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Stable locator returned by conversation search.",
+          "name": "locator",
+          "required": true,
+          "schema": {
+            "description": "Stable locator returned by conversation search.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Explicit scope: `group` or `subagent`.",
+          "name": "scope",
+          "required": true,
+          "schema": {
+            "description": "Explicit scope: `group` or `subagent`.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Stable target: group UUID, board id, agent UUID, or agent handle.",
+          "name": "target",
+          "required": true,
+          "schema": {
+            "description": "Stable target: group UUID, board id, agent UUID, or agent handle.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/ConversationShowResult"
         }
       }
     },

@@ -106,7 +106,7 @@ fn group_selection_filters_then_orders_stably() {
     let selected = select_group_messages(&messages, &query);
     assert_eq!(selected.iter().map(|message| message.seq).collect::<Vec<_>>(), vec![1]);
 
-    let mut query = query();
+    let mut query = self::query();
     query.kind = Some("note".into());
     query.order = Order::Ascending;
     let selected = select_group_messages(&messages, &query);

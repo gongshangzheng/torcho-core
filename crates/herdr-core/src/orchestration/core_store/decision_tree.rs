@@ -342,7 +342,7 @@ impl CoreStore {
                 )?;
                 if let Some(wait) = released_wait {
                     self.push_release_record(
-                        node.node_uuid.clone(),
+                        &node.node_uuid,
                         ReleaseRecord {
                             event: ReleaseKind::Resumed,
                             principal: wait.wait_owner.clone(),
@@ -365,7 +365,7 @@ impl CoreStore {
                 )?;
                 if let Some(wait) = released_wait {
                     self.push_release_record(
-                        node.node_uuid.clone(),
+                        &node.node_uuid,
                         ReleaseRecord {
                             event: ReleaseKind::Resumed,
                             principal: wait.wait_owner.clone(),

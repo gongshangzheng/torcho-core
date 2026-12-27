@@ -1024,7 +1024,7 @@ pub(super) async fn launch_for_item(
         size: None,
         display: None,
         name: Some(super::super::role_mount::terminal_name(work_role, &agent_uuid)),
-        cwd: Some(workspace_path),
+        cwd: Some(workspace_path.clone()),
         on: None,
         env,
         labels,

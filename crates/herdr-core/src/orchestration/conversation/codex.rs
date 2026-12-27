@@ -303,6 +303,7 @@ pub fn verify_session_ref(session: &SessionRef) -> Result<VerifiedSession, RpcEr
     })
 }
 
+#[derive(Debug)]
 pub struct VerifiedSession {
     pub thread_id: String,
     pub provider: String,

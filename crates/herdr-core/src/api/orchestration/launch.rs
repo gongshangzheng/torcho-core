@@ -92,6 +92,7 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
         );
     }
     let sandbox_plan = item.role.sandbox_plan.clone();
+    let has_sandbox_plan = sandbox_plan.is_some();
     let spawned =
         terminal_run_preallocated(core, item.run_params, item.role, reserved_id, item.ephemeral_env).await;
     let mut st = core.lock();
@@ -235,7 +236,7 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
         };
         agent.revision = agent.revision.saturating_add(1);
     } else if outcome == BatchItemState::Failed
-        && sandbox_plan.is_some()
+        && has_sandbox_plan
         && let Some(agent_uuid) = item.agent_uuid.as_deref()
         && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(agent_uuid)
     {

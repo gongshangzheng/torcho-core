@@ -73,7 +73,7 @@ fn seed_group(s: &Session, group: &str) -> String {
 
 /// Board messages live under the generated board_id; find the Board by its
 /// owning Group.
-fn board<'a>(stored: &'a Value, group: &str) -> &'a Value {
+fn stored_board<'a>(stored: &'a Value, group: &str) -> &'a Value {
     stored["boards"]
         .as_object()
         .and_then(|boards| boards.values().find(|board| board["group_uuid"] == group))
@@ -175,8 +175,8 @@ fn roster_join_state_killed_and_restart_persistence() {
     }
 
     let stored = stored_swarm(&s);
-    assert_eq!(board(&stored, "team")["members"][0]["name"], "writer-a");
-    assert_eq!(board(&stored, "team")["members"][0]["state"], "killed");
+    assert_eq!(stored_board(&stored, "team")["members"][0]["name"], "writer-a");
+    assert_eq!(stored_board(&stored, "team")["members"][0]["state"], "killed");
 
     s.json(&["server", "stop"]);
     wait_until("core stops", || !s.connect_ok());
@@ -253,7 +253,7 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_authority() {
         read_text(&s, &terminal)
             .contains(&format!("[swarm] board {board} #1 from writer-a for @verifier"))
     });
-    assert_eq!(board(&stored_swarm(&s), "team")["messages"][0]["seq"], 1);
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["messages"][0]["seq"], 1);
 
     let broadcast = torcho_json(
         &s,
@@ -274,7 +274,7 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_authority() {
     assert_eq!(quiet["targets"], json!([]));
     assert_eq!(quiet["deliveries"], json!([]));
     assert_eq!(quiet["needs_authority"], false);
-    assert_eq!(board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 3);
 
     std::fs::write(s.root.join("worker-body.txt"), "worker progress\n").unwrap();
     let worker_post = torcho_worker(
@@ -298,7 +298,7 @@ fn post_persists_first_wakes_mentions_and_keeps_all_off_needs_authority() {
     assert_eq!(killed["deliveries"][0]["reason"], "member_killed");
     assert_eq!(killed["needs_authority"], true);
     assert_eq!(killed["authority_domain"], "project_authority");
-    assert_eq!(board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 5);
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 5);
 }
 
 #[test]
@@ -592,7 +592,7 @@ fn monitor_is_read_only_unless_wake_and_wakes_only_one_target() {
     assert_eq!(nudge["deliveries"][0]["member"], "verifier");
     assert_eq!(nudge["deliveries"][0]["status"], "delivered");
     assert_eq!(nudge["deliveries"][0]["explicit"], true);
-    assert_eq!(board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 2);
     wait_until("only the target received the reminder", || {
         read_text(&s, &verifier_term)
             .contains(&format!("[swarm] board {board} #2 from swarm-monitor for @verifier"))
@@ -604,7 +604,7 @@ fn monitor_is_read_only_unless_wake_and_wakes_only_one_target() {
     assert_eq!(healthy["stalled"], false);
     assert_eq!(healthy["reason"], "active_members");
     assert!(healthy.get("nudge").is_none());
-    assert_eq!(board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 2);
 
     torcho_json(&s, &["group", "state", &board, "verifier", "stopped"]);
     let idle = torcho_json(&s, &["group", "monitor", &board, "--idle-seconds", "0", "--wake", "--worktree", "/wt"]);
@@ -615,7 +615,7 @@ fn monitor_is_read_only_unless_wake_and_wakes_only_one_target() {
     assert_eq!(idle["nudge"]["message"]["seq"], 3);
     assert_eq!(idle["nudge"]["deliveries"][0]["member"], "coordinator");
     assert_eq!(idle["nudge"]["deliveries"][0]["status"], "delivered");
-    assert_eq!(board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["messages"].as_array().unwrap().len(), 3);
     wait_until("idle reminder reaches only the suggested target", || {
         read_text(&s, &coordinator_term)
             .contains(&format!("[swarm] board {board} #3 from swarm-monitor for @coordinator"))
@@ -690,7 +690,7 @@ fn concurrent_processes_join_and_post_are_serialized_by_the_core_writer() {
     seqs.sort();
     assert_eq!(seqs, (1..=8).collect::<Vec<_>>());
     let stored = stored_swarm(&s);
-    let messages = board(&stored, "team")["messages"].as_array().unwrap();
+    let messages = stored_board(&stored, "team")["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 8);
     let mut stored_seqs: Vec<u64> = messages.iter().map(|message| message["seq"].as_u64().unwrap()).collect();
     stored_seqs.sort();
@@ -712,7 +712,7 @@ fn wait_observes_only_commits_and_retry_commit_cannot_be_lost() {
         .unwrap();
     wait_roster(&s, &board_durable, "reader", "waiting", Some(0));
     let path = s.root.join("state/herdr-core/test/orchestration/swarm.json");
-    wait_until("wait cursor is committed", || board(&stored_swarm(&s), "durable")["members"][0]["wait_cursor"] == 0);
+    wait_until("wait cursor is committed", || stored_board(&stored_swarm(&s), "durable")["members"][0]["wait_cursor"] == 0);
     std::fs::rename(&path, path.with_extension("before")).unwrap();
     std::fs::create_dir(&path).unwrap();
     let failed = torcho_error(&s, &["group", "send", &board_durable, "--author", "writer", "--body", "@reader durable"]);
@@ -725,7 +725,7 @@ fn wait_observes_only_commits_and_retry_commit_cannot_be_lost() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["matched_seqs"], json!([1]));
-    assert_eq!(board(&stored_swarm(&s), "durable")["messages"][0]["body"], "@reader durable");
+    assert_eq!(stored_board(&stored_swarm(&s), "durable")["messages"][0]["body"], "@reader durable");
     assert!(!read_text(&s, &terminal).contains("[swarm]"), "retrying storage must not retry terminal delivery");
 }
 
@@ -741,7 +741,7 @@ fn group_metadata_and_joined_seq_enforce_pre_join_history_denial() {
     let created = torcho_json(&s, &["group", "join", &board_meta, "--name", "lead"]);
     assert_eq!(created["member"]["joined_seq"], 0);
     let stored = stored_swarm(&s);
-    let board_meta_record = board(&stored, "meta");
+    let board_meta_record = stored_board(&stored, "meta");
     assert_eq!(board_meta_record["group_uuid"], "meta");
     assert_eq!(board_meta_record["owner_agent_uuid"], "owner");
     assert_eq!(board_meta_record["group_state"], "active");
@@ -801,6 +801,6 @@ fn group_create_is_the_only_board_creation_entry_point() {
     assert_eq!(again["group"]["board_id"], board);
     let stored = stored_swarm(&s);
     assert_eq!(stored["boards"].as_object().unwrap().len(), 1);
-    assert_eq!(board(&stored, "team")["group_uuid"], "team");
+    assert_eq!(stored_board(&stored, "team")["group_uuid"], "team");
     assert_eq!(stored["boards"][board.as_str()]["board_id"], board);
 }

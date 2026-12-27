@@ -754,7 +754,7 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         size: None,
         display: None,
         name: Some(super::role_mount::terminal_name(work_role, agent_uuid)),
-        cwd: Some(workspace_path),
+        cwd: Some(workspace_path.clone()),
         on: None,
         env,
         labels,
