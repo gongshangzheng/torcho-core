@@ -77,10 +77,10 @@ pub struct Tables {
     core_error: Option<crate::rpc::RpcError>,
     files: Option<Files>,
     dir: Option<std::path::PathBuf>,
+    machine_id: String,
 }
 
 struct Files {
-    workspaces: persistence::Writer,
     swarm: persistence::Writer,
 }
 
@@ -99,6 +99,7 @@ impl Default for Tables {
             core_error: None,
             files: None,
             dir: None,
+            machine_id: "local".into(),
         }
     }
 }
@@ -108,16 +109,23 @@ impl Tables {
         let dir = state.join(DIR);
         std::fs::create_dir_all(&dir)?;
         let files = Files {
-            workspaces: persistence::Writer::new(dir.join(workspace::FILE))?,
             swarm: persistence::Writer::new(dir.join(swarm::FILE))?,
         };
         let (core, core_error) = match core_store::CoreStore::load(&dir) {
-            Ok(store) => (store, None),
+            Ok(store) => match store.check_worktree_references() {
+                Ok(()) => (store, None),
+                Err(err) => (core_store::CoreStore::empty(), Some(err)),
+            },
             Err(err) => (core_store::CoreStore::empty(), Some(err)),
+        };
+        let receipts_path = dir.join(workspace::RECEIPTS_FILE);
+        let workspaces = match &core_error {
+            None => workspace::Table::from_core_store(&core, receipts_path),
+            Some(err) => workspace::Table::unreadable_with(err.message.clone(), receipts_path),
         };
         let startup_error = core_error.as_ref().map(|e| e.message.clone());
         Ok(Tables {
-            workspaces: workspace::Table::load(&dir.join(workspace::FILE)),
+            workspaces,
             core,
             swarm: swarm::Table::load(&dir.join(swarm::FILE)),
             merge_locks: std::sync::Arc::new(workspace::MergeLocks::new()),
@@ -127,7 +135,27 @@ impl Tables {
             core_error,
             files: Some(files),
             dir: Some(dir),
+            machine_id: "local".into(),
         })
+    }
+
+    pub fn set_machine_id(&mut self, machine_id: &str) {
+        if !machine_id.trim().is_empty() {
+            self.machine_id = machine_id.to_string();
+        }
+    }
+
+    pub fn sync_workspaces_to_core(&mut self) {
+        if self.core_error.is_none()
+            && self.workspaces.unreadable.is_none()
+            && self.workspaces.take_dirty()
+        {
+            self.core.sync_from_legacy_table(
+                &self.workspaces.repos,
+                &self.workspaces.workspaces,
+                &self.machine_id,
+            );
+        }
     }
 
     pub fn core_error(&self) -> Option<&crate::rpc::RpcError> {
@@ -142,6 +170,7 @@ impl Tables {
         if let Some(err) = &self.core_error {
             return Err(err.clone());
         }
+        self.sync_workspaces_to_core();
         let Some(dir) = self.dir.clone() else {
             return Ok(());
         };
@@ -165,8 +194,15 @@ impl Tables {
     }
 
     pub fn unreadable_tables(&self) -> Vec<String> {
-        let mut unreadable: Vec<String> =
-            [&self.workspaces.unreadable, &self.swarm.unreadable].into_iter().flatten().cloned().collect();
+        let mut unreadable: Vec<String> = Vec::new();
+        if self.core_error.is_none()
+            && let Some(err) = &self.workspaces.unreadable
+        {
+            unreadable.push(err.clone());
+        }
+        if let Some(err) = &self.swarm.unreadable {
+            unreadable.push(err.clone());
+        }
         if let Some(error) = &self.core_error {
             unreadable.push(format!("core-state.json: {}", error.message));
         }
@@ -191,15 +227,11 @@ impl Tables {
         self.files.as_ref().map(|files| files.swarm.clone())
     }
 
-    /// Called with the state lock held: clones changed workspace/swarm snapshots
-    /// into the ordered writer queue and persists `core-state.json` atomically.
+    /// Called with the state lock held: clones changed swarm snapshots into the
+    /// ordered writer queue and persists `core-state.json` atomically.
     pub fn save_dirty(&self) {
-        let Some(files) = &self.files else { return };
-        let serialize =
-            |snapshot: serde_json::Result<Vec<u8>>| -> io::Result<Vec<u8>> { snapshot.map_err(io::Error::other) };
-        if self.workspaces.unreadable.is_none() && self.workspaces.take_dirty() {
-            let snapshot = self.workspaces.snapshot();
-            files.workspaces.save_deferred(move || serialize(serde_json::to_vec(&snapshot)));
+        if self.files.is_none() {
+            return;
         }
         if self.core_error.is_none()
             && let Some(dir) = &self.dir
@@ -259,7 +291,7 @@ impl Tables {
     /// The writers, cloned so their flush can be awaited without the state lock.
     pub fn writers(&self) -> Vec<persistence::Writer> {
         match &self.files {
-            Some(files) => vec![files.workspaces.clone(), files.swarm.clone()],
+            Some(files) => vec![files.swarm.clone()],
             None => Vec::new(),
         }
     }

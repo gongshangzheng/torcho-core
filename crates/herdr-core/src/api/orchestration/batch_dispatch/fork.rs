@@ -35,7 +35,8 @@ pub(super) async fn cleanup_fork_worktrees(core: Ctx<'_>, created: Vec<ForkCreat
         }
     }
     {
-        let st = core.lock();
+        let mut st = core.lock();
+        st.orchestration.sync_workspaces_to_core();
         st.orchestration.save_dirty();
     }
     let _ = core.flush_saved().await;
@@ -241,7 +242,8 @@ pub(super) async fn prepare_fork_targets(
             }
         }
         {
-            let st = core.lock();
+            let mut st = core.lock();
+            st.orchestration.sync_workspaces_to_core();
             st.orchestration.save_dirty();
         }
         let _ = core.flush_saved().await;

@@ -567,6 +567,10 @@ fn load_refuses_legacy_files_and_mismatched_format_version() {
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_LEGACY_FORMAT_REFUSED);
     std::fs::remove_file(dir.join("leases.json")).unwrap();
 
+    std::fs::write(dir.join("workspaces.json"), b"{}").unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_LEGACY_FORMAT_REFUSED);
+    std::fs::remove_file(dir.join("workspaces.json")).unwrap();
+
     std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":1}"#).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
 
@@ -1487,6 +1491,8 @@ fn cutover_workspaces_file_preserves_identity_is_idempotent_and_fails_closed_wit
     store.insert_agent(agent("a-sub", AgentState::Active, None, Some("ws-sub"))).unwrap();
     let report = store.cutover_workspaces_file(&ws_path, "m1", &protected).unwrap();
     assert_eq!(report, WorkspaceCutoverReport { migrated: 2, skipped_existing: 0, total: 2 });
+    assert_eq!(store.repos().len(), 1);
+    assert_eq!(store.repo("repo-1").unwrap().common_dir, "/repo/.git");
     assert_eq!(store.worktree("ws-main").unwrap().protected, true);
     assert_eq!(store.worktree("ws-sub").unwrap().generation, 5);
     assert_eq!(store.worktree("ws-sub").unwrap().protected, false);

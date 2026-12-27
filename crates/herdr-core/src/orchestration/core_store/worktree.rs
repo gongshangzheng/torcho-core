@@ -5,7 +5,7 @@
 use super::{CoreStore, KIND_RECOVERY_REQUIRED, not_found};
 use crate::orchestration::core_sm::{AgentState, KIND_INVALID_TRANSITION, KIND_RESERVATION_CONFLICT};
 use crate::orchestration::session_root::{SessionState, WorktreeIdentity, require_unprotected_checkout};
-use crate::orchestration::types::{WorkspaceFile, WorkspaceRecord};
+use crate::orchestration::types::{RepoRecord, WorkspaceFile, WorkspaceRecord};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -112,6 +112,61 @@ impl CoreStore {
 
     pub fn worktrees(&self) -> &BTreeMap<String, WorktreeRecord> {
         &self.state.worktrees
+    }
+
+    pub fn repo(&self, repo_id: &str) -> Option<&RepoRecord> {
+        self.state.repos.get(repo_id)
+    }
+
+    pub fn repos(&self) -> &BTreeMap<String, RepoRecord> {
+        &self.state.repos
+    }
+
+    pub fn sync_from_legacy_table(
+        &mut self,
+        repos: &BTreeMap<String, RepoRecord>,
+        workspaces: &BTreeMap<String, WorkspaceRecord>,
+        default_machine_id: &str,
+    ) {
+        self.state.repos = repos.clone();
+        let mut next = BTreeMap::new();
+        for (id, ws) in workspaces {
+            let record = match self.state.worktrees.get(id) {
+                Some(existing) => WorktreeRecord {
+                    worktree_uuid: ws.workspace_id.clone(),
+                    generation: ws.generation,
+                    repo_id: ws.repo_id.clone(),
+                    path: ws.path.clone(),
+                    branch: ws.branch.clone(),
+                    created_ms: ws.created_ms,
+                    common_dir: ws.common_dir.clone(),
+                    name: ws.name.clone(),
+                    machine_id: existing.machine_id.clone(),
+                    protected: existing.protected,
+                    remote_identity: existing.remote_identity.clone(),
+                },
+                None => WorktreeRecord::from_legacy(ws, default_machine_id, false),
+            };
+            next.insert(id.clone(), record);
+        }
+        self.state.worktrees = next;
+    }
+
+    pub fn validate_repos(&self) -> Result<(), RpcError> {
+        for (key, repo) in &self.state.repos {
+            if key != &repo.repo_id
+                || repo.repo_id.trim().is_empty()
+                || repo.name.trim().is_empty()
+                || repo.common_dir.trim().is_empty()
+            {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("repo entry {key:?} has mismatched key or blank required field"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn insert_worktree(&mut self, record: WorktreeRecord) -> Result<(), RpcError> {
@@ -247,6 +302,40 @@ impl CoreStore {
             unavailable_workspaces(format!("malformed legacy workspaces table {}: {e}", path.display()))
         })?;
 
+        let mut candidate_repos = self.state.repos.clone();
+        let mut seen_common_dirs: BTreeMap<String, String> =
+            candidate_repos.values().map(|repo| (repo.common_dir.clone(), repo.repo_id.clone())).collect();
+        for (key, repo) in &file.repos {
+            if key != &repo.repo_id
+                || repo.repo_id.trim().is_empty()
+                || repo.name.trim().is_empty()
+                || repo.common_dir.trim().is_empty()
+            {
+                return Err(unavailable_workspaces(format!(
+                    "workspaces.json repo {key:?} has mismatched key or blank required field"
+                )));
+            }
+            if let Some(other_repo_id) = seen_common_dirs.get(&repo.common_dir)
+                && other_repo_id != &repo.repo_id
+            {
+                return Err(unavailable_workspaces(format!(
+                    "workspaces.json maps duplicate common_dir {} to both {other_repo_id} and {}",
+                    repo.common_dir, repo.repo_id
+                )));
+            }
+            if let Some(existing) = candidate_repos.get(&repo.repo_id) {
+                if existing != repo {
+                    return Err(unavailable_workspaces(format!(
+                        "workspaces.json conflicts with existing repo {}",
+                        repo.repo_id
+                    )));
+                }
+                continue;
+            }
+            seen_common_dirs.insert(repo.common_dir.clone(), repo.repo_id.clone());
+            candidate_repos.insert(repo.repo_id.clone(), repo.clone());
+        }
+
         let mut candidate = self.state.worktrees.clone();
         let mut seen_repo_path: BTreeMap<(String, String), String> = candidate
             .values()
@@ -300,6 +389,7 @@ impl CoreStore {
 
         check_references_against(&candidate, self)?;
         let total = candidate.len();
+        self.state.repos = candidate_repos;
         self.state.worktrees = candidate;
         Ok(WorkspaceCutoverReport { migrated, skipped_existing, total })
     }

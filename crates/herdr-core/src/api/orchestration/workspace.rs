@@ -302,11 +302,24 @@ pub(in crate::api) async fn workspace_create(
 
 pub(in crate::api) async fn workspace_list(core: Ctx<'_>, _: Empty) -> Result<WorkspaceListResult, RpcError> {
     let st = core.lock();
-    let snapshot = st.orchestration.workspaces.snapshot();
+    let core_store = &st.orchestration.core;
     Ok(WorkspaceListResult {
-        workspaces: snapshot.workspaces.values().map(workspace_view).collect(),
-        repos: snapshot
-            .repos
+        workspaces: core_store
+            .worktrees()
+            .values()
+            .map(|wt| WorkspaceView {
+                workspace_id: wt.worktree_uuid.clone(),
+                generation: wt.generation,
+                repo_id: wt.repo_id.clone(),
+                path: wt.path.clone(),
+                branch: wt.branch.clone(),
+                created_ms: wt.created_ms,
+                common_dir: wt.common_dir.clone(),
+                name: wt.name.clone(),
+            })
+            .collect(),
+        repos: core_store
+            .repos()
             .values()
             .map(|r| RepoView {
                 repo_id: r.repo_id.clone(),

@@ -108,8 +108,8 @@ fn wrong_coordinator_token_refuses_merge_and_remove_without_state_change() {
     git(&worktree, &["commit", "-qm", "branch work"]);
 
     let head_before = git(&repo, &["rev-parse", "HEAD"]);
-    let ws_file = s.root.join("state/herdr-core/test/orchestration/workspaces.json");
-    let ws_before = std::fs::read(&ws_file).unwrap();
+    let core_file = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let core_before = std::fs::read(&core_file).unwrap();
     let wrong = "ff".repeat(32);
 
     let merge_reply = s.connect().call(
@@ -123,7 +123,7 @@ fn wrong_coordinator_token_refuses_merge_and_remove_without_state_change() {
     );
     assert_eq!(merge_reply["error"]["data"]["kind"], "role_denied", "{merge_reply}");
     assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head_before);
-    assert_eq!(std::fs::read(&ws_file).unwrap(), ws_before);
+    assert_eq!(std::fs::read(&core_file).unwrap(), core_before);
 
     let remove_reply = s.connect().call(
         3,
@@ -136,7 +136,7 @@ fn wrong_coordinator_token_refuses_merge_and_remove_without_state_change() {
     );
     assert_eq!(remove_reply["error"]["data"]["kind"], "role_denied", "{remove_reply}");
     assert!(worktree.exists(), "worktree remains intact");
-    assert_eq!(std::fs::read(&ws_file).unwrap(), ws_before);
+    assert_eq!(std::fs::read(&core_file).unwrap(), core_before);
 }
 
 fn write_barrier(s: &Session) {
