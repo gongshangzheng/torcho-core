@@ -416,6 +416,7 @@ pub struct ChainStepParams {
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DelegateParams {
     /// The repository checkout holding the change or the direct task.
     pub checkout: String,
@@ -1311,6 +1312,7 @@ pub struct BatchDispatchScopeParams {
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BatchDispatchParams {
     /// Repository checkout holding the selected changes and worktrees.
     pub checkout: String,
