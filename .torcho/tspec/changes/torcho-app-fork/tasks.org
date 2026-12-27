@@ -18,6 +18,16 @@
 向主人确认 proposal.org 中标注“待发布阶段确认”的推荐默认值（本地自签与临时签名、侧边栏出厂快照可覆盖、不做配置根迁移、上游补丁式同步），并在确认后创建独立 torcho-app 仓库（fork 自 herdrdev/herdr-app 的 11ca88ff7f968cf7bb6503b9707893ebb7b53bef，保留 LICENSE 与 NOTICE）。将仓库地址与确认结果回填到 design.org；本叶子只改规划文档，不改业务代码。
 *** Criteria
 主人对推荐默认值给出确认或修正并记录在 proposal.org；torcho-app 独立仓库地址记录在 design.org 且该仓库包含基线 commit 11ca88ff7f968cf7bb6503b9707893ebb7b53bef 的 LICENSE 与 NOTICE。
+*** Evidences
+**** [PARTIAL] 2026-12-27T03:31:24.351Z Standalone torcho-app repo verified at origin/master@d53c7fe (9/9 strict valid)
+:PROPERTIES:
+:ID: 1427f8b8-5a0a-4344-bab0-2ac6376e8dec
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: b83ed4c58a1a125de4b3c86b0d421aaeddf8a5167127058c9680f8c0071d0adb
+:RECORDED_AT: 2026-12-27T03:31:24.351Z
+:END:
+Audited /Volumes/LEGION_PSSD/code/torcho-app (origin/master@d53c7fe, remote git@github.com:gongshangzheng/torcho-app.git, upstream https://github.com/herdrdev/herdr-app.git push disabled) without running Cargo or editing Rust files. Verified commit 11ca88ff7f968cf7bb6503b9707893ebb7b53bef is an ancestor of HEAD, LICENSE and THIRD-PARTY-NOTICES exist, and ~tspec change validate --all --strict --no-cache~ passed 9/9 (0 failed). Kept TODO because owner confirmation on the pending release defaults and the repo URL are not yet written back to proposal.org/design.org.
 * TODO Wave 1: torcho-core 删除侧边栏注入层（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: c50abfd5-7c97-4fd1-9c11-faae74e086a4
@@ -109,6 +119,16 @@ Audited origin/master@812c1c17 without running Cargo or editing Rust files. crat
 在独立 torcho-app 仓库以 herdrdev/herdr-app 的 11ca88ff 为基线完成 fork（保留 LICENSE 与全部第三方许可文件），把显示名、可执行名与包名替换为 torcho-app 与 torcho-app.app，欢迎图替换为 Torcho 资产，配置根改为 $(TORCHO_APP_CONFIG_DIR 或 $HOME/.config/torcho-app)，macOS 包标识符改为 dev.torcho.app，并在 README.md 记录基线 commit 与上游同步约定。不读取 HERDR_APP_CONFIG_DIR 或 $HOME/.config/herdr-app，不保留 herdr-app 别名或兼容启动器。
 *** Criteria
 在隔离配置根下运行 torcho-app --version 输出 torcho-app 名称成功；TORCHO_APP_CONFIG_DIR 指向临时目录时配置文件只写入该目录，设置 HERDR_APP_CONFIG_DIR 时不被读取；packaging/macos/Info.plist 的 CFBundleIdentifier 为 dev.torcho.app 且 CFBundleName 为 torcho-app；README.md 记录基线 commit 11ca88ff7f968cf7bb6503b9707893ebb7b53bef 与 LICENSE 存在。
+*** Evidences
+**** [PARTIAL] 2026-12-27T03:31:25.019Z Branding and config root verified on torcho-app@d53c7fe; bundle name/path diffs noted
+:PROPERTIES:
+:ID: be4a96ed-3c13-482d-bec4-e4b772e96476
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: e0ed8c64e6a93fdc551453b63fd04227140f83ea3420e41f38e0323ef037aa83
+:RECORDED_AT: 2026-12-27T03:31:25.019Z
+:END:
+Audited torcho-app@d53c7fe: Cargo.toml:12 declares name = torcho-app, README.md:7,9 records baseline 11ca88ff7f968cf7bb6503b9707893ebb7b53bef, Apache-2.0 LICENSE, and TORCHO_APP_CONFIG_DIR (~/.config/torcho-app), src/mods.rs:64-74 uses TORCHO_APP_CONFIG_DIR, and src/ has zero HERDR_APP_CONFIG_DIR matches. Gaps: actual packaging uses Torcho.app (not torcho-app.app) and distribution/macos/ rather than packaging/macos/Info.plist (dev.torcho.app asserted in .github/workflows/release.yml:170); runtime --version check under isolated config root was not run (no Cargo). Kept TODO.
 * TODO Wave 4: torcho-app 内置侧边栏、预留扩展点与发布流程（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: f062a844-4d62-4a21-97bb-fdc738a5d352
@@ -126,6 +146,16 @@ Audited origin/master@812c1c17 without running Cargo or editing Rust files. crat
 把 torcho-core 的 packaging/herdr-sidebar 预设（mods/sheet-side-roles 全部运行时文件、layouts/main-roles.json 与 settings-fragment.json 的 layouts.main-roles 条目）完整迁入 torcho-app 仓库并在打包时随应用内置；首次启动写入 TORCHO_APP_CONFIG_DIR 指向的配置根作为可覆盖快照，保留模组加载、克隆与 mod.open、layout.clone、layout.switch 语义；删除 MyConf 快照来源与外部 herdr-app check、herdr-app layout.switch 调用。
 *** Criteria
 空 TORCHO_APP_CONFIG_DIR 下首次启动 torcho-app 后，配置根包含 mods/sheet-side-roles 文件、layouts/main-roles.json 与 settings.json 的 layouts.main-roles 条目且不调用 herdr-app 可执行文件；用户修改该快照后重启不被覆盖；torcho-app 源码与打包清单中无 MyConf/agents/herdr-app 与 herdr-app check 引用。
+*** Evidences
+**** [PARTIAL] 2026-12-27T03:31:25.561Z Built-in sidebar preset verified under defaults/ on torcho-app@d53c7fe
+:PROPERTIES:
+:ID: 21a10228-0f3b-414d-b54e-5e724967fe11
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 19c22fbd3154444cee8e54d352e4df2a3ca91b45cf2d223ae963025617464aa1
+:RECORDED_AT: 2026-12-27T03:31:25.561Z
+:END:
+Audited torcho-app@d53c7fe: defaults/mods/sheet-side-roles/ (15 files incl. main.js, sidebar.js, roles-model.js, permission-roles.js) and defaults/layouts/torcho.json exist, and src/ has zero MyConf, install-sidebar, or herdr-sidebar matches. Gaps: :FILES: lists sidebar/mods/... and main-roles.json/settings-fragment.json rather than defaults/mods/sheet-side-roles/ and defaults/layouts/torcho.json; runtime first-launch and non-overwrite checks were not run (no Cargo). Kept TODO.
 ** TODO 预留 Bot 区域与 live-task-graph 视图扩展点（非 MVP）
 :PROPERTIES:
 :ID: e1d2fb5e-dba5-4bae-871f-50570634199d
@@ -137,6 +167,16 @@ Audited origin/master@812c1c17 without running Cargo or editing Rust files. crat
 在 torcho-app 中新增宿主扩展槽位模块与文档，声明 Bot 区域槽位与本地 web 视图容器槽位及其只读边界（数据契约留给 torcho-bot-architect，视图经由 web/live-task-graph 的只读桥接地址）；MVP 不实现 Bot 列表、状态、控制界面，不内嵌 live-task-graph 前端构建产物，不新增核心 RPC 或图数据模型。
 *** Criteria
 MVP 构建产物中不存在 Bot 列表、状态或控制界面与 live-task-graph 前端资源，herdr-core 未新增 HTTP 或 HTML 端点；docs/extensions.md 明确两个预留槽位为 post-MVP 并指向 torcho-bot-architect 与只读桥接契约。
+*** Evidences
+**** [PARTIAL] 2026-12-27T03:31:26.088Z Extension slots and docs/extensions.md verified on torcho-app@d53c7fe
+:PROPERTIES:
+:ID: b2d18850-fb23-438e-a4ed-018cd52d2b08
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 614ec7027288ac4285b700e8f618076f8dcbbe7b31c4e838f808b97100ece3c1
+:RECORDED_AT: 2026-12-27T03:31:26.088Z
+:END:
+Audited torcho-app@d53c7fe: src/extensions/{mod.rs,bot_region.rs,task_graph.rs,task_graph_host.rs,webview.rs} and docs/extensions.md exist. docs/extensions.md marks Bot region (phase 2 WebView) and Task graph view (phase 3 GPUI panel consuming ~tspec graph~ snapshot contract) as post-MVP (synced in 0ae180b/f1f6db2). Gap: src/extensions/ includes task_graph_host.rs and webview.rs beyond the initial stub list; MVP build check not run (no Cargo). Kept TODO.
 ** TODO 建立 torcho-app 独立发布与签名流程
 :PROPERTIES:
 :ID: a59862a7-cdba-460d-a8d6-8f2c0bf741d0
@@ -148,3 +188,13 @@ MVP 构建产物中不存在 Bot 列表、状态或控制界面与 live-task-gra
 在 torcho-app 仓库建立独立发布工作流与安装脚本，产物为 torcho-app 可执行文件与 macOS torcho-app.app；macOS 默认本地自签身份用于开发构建、临时签名用于公开归档，标识符 dev.torcho.app，不公证；文档写明 xattr -dr com.apple.quarantine 处理、稳定标识保留 TCC 授权以及切换标识后需重新授予权限；发布渠道与是否申请 Apple Developer 身份待阶段 3 确认。
 *** Criteria
 torcho-app 的发布工作流在无签名凭据时仍能产出临时签名归档并退出 0；docs/signing.md 与 docs/macos-tcc.md 包含 xattr -dr com.apple.quarantine、dev.torcho.app 与 TCC 重新授予说明；归档清单不含 install-sidebar 或 herdr-sidebar 条目。
+*** Evidences
+**** [PARTIAL] 2026-12-27T03:31:41.177Z Release workflow and signing/TCC docs verified on torcho-app@d53c7fe
+:PROPERTIES:
+:ID: 174748c4-e37c-4f29-b2f2-d58413e8692c
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: b909c616d4419a943d8313b844739b087ad2d36cd8dd665bcdd02d9625a823fb
+:RECORDED_AT: 2026-12-27T03:31:41.177Z
+:END:
+Audited torcho-app@d53c7fe: .github/workflows/release.yml checks dev.torcho.app and Torcho.app/Contents/MacOS/torcho-app with zero install-sidebar/herdr-sidebar matches; distribution/install.sh and install.ps1 exist; docs/signing.md and docs/macos-tcc.md cover dev.torcho.app, tccutil reset, and xattr -dr com.apple.quarantine ~/Applications/Torcho.app. Gaps: :FILES: names scripts/install.sh rather than distribution/install.{sh,ps1}, artifact is Torcho.app rather than torcho-app.app, and unsigned release workflow execution was not run. Kept TODO.
