@@ -335,6 +335,12 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: 2026-12-27-ledger-sync-2-torcho-app-f1f6db2
 :END:
 ~torcho-app@f1f6db2~ now validates 9/9 strictly (~Totals: 9 passed, 0 failed~) after ~c75fd81~ (strict tspec 0.1.0 migration) and ~0ae180b~/~f1f6db2~ (~Torcho Core.app~ baseline sync and retired ~tspec task graph~ doc ref removal). Kept TODO pending App build and installed GUI acceptance.
+*** 2026-12-27 ledger sync 3 (torcho-app@6c7d7d9)
+:PROPERTIES:
+:ID: abae726f-98d5-48a4-9058-c8dd59fe2af1
+:SLUG: 2026-12-27-ledger-sync-3-torcho-app-6c7d7d9
+:END:
+~torcho-app@6c7d7d9~: ~3411c4bd~ approved, unlocking ~d1b5bf4d~, and 44 handles migrated. Kept TODO pending App build and installed GUI/external acceptance gates.
 
 * TODO Recheck tspec main, design and research worktrees
 :PROPERTIES:
@@ -353,6 +359,13 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: ledger-sync-20261227-13
 :END:
 ~torcho-spec@fd4847bc~ now has 19/32 complete changes (0 warnings), newly including ~human-decision-authorization-contract~ (6/6 DONE, ~157f28a6~), ~fast-targeted-ci-verification~ (3/3 DONE, ~fd4847bc~), and 5 ~research-*~ packages (2/2 DONE each); in progress: ~torcho-spec-release-contract~ (4/7), ~task-split-and-dynamic-dependencies~ (3/5), ~specviz-research-graphs~ (1/2), ~task-verify-state~ (9/13), ~task-graph-design-wiki~ (4/9), ~tspec-baseline-specs-and-fsm~ (2/8), ~torcho-research~ (0/2), and ~tspec-cli-entity-discovery~ (0/14).
+*** 2026-12-27 ledger sync 3 (torcho-spec@68584e1b)
+:PROPERTIES:
+:ID: dc4ac0e8-4f7e-4884-bc28-74f38949cf5b
+:SLUG: 2026-12-27-ledger-sync-3-torcho-spec-68584e1b
+:END:
+~torcho-spec@68584e1b~: 19/32 completed, all non-E2E suites green, and 2 ~src~ bugs fixed. Kept TODO pending remaining active Changes, E2E, and installed-binary/external verification gates.
+
 * TODO Separate merged code from unimplemented design gaps
 :PROPERTIES:
 :ID: tmb00006-0000-4000-8000-000000000006
@@ -376,6 +389,12 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: 2026-12-27-ledger-sync-2-torcho-core-f4f8cbca-torcho-app-f1f6db2
 :END:
 ~torcho-core@f4f8cbca~: 31/65 changes ~state: completed~ and 34 active/planning (0 other active changes are 100% DONE). Newly settled: ~torcho-debrand-herdr~ 6/6 DONE (~65870e60~/~f4f8cbca~, ~state: completed~), ~dispatch-harness-options~ 3/4 DONE (~dho00001~ in ~1b16e53a~, ~dho00002~ in ~65870e60~; ~dho00003~ unblocked), ~global-fsm~ 7/7 split baseline FSMs published to ~.torcho/tspec/fsms/*.mmd~ (~057ab297~/~6d313d74~), and ~web/task-graph-host~ migrated off retired ~tspec task graph --json~ to ~torcho-spec~ ~./org-task-graph~ (~a758d004~/~9c008d72~). ~torcho-app@f1f6db2~ passes strict validation 9/9.
+*** 2026-12-27 ledger sync 3 (torcho-core@5b9d4553, torcho-spec@68584e1b, torcho-app@6c7d7d9)
+:PROPERTIES:
+:ID: 0558a7b6-bb8d-41a1-a099-f9f8a04d725e
+:SLUG: 2026-12-27-ledger-sync-3-torcho-core-5b9d4553-torcho-spec-68584e
+:END:
+~torcho-core@5b9d4553~: 100% of non-cisco active Changes prepped with ~:HANDLE:~ and ~:DRIVER: orca~, 4 planning-stub proposals synced, 15/15 baseline spec gap map complete, and dead-code scan complete. ~torcho-spec@68584e1b~: 19/32 completed, all non-E2E suites green, and 2 ~src~ bugs fixed. ~torcho-app@6c7d7d9~: ~3411c4bd~ approved unlocking ~d1b5bf4d~, and 44 handles migrated. Kept all unverified installed-binary and external gates TODO.
 
 * TODO Reconcile uncommitted evidence for 222/224/229/231
 :PROPERTIES:
