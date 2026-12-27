@@ -531,6 +531,9 @@ impl CoreStore {
                     let decision_node = NodeRow {
                         node_uuid: decision_uuid.clone(),
                         handle,
+                        node_kind: crate::orchestration::core_sm::NodeKind::Decision,
+                        title: format!("write-scope {}", req.request_id),
+                        summary: format!("write-scope decision for request {}", req.request_id),
                         revision: 0,
                         state: NodeState::Ready,
                         attempt: 0,

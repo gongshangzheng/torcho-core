@@ -534,6 +534,9 @@ struct RunGetArgs {
     /// Expand each run with its full recorded view.
     #[arg(long)]
     full: bool,
+    /// Read the persisted read-only runtime Node causal graph (node.graph).
+    #[arg(long)]
+    graph: bool,
 }
 
 #[derive(clap::Args)]
@@ -808,7 +811,20 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
             }
         }
         Cmd::Get(p) => {
-            if let Some(batch_id) = p.batch {
+            if p.graph {
+                if p.batch.is_some() {
+                    return Err(RpcError::invalid_params("torcho get --graph cannot combine with --batch"));
+                }
+                if p.ids.len() > 1 {
+                    return Err(RpcError::invalid_params("torcho get --graph accepts at most one node id or handle"));
+                }
+                let mut params = json!({});
+                if let Some(node_id) = p.ids.into_iter().next() {
+                    params["node_id"] = json!(node_id);
+                }
+                let r = call(&paths, "node.graph", with_caller(&paths, add_auth_keys(params)))?;
+                json_out(r)
+            } else if let Some(batch_id) = p.batch {
                 if !p.ids.is_empty() {
                     return Err(RpcError::invalid_params("torcho get --batch takes one batch id and no run ids"));
                 }

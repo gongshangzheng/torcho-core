@@ -1072,6 +1072,16 @@
               "null"
             ]
           },
+          "node_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "node_uuid": {
             "type": [
               "string",
@@ -1111,6 +1121,12 @@
           "state": {
             "$ref": "#/components/schemas/BatchItemState"
           },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "target": {
             "$ref": "#/components/schemas/BatchExecutionTarget",
             "default": {
@@ -1141,6 +1157,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "worktree_uuid": {
@@ -4182,6 +4204,172 @@
           }
         ]
       },
+      "NodeGraphCommandView": {
+        "properties": {
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ended": {
+            "type": "boolean"
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ended"
+        ],
+        "type": "object"
+      },
+      "NodeGraphNodeView": {
+        "properties": {
+          "agent_parent_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeGraphCommandView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handle": {
+            "type": "string"
+          },
+          "node_kind": {
+            "$ref": "#/components/schemas/NodeKind"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "parent_node_uuids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeState"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "worktree_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "node_uuid",
+          "handle",
+          "node_kind",
+          "title",
+          "summary",
+          "state",
+          "attempt",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "NodeGraphResult": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/RuntimeEdge"
+            },
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeGraphNodeView"
+            },
+            "type": "array"
+          },
+          "omitted_edge_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "root_node_uuids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "selected_node_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "root_node_uuids",
+          "nodes",
+          "edges",
+          "omitted_edge_count"
+        ],
+        "type": "object"
+      },
+      "NodeKind": {
+        "enum": [
+          "root",
+          "task",
+          "prompt",
+          "verify",
+          "command",
+          "decision"
+        ],
+        "type": "string"
+      },
       "NodeState": {
         "enum": [
           "pending",
@@ -5160,6 +5348,16 @@
               }
             ]
           },
+          "node_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "node_uuid": {
             "type": "string"
           },
@@ -5187,6 +5385,12 @@
             "type": "string"
           },
           "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
             "type": [
               "string",
               "null"
@@ -5662,6 +5866,16 @@
               "null"
             ]
           },
+          "node_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "node_uuid": {
             "type": [
               "string",
@@ -5735,6 +5949,12 @@
           },
           "state": {
             "type": "string"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "survival": {
             "type": "string"
@@ -5837,6 +6057,51 @@
           "ended"
         ],
         "type": "object"
+      },
+      "RuntimeEdge": {
+        "additionalProperties": false,
+        "properties": {
+          "created_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "edge_uuid": {
+            "type": "string"
+          },
+          "from_node_uuid": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RuntimeEdgeKind"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "to_node_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "edge_uuid",
+          "kind",
+          "from_node_uuid",
+          "to_node_uuid",
+          "created_ms",
+          "origin"
+        ],
+        "type": "object"
+      },
+      "RuntimeEdgeKind": {
+        "enum": [
+          "spawned",
+          "verifies",
+          "retry_of",
+          "supersedes",
+          "depends_on",
+          "handed_off_to"
+        ],
+        "type": "string"
       },
       "ScopeEntry": {
         "oneOf": [
@@ -14523,6 +14788,134 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/GraphListResult"
+        }
+      }
+    },
+    {
+      "description": "Read the persisted read-only runtime Node causal graph scoped to an authorized session, worktree, or node.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "node.graph",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional node UUID or handle to scope the causal slice (ancestors + descendants).",
+          "name": "node_id",
+          "required": false,
+          "schema": {
+            "description": "Optional node UUID or handle to scope the causal slice (ancestors + descendants).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional session UUID scoping the root view.",
+          "name": "session_uuid",
+          "required": false,
+          "schema": {
+            "description": "Optional session UUID scoping the root view.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Optional worktree UUID scoping the root view.",
+          "name": "worktree_uuid",
+          "required": false,
+          "schema": {
+            "description": "Optional worktree UUID scoping the root view.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/NodeGraphResult"
         }
       }
     },

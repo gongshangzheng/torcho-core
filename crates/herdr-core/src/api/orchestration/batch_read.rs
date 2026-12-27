@@ -22,6 +22,8 @@ pub struct Items<T> {
 pub struct RunSnapshot {
     pub run_uuid: String,
     pub node_uuid: String,
+    pub node_kind: Option<crate::orchestration::core_sm::NodeKind>,
+    pub title: Option<String>,
     pub agent_uuid: String,
     pub decision_pending: Option<crate::api::types::DecisionPendingView>,
     pub worktree_uuid: Option<String>,
@@ -50,6 +52,10 @@ pub struct RunItem {
 pub struct RunMinimal {
     pub run_uuid: String,
     pub node_uuid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_kind: Option<crate::orchestration::core_sm::NodeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub agent_uuid: String,
     pub worktree_uuid: Option<String>,
     pub attempt: u32,
@@ -90,6 +96,8 @@ pub fn run_get_batch(
                 minimal: RunMinimal {
                     run_uuid: r.run_uuid.clone(),
                     node_uuid: r.node_uuid.clone(),
+                    node_kind: r.node_kind,
+                    title: r.title.clone(),
                     agent_uuid: r.agent_uuid.clone(),
                     worktree_uuid: r.worktree_uuid.clone(),
                     attempt: r.attempt,
@@ -118,6 +126,12 @@ pub struct BatchItemView {
     #[serde(default)]
     pub target: crate::orchestration::batch::BatchExecutionTarget,
     pub node_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_kind: Option<crate::orchestration::core_sm::NodeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     pub agent_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_handle: Option<String>,
@@ -191,6 +205,9 @@ pub fn batch_get(
                         task: i.task.clone(),
                         target: i.target.clone(),
                         node_uuid: i.node_uuid.clone(),
+                        node_kind: None,
+                        title: None,
+                        summary: None,
                         agent_uuid: i.agent_uuid.clone(),
                         node_handle: None,
                         agent_handle: None,
@@ -452,6 +469,8 @@ fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
     RunSnapshot {
         run_uuid: record.run_id.clone(),
         node_uuid,
+        node_kind: node.map(|n| n.node_kind),
+        title: node.map(|n| n.title.clone()).or_else(|| record.task.title.clone()),
         agent_uuid,
         decision_pending,
         worktree_uuid,
@@ -460,7 +479,7 @@ fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
             .map(|node| super::wire(&node.state))
             .unwrap_or_else(|| super::wire(&crate::orchestration::core_sm::NodeState::Pending)),
         revision,
-        summary: record.task.title.clone(),
+        summary: node.map(|n| n.summary.clone()).or_else(|| record.task.title.clone()),
         outcome: deterministic.as_ref().map(|r| r.outcome.clone()),
         ended: deterministic.as_ref().map(|r| r.ended),
         exit_code: deterministic.as_ref().and_then(|r| r.exit_code),
@@ -498,6 +517,7 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         run_id: run_uuid.clone(),
         run_uuid: Some(run_uuid.clone()),
         node_uuid: Some(node.node_uuid.clone()),
+        node_kind: Some(node.node_kind),
         agent_uuid: agent.map(|agent| agent.agent_uuid.clone()),
         decision_pending: decision_pending.clone(),
         attempt: node.attempt,
@@ -517,7 +537,8 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         leaf: String::new(),
         source: None,
         task_id: None,
-        title: item.and_then(|item| item.effective.title.clone()),
+        title: Some(node.title.clone()),
+        summary: Some(node.summary.clone()),
         claim: None,
         park_reason: None,
         report_status: "unknown".into(),
@@ -540,13 +561,15 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
     RunSnapshot {
         run_uuid,
         node_uuid: node.node_uuid.clone(),
+        node_kind: Some(node.node_kind),
+        title: Some(node.title.clone()),
         agent_uuid: agent.map(|agent| agent.agent_uuid.clone()).unwrap_or_default(),
         decision_pending,
         worktree_uuid: item.and_then(|item| item.worktree_uuid.clone()),
         attempt: node.attempt,
         state: node.state.name().to_string(),
         revision: node.revision,
-        summary: item.and_then(|item| item.effective.title.clone()),
+        summary: Some(node.summary.clone()),
         outcome: full.outcome.clone(),
         ended: full.ended,
         exit_code: full.exit_code,
@@ -602,6 +625,11 @@ pub fn batch_get_from_core(core: Ctx<'_>, store_id: &str, ids: &[String]) -> Res
                 .map(|run| run.run_id.clone());
             item.node_handle =
                 item.node_uuid.as_deref().and_then(|id| state.nodes.get(id)).map(|node| node.handle.clone());
+            if let Some(node) = item.node_uuid.as_deref().and_then(|id| state.nodes.get(id)) {
+                item.node_kind = Some(node.node_kind);
+                item.title = Some(node.title.clone());
+                item.summary = Some(node.summary.clone());
+            }
             item.agent_handle =
                 item.agent_uuid.as_deref().and_then(|id| state.agents.get(id)).map(|agent| agent.handle.clone());
             if item.terminal.is_none() {

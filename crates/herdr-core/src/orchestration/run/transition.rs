@@ -172,6 +172,9 @@ mod tests {
             .insert_node(NodeRow {
                 node_uuid: record.node_uuid.clone(),
                 handle: "node-1".into(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state,
                 attempt: record.attempt,

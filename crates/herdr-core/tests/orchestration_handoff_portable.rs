@@ -387,6 +387,9 @@ fn write_core_state_fixture(s: &Session, workspace_id: &str, conversation_id: &s
         .insert_node(NodeRow {
             node_uuid: NODE_ID.into(),
             handle: "node-1".into(),
+            node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+            title: "test node".into(),
+            summary: "test node summary".into(),
             revision: 0,
             state: NodeState::Active,
             attempt: 3,

@@ -36,6 +36,9 @@ fn fixture() -> (
             .insert_node(NodeRow {
                 node_uuid: node.clone(),
                 handle: format!("node-{i}"),
+                node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state: NodeState::Ready,
                 attempt: 0,

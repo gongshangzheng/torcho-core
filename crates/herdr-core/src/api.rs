@@ -290,6 +290,9 @@ methods! { Ctx<'_>;
     "graph.list" => graph_list_batch, GraphListBatchParams => GraphListResult,
         "Read one or more changes' readiness and conflict summaries; a single change returns one object, multiple changes return an array, and --full expands leaf write domains, resources, and conflict holders.",
         errors ["startup_reconcile_pending", "invalid_params", "unavailable", "internal"];
+    "node.graph" => orchestration::node_graph::node_graph, NodeGraphParams => NodeGraphResult,
+        "Read the persisted read-only runtime Node causal graph scoped to an authorized session, worktree, or node.",
+        errors ["role_denied", "not_found", "recovery_required", "invalid_params", "internal"];
     "batch.get" => batch_get, BatchGetParams => BatchGetResult,
         "Read one or more persisted batch audit records by request_id in input order; missing or cross-core IDs fail the whole batch.",
         errors ["not_found", "invalid_params", "internal"];

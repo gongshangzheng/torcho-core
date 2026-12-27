@@ -201,6 +201,8 @@ pub struct RunView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_kind: Option<crate::orchestration::core_sm::NodeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_pending: Option<DecisionPendingView>,
@@ -228,6 +230,8 @@ pub struct RunView {
     pub task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1023,6 +1027,80 @@ pub struct RecoverVerdictView {
 pub struct RecoverResult {
     pub verdicts: Vec<RecoverVerdictView>,
     pub changed: bool,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct NodeGraphParams {
+    /// Optional node UUID or handle to scope the causal slice (ancestors + descendants).
+    #[arg(value_name = "NODE_ID")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    /// Optional session UUID scoping the root view.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_uuid: Option<String>,
+    /// Optional worktree UUID scoping the root view.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct NodeGraphCommandView {
+    pub ended: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct NodeGraphNodeView {
+    pub node_uuid: String,
+    pub handle: String,
+    pub node_kind: crate::orchestration::core_sm::NodeKind,
+    pub title: String,
+    pub summary: String,
+    pub state: crate::orchestration::core_sm::NodeState,
+    pub attempt: u32,
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parent_node_uuids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_parent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<NodeGraphCommandView>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct NodeGraphResult {
+    pub root_node_uuids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_node_uuid: Option<String>,
+    pub nodes: Vec<NodeGraphNodeView>,
+    pub edges: Vec<crate::orchestration::core_sm::RuntimeEdge>,
+    pub omitted_edge_count: usize,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]

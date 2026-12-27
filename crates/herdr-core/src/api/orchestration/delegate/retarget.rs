@@ -397,9 +397,31 @@ pub(super) async fn run_retarget(
             return Err(with_rollback_error(error, rollback));
         }
         let inserted = (|| -> Result<(), RpcError> {
+            let node_kind = if work_role == WorkRole::Verifier {
+                crate::orchestration::core_sm::NodeKind::Verify
+            } else {
+                crate::orchestration::core_sm::NodeKind::Task
+            };
+            let fallback = if !record.task.change.is_empty() && !record.task.leaf.is_empty() {
+                format!("{}:{}", record.task.change, record.task.leaf)
+            } else if !record.task.leaf.is_empty() {
+                record.task.leaf.clone()
+            } else {
+                work_role.name().to_string()
+            };
+            let (title, summary) = crate::orchestration::core_sm::normalize_node_metadata(
+                node_kind,
+                record.task.title.as_deref(),
+                None,
+                &fallback,
+                record.task.title.as_deref().unwrap_or(&fallback),
+            )?;
             st.orchestration.core.insert_node(NodeRow {
                 node_uuid: node_uuid.clone(),
                 handle: node_handle.clone(),
+                node_kind,
+                title,
+                summary,
                 revision: 0,
                 state: NodeState::Pending,
                 attempt: other_attempt,
@@ -418,6 +440,11 @@ pub(super) async fn run_retarget(
                 decision_cursor: None,
             })?;
             st.orchestration.core.put_run(record)?;
+            st.orchestration.core.append_spawned_for_caller(
+                p.caller.as_deref(),
+                &node_uuid,
+                &format!("retarget:{node_uuid}"),
+            )?;
             Ok(())
         })();
         if let Err(error) = inserted {

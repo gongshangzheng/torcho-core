@@ -1,6 +1,6 @@
 //! Persistence, CAS transitions, and fail-closed startup validation for
 //! `SessionRecord` (execution roots and closed main-parent vs association
-//! edges) and `WriteScopeRequestRecord` inside `core-state.json` v5.
+//! edges) and `WriteScopeRequestRecord` inside `core-state.json` v6.
 
 use super::{CoreStore, KIND_RECOVERY_REQUIRED, not_found, revision_conflict};
 use crate::orchestration::core_sm::KIND_INVALID_TRANSITION;

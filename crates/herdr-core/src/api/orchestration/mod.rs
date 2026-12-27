@@ -236,6 +236,7 @@ pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run
         run_id: record.run_id.clone(),
         run_uuid: Some(record.run_id.clone()),
         node_uuid: Some(record.node_uuid.clone()),
+        node_kind: node.map(|n| n.node_kind),
         agent_uuid: Some(record.agent_uuid.clone()),
         decision_pending,
         attempt: record.attempt,
@@ -256,7 +257,8 @@ pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run
         leaf: record.task.leaf.clone(),
         source: record.task.is_direct().then(|| record.task.source.name().to_string()),
         task_id: record.task.is_direct().then(|| record.task.leaf.clone()),
-        title: record.task.title.clone(),
+        title: node.map(|n| n.title.clone()).or_else(|| record.task.title.clone()),
+        summary: node.map(|n| n.summary.clone()),
         claim: record.claim.clone(),
         park_reason: wait.map(|w| {
             let mut value = serde_json::json!({
@@ -380,6 +382,7 @@ mod delegate;
 pub(in crate::api) mod handles;
 mod handoff;
 pub(in crate::api) mod launch;
+pub(in crate::api) mod node_graph;
 mod role_mount;
 mod run;
 mod sandbox_transition;

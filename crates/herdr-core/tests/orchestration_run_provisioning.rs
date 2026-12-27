@@ -102,6 +102,9 @@ fn admitted_run_in(runs: &mut CoreStore, run_id: &str, state: NodeState) {
     runs.insert_node(NodeRow {
         node_uuid: node_uuid.clone(),
         handle: format!("node-{run_id}"),
+        node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+        title: "test node".into(),
+        summary: "test node summary".into(),
         revision: 0,
         state,
         attempt: 1,

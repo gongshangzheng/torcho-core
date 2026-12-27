@@ -668,6 +668,9 @@ mod tests {
             .insert_node(crate::orchestration::core_sm::NodeRow {
                 node_uuid,
                 handle: "node-1".into(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Task,
+                title: "test node".into(),
+                summary: "test node summary".into(),
                 revision: 0,
                 state: crate::orchestration::core_sm::NodeState::Verifying,
                 attempt: 1,

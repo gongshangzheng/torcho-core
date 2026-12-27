@@ -63,6 +63,9 @@ fn node(id: &str, state: NodeState) -> NodeRow {
     NodeRow {
         node_uuid: id.into(),
         handle: format!("node-{id}"),
+        node_kind: crate::orchestration::core_sm::NodeKind::Task,
+        title: "test node".into(),
+        summary: "test node summary".into(),
         revision: 0,
         state,
         attempt: 1,

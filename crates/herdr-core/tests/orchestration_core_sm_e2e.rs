@@ -64,6 +64,9 @@ fn seed_core_state(s: &Session) {
         .insert_node(NodeRow {
             node_uuid: "node-1".into(),
             handle: "node-1".into(),
+            node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+            title: "test node".into(),
+            summary: "test node summary".into(),
             revision: 0,
             state: NodeState::Active,
             attempt: 1,
@@ -79,6 +82,9 @@ fn seed_core_state(s: &Session) {
         .insert_node(NodeRow {
             node_uuid: "node-ready".into(),
             handle: "node-ready".into(),
+            node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+            title: "test node".into(),
+            summary: "test node summary".into(),
             revision: 0,
             state: NodeState::Ready,
             attempt: 0,

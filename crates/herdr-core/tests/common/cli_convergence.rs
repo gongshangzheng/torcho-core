@@ -36,7 +36,7 @@ pub fn seed_fork_source(s: &Session, workspace_id: &str, agent: &str) {
     let mut doc: Value = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or(json!({"format_version": 5}));
+        .unwrap_or(json!({"format_version": 6, "edges": []}));
     doc["agents"]["source-agent-0000000000000000000"] = json!({
         "agent_uuid": "source-agent-0000000000000000000",
         "handle": "executor-source",

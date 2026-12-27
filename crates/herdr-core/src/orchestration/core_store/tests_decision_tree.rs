@@ -832,6 +832,9 @@ fn run_table_references_acceptance_immutability_and_retry_identity() {
         .insert_node(NodeRow {
             node_uuid: "node-run-ref".into(),
             handle: "node-run-ref".into(),
+            node_kind: crate::orchestration::core_sm::NodeKind::Task,
+            title: "test node".into(),
+            summary: "test node summary".into(),
             revision: 0,
             state: NodeState::Active,
             attempt: 1,

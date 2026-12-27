@@ -36,6 +36,9 @@ pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
             json!({
                 "node_uuid": node_uuid,
                 "handle": format!("node-{}", &id[..id.len().min(8)]),
+                "node_kind": "task",
+                "title": format!("node-{}", &id[..id.len().min(8)]),
+                "summary": format!("node-{}", &id[..id.len().min(8)]),
                 "revision": 0,
                 "state": node_state,
                 "attempt": attempt,
@@ -55,7 +58,8 @@ pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
         );
     }
     serde_json::to_vec_pretty(&json!({
-        "format_version": 5,
+        "format_version": 6,
+        "edges": [],
         "runs": runs,
         "nodes": nodes,
         "agents": agents,
