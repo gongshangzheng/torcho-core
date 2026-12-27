@@ -109,6 +109,7 @@ Accepted by core-audit-verifier after independent verification.
 :DEPENDS_ON: d2a409cf-0ece-463f-83ad-41bf543f330a
 :FILES: crates/herdr-core/src/orchestration/collab/mod.rs,crates/herdr-core/src/orchestration/collab/tests.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 crates/herdr-core/src/orchestration/collab/mod.rs 为 CompactAgentSummary 新增 pub handle: String，project_compact_child 从 agent.handle 填充，保留既有 id/role/state/summary 字段不变；同步更新 collab/tests.rs 夹具。不修改 orchestration/run/parking.rs（RELEASE_CONDITION 已使用 <dec-N> 且不含实体 UUID）。
 *** Criteria
@@ -120,6 +121,7 @@ cargo test -p herdr-core --lib orchestration::collab 全部通过：project_comp
 :DEPENDS_ON: 01a9e265-074c-41fa-8f53-977550d354aa, d2a409cf-0ece-463f-83ad-41bf543f330a
 :FILES: crates/herdr-core/src/api/orchestration/handles.rs,crates/herdr-core/src/api/orchestration/delegate.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 新建 crates/herdr-core/src/api/orchestration/handles.rs 实现 resolve_agent 与 resolve_node（三步顺序：规范 ID 仅查主键且绝不当作句柄；句柄查 *_uuid_by_handle 零命中/单命中/多命中显式列出全部候选 <handle> (<uuid>)；零命中时仅回查同名测试键否则 not_found）并附单元测试；在 api/orchestration/delegate.rs 第 891-918 行构造 AgentRow/NodeRow 时调用 role_token(work_role.name())? 与 allocate_agent_handle/allocate_node_handle，将原有 let _ = insert_* 改为 ? 显式传播错误。
 *** Criteria
@@ -137,6 +139,7 @@ cargo test -p herdr-core --lib orchestration::collab 全部通过：project_comp
 :DEPENDS_ON: 9623381e-a491-44ff-8032-56b5b5f78583, 52939722-58a7-4807-be31-9393ec9a9cd9
 :FILES: crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/api/types/orchestration.rs,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 api/orchestration/mod.rs 导出 pub(in crate::api) mod handles;；在 api/types/orchestration.rs 为 DecisionView 与 DecisionSubmitResult 新增 pub owner_handle: String（既有字段不变）；在 api/orchestration/core_sm_api.rs 各 agent.*/decision.*/group.* 入口边界调用一次 resolve_agent/resolve_node（resolve_decision_key 逻辑保持不变，仅传入已解析的 actor），并为 DecisionView/DecisionSubmitResult 填充 owner_handle；运行 HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 再生 schema/hc.openrpc.json 并再无环境变量校验一次。
 *** Criteria
@@ -154,6 +157,7 @@ cargo test -p herdr-core --lib api::orchestration::handles && HC_UPDATE_SCHEMA=1
 :DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
 :FILES: crates/herdr-core/src/cli/core_sm.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 crates/herdr-core/src/cli/core_sm.rs 更新 agent/decision/group/decide 的 human 渲染：默认表格/摘要列显示短句柄，--verbose 时追加 UUID；json 输出保留既有全部字段并并列句柄字段。在 cli/core_sm.rs 内补充单元测试，不触碰 item 126 的 cli/orch.rs 或 cli/tests.rs。
 *** Criteria
@@ -165,6 +169,7 @@ cargo test -p herdr-core --lib cli::core_sm 全部通过：默认 human 输出�
 :DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
 :FILES: crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 crates/herdr-core/src/skill/supervision.md 与 skills/torcho/SKILL.md 将面向模型的示例改为 <role>-<seq> 与 node-<seq> 句柄形式，保留至少一处完整 UUID/32-hex ID 示例并说明 UUID 永远合法、句柄只在当前 core 内有意义，同时提示 FORMAT_VERSION 2 不自动迁移旧 core-state.json；同步调整 tests/cli_docs.rs 与 tests/skill.rs 断言（注：与 item 126 b1260402 共享写域）。
 *** Criteria
@@ -176,6 +181,7 @@ cargo test -p herdr-core --test cli_docs --test skill 全部通过；torcho --sk
 :DEPENDS_ON: b97aa876-231b-40a0-8b30-9a6c76bdc55c
 :FILES: crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/core_sm_engine.rs,crates/herdr-core/tests/orchestration_core_sm_e2e.rs,crates/herdr-core/tests/orchestration_semantic_handles.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 将 tests/common/orchestration.rs 的 format_version 更新为 2，更新 tests/core_sm_engine.rs 与 tests/orchestration_core_sm_e2e.rs 的 AgentRow/NodeRow 夹具补齐 handle 字段；新增 tests/orchestration_semantic_handles.rs 在隔离 HC_SESSION 与 /var/tmp scratch XDG 下完成端到端验收并清理 scratch，覆盖：句柄创建与独立单调递增、终止/失败后不回收、重启持久化、句柄与规范 ID 双形式解析、不存在规范 ID 返回 not_found、未知句柄返回 not_found、导入重复句柄触发 invalid_params 并列出全部候选、agent.children/parent 与 decision.submit 并列输出句柄与 UUID。
 *** Criteria

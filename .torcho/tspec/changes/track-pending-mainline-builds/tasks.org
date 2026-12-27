@@ -289,6 +289,7 @@ Core ~20aef68~ 已合入，不重复合入；Orca ~ctx_03d2a4d46101~ 执行安�
 :ID: tmb00002-0000-4000-8000-000000000002
 :HANDLE: recheck-core-branch-candidates-f8e437d-and-a12d407
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
 :END:
 2026-12-23 复核：~gongshangzheng/handoff-research@f8e437d~ 相对 Core ~adb14aa~ ahead 2/behind 0，工作树 clean；Item 202 暂缓。~gongshangzheng/agent-list-cli@a12d407~ 相对同基 ahead 1/behind 0，工作树 clean；Item 216 待独立复核与安装版复测。推进前用 ~git rev-list --left-right --count adb14aa...HEAD~ 和 ~git status --short~ 重查。
 ** Criteria
@@ -305,6 +306,7 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :ID: tmb00003-0000-4000-8000-000000000003
 :HANDLE: recheck-core-design-branches-204-214-and-215
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
 :END:
 2026-12-23 21:35 CST 复查，相对 Core ~origin/master=adb14aa~：~staghorn~ 的 ~docs-update-design-principles@b2abd96~ behind 15/ahead 8；~conversation-search-change@da74b60~ behind 15/ahead 5；~task-subagent-continuation@79a1ffa~ behind 15/ahead 3。~734bebd~ 是三者祖先。204/214 保持 review-only；215 分开核验接续实现与 ~settle-live-run-for-reuse~。~git rev-list --left-right --count adb14aa...HEAD~ 与 ~git status --short~ 核对三树；当时 clean。
 ** Criteria
@@ -321,6 +323,7 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :ID: tmb00004-0000-4000-8000-000000000004
 :HANDLE: recheck-app-worktrees-and-design-packages
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
 :END:
 2026-12-23 21:30 CST 复查 App ~origin/master=e80f974~。~sidebar-subagents@57c019f~ 相对此基线 ahead 1/behind 0 且 dirty：~bun.lock~ 修改，未跟踪 ~defaults/mods/sheet-side-roles/permission-roles.js~、~scripts/permission-roles.test.ts~ 和 ~tspec/changes/sidebar-permission-role-badge/~；三处未跟踪路径展开为 6 个文件。~webview-react-flow@82ba530~ ahead 5/behind 0 且 dirty：~bun.lock~、~src/extensions/webview.rs~ 修改，未跟踪 ~tspec/changes/task-graph-webview-host/~ 与 ~tspec/config.yaml~。~design-233-app@e80f974~ 有 54 个未跟踪文件，含 ~native-subagent-sidebar-visibility~、~sidebar-agent-terminal-id~、~sidebar-permission-role-badge~、~terminal-launch-app-acceptance~、~torcho-brand-surface-verification~、~torcho-session-execution-graph~、~torcho-viewer-wiki-entry~、~torcho-windows-install-lifecycle~ 和 ~torcho-workspace-task-graph~。使用 ~git status --porcelain=v1 -uall~ 展开计数；并行修订仍在继续。
 ** Criteria
@@ -338,6 +341,7 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :ID: tmb00005-0000-4000-8000-000000000005
 :HANDLE: recheck-tspec-main-design-and-research-worktrees
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
 :END:
 2026-12-23 21:30 CST 复查：tspec 主检出 ~217fed0a~ 相对 ~origin/main=094182b~ behind 21，dirty 含 ~openspec/changes/fast-targeted-ci-verification/~ 与 ~openspec/changes/task-priority/~。~design-233-spec@094182b~ 有 25 个 tracked 修改、35 个未跟踪文件，含 ~task-criterion-evidence-contract~、~cli-instruction-registry~、~change-new-template-contract~ 和 ~automation-v1~ 修订。2026-12-23 22:07:34 CST，在 ~design-233-research@094182b~ 以 ~git status --porcelain=v1 -uall~ 复核 5 个 tracked 变更（4 修改、1 删除）及 57 个未跟踪文件，含 ~tspec/changes/torcho-research~ 根 Change 和九个 Research 包。201 Core runtime 是本树未跟踪设计；~734bebd~ 只是已合基线代码。206 只复核剩余设计证据与独立 recorder。推进时重复记录 ~git rev-parse HEAD~、~git rev-list --left-right --count origin/main...HEAD~ 和 ~git status --porcelain=v1 -uall~。
 ** Criteria
@@ -354,6 +358,7 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :ID: tmb00006-0000-4000-8000-000000000006
 :HANDLE: separate-merged-code-from-unimplemented-design-gaps
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
 :END:
 187/188/196/197/211/220 可按 ~origin/master=adb14aa~ 或祖先 ~fd88cfb~、~d094180~、~734bebd~、~fc4cef2~、~20aef68~、~3d879a5~ 排安装版补验，不重复合入。194/199 的独立身份与恢复/批次新契约仍由 ~unify-run-node-agent-state~、~batch-terminal-identity-binding~ 和未跟踪 ~run-recovery-acceptance-separation~ 承载，状态为 supplement/design-only，不得列为既有已合交付。201 的 ~734bebd~ 是已合 role/automation 基线，Core runtime 设计包与验收仍是缺口。
 ** Criteria
@@ -377,6 +382,7 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :ID: tmb00007-0000-4000-8000-000000000007
 :HANDLE: reconcile-uncommitted-evidence-for-222-224-229-231
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
+:DRIVER: orca
 :END:
 2026-12-23 复核四棵只读候选树。~core-exe-autostart@adb14aa~ dirty 1：~crates/herdr-core/src/platform/macos_bundle.rs~。~torcho-hc-reuse@adb14aa~ dirty 4 tracked、0 untracked，保存 diff 与 live tracked diff 一致。~torcho-output-budget@adb14aa~ dirty 16 tracked、8 untracked，历史报告不是完整 diff 或验收；完整候选包和 ~guidance.rs~ 未提交。~dispatch-harness-options@adb14aa~ dirty 7 tracked、4 untracked，保存 patch 代码段与 live tracked diff 一致，历史报告待复核。四者都保持 uncommitted，不合并、不构建、不安装。
 ** Criteria
@@ -400,6 +406,7 @@ Item 231 ~dispatch-harness-options~ is now 3/4 DONE (~dho00001~ accepted in ~1b1
 :ID: tmb00008-0000-4000-8000-000000000008
 :HANDLE: lock-the-revision-snapshot-after-author-delivery
 :DEPENDS_ON: tmb00004-0000-4000-8000-000000000004, tmb00005-0000-4000-8000-000000000005, tmb00007-0000-4000-8000-000000000007
+:DRIVER: orca
 :END:
 在四组作者落盘后重查工作树，生成包含未跟踪文件的排序 SHA-256 清单；只锁定评审快照，不冻结设计。
 ** Criteria

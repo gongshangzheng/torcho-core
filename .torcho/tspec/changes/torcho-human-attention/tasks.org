@@ -9,6 +9,7 @@
 :FILES: crates/herdr-core/src/orchestration/authority.rs,crates/herdr-core/src/orchestration/run/authority_gate.rs
 :RESOURCES: shared-cargo
 :HANDLE: gate-rejects-undefined-actions-that-have-no-named-adjudicator
+:DRIVER: orca
 :END:
 在 authority 门禁与 run 侧接线中实现未定义规则的处理：解析出持有匹配活跃授权的具名 Principal 时以 ask 挂起并把该主体标签写入 Node.wait；解析不到具名裁决人时直接 deny 并返回 permission_denied，不把 None 或伪标签写入等待记录，不进入无人负责的等待。改动 crates/herdr-core/src/orchestration/authority.rs 与 crates/herdr-core/src/orchestration/run/authority_gate.rs，并补充覆盖两种分支的集成测试。
 ** Criteria
@@ -19,6 +20,7 @@
 :FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/src/orchestration/persistence.rs,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
 :HANDLE: record-wake-events-with-five-payload-fields
+:DRIVER: orca
 :END:
 在编排运行侧实现唤醒事件：只在决策、授权、必要信息缺口与签核四类事件产生；载荷包含问题、依据、选项、建议与影响五项字段。其他状态变化只写入运行记录，不产生唤醒。载荷持久化位置按默认建议实现为只追加记录随核心快照持久化，面向人的 get/wait 只读取该记录并投影，不另建第二份真源；该处置待主人裁决。改动编排类型、运行记录与面向人的 get/wait 投影。
 ** Owner decision dependency
@@ -31,6 +33,7 @@
 :FILES: crates/herdr-core/src/orchestration/run,crates/herdr-core/src/api/orchestration,crates/herdr-core/src/orchestration/core_store
 :RESOURCES: shared-cargo
 :HANDLE: pause-affected-nodes-on-requirement-change-and-redo-only-invalidated-parts
+:DRIVER: orca
 :END:
 实现需求变更流程：对每个受影响 Node 应用 RequirementsChanged 暂停并保留进度、证据与未完成条目，未受影响 Node 继续运行；人确认新范围后计算失效集。完全有效的 Node 恢复不重做，部分失效的 Node 携带失效集只重做失效条目，完全失效的 Node 以 Cancelled 结束并保留证据，由后续调度为新范围创建新 Node。依赖子 Change torcho-human-attention-node-fsm 的等待记录、暂停事件与 ResumeState 扩展。
 ** Criteria
@@ -42,6 +45,7 @@
 :FILES: crates/herdr-core/src/orchestration/run/authority_gate.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/cli/orch.rs
 :RESOURCES: shared-cargo
 :HANDLE: check-revocation-immediately-before-every-action-gate
+:DRIVER: orca
 :END:
 在 AuthorityStore 记录 GrantRevoked 并按现有撤销代际级联失效，在每个新动作启动前的门禁重新判定当前有效授权；排队中的 Node 在启动前检查，执行中的 Node 在下一个安全边界停止并保留 unknown_pending_reconciliation 记录。依赖被撤销授权的等待与任务显式失效，有具名裁决人时转 needs_authority 暂停，否则以 permission_denied 拒绝，不依赖撤销授权的任务继续运行。
 ** Criteria
@@ -53,6 +57,7 @@
 :FILES: crates/herdr-core/src/orchestration/persistence.rs,crates/herdr-core/src/orchestration/core_store,crates/herdr-core/src/orchestration/types.rs
 :RESOURCES: shared-cargo
 :HANDLE: validate-new-scope-acceptance-dependencies-and-expired-confirmation-before-resume
+:DRIVER: orca
 :END:
 实现恢复前的校验顺序：新范围覆盖当前任务、验收依赖仍然存在且可满足、授权仍然有效、失效集与当前任务范围一致、确认未过期；任一失败保持暂停并记录原因，不进入执行。过期判定与后续处理按父 Design 的冻结处置默认建议实现，历史保留上界同样按默认建议执行；这些处置待主人裁决，确认前不得合并本任务。过期确认不放行已写入正式 Spec，任务必须断言即使其他四项校验全部通过仍拒绝恢复。同时保证授权、确认、决策记录不因暂停、撤销或取消而删除或改写。
 ** Owner decision dependency
@@ -65,6 +70,7 @@
 :FILES: crates/herdr-core/src/api/orchestration/batch_read.rs,crates/herdr-core/src/cli/orch.rs
 :RESOURCES: shared-cargo
 :HANDLE: project-human-acceptance-summary-from-spec-scenarios-and-run-records
+:DRIVER: orca
 :END:
 在面向人的查询输出中提供验收摘要：由已批准的 Spec 场景与对应运行记录投影得到，展示验收标准、验证结果与未通过项，不新建独立重复文件、不复制 Spec 文本为真源。改动 get 投影与 CLI 输出。
 ** Criteria
@@ -76,6 +82,7 @@
 :FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/src/orchestration/core_store,crates/herdr-core/src/orchestration/persistence.rs,crates/herdr-core/src/api/orchestration
 :RESOURCES: shared-cargo
 :HANDLE: record-information-and-sign-off-events-that-gate-wait-release
+:DRIVER: orca
 :END:
 实现 Node.wait 拥有的只追加记录：InfoSupplied、SignoffGranted 与 SignoffRejected，记录事件名、主体、等待标识与时间，不改变 Node 状态、不新增状态机状态；记录写入后不可改写或删除。SignalReady 释放 needs_info 或 needs_signoff 等待前检查匹配的合法记录并重验；缺少记录时拒绝释放并保持 Waiting。SignoffGranted 释放回 Verifying 后走既有 VerificationPassed 门禁；SignoffRejected 释放回 Verifying 后由 Fail 或 Cancel 结束，不经过 VerificationFailed。依赖子 Change torcho-human-attention-node-fsm 的等待字段与 resume_state 扩展。
 ** Owner decision dependency
@@ -89,6 +96,7 @@
 :FILES: crates/herdr-core/src/api/run.rs,crates/herdr-core/src/api/orchestration/role_mount.rs,crates/herdr-core/src/orchestration/role_config.rs,crates/herdr-core/src/orchestration/role_defaults.rs,crates/herdr-core/src/templates.rs
 :RESOURCES: shared-cargo
 :HANDLE: keep-agent-facing-prompts-at-minimum-needed-information-with-progressive-disclosure
+:DRIVER: orca
 :END:
 为角色描述与首条任务消息实现最小必要信息量原则：按调用方已有的决策上下文，只提供完成当前下一步所需的最小信息，其余细节保留在可读取的工件中，并在提示中以具名路径或查询方式给出渐进式披露入口。改动角色正文组装与首条消息拼接，不复制完整 Spec、历史记录或未触发的细节。
 ** Criteria

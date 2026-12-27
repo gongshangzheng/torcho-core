@@ -7,6 +7,7 @@
 :PROPERTIES:
 :ID: 2b4c4b9a-916c-4006-912f-dbb15ee73733
 :HANDLE: define-attempt-acceptance-evidence-and-live-settle-contract
+:DRIVER: orca
 :END:
 Document the immutable attempt-scoped acceptance record, the credential-to-principal mapping, the Run revision contract, the dedicated live guard, rejection codes, and the redacted audit event without changing runtime behavior.
 ** Criteria
@@ -16,6 +17,7 @@ The accepted and rejected contracts are unambiguous against the scenarios listed
 :ID: 6e7e750e-24a9-46be-b1fa-7463a04e4c43
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
 :HANDLE: implement-coordinator-only-run-settle-api-and-secret-safe-audit
+:DRIVER: orca
 :END:
 Add the synchronous three-entity Core transaction, Run revision persistence, live-terminal and binding guards, coordinator authorization, attempt acceptance verification, typed refusal paths, and append-only redacted audit events. Keep report, kill, normal finish hooks, and default dispatch unchanged.
 ** Criteria
@@ -25,6 +27,7 @@ API and state-machine tests cover every acceptance, refusal, persistence, and au
 :ID: 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
 :HANDLE: add-guarded-live-settle-transition-and-acceptance-evidence-model
+:DRIVER: orca
 :END:
 Model the explicit ~NodeEvent::SettleLive~ and ~AgentEvent::SettleLive~ transitions, the Run settlement fact, the attempt-scoped acceptance record, and Run revision increments without forged exit facts. Keep Node as the single lifecycle owner and make every state/event pair deterministic.
 ** Criteria
@@ -34,6 +37,7 @@ Unit tests cover every transition-closure and revision scenario listed under “
 :ID: 555850f6-968e-4a25-9041-46b7aba38fea
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733, 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
 :HANDLE: add-isolated-live-terminal-end-to-end-and-rejection-matrix-tests
+:DRIVER: orca
 :END:
 Run a real isolated Core with a real temporary Git repository and a controllable live terminal. After independent acceptance, invoke coordinator settle and assert Node completed, Agent idle, live terminal, unchanged worktree/session bindings, and a following Item 215 recommendation hit. Cover every refusal and race scenario listed under “End-to-end coverage”.
 ** Criteria
@@ -43,6 +47,7 @@ Integration tests are reproducible under an isolated ~HC_SESSION~ with synthetic
 :ID: 4cf18892-119f-426a-af3c-f5976ace8e64
 :DEPENDS_ON: 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
 :HANDLE: document-schema-cli-and-lifecycle-boundaries-for-explicit-live-settlement
+:DRIVER: orca
 :END:
 Update the RPC/CLI types and schema for ~run.accept~ and ~run.settle~, document that a live terminal and an idle Agent are distinct facts, preserve report/kill/normal finish behavior, and state that settlement does not auto-dispatch or weaken Item 215 reuse gates. Do not mix the unrelated launchd tspec bridge timeout and descendant-process issue into this change.
 ** Criteria
@@ -52,6 +57,7 @@ Generated schema, CLI help, supervision documentation, and contract tests descri
 :ID: 7642310a-36e9-44b4-b637-b23212f84bb2
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733, 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f, 555850f6-968e-4a25-9041-46b7aba38fea, 4cf18892-119f-426a-af3c-f5976ace8e64
 :HANDLE: independent-verifier-review-of-live-settlement-design-and-evidence
+:DRIVER: orca
 :END:
 Have an independent verifier inspect the implementation diff against every authorized-settle, run-lifecycle, and subagent-retarget scenario, run the focused tests, verify audit redaction and unchanged Item 215 gates, and record pass or refused findings.
 ** Criteria
@@ -62,6 +68,7 @@ Verifier is distinct from the driver, tests demonstrate a real live-terminal set
 :ID: 0b1f0d43-7c9e-4f2a-9a41-6bb7f4d8c2a6
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
 :HANDLE: map-all-three-delta-specs-to-acceptance-tests
+:DRIVER: orca
 :END:
 Maintain a task-to-scenario-to-test matrix covering the complete authorized-settle, run-lifecycle, and subagent-retarget deltas. Every scenario title below must appear in an enabled test or a focused unit test named by its task.
 
@@ -78,6 +85,7 @@ An automated read-only check confirms all 69 scenario titles from the three delt
 :ID: 4f0d6a2b-1c8e-4b7a-9f31-2a5d8e6c7b90
 :DEPENDS_ON: 0b1f0d43-7c9e-4f2a-9a41-6bb7f4d8c2a6
 :HANDLE: record-preset-state-test-evidence-boundaries
+:DRIVER: orca
 :END:
 Record that ~crates/herdr-core/tests/orchestration_retarget_item215.rs~ has 8 enabled ~#[test]~ and 1 ~#[ignore]~. Enabled entries start at ~:274~, ~:384~, ~:412~, ~:540~, ~:581~, ~:634~, ~:651~ and ~:718~; the ninth ~#[test]~ starts at ~:772~, and the ~#[ignore]~ marker at ~:773~ makes it the ignored entry. ~seed_idle_with~ (~:154-164~) writes Agent idle, Run completed and bindings directly.
 
