@@ -1,0 +1,66 @@
+#+TITLE: Spec Delta — orchestration/run-lifecycle
+
+* ADDED Requirements
+
+** Requirement: An accepted live run may be settled explicitly by a coordinator
+The run lifecycle SHALL support an explicit coordinator-authorized terminal transition for a non-terminal attempt whose terminal remains live and whose attempt-scoped independent acceptance has passed. It SHALL preserve the existing normal-exit observation path and MUST NOT infer completion from a model turn, terminal OSC status, or report disposition.
+
+*** Scenario: Accepted live run reaches a terminal result without terminal exit
+- *WHEN* a live attempt is accepted and a coordinator issues a valid CAS-checked settlement
+- *THEN* the attempt has a terminal result while its terminal record remains live and its existing exit fact remains absent or unchanged
+
+*** Scenario: Existing finish path is unchanged
+- *WHEN* the bound terminal exits normally without a settlement
+- *THEN* ~observe_finish_in~, ~exit_proven~, verification, and existing finish hooks behave as before
+
+*** Scenario: Model turn end alone does not settle
+- *WHEN* a model turn ends or a report is recorded but no passed acceptance exists
+- *THEN* the run remains non-terminal and no settlement is inferred
+
+** Requirement: Node owns lifecycle state and Run records attempt facts
+A successful settlement SHALL move the Node from ~active~ to ~completed~ through the explicit ~SettleLive~ event and the Agent from ~active~ to ~idle~ through its own event. The Run SHALL record the settlement evidence and terminal attempt fact but MUST NOT duplicate or override the Node lifecycle state.
+
+*** Scenario: Node completes while Run stays a fact record
+- *WHEN* settlement commits
+- *THEN* the Node state is ~completed~, the Agent state is ~idle~, and the Run carries a settlement record without a second lifecycle state field
+
+*** Scenario: Run terminal projection follows the Node
+- *WHEN* a read projects a settled Run
+- *THEN* its terminal result is derived from the referenced Node's ~completed~ state and the settlement record, not from a copied Run state
+
+** Requirement: All three revisions advance once in the commit
+Settlement SHALL be a single guarded state-machine transaction that checks approval, attempt evidence, terminal liveness and bindings, workspace/worktree ownership, queue uniqueness, and all three monotonic revisions before committing Node terminal state, Agent idle, and the Run settlement together. Each record SHALL advance its own revision once in one Core snapshot, and the snapshot SHALL carry the settlement record.
+
+*** Scenario: One commit exposes the complete lifecycle change
+- *WHEN* a settlement transaction commits
+- *THEN* a subsequent read observes Node completed, Agent idle, the same live terminal, the same worktree ownership and trusted SessionRef, and no partial state from a failed attempt
+
+*** Scenario: Stale Run revision is rejected
+- *WHEN* a settle request supplies a Run revision that is unchanged, regressed, or skipped relative to the persisted Run
+- *THEN* the transaction fails with ~revision_conflict~ before any Run, Node, Agent or queue change
+
+*** Scenario: Terminal exit wins the race
+- *WHEN* terminal finish and settlement race for the same attempt
+- *THEN* one guarded path commits and the other receives a typed conflict or terminal refusal without corrupting history or bindings
+
+** Requirement: The v4 snapshot rejects old or inconsistent state
+The v4 snapshot SHALL persist Node, Agent and Run in the same ~core-state.json~ transaction without an ~executions~ mirror. Loading a non-v4 snapshot or a malformed Run/Node/Agent reference SHALL fail closed without migration or partial state.
+
+*** Scenario: v4 store rejects old format and preserves the file
+- *WHEN* Core loads a pre-v4 ~core-state.json~
+- *THEN* startup refuses the whole file with ~format_version_mismatch~ and does not rewrite or partially load it
+
+*** Scenario: Inconsistent three-entity snapshot is refused
+- *WHEN* a v4 snapshot has a Run whose node or agent reference is missing, whose key differs from its UUID, or whose settlement binds a non-current attempt
+- *THEN* startup refuses it with ~recovery_required~ and serves no partial state
+
+** Requirement: Acceptance and settlement persist synchronously
+Acceptance and settlement SHALL use a synchronous Core snapshot commit rather than the background dirty writer. The response MUST NOT report success until the atomic rename and directory fsync outcome is known; an uncertain post-rename fsync SHALL be reported as ~commit_unknown~ or ~recovery_required~.
+
+*** Scenario: Response follows the durable commit
+- *WHEN* acceptance or settlement returns success
+- *THEN* the corresponding snapshot is already committed at the atomic rename and no queued dirty write is required for that fact
+
+*** Scenario: Post-rename failure is not reported as a clean rollback
+- *WHEN* the snapshot rename succeeds but the directory fsync fails
+- *THEN* the request reports ~commit_unknown~ or ~recovery_required~ and does not claim the old state is authoritative

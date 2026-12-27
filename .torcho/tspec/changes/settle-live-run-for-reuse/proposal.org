@@ -1,0 +1,51 @@
+#+TITLE: 受权结案保留活终端以支持受限复用
+#+LANGUAGE: zh-CN
+
+* Why
+
+真实 Pi 完成一轮回复后仍保持终端存活，但当前 Run 只有在终端退出并产生可证明的退出事实后才能进入 ~Verifying~ 和终态。于是 Agent 保持 ~active~、Run 保持非终态，即使本轮验收已经通过，也不能进入 Item 215 的复用候选。提高超时、伪造退出事实或放宽复用门禁都会把终端仍可工作的进程误当作已结算任务。
+
+本 Change 为已通过独立验收的已有结构化 Task 尝试增加显式、受 coordinator 授权的结案入口。结案保留活终端、工作树归属和可信会话引用，只解除本轮 Run/Agent 的忙碌状态；模型一轮结束、终端 OSC 状态或 ~run.report~ 本身都不构成任务完成。
+
+* What Changes
+
+- 新增显式 ~run.accept~ 与 ~run.settle~ 请求。~run.accept~ 由持有当前有效 ~VerificationPassed=Allow~ 授权且不是该 attempt 代码写入者的独立 principal 执行冻结的 ~Run.acceptance~，并把结果写入该 attempt 的不可变验收记录；调用身份只能由现有 ~coordinator.token~ 或非终态 verifier Run 的 ~run_capability + run_generation~ 推导，不接受调用方自报 principal。~run.settle~ 只接受已验证的 ~coordinator.token~，普通 subagent 的 run capability 不能自签结案。
+- 请求携带 Run/Node/Agent 的单调 revision，在同一个 Core 状态快照事务中核对终端仍 live、终端程序绑定未变、工作树与 Agent/租约绑定未变、可信 ~SessionRef~ 未变，以及当前 attempt 的独立验收记录已经通过且仍与当前观察一致。
+- 验收记录必须来自该 attempt 已声明、冻结且全部成功的 acceptance 结果、验收前后干净工作树和稳定 HEAD；没有验收命令、验收失败、工作树脏、HEAD 改变、记录缺失或已中断时拒绝。模型轮次结束、~run.report~、OSC 状态和人工口头确认不能代替该记录。
+- 成功结案将 Run/Node 推进到终态并使 Agent 回到 ~idle~，同时清理只属于该 attempt 的队列项与 reservation；不结束或移除终端，不释放工作树归属，不覆盖终态结果或旧 attempt 历史，不自动派发新任务。
+- 拒绝请求不改变 Run、Node、Agent、工作树或终端；失败原因以类型化错误返回。成功和拒绝均写入独立只追加审计日志 ~settle-audit.jsonl~，事件不含凭据、会话正文、终端输出或命令输出。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/authorized-settle~：活终端上的受权 Run 结案、验收前置条件、版本冲突、绑定稳定性、审计和复用后的候选可见性。
+
+** Modified Capabilities
+
+- ~orchestration/run-lifecycle~：补充保留活终端的受权终态转换，不改变正常退出观察路径和现有回收门禁。
+- ~orchestration/subagent-retarget~：说明结案后仍由既有硬门禁判断是否可复用；本 Change 不放宽 Idle/Run 终态/终端 live/绑定有效的要求。
+
+* Relationship to Existing Changes
+
+本 Change 以 ~reuse-and-retarget-subagent~（Item 215）和分支 ~gongshangzheng/task-subagent-continuation~ 的已实现推荐与门禁为前提，但不改写该 Change 的已落地实现。它专门补齐“真实 Pi 轮次完成但终端仍活”与 Item 215 复用候选之间缺失的生命周期转换。两者均在实现后仍保留显式 ~--to~，推荐与结案不自动触发派发。
+
+默认 launchd 下 tspec bridge 15 秒超时及后代残留属于独立的进程执行问题，不在本 Change 范围；本 Change 不接受通过延长超时或忽略未退出进程来绕过该问题。
+
+* Non-Goals
+
+- 不把模型一轮结束、OSC 7501 状态、报告 disposition 或人工确认当作验收通过。
+- 不新增自动派发、不按角色筛选候选、不改变 Item 215 的 Read/Git 匹配信号或硬门禁。
+- 不结束、重启、回收终端，不伪造退出码或信号，不改变 ~last_exit~ 的既有含义。
+- 不改变角色授权、Orca 联动、全文搜索、公开批量 ~dispatch~ 协议或生产配置。
+- 不处理默认 launchd 下 tspec 调用超时和孙进程残留；该问题另立故障单。
+
+* Impact
+
+实现将涉及 ~core_sm~ 的受权结案事件/转换、~CoreStore~ 的单事务校验与持久化、~Run~ 的 revision、显式 Node 引用、尝试级验收记录、v4 快照、~api/orchestration/run.rs~ 的 ~run.accept~ 与 ~run.settle~ RPC 和审计、RPC/CLI/schema/手册，以及隔离 Core 与可控 live 终端端到端测试。它与 ~unify-run-node-agent-state~ 的 v4 单一快照方向一致；若该 Change 先落地，本 Change 在其 ~runs~ 表与独立 UUID 上增加结案字段与事务，不恢复 ~executions~ 镜像。旧 ~format_version = 3~ 文件继续按既有 fail-closed 规则拒绝，不在加载时自动迁移；升级只能由所有者批准、停止 Core 并保留备份后执行显式离线转换。不会修改已提交的 Item 215 实现或默认派发行为。
+
+* Owner Decisions
+
+- 是否在本次实现中同时提供只读 ~run.settle --dry-run~ 预检视图。默认方案为不提供；真实调用先完成全部只读核对再在锁内提交，文档与 CLI 不承诺预检接口。
+
+审计载体、attempt 验收记录、验收入口、独立 verifier 授权来源、CAS 迁移、持久化方式和拒绝码均由本 Change 给出可执行方案，不属于待定项。

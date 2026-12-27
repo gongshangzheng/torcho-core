@@ -1,0 +1,274 @@
+#+TITLE: 受权活终端结案设计
+#+LANGUAGE: zh-CN
+
+* Context
+
+当前实现把“程序退出”作为自动验证的入口事实。~TerminalObservation::from_terminal~ 在终端仍 live 时把 ~exit_proven~ 设为 false，~verification_blocker~ 首先检查该事实；因此只要有 pid 的 Pi 终端仍活着，即使它已完成一轮工作，Run 也不能自动进入验收或终态。~run_delegate~ 与 batch dispatch 创建的 Agent 会保持 ~active~，随后 Item 215 的推荐和显式 retarget 都会因 Agent 非 ~idle~ 而排除或拒绝。
+
+本设计只增加显式受权验收与结案，不改变终端内程序的生命周期，也不把“终端活着”等同于“Agent 空闲”。终端记录描述程序是否仍可读、可写；Agent 记录描述 orchestration 是否还有本轮所有权。结案处理的是后者，前者的 live、pid、程序绑定和终端地址都必须保持原样。
+
+* Current-path evidence
+
+** Terminal exit and verification coupling
+
+- ~crates/herdr-core/src/orchestration/run/verdict.rs:15-45~ 定义 ~TerminalObservation~；~:31-45~ 中 ~exit_proven = !live && (exit_code.is_some() || signal.is_some())~，live 终端没有可证明退出事实。
+- ~crates/herdr-core/src/orchestration/run/verdict.rs:119-147~ 定义 ~verification_blocker~；~:120-125~ 首先拒绝 ~exit_not_proven~，~:126-136~ 的 ~exit_nonzero~ 也依赖终端退出码，因此两者都不适用于 live settle。
+- ~crates/herdr-core/src/orchestration/run/hooks.rs:36-167~ 的 ~observe_finish_in~ 只从绑定终端的结束观察进入验证；~:53-57~ 读取退出事实，~:80-85~ 与 ~:137-139~ 才调用 ~enter_verifying~，~:148-166~ 写入 ~VerifyRecord~ 并提交 ~NodeEvent::NormalTurnEnd~。
+- ~crates/herdr-core/src/orchestration/core_sm/mod.rs:139-157~ 的 ~NodeRow~ 有 ~revision~、~state~、~attempt~、~queue_reservation~、~code_writers~ 与 ~decision_cursor~；~:77-121~ 的 ~NodeEvent~ 没有直接 ~Active→Completed~ 事件，~:223-229~ 的 ~NormalTurnEnd~ 与 ~DeterministicCompleted~ 只进入 ~Verifying~，~:264-269~ 才由 ~VerificationPassed~ 进入 ~Completed~。
+- ~crates/herdr-core/src/orchestration/core_sm/mod.rs:476-503~ 的 ~AgentRow~ 有 ~revision~、~state~、~worktree_uuid~、~node_queue~、~terminal_address~ 与可信 ~SessionRef~；~:535-603~ 的 ~transition_agent~ 目前只有 ~Active~ 经匹配队列 token 的 ~HeadEnded~ 才能进入 ~Idle~。
+
+** Automatic verification, report, and permission paths
+
+- ~crates/herdr-core/src/server.rs:102-105~ 启动 job runner 与 ~report::verify_loop~；~crates/herdr-core/src/orchestration/report.rs:495-534~ 的候选选择仅包含 ~NodeState::Verifying~ 且尚未记录 evidence 的记录，故没有退出观察的 live Pi run 不会进入自动验证。
+- ~crates/herdr-core/src/orchestration/report.rs:582-752~ 的 ~verify_one~ 在工作区检查 HEAD/脏状态并运行 acceptance；~:639-654~ 调用 ~run_all~，~:693-727~ 记录 evidence 并驱动 Node 事件，~:731-738~ 只在队列为空时直接把 ~AgentState::Active~ 改为 ~Idle~。它使用合成 principal ~system:verifier~（~:236~），当前自动验证并未对每次验收调用 ~AuthorityStore::check_verification_passed~。
+- ~crates/herdr-core/src/orchestration/report.rs:321-333~ 的 ~run_all~ 通过 daemon exec 在工作区执行冻结命令，~:283-313~ 的 ~run_one~ 记录超时、信号和启动失败，~:103-105~ 的 ~acceptance_passed~ 要求非空且全部 exit 0。~crates/herdr-core/src/orchestration/run/verdict.rs:95-105~ 定义同一判定。
+- ~crates/herdr-core/src/orchestration/batch_finish.rs:112-304~ 的 batch 完成观察也只对已结束终端发事件，并包含直接写 Node 状态的降级路径；它不覆盖 live 轮次结束场景。
+- ~crates/herdr-core/src/runtime.rs:649-702~ 的 ~observe_run_finish~ 只在终端 finish 后调用 batch 与 run hooks；~:847-883~ 的 ~record_finish~ 只在终端由 live 变为 finished 时调用该路径。
+- ~crates/herdr-core/src/api/orchestration/run.rs:304-363~ 的 ~run.kill~ 会结束终端并直接写 Run/Node/Agent 状态，不能作为保留终端的结案入口；~:365-407~ 的 ~run.report~ 只调用 ~verdict::record_report~，不改变 Run、Node 或 Agent 状态。
+- ~crates/herdr-core/src/api.rs:244-273~ 当前 RPC 面列出 ~run.list/get/send/wait/kill/report/recover~，没有 live accept 或 settle。
+
+** Authorization, storage, and identity
+
+- ~crates/herdr-core/src/orchestration/identity.rs:68-79~ 的 ~coordinator~ 校验 coordinator token，~owns~ 证明 run capability + generation 归属；后者不能授予跨 Agent 结案权。
+- ~crates/herdr-core/src/orchestration/authority.rs:28-48~ 定义 ~Principal::Human~ / ~Principal::Agent~；~:52-68~ 定义 authority domain；~:647-727~ 的 ~evaluate~ 按 grant、scope、domain、有效期和 tier 判定；~:106-138~ 的 ~normalize_scope~ / ~scope_covers~ 定义路径覆盖。
+- ~crates/herdr-core/src/orchestration/authority.rs:850-877~ 的 ~check_verification_passed~ 同时禁止 ~node_writers~ 中的 Agent 自签并要求当前有效、覆盖目标 scope 的 ~VerificationPassed=Allow~ grant；~crates/herdr-core/src/orchestration/roles.rs:566-576~ 的 ~decide_verification_passed~ 委托该检查。~role_config/templates.rs:153-171~ 的 Verifier preset 只是可签发模板，不是自动授权。
+- ~crates/herdr-core/src/api/orchestration/run.rs:116-175~ 与 ~crates/herdr-core/src/orchestration/retarget.rs:64-146~ 表明 Item 215 已要求 Agent ~Idle~、Run 终态、唯一工作树租约、同仓、未占用、干净、非独立验收、无写域冲突；~crates/herdr-core/src/api/orchestration/delegate/retarget.rs:117-204~ 还要求 live terminal、无队列与绑定一致。
+
+** Storage and current test gaps
+
+- 主线 ~adb14aa~ 已把 ~FORMAT_VERSION~ 升为 4，并以独立 ~run_uuid~ 为键把 ~Run~ 放进 ~core-state.json~ 的 ~runs~ 表；~crates/herdr-core/src/orchestration/core_store/mod.rs:28~ 与 ~:95-126~ 是该快照，~:294-350~ 的 load 拒绝非 4 版本，save 走 ~write_atomic~ 后 ~sync_dir~。~crates/herdr-core/src/paths.rs:75-122~ 实现临时文件、fsync、rename；rename 后的目录 fsync 失败不能诚实回滚。
+- 当前 ~crates/herdr-core/src/orchestration/run.rs:414-469~ 的 ~Run~ 已有 ~run_uuid~、~node_uuid~、~agent_uuid~ 与 ~attempt~，但没有独立 ~revision~、attempt 级验收记录或结案记录；~CoreStore::put_run~ 只检查 acceptance 不可变和 live terminal 唯一绑定，随后直接插入内存快照。
+- ~crates/herdr-core/src/orchestration/core_store/mod.rs:338-350~ 的 ~CoreStore::save~ 在调用线程同步写盘；~run::Table::put~ 只标记 dirty，~Orchestration::save_dirty~ 把快照交给后台 ~RegistryWriter~，响应前没有等待该快照提交。结案必须使用可等待提交的同步边界，不能把 ~save_dirty~ 当作已持久化。
+- 既有 ~unify-run-node-agent-state~ Change 已实现 Node/Agent/Run 单一快照与独立 UUID；本设计只增加 Run 的 ~revision~、验收/结案记录与专用事件，不重新定义生命周期归属。
+
+** Test suites this design must not mistake for coverage
+
+- ~crates/herdr-core/tests/orchestration_retarget_item215.rs~ 有 8 个启用 ~#[test]~ 与 1 个 ~#[ignore]~。启用项从 ~:274~、~:384~、~:412~、~:540~、~:581~、~:634~、~:651~、~:718~ 开始；第 9 个 ~#[test]~ 从 ~:772~ 开始，紧随的 ~:773~ 带 ~#[ignore]~，因此该项不计入启用测试。~seed_idle_with~（~:154-164~）直接写 Agent ~idle~、Run ~completed~ 和绑定，不经过 live 转换。
+- ~crates/herdr-core/src/orchestration/report/tests.rs:270-289~ 的 ~seed_settled_run~ 直接构造 ~NodeState::Verifying~；~:644-683~ 从预置记录调用 ~verify_one~，并直接改 ~last_exit~。它们证明自动验证，不证明 live settle。
+
+* Decisions
+
+** 1. Two explicit endpoints with separately derived principals
+
+新增两个独立 RPC 与对应 ~torcho~ CLI 子命令。~run.accept~ 在 live attempt 上执行冻结的 ~Run.acceptance~ 并写 attempt 级验收记录；它不推进 Node 生命周期。~run.settle~ 只接受已通过独立验收且仍满足 live 绑定与 CAS 条件的 attempt，并通过显式状态机事件把 Node 推进到 ~Completed~、Agent 推进到 ~Idle~、Run 写入终态事实。保留 ~run.report~、~run.kill~、正常 finish hook 与自动验证路径；不把模型轮次结束、OSC 状态、定时器或 report 自动映射到任一入口。
+
+~run.accept~ 的调用身份只从凭据推导，不接受自报 principal。coordinator token 的规范化不属于现有实现：当前 ~identity::coordinator~ 只返回布尔校验结果，~authority::Principal~ 也只有 ~Human~ / ~Agent~ 两个构造。因此本 Change 明确定义凭据到 principal 的映射，而不是声称已有映射：
+
+1. valid ~coordinator.token~ → ~Principal::Human("coordinator")~；该字符串是本 Change 规定的固定标识，不来自请求字段，也不来自 role 名。
+2. 非终态 verifier Run 的 ~run_capability + run_generation~ 通过 ~identity::owns~ 校验后 → ~Principal::Agent(verifier_run_uuid)~；verifier Run 不能等于目标 attempt 的 Run，也不能出现在该 Node 的 ~code_writers~ 或 ~AuthorityStore.node_writers~ 中。
+
+两种凭据同时出现、同时缺失、capability 缺 generation、generation 不匹配或 token 格式错误都返回 ~invalid_params~ / ~role_denied~，零状态写入。两种主体都必须通过 ~AuthorityStore::check_verification_passed~，且必须有当前有效、~AuthorityDomain::ProjectAuthority~ 及以上、覆盖目标 claim 的 ~VerificationPassed=Allow~ grant。目标 scope 规则固定如下：
+
+- ~ClaimScope::Proven~ 的每个规范化 pattern 必须被某条 Allow 的 ~scope~ 覆盖；判定用 ~normalize_scope~ / ~scope_covers~，不能只比较前缀字符串。
+- ~ClaimScope::Unscoped~ 与 ~ClaimScope::WholeRepository~ 都要求覆盖 ~"*"~ 的 whole-repository Allow；资源型 claim 的资源标识只作审计字段，不扩大 scope。
+- coordinator token 只证明“可调用 run.settle”，不自动满足 ~VerificationPassed~；coordinator principal 没有 grant 时仍按 ~permission_denied~ / ~needs_authority~ 拒绝。
+
+线协议固定如下；两个请求都返回 Run、Node、Agent、acceptance、settlement 与 audit event id 的视图：
+
+#+begin_src text
+RunAcceptParams {
+  run_uuid: String,
+  attempt: u32,
+  run_revision: u64,
+  node_revision: u64,
+  agent_revision: u64,
+  coordinator_token: Option<String>,
+  run_capability: Option<String>,
+  run_generation: Option<u64>,
+}
+
+RunSettleParams {
+  run_uuid: String,
+  attempt: u32,
+  run_revision: u64,
+  node_revision: u64,
+  agent_revision: u64,
+  acceptance_id: String,
+  coordinator_token: String,
+}
+#+end_src
+
+~RunAcceptParams~ 的两种凭据互斥；~RunSettleParams~ 没有 capability 字段，请求体夹带未知字段按 ~invalid_params~ 拒绝，不形成第二身份来源。
+
+** 2. Run revision, CAS, and one atomic snapshot
+
+本 Change 依赖已落地的 v4 ~runs~ 表，并在其上增加三个必需字段：
+
+- ~Run.revision: u64~，创建时为 0；每次成功提交 Run 变更严格加一。旧版本、回退版本与跳号版本都返回 ~revision_conflict~。
+- ~Run.acceptance_record: Option<AttemptAcceptance>~，只由 ~run.accept~ 写入；同一 attempt 已有任何 phase 后不再重写。
+- ~Run.settlement: Option<SettlementRecord>~，只由 ~run.settle~ 在成功事务中写入；它同时是幂等判断和审计补写依据。
+
+~Run~ 不新增生命周期 ~state~ 字段。Node 仍是任务生命周期的唯一事实源；Run 终态从绑定 Node 投影。新增的 Run 终态事实只记录“该 attempt 的执行已完成、结案由哪个 acceptance 与 settlement 证明”，不复制 Node 的 ~state~ / ~wait~。
+
+成功结案后写入的 ~SettlementRecord~ 形状固定为：
+
+#+begin_src text
+SettlementRecord {
+  settlement_id: String,
+  run_uuid: String,
+  attempt: u32,
+  node_uuid: String,
+  agent_uuid: String,
+  acceptance_id: String,
+  acceptance_record_digest: String,
+  before: EntityRevisions { run: u64, node: u64, agent: u64 },
+  after: EntityRevisions { run: u64, node: u64, agent: u64 },
+  node_before: "active",
+  node_after: "completed",
+  agent_before: "active",
+  agent_after: "idle",
+  terminal_address: String,
+  workspace_id: String,
+  workspace_generation: u64,
+  session_digest: String,
+  binding_snapshot_digest: String,
+  settled_ms: u64,
+}
+#+end_src
+
+~settlement_id~ 是 ~(run_uuid, attempt, acceptance_id, before, terminal_address, workspace_generation)~ 的确定性摘要；同一请求重试得到同一标识，不同 attempt 或不同 acceptance 不会碰撞。~after~ 必须恰好是 ~before~ 各加一，加载时校验；任何不符合的 ~settlement~ 都使整个 v4 文件以 ~recovery_required~ 不可读。
+
+加载 v4 时额外校验：~runs~ 键等于记录内 ~run_uuid~；~node_uuid~ 与 ~agent_uuid~ 均存在；同一 Node 的 ~attempt~ 与绑定 Run 一致；~acceptance~ 自准入后不变；~acceptance_record~ 的 ~run_uuid~ / ~attempt~ / ~node_uuid~ 与 Run 一致；~settlement~ 只能绑定同一 attempt 的 ~passed~ 记录。任一失败 fail-closed，不修补、不丢记录。
+
+三实体提交使用新的同步事务边界 ~CoreStore::commit_settlement~，不复用异步 ~save_dirty~。事务在单一状态锁内完成：
+
+1. 读取同一快照的 Run/Node/Agent，逐项比较调用方提供的 ~run_revision~ / ~node_revision~ / ~agent_revision~；任一不等在写入前返回 ~revision_conflict~。
+2. 在内存中构造候选 Run/Node/Agent 与队列清理，全部 guard 在候选副本上执行；失败即丢弃候选，原快照不变。
+3. 通过 ~write_atomic~ 写临时文件、~fsync~、~rename~，再对状态目录 ~fsync~。rename 成功即状态提交点。
+4. rename 前任何失败保持旧内存与旧磁盘；rename 后目录 ~fsync~ 失败返回 ~commit_unknown~ / ~recovery_required~，不谎称回滚，重启按磁盘快照重建内存。
+
+~run.accept~ 也使用同一同步事务边界写 ~accepting~ 与终态 phase，并在响应前等待落盘；它不持有状态锁执行命令。命令执行复用 ~report::run_all~ 的 daemon exec 路径，不新增 shell 解析或终端输入通道。
+
+对于 v3 文件保持与 ~unify-run-node-agent-state~ 相同的 fail-closed 规则：~format_version != 4~ 返回 ~format_version_mismatch~，不解析旧 ~executions~、不补默认值、不在启动时迁移，也不修改原文件。升级是所有者批准后的独立维护动作，不属于 settle 事务。
+
+** 3. Attempt acceptance: states, persistence, and crash recovery
+
+~AttemptAcceptance~ 是唯一可信的 live attempt 验收证据，不读取 ~run.report~ 文字、OSC 状态或终端屏幕。结构如下：
+
+#+begin_src text
+AttemptAcceptance {
+  acceptance_id: String,
+  run_uuid: String,
+  attempt: u32,
+  node_uuid: String,
+  verifier: VerifierIdentity {
+    principal: Principal,
+    credential_kind: "coordinator_token" | "run_capability",
+    grant_id: String,
+    identity_digest: String,
+  },
+  phase: "accepting" | "passed" | "rejected" | "interrupted",
+  commands_digest: String,
+  command_count: u32,
+  outcomes: Vec<AcceptanceOutcomeRecord>,
+  failure_code: Option<String>,
+  head_before: Option<String>,
+  head_after: Option<String>,
+  clean_before: Option<bool>,
+  clean_after: Option<bool>,
+  binding_snapshot_digest: String,
+  started_ms: u64,
+  finished_ms: Option<u64>,
+}
+#+end_src
+
+每个 phase 的必填字段固定如下，load 时逐项校验：
+
+| Phase | 必填 | 允许为空 | 终态 |
+|---|---|---|---|
+| ~accepting~ | verifier、commands_digest、command_count、binding_snapshot_digest、started_ms | outcomes、head/clean、failure_code、finished_ms | 否 |
+| ~passed~ | 上述字段加非空 outcomes、~head_before == head_after~、~clean_before == clean_after == true~、finished_ms | failure_code | 是 |
+| ~rejected~ | verifier、commands_digest、binding_snapshot_digest、started_ms、finished_ms、failure_code | 未执行到的 outcomes、head/clean（失败前可空） | 是 |
+| ~interrupted~ | 同 rejected，且 failure_code 固定为 ~interrupted~ | 同 rejected | 是 |
+
+~outcomes~ 每项只含 ~command_index~、~command_digest~、~exit_code~、~timed_out~、~signal~、~could_not_run~；不保存 stdout/stderr。~commands_digest~ 必须等于当前 ~Run.acceptance~ 的规范化摘要；至少一条命令、全部 exit 0、无 timed_out / signal / could_not_run、HEAD 前后一致且非空、工作树前后干净、binding digest 前后一致才是 ~passed~。
+
+验收命令由 Core 在目标工作区通过 daemon exec 执行，不经过 live 终端。终端仍 live 只证明 attempt 的终端句柄没有丢失；验收通过与否由冻结命令、工作区 HEAD/干净状态和绑定摘要决定。它与正常退出路径的区别是：正常路径要求 ~exit_proven~ 且退出码为 0，live 路径明确不产生也不读取退出事实，只绑定独立的 attempt 验收证据。
+
+~run.accept~ 的精确转换如下：
+
+- 目标 Run/Node/Agent 均处于当前 active attempt、CAS 匹配、调用者已授权、终端 live 且绑定可读、~acceptance_record = None~：在一个事务中写 ~phase = accepting~、verifier、commands digest/count、binding digest 与 ~started_ms~，~Run.revision +1~；落盘后才启动命令。
+- 全部命令成功且 HEAD/干净/绑定前后一致：在一个事务中把同一记录改为 ~passed~，写 outcomes、head/clean、~finished_ms~，~Run.revision +1~。
+- 任一命令非零、超时、无法启动、HEAD 改变、工作树脏或取消：写 ~rejected~ 与 ~failure_code~，~Run.revision +1~。
+- Core 停止、重启、执行器丢失，或恢复时仍有 ~accepting~：启动恢复把它改为 ~interrupted~，保留已记录字段，~Run.revision +1~；绝不自动重跑。
+- 客户端断开不撤销执行：任务继续，终态落盘；若进程退出，恢复写 ~interrupted~。
+
+已有任何 phase 时再次 ~run.accept~ 返回 ~acceptance_in_progress~（当前 ~accepting~）或 ~acceptance_already_recorded~（其余 phase），零写入。被拒/中断的 attempt 只能通过新的 Run/attempt 验收，不复用旧记录。
+
+~run.settle~ 只接受 ~acceptance_record.phase == passed~、~acceptance_id~ 匹配、~commands_digest~ 等于当前 ~Run.acceptance~、HEAD 等于记录值、工作树仍干净、~binding_snapshot_digest~ 等于当前 live 绑定。
+
+** 4. Node, Agent, and Run in one guarded transition
+
+结案使用纯判定函数 ~settle_guard~ 和两个显式事件 ~NodeEvent::SettleLive~、~AgentEvent::SettleLive~。不直接写 ~state~ 字段；不伪造退出码或信号；不写 ~last_exit~。
+
+转换表固定如下；每个 state × event 只有“唯一成功”或“明确拒绝”：
+
+| 实体 | 输入 | 成功结果 | 其他 |
+|---|---|---|---|
+| Node | ~active~ + ~SettleLive~ + guard 允许 | ~completed~ | 显式拒绝或 ~invalid_transition~ |
+| Agent | ~active~ + ~SettleLive~ + guard 允许 | ~idle~，仅移除目标 attempt 的 queue/reservation | 显式拒绝或 ~invalid_transition~ |
+| Run | 当前 attempt + guard 允许 | 写 ~settlement~、终态事实与 revision+1；不新增生命周期 state 字段 | 显式拒绝 |
+
+~settle_guard~ 在单一状态锁内按固定顺序判定，全部只读同一快照：
+
+1. 凭据：只有已验证 coordinator token；run capability、terminal 地址、run 所有权或 role 名都不授予结案权。
+2. 身份：Run/Node/Agent 存在，三个 UUID 互相一致，~attempt~ 一致，三个 revision 全匹配。
+3. 生命周期：Node ~active~、Agent ~active~；Run 是当前 attempt。
+4. 验收：~acceptance_record.phase == passed~，~acceptance_id~ 匹配，commands/HEAD/clean/binding digest 与当前一致。
+5. 队列：空队列且无 reservation 可直接结案；恰有一条匹配目标 Node/attempt 的 queue entry 和匹配 reservation，则在同一事务移除后结案；其他形状返回 ~queue_conflict~。
+6. 决策：Node 无未解决的 ~decision_cursor~。
+7. 终端：同一 terminal address、live pid、同一 ~program_started_ms~、同一 ~created_ms~、~program_lost == false~、~restart_delay_ms == 0~、terminal link 存在。
+8. 绑定：workspace generation、唯一 lease holder 与可信 ~SessionRef~ digest 与验收记录一致；工作树 HEAD 与干净状态未变。
+
+事务提交只更新同一快照的 ~runs~、~nodes~、~agents~ 与目标 queue/reservation，不调用 ~run.kill~、终端 finish、worktree remove、lease release，不改变 workspace 表、终端记录、角色或授权。
+
+** 5. Dedicated live guard and stable refusal codes
+
+live settle 不复用 ~verification_blocker~，也不返回 ~exit_not_proven~ / ~exit_nonzero~。~settle_guard~ 返回以下 typed 结果，全部在写入前短路：
+
+- ~role_denied~ / ~permission_denied~ / ~needs_authority~ / ~self_verification_denied~：未授权、capability 自结案、无有效 grant，或 verifier 是代码写入者 / 目标 attempt 自己。
+- ~not_found~：Run/Node/Agent 不存在。
+- ~run_not_active~ / ~node_not_active~ / ~agent_not_active~：目标不是当前可结案 attempt，或已是终态。
+- ~revision_conflict~：任一 revision 不匹配，或并发 finish/retarget/另一 settle 已先提交。
+- ~node_binding_missing~：Run 没有显式且可验证的 Node 绑定。
+- ~acceptance_not_recorded~ / ~acceptance_not_passed~ / ~acceptance_rejected~ / ~acceptance_interrupted~ / ~acceptance_stale~ / ~acceptance_in_progress~ / ~acceptance_already_recorded~：验收缺失、失败、中断、过期或重复。
+- ~terminal_not_live~：终端已结束、无 pid、program lost、restart delay 非零或 terminal link 消失。
+- ~binding_mismatch~：terminal/pid/program marker、workspace generation、lease holder 或 SessionRef 摘要与验收记录或当前绑定不符。
+- ~queue_conflict~：队列/reservation 不能唯一匹配目标 attempt。
+- ~decision_pending~：Node 有未解决决策游标。
+- ~workspace_dirty~ / ~head_changed~：验收后工作树或 HEAD 变化。
+- ~already_settled~：同一 settlement 已持久化且 committed 审计已存在，重复请求零写入。
+- ~audit_unavailable~：状态已提交但审计不可持久化，或拒绝事件写入失败；原 refusal code 保留在结构化数据中。
+- ~commit_unknown~ / ~recovery_required~：rename 后目录 fsync 失败或状态不确定，必须恢复检查。
+
+** 6. Audit carrier, ordering, idempotence, and retry
+
+审计使用独立的 append-only JSONL 文件 ~orchestration/settle-audit.jsonl~，不混入 ~recovery-audit.jsonl~ 的 ~BarrierCleared~ 枚举。每条事件字段固定为：~event_id~、~operation~（~run.accept~ / ~run.settle~）、~outcome~（~committed~ / ~refused~ / ~commit_unknown~）、~refusal_code~、~run_uuid~、~attempt~、~node_uuid~、~agent_uuid~、~principal~、~credential_kind~、~grant_id~、~acceptance_id~、~acceptance_phase~、~run_before_revision~ / ~run_after_revision~、~node_before_revision~ / ~node_after_revision~、~agent_before_revision~ / ~agent_after_revision~、~terminal_address~、~workspace_id~、~workspace_generation~、~session_digest~、~commands_digest~、~command_count~、~head_before~、~head_after~、~ms~。
+
+事件不写 raw token、run capability、凭据、终端屏幕/输出、命令 stdout/stderr、harness 会话原文或原始 SessionRef 路径；只写不可逆 digest。~event_id~ 由 ~(operation, outcome, run_uuid, attempt, acceptance_id, before revisions, refusal_code, target terminal/workspace)~ 的确定性摘要生成；同一事实重试得到同一 id。
+
+持久化与审计的顺序固定为：
+
+1. 状态提交：~write_atomic~ + ~fsync~ + rename + 目录 fsync。rename 前失败：无部分状态、无 committed 审计。rename 后目录 fsync 失败：返回 ~commit_unknown~，写一条 ~outcome = commit_unknown~ 的事件；若该事件也写失败，返回 ~recovery_required~，启动恢复检查磁盘。
+2. 状态成功后写一条 ~committed~ 审计并 fsync。审计失败返回 ~audit_unavailable~；~SettlementRecord~ / ~passed~ acceptance 已在盘上，恢复扫描或同一请求可按确定 ~event_id~ 补写该事件一次。补写成功后再重复请求返回 ~already_settled~，不再追写。
+3. 拒绝路径：状态不变；尝试写一条 ~refused~ 事件。写入失败返回 ~audit_unavailable~，保留原 refusal code，允许原请求重试补写同一 ~event_id~。同一 ~event_id~ 已存在时不重复追加；这是“重复拒绝不重复写审计”的唯一含义。
+
+重复结案分两种：同一 ~settlement_id~ 已存在且 committed 审计已在盘上 → ~already_settled~，零写入、零 revision 变化、零新审计；同一 ~settlement_id~ 已存在但 committed 审计缺失 → 只补写审计，返回 ~audit_unavailable~ 或补写成功后的 ~already_settled~，绝不再次推进状态。
+
+审计查询通过只读诊断/CLI 输出完成；不提供修改或删除 API。若日志出现无换行的 torn tail，按 ~recovery_required~ 拒绝继续写入，不静默截断。
+
+** 7. Reuse and permission boundaries
+
+结案后只有同时满足 Run 属于终态 Node、Node 终态、Agent ~Idle~、终端仍 live 且绑定完整、可信 ~SessionRef~ 仍有效、工作树租约与 generation 未变时，Item 215 候选筛选才可能命中；所有既有硬门禁（权限、写域、唯一租约、同仓、未占用、干净、非独立验收、无冲突、terminal live、队列为空）全部保留。结案只清理目标 attempt 自己匹配的队列项；清理后仍不满足门禁时，候选继续被排除，显式 retarget 继续拒绝。
+
+终端仍 live 与 Agent 仍 active 是两个事实：Pi 可继续 I/O 不等于本轮已结算；settle 只改变 orchestration 所有权与队列，不结束终端、不释放工作树、不改变角色授权、不自动派发。~run.list~ 与显式 ~run.delegate --to~ 仍按既有门禁执行，不因成功 settle 绕过任何检查；默认派发行为不变。
+
+** 8. Verification boundary and separate failure report
+
+验收必须使用隔离 ~HC_SESSION~、隔离 HOME/XDG、真实临时 Git 仓、真实或可控 live 终端与合成授权数据：从 active attempt 开始，经独立 verifier 的 ~run.accept~ 得到 passed 记录，以 coordinator CAS 调用 ~run.settle~，断言 Node ~completed~、Agent ~Idle~、终端仍 live 且 pid/program/address/binding/SessionRef 不变，再调用 Item 215 推荐确认候选命中。
+
+拒绝矩阵覆盖未授权、capability only、错误 revision、终端已退出/丢失、绑定改变、验收未完成/失败/自验/空命令/HEAD 或工作树变化、Node 绑定缺失、队列冲突、审计写入失败、重复结案、补写审计与并发 finish/retarget。
+
+既有 8 个启用与 1 个忽略测试通过 ~seed_idle_with~ 直接预置状态；~report/tests.rs~ 的 ~seed_settled_run~ 直接构造 ~Verifying~。两者都不能替代真实 live 转换验收；本 Change 必须新增独立 live 转换测试，不能把预置状态测试计为 settle 覆盖。
+
+默认 launchd 下 ~tspec~ bridge 的 15 秒超时与超时后孙进程残留是独立问题，不属于本 Change 的运行时修改、测试或修复范围；本设计不提高超时、不忽略未退出进程，也不以它替代活终端结案。

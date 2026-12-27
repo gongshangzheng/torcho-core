@@ -1,0 +1,36 @@
+#+TITLE: Spec Delta — orchestration/subagent-retarget
+
+* ADDED Requirements
+
+** Requirement: Settlement does not weaken reuse admission
+After a live-run settlement, Item 215 SHALL apply the same hard gates as before: Agent idle, Run terminal, terminal live with intact bindings, valid Coordinator/role permission, unique lease, same repository, unoccupied worktree, clean worktree, write-domain compatibility, and independent-acceptance compatibility where applicable. Settlement MUST NOT enable automatic dispatch or role-based filtering.
+
+*** Scenario: Settled candidate is still filtered by existing gates
+- *WHEN* a coordinator successfully settles a live attempt and later asks for structured recommendations
+- *THEN* the candidate is eligible only through the existing hard gates; an occupied, dirty, unauthorized, or conflicting candidate remains excluded
+
+*** Scenario: No automatic dispatch follows settlement
+- *WHEN* settlement commits and the coordinator does not make an explicit retarget call
+- *THEN* no new Node, Run, terminal, worktree, or dispatch request is created
+
+** Requirement: Settled candidates keep stable identities and empty queue
+The candidate MUST additionally have no remaining queue entry for the settle target, and the Run, Node and Agent identities MUST remain the values recorded by the settlement. Role is not a matching signal, and the existing Read/Git/data-source selection remains unchanged.
+
+*** Scenario: Settled candidate keeps stable identities and empty queue
+- *WHEN* a candidate is evaluated after settlement
+- *THEN* its Run/Node/Agent UUIDs, worktree lease and trusted SessionRef match the settlement record, its queue has no target entry, and role still does not affect matching
+
+*** Scenario: Settled candidate with a residual queue is not reusable
+- *WHEN* settlement left any unmatched queue entry or reservation on the Agent or Node
+- *THEN* recommendation excludes the candidate and explicit retarget refuses it before creating a new Node or attempt
+
+** Requirement: Reuse evidence remains read and Git based
+After settlement, Item 215 SHALL keep the successful structured Read evidence as the primary matching signal, with branch-difference Git comparison only when no usable Read record exists. Settlement MUST NOT introduce prompt-derived paths, recent-commit heat, git status, a new read scope, or role-based candidate selection.
+
+*** Scenario: Read evidence still wins after settlement
+- *WHEN* a settled candidate has attributable successful structured Read records for the task files
+- *THEN* recommendation reports those Read hits and does not replace them with Git branch differences
+
+*** Scenario: Git branch fallback remains explicit
+- *WHEN* a settled candidate has no usable Read record but has valid branch differences against the dispatcher base
+- *THEN* recommendation reports the Git evidence and a missing-or-unsupported Read status, without guessing from prompt or shell output
