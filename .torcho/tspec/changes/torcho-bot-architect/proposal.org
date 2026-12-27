@@ -64,3 +64,7 @@
 - 外部宿主管辖的 Memory、~SOUL.md~ 与会话摘要如何注入到新拉起或切换后的底层执行器上下文中，且确保不突破 ~EffectivePermissionSnapshot~ 权限边界（绝不以 Memory 或 ~SOUL.md~ 作为授权依据）？
 - 桌面端 ~torcho-app~（fork 自 ~herdr-app~）的 ~Bot~ 区域最小交互与数据流应包含哪些内容（~Bot~ 列表、状态、绑定 ~Group~ / 会话、启停 / 归档 / 交接操作），如何与现有侧边栏共存？
 - 若未来以 ~torcho-app~ + ~torcho-core~ 双端协同方式实现，是否将本提案升级为跨仓 / 双端提案并在 ~torcho-handoff~ 合入后同步补齐底层执行器切换协议？
+
+* 2026-12-27 Audit Note (~torcho-core@7317316c~, ~torcho-app@d53c7fe~)
+
+历史段落按规划快照保留。当前规划根为 ~.torcho/tspec/~；~crates/herdr-core/src/orchestration/core_store/mod.rs:44-45~ 现为 ~FORMAT_VERSION = 5~ 且 ~LEGACY_FILES = ["runs.json", "leases.json", "workspaces.json"]~。本文引用的 ~group_wake~ / ~GroupState::Archived~ 语义早于 ~unify-run-node-agent-state~（活跃，1/7 DONE）的 ~core_sm::GroupState~ 收敛，进入 ~design.org~ 前需先对齐。~torcho-app@d53c7fe~ 已作为独立仓存在（9/9 strict valid），并在 ~src/extensions/bot_region.rs~ 与 ~docs/extensions.md~ 预留 post-MVP Bot 槽位。

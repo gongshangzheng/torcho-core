@@ -39,3 +39,7 @@
 
 - 从旧 ~$HOME/.local/bin/herdr-core~ 软链升级时是否仅由安装器静默删除，还是同时在安装输出中给出一次提示；两种做法都不保留旧入口。
 - 回滚归档是否需要保留旧 ~Herdr Core.app~ 活动路径的探测分支以读取历史备份；该决定只影响回滚读取，不影响新安装产物与入口。
+
+* 2026-12-27 Audit Note (~torcho-core@7317316c~)
+
+历史段落按规划快照保留。当前源码中 ~crates/herdr-core/src/platform/macos_bundle.rs:9~ 已设 ~BUNDLE_NAME = "Torcho Core.app"~（~BUNDLE_ID = "dev.herdr.core"~），~scripts/install-local.sh:79-80,102~ 已使用 ~$share_base/active/Torcho Core.app~，但第 4–5、45–48 行仍在缺失时创建并保留 ~$HOME/.local/bin/herdr-core~ 软链（移除软链仍为待决项）。~torcho-debrand-herdr~ 已达成 6/6 DONE 且 ~state: completed~（~65870e60~ / ~f4f8cbca~）。

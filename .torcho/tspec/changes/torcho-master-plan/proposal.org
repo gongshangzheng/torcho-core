@@ -116,3 +116,7 @@
 * 2026-12-27 Audit Note (~origin/master@72a37b1b~)
 
 历史段落按快照保留；当前权威状态如下：~WorkRole~ 已在提交 ~59273163~ 由十个收敛为八个（~verifier~ 取代 ~tester~，移除 ~WorkRole::Worker~）；~torcho delegate~ 已由 ~torcho dispatch~ 取代；~core-state.json~ 现为 ~format_version = 5~（~core_store/mod.rs:37~）；~baseline-specs-sync~（6/6 DONE，~4709691c~）、~global-fsm~（2/2 DONE，~7e2428d6~）与 ~design-233-core-master-index~（2/2 DONE，~1480915d~）已完成；~torcho-worktree-provisioning~ 与 ~torcho-planner-visible-interface~ 的场景漂移已在 ~33a4c4bf~ 对齐，全仓 ~tspec change validate --all --strict --no-cache~ 为 61/61 通过。
+
+* 2026-12-27 Audit Update (~torcho-core@7317316c~, ~torcho-spec@ec0a6bd8~, ~torcho-app@d53c7fe~)
+
+~core_store/mod.rs:44-45~（修正上条 ~:37~）为 ~FORMAT_VERSION = 5~ 且 ~LEGACY_FILES = ["runs.json", "leases.json", "workspaces.json"]~。~torcho-core@7317316c~ 现为 31/65 completed、34 active/planning、65/65 strict valid：~global-fsm~ 7 份拆分状态机已发布到 ~.torcho/tspec/fsms/*.mmd~（~057ab297~ / ~6d313d74~），~torcho-debrand-herdr~ 已达成 6/6 DONE 且 ~state: completed~（~65870e60~ / ~f4f8cbca~），~dispatch-harness-options~ 为 3/4 DONE（~dho00003~ 已解锁），~web/task-graph-host~ 已迁至 ~./org-task-graph~（~a758d004~ / ~9c008d72~），4 个近期移入变更已完成 36 个 ~:HANDLE:~ 迁移（~5e8e9018~ / ~73a3cc4c~），batch-2 已补齐 ~:DRIVER: orca~（~4b370dfa~ / ~7317316c~）。~torcho-spec@ec0a6bd8~ 已合入 ~change new --artifacts~ / ~task edit --force~（~5892254f~）、四列 ~change list~ 摘要（~8dacf3eb~）与 ~/api/fsms~ + ~/api/research~ 接线（~a6e410eb~）；~torcho-app@d53c7fe~ 为独立仓且 9/9 strict valid（已同步 ~Torcho Core.app~ 决定 ~0ae180b~）。
