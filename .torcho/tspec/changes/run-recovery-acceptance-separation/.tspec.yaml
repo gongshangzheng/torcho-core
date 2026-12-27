@@ -3,3 +3,7 @@ id: 24c33aa8-a8fa-444d-b7b4-591856ce7278
 slug: run-recovery-acceptance-separation
 state: active
 created: 2026-12-23
+depends_on:
+  - 74b15654-75ef-49c2-ade6-ee17cd1acad6 # unify-run-node-agent-state
+  - 91f42ec9-9298-40db-b896-a16fc013af63 # task-submit-verifier-runtime
+  - 8e802c0a-9659-4d1f-a323-b28575c16277 # runtime-node-graph
