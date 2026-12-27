@@ -278,6 +278,27 @@ pub struct RunView {
     /// Why a deterministic command failed (nonzero_exit, timeout, start_failed, cancelled).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<String>,
+    /// Closed termination reason of a command Node (succeeded, failed, timeout, canceled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination_reason: Option<String>,
+    /// Durable stdout log file path of a command Node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_path: Option<String>,
+    /// Durable stderr log file path of a command Node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_path: Option<String>,
+    /// Bounded, credential-redacted tail of stdout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_summary: Option<String>,
+    /// Bounded, credential-redacted tail of stderr.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_summary: Option<String>,
+    /// Whether stdout_summary was truncated at the byte limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_truncated: Option<bool>,
+    /// Whether stderr_summary was truncated at the byte limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_truncated: Option<bool>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -1062,6 +1083,8 @@ pub struct NodeGraphParams {
 pub struct NodeGraphCommandView {
     pub ended: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
@@ -1069,6 +1092,14 @@ pub struct NodeGraphCommandView {
     pub output_summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_truncated: Option<bool>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]

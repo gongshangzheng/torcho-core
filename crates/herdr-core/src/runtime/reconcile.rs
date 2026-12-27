@@ -207,8 +207,19 @@ impl Core {
     pub(super) fn observe_run_finish(&self, st: &mut State, id: u32) {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
         let batch_output = self.screen_text(st, id);
-        let batch_actions =
-            crate::orchestration::batch_finish::observe_terminal_finish(st, &terminal, batch_output, now_ms());
+        let token_file = std::fs::read_to_string(self.paths.config.join("torcho/coordinator.token"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let token_env = std::env::var("TORCHO_COORDINATOR_TOKEN").ok().filter(|s| !s.trim().is_empty());
+        let secrets: Vec<&str> = [token_file.as_deref(), token_env.as_deref()].into_iter().flatten().collect();
+        let batch_actions = crate::orchestration::batch_finish::observe_terminal_finish_with_secrets(
+            st,
+            &terminal,
+            batch_output,
+            now_ms(),
+            &secrets,
+        );
         for job in batch_actions.verify {
             let _ = self.jobs.send(crate::notes::Job::VerifyBatchNode {
                 scope: job.scope,

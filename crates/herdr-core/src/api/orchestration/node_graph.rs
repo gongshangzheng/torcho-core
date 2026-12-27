@@ -167,10 +167,15 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
             let agent = agent_for_node(state, &node.node_uuid);
             let command = state.deterministic_results.get(&node.node_uuid).map(|res| NodeGraphCommandView {
                 ended: res.ended,
+                termination_reason: res.termination_reason.clone(),
                 exit_code: res.exit_code,
                 duration_ms: res.duration_ms,
                 output_summary: res.output_summary.clone(),
                 failure_reason: res.failure_reason.clone(),
+                stdout_summary: res.stdout_summary.clone(),
+                stderr_summary: res.stderr_summary.clone(),
+                stdout_truncated: res.stdout_truncated,
+                stderr_truncated: res.stderr_truncated,
             });
             NodeGraphNodeView {
                 node_uuid: node.node_uuid.clone(),

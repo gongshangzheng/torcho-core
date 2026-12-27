@@ -1121,6 +1121,42 @@
           "state": {
             "$ref": "#/components/schemas/BatchItemState"
           },
+          "stderr_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "stdout_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout_truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "summary": {
             "type": [
               "string",
@@ -1157,6 +1193,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "termination_reason": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "title": {
@@ -4235,6 +4277,36 @@
               "string",
               "null"
             ]
+          },
+          "stderr_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "stdout_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout_truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "termination_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5384,7 +5456,49 @@
           "state": {
             "type": "string"
           },
+          "stderr_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "stdout_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout_truncated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "termination_reason": {
             "type": [
               "string",
               "null"
@@ -5950,6 +6064,48 @@
           "state": {
             "type": "string"
           },
+          "stderr_path": {
+            "description": "Durable stderr log file path of a command Node.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_summary": {
+            "description": "Bounded, credential-redacted tail of stderr.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_truncated": {
+            "description": "Whether stderr_summary was truncated at the byte limit.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "stdout_path": {
+            "description": "Durable stdout log file path of a command Node.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout_summary": {
+            "description": "Bounded, credential-redacted tail of stdout.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdout_truncated": {
+            "description": "Whether stdout_summary was truncated at the byte limit.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "summary": {
             "type": [
               "string",
@@ -5979,6 +6135,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "termination_reason": {
+            "description": "Closed termination reason of a command Node (succeeded, failed, timeout, canceled).",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "title": {

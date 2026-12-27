@@ -745,10 +745,17 @@ fn started_cmd_launch_settles_after_observed_finish_without_invalid_transition()
         crate::orchestration::run::DeterministicResult {
             ended: true,
             outcome: "succeeded".into(),
+            termination_reason: Some("succeeded".into()),
             exit_code: Some(0),
             duration_ms: Some(1),
             output_summary: None,
             failure_reason: None,
+            stdout_path: None,
+            stderr_path: None,
+            stdout_summary: None,
+            stderr_summary: None,
+            stdout_truncated: None,
+            stderr_truncated: None,
         },
     );
 

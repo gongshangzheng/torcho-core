@@ -457,10 +457,40 @@ async fn dispatch_prepared_with_sample(
                     .map(|workspace| workspace.path.clone())
                     .ok_or_else(|| RpcError::invalid_params(format!("unknown worktree {worktree_uuid}")))?
             };
+            let log_dir = core.paths.state.join(crate::orchestration::DIR).join("cmd-logs").join(&node_uuid);
+            std::fs::create_dir_all(&log_dir)
+                .map_err(|err| RpcError::internal(format!("cannot create cmd log dir {}: {err}", log_dir.display())))?;
+            let stdout_path = log_dir.join("stdout.log");
+            let stderr_path = log_dir.join("stderr.log");
+            let stdout_str = stdout_path.display().to_string();
+            let stderr_str = stderr_path.display().to_string();
+            {
+                let mut st = core.lock();
+                st.orchestration.core.set_deterministic_result(
+                    &node_uuid,
+                    crate::orchestration::run::DeterministicResult {
+                        ended: false,
+                        outcome: "running".into(),
+                        termination_reason: None,
+                        exit_code: None,
+                        duration_ms: None,
+                        output_summary: None,
+                        failure_reason: None,
+                        stdout_path: Some(stdout_str.clone()),
+                        stderr_path: Some(stderr_str.clone()),
+                        stdout_summary: None,
+                        stderr_summary: None,
+                        stdout_truncated: None,
+                        stderr_truncated: None,
+                    },
+                );
+            }
+            let quote = |raw: &str| format!("'{}'", raw.replace('\'', "'\\''"));
+            let wrapped_line = format!("( {shell}\n ) >{} 2>{}", quote(&stdout_str), quote(&stderr_str));
             let parent = request.caller_terminal.clone();
             let run_params = RunParams {
                 argv: Vec::new(),
-                line: Some(shell.clone()),
+                line: Some(wrapped_line),
                 prompt: None,
                 size: None,
                 display: None,
@@ -694,16 +724,36 @@ pub(super) async fn timeout_batch_cmd(
         };
         let active =
             st.orchestration.core.state().nodes.get(node_uuid).is_some_and(|node| node.state == NodeState::Active);
-        if !active {
+        if !active || st.orchestration.core.deterministic_result(node_uuid).is_some_and(|result| result.ended) {
             return;
         }
+        let existing = st.orchestration.core.deterministic_result(node_uuid).cloned();
+        let (stdout_path, stderr_path, stdout_summary, stderr_summary, stdout_truncated, stderr_truncated) =
+            crate::orchestration::batch_finish::capture_cmd_streams(existing.as_ref(), &[]);
+        let output_summary = stdout_summary
+            .clone()
+            .map(|s| crate::orchestration::batch_finish::bounded_redacted_summary(&s))
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                stderr_summary
+                    .clone()
+                    .map(|s| crate::orchestration::batch_finish::bounded_redacted_summary(&s))
+                    .filter(|s| !s.trim().is_empty())
+            });
         let result = crate::orchestration::run::DeterministicResult {
             ended: true,
             outcome: "failed".into(),
+            termination_reason: Some("timeout".into()),
             exit_code: None,
             duration_ms: item.effective.timeout_ms,
-            output_summary: None,
+            output_summary,
             failure_reason: Some("timeout".into()),
+            stdout_path,
+            stderr_path,
+            stdout_summary,
+            stderr_summary,
+            stdout_truncated,
+            stderr_truncated,
         };
         st.orchestration.core.set_deterministic_result(node_uuid, result);
         let _ = st.orchestration.core.tx_node_event(

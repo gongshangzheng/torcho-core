@@ -37,6 +37,13 @@ pub struct RunSnapshot {
     pub duration_ms: Option<u64>,
     pub output_summary: Option<String>,
     pub failure_reason: Option<String>,
+    pub termination_reason: Option<String>,
+    pub stdout_path: Option<String>,
+    pub stderr_path: Option<String>,
+    pub stdout_summary: Option<String>,
+    pub stderr_summary: Option<String>,
+    pub stdout_truncated: Option<bool>,
+    pub stderr_truncated: Option<bool>,
     pub full: RunView,
 }
 
@@ -74,6 +81,20 @@ pub struct RunMinimal {
     pub output_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub termination_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stdout_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stderr_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stdout_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stderr_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stdout_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stderr_truncated: Option<bool>,
 }
 
 fn select<'a, T>(values: &'a BTreeMap<String, T>, ids: &[String]) -> Result<Vec<&'a T>, RpcError> {
@@ -110,6 +131,13 @@ pub fn run_get_batch(
                     duration_ms: r.duration_ms,
                     output_summary: r.output_summary.clone(),
                     failure_reason: r.failure_reason.clone(),
+                    termination_reason: r.termination_reason.clone(),
+                    stdout_path: r.stdout_path.clone(),
+                    stderr_path: r.stderr_path.clone(),
+                    stdout_summary: r.stdout_summary.clone(),
+                    stderr_summary: r.stderr_summary.clone(),
+                    stdout_truncated: r.stdout_truncated,
+                    stderr_truncated: r.stderr_truncated,
                 },
                 full: full.then(|| r.full.clone()),
             })
@@ -158,6 +186,20 @@ pub struct BatchItemView {
     pub output_summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_truncated: Option<bool>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -224,6 +266,13 @@ pub fn batch_get(
                         duration_ms: None,
                         output_summary: None,
                         failure_reason: None,
+                        termination_reason: None,
+                        stdout_path: None,
+                        stderr_path: None,
+                        stdout_summary: None,
+                        stderr_summary: None,
+                        stdout_truncated: None,
+                        stderr_truncated: None,
                     })
                     .collect(),
             })
@@ -485,7 +534,14 @@ fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
         exit_code: deterministic.as_ref().and_then(|r| r.exit_code),
         duration_ms: deterministic.as_ref().and_then(|r| r.duration_ms),
         output_summary: deterministic.as_ref().and_then(|r| r.output_summary.clone()),
-        failure_reason: deterministic.and_then(|r| r.failure_reason),
+        failure_reason: deterministic.as_ref().and_then(|r| r.failure_reason.clone()),
+        termination_reason: deterministic.as_ref().and_then(|r| r.termination_reason.clone()),
+        stdout_path: deterministic.as_ref().and_then(|r| r.stdout_path.clone()),
+        stderr_path: deterministic.as_ref().and_then(|r| r.stderr_path.clone()),
+        stdout_summary: deterministic.as_ref().and_then(|r| r.stdout_summary.clone()),
+        stderr_summary: deterministic.as_ref().and_then(|r| r.stderr_summary.clone()),
+        stdout_truncated: deterministic.as_ref().and_then(|r| r.stdout_truncated),
+        stderr_truncated: deterministic.and_then(|r| r.stderr_truncated),
         full,
     }
 }
@@ -557,6 +613,13 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         duration_ms: deterministic.as_ref().and_then(|r| r.duration_ms),
         output_summary: deterministic.as_ref().and_then(|r| r.output_summary.clone()),
         failure_reason: deterministic.as_ref().and_then(|r| r.failure_reason.clone()),
+        termination_reason: deterministic.as_ref().and_then(|r| r.termination_reason.clone()),
+        stdout_path: deterministic.as_ref().and_then(|r| r.stdout_path.clone()),
+        stderr_path: deterministic.as_ref().and_then(|r| r.stderr_path.clone()),
+        stdout_summary: deterministic.as_ref().and_then(|r| r.stdout_summary.clone()),
+        stderr_summary: deterministic.as_ref().and_then(|r| r.stderr_summary.clone()),
+        stdout_truncated: deterministic.as_ref().and_then(|r| r.stdout_truncated),
+        stderr_truncated: deterministic.as_ref().and_then(|r| r.stderr_truncated),
     };
     RunSnapshot {
         run_uuid,
@@ -576,6 +639,13 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         duration_ms: full.duration_ms,
         output_summary: full.output_summary.clone(),
         failure_reason: full.failure_reason.clone(),
+        termination_reason: full.termination_reason.clone(),
+        stdout_path: full.stdout_path.clone(),
+        stderr_path: full.stderr_path.clone(),
+        stdout_summary: full.stdout_summary.clone(),
+        stderr_summary: full.stderr_summary.clone(),
+        stdout_truncated: full.stdout_truncated,
+        stderr_truncated: full.stderr_truncated,
         full,
     }
 }
@@ -655,6 +725,13 @@ pub fn batch_get_from_core(core: Ctx<'_>, store_id: &str, ids: &[String]) -> Res
                 item.duration_ms = result.duration_ms;
                 item.output_summary = result.output_summary.clone();
                 item.failure_reason = result.failure_reason.clone();
+                item.termination_reason = result.termination_reason.clone();
+                item.stdout_path = result.stdout_path.clone();
+                item.stderr_path = result.stderr_path.clone();
+                item.stdout_summary = result.stdout_summary.clone();
+                item.stderr_summary = result.stderr_summary.clone();
+                item.stdout_truncated = result.stdout_truncated;
+                item.stderr_truncated = result.stderr_truncated;
             }
         }
     }

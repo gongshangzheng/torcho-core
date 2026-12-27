@@ -29,6 +29,13 @@ fn run(id: &str) -> RunSnapshot {
         duration_ms: None,
         output_summary: None,
         failure_reason: None,
+        termination_reason: None,
+        stdout_path: None,
+        stderr_path: None,
+        stdout_summary: None,
+        stderr_summary: None,
+        stdout_truncated: None,
+        stderr_truncated: None,
         full: RunView {
             run_id: format!("run-{id}"),
             run_uuid: Some(format!("run-{id}")),
@@ -71,6 +78,13 @@ fn run(id: &str) -> RunSnapshot {
             duration_ms: None,
             output_summary: None,
             failure_reason: None,
+            termination_reason: None,
+            stdout_path: None,
+            stderr_path: None,
+            stdout_summary: None,
+            stderr_summary: None,
+            stdout_truncated: None,
+            stderr_truncated: None,
         },
     }
 }

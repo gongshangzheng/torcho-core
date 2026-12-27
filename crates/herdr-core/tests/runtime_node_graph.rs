@@ -272,10 +272,17 @@ fn node_graph_rpc_and_cli_get_graph_end_to_end() {
         DeterministicResult {
             ended: true,
             outcome: "succeeded".into(),
+            termination_reason: Some("succeeded".into()),
             exit_code: Some(0),
             duration_ms: Some(42),
             output_summary: Some("ok".into()),
             failure_reason: None,
+            stdout_path: Some("/var/tmp/private/stdout.log".into()),
+            stderr_path: Some("/var/tmp/private/stderr.log".into()),
+            stdout_summary: Some("ok stdout".into()),
+            stderr_summary: Some("warn stderr".into()),
+            stdout_truncated: Some(false),
+            stderr_truncated: Some(false),
         },
     );
 
@@ -344,8 +351,14 @@ fn node_graph_rpc_and_cli_get_graph_end_to_end() {
     let cmd_node = result["nodes"].as_array().unwrap().iter().find(|n| n["node_uuid"] == "node-cmd").unwrap();
     assert_eq!(cmd_node["node_kind"], "command");
     assert_eq!(cmd_node["command"]["exit_code"], 0);
+    assert_eq!(cmd_node["command"]["termination_reason"], "succeeded");
     assert_eq!(cmd_node["command"]["output_summary"], "ok");
+    assert_eq!(cmd_node["command"]["stdout_summary"], "ok stdout");
+    assert_eq!(cmd_node["command"]["stderr_summary"], "warn stderr");
+    assert_eq!(cmd_node["command"]["stdout_truncated"], false);
+    assert_eq!(cmd_node["command"]["stderr_truncated"], false);
     assert!(cmd_node["command"].get("stdout_path").is_none());
+    assert!(cmd_node["command"].get("stderr_path").is_none());
 
     let sess = s.connect().call(
         4,
@@ -539,4 +552,82 @@ fn handoff_finish_creates_successor_node_and_handed_off_to_edge_and_enforces_ret
     assert_eq!(succ.state, NodeState::Active);
     assert_eq!(succ.code_writers, BTreeSet::from(["a-dst".into()]));
     assert_eq!(reloaded.state().nodes["n-src"].state, NodeState::Active);
+}
+
+#[test]
+fn cmd_dispatch_captures_separated_bounded_redacted_stdout_and_stderr_logs() {
+    let s = session_stopped();
+    start(&s);
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    let ws_out = torcho_cmd(&s, &["--json", "workspace", "create", &repo.display().to_string(), "wcmd", "branch/wcmd", "HEAD"]);
+    assert!(ws_out.status.success(), "stderr={}", String::from_utf8_lossy(&ws_out.stderr));
+    let ws_json: Value = serde_json::from_slice(&ws_out.stdout).unwrap();
+    let ws_id = ws_json["workspace_id"].as_str().unwrap();
+
+    let shell = format!(
+        "printf '%05000d\\n' 1; printf 'STDOUT_ONLY_MARKER api_key=sk-1234567890abcdefghijkl {COORDINATOR}\\n'; printf 'STDERR_ONLY_MARKER\\n' >&2"
+    );
+    let items = serde_json::to_string(&json!([{ "cmd": shell }])).unwrap();
+    let dispatch = torcho_cmd(
+        &s,
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-logs", "--default-worktree", ws_id, "--items", &items],
+    );
+    assert!(dispatch.status.success(), "stderr={}", String::from_utf8_lossy(&dispatch.stderr));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let item = loop {
+        let out = torcho_cmd(&s, &["--json", "get", "--batch", "req-cmd-logs"]);
+        assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let row = body["items"][0].clone();
+        if row["ended"] == true {
+            break row;
+        }
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for cmd finish: {body}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+
+    assert_eq!(item["node_kind"], "command", "{item}");
+    assert_eq!(item["termination_reason"], "succeeded", "{item}");
+    assert_eq!(item["exit_code"], 0, "{item}");
+    let node_uuid = item["node_uuid"].as_str().unwrap();
+    let stdout_path = std::path::PathBuf::from(item["stdout_path"].as_str().expect("stdout_path"));
+    let stderr_path = std::path::PathBuf::from(item["stderr_path"].as_str().expect("stderr_path"));
+    assert_ne!(stdout_path, stderr_path);
+    assert!(stdout_path.is_file() && stderr_path.is_file());
+
+    let raw_stdout = std::fs::read_to_string(&stdout_path).unwrap();
+    let raw_stderr = std::fs::read_to_string(&stderr_path).unwrap();
+    assert!(raw_stdout.len() > 5000);
+    assert!(raw_stdout.contains("STDOUT_ONLY_MARKER") && !raw_stdout.contains("STDERR_ONLY_MARKER"));
+    assert!(raw_stderr.contains("STDERR_ONLY_MARKER") && !raw_stderr.contains("STDOUT_ONLY_MARKER"));
+
+    let stdout_summary = item["stdout_summary"].as_str().expect("stdout_summary");
+    let stderr_summary = item["stderr_summary"].as_str().expect("stderr_summary");
+    assert_eq!(item["stdout_truncated"], true, "{item}");
+    assert_eq!(item["stderr_truncated"], false, "{item}");
+    assert!(stdout_summary.len() <= 4096, "len={}", stdout_summary.len());
+    assert!(stdout_summary.starts_with("[truncated]\n"), "{stdout_summary}");
+    assert!(stdout_summary.contains("STDOUT_ONLY_MARKER"));
+    assert!(!stdout_summary.contains("STDERR_ONLY_MARKER"));
+    assert!(!stdout_summary.contains("sk-1234567890abcdefghijkl"));
+    assert!(!stdout_summary.contains(COORDINATOR));
+    assert!(stdout_summary.contains("[redacted]") || stdout_summary.contains("[REDACTED"));
+    assert!(stderr_summary.contains("STDERR_ONLY_MARKER"));
+    assert!(!stderr_summary.contains("STDOUT_ONLY_MARKER"));
+
+    let graph_out = torcho_cmd(&s, &["--json", "get", node_uuid, "--graph"]);
+    assert!(graph_out.status.success(), "stderr={}", String::from_utf8_lossy(&graph_out.stderr));
+    let graph: Value = serde_json::from_slice(&graph_out.stdout).unwrap();
+    let gnode = graph["nodes"].as_array().unwrap().iter().find(|n| n["node_uuid"] == node_uuid).unwrap();
+    assert_eq!(gnode["node_kind"], "command");
+    assert_eq!(gnode["command"]["termination_reason"], "succeeded");
+    assert_eq!(gnode["command"]["exit_code"], 0);
+    assert_eq!(gnode["command"]["stdout_truncated"], true);
+    assert_eq!(gnode["command"]["stderr_truncated"], false);
+    assert!(gnode["command"]["stdout_summary"].as_str().unwrap().contains("STDOUT_ONLY_MARKER"));
+    assert!(gnode["command"]["stderr_summary"].as_str().unwrap().contains("STDERR_ONLY_MARKER"));
+    assert!(!gnode["command"]["stdout_summary"].as_str().unwrap().contains(COORDINATOR));
+    assert!(gnode["command"].get("stdout_path").is_none());
+    assert!(gnode["command"].get("stderr_path").is_none());
 }
