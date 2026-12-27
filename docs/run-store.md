@@ -1,13 +1,15 @@
 # Run store
 
 Orchestration state lives in `core-state.json` under the `orchestration/`
-directory of the session state directory. `workspaces.json` and `swarm.json`
-remain beside it in the same directory as separate side tables.
-`core-state.json` is one JSON object whose `format_version` is `4`: the
-`nodes`, `agents`, `groups`, `outbox`, `worktree_bindings`, `handoffs`,
-`handoff_audit`, `decision_trees`, `handle_seq`, `batches`, `deterministic_results`,
-and `runs` tables. Unknown fields and the removed `executions` mirror are
-refused.
+directory of the session state directory. `swarm.json` remains beside it in the
+same directory as a separate side table. `core-state.json` is one JSON object
+whose `format_version` is `5`: the `nodes`, `agents`, `groups`, `outbox`,
+`worktree_bindings`, `handoffs`, `handoff_audit`, `decision_trees`,
+`role_switch_intents`, `queued_notifications`, `sessions`,
+`write_scope_requests`, `task_write_claims`, `approved_overlaps`,
+`overlap_notifications_sent`, `worktree_file_grants`, `worktrees`, `repos`,
+`handle_seq`, `batches`, `deterministic_results`, and `runs` tables. Unknown
+fields and the removed `executions` mirror are refused.
 
 `authorities.json` beside it holds the authority table as a complete JSON
 snapshot that every save overwrites atomically. Only `authority-audit.jsonl` is
@@ -26,10 +28,10 @@ for the table validations in the last bullet: those pass the table's error
 straight through, so the message names the offending entity without repeating
 the file path.
 
-- a legacy `runs.json` or `leases.json` file still sits in the orchestration
-  directory (`legacy_format_refused`)
+- a legacy `runs.json`, `leases.json`, or `workspaces.json` file still sits in
+  the orchestration directory (`legacy_format_refused`)
 - the file is corrupt JSON or carries unknown fields (`recovery_required`)
-- `format_version` is not `4` or an old `executions` field is present
+- `format_version` is not `5` or an old `executions` field is present
   (`format_version_mismatch`)
 - a run key or reference, node/agent identity, attempt binding, or acceptance
   command is invalid (`recovery_required`)
@@ -44,9 +46,9 @@ later write fails with the same error.
 
 ## Migration from the old shape
 
-Legacy `orchestration/runs.json` and `orchestration/leases.json` are not parsed,
-translated, or imported. Startup reports `legacy_format_refused` and loads an
-empty store.
+Legacy `orchestration/runs.json`, `orchestration/leases.json`, and
+`orchestration/workspaces.json` are not parsed, translated, or imported. Startup
+reports `legacy_format_refused` and loads an empty store.
 
 The rebuild procedure:
 
@@ -56,7 +58,7 @@ The rebuild procedure:
 4. Start the core. A missing `core-state.json` loads as an empty store; startup
    reconciliation and the board start from no run records.
 5. Admit runs again. The first save writes `core-state.json` at
-   `format_version = 4`. A record that must be kept is recreated through the
+   `format_version = 5`. A record that must be kept is recreated through the
    current RPC or CLI surface while the legacy bytes stay as an audit artifact.
 
 There is no compatibility layer, no automatic conversion, and no fallback

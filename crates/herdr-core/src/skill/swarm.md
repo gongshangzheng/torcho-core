@@ -4,7 +4,7 @@ Read this reference when coordinating several agents or terminals on one
 shared board, diagnosing wait or wake behavior, or interpreting stall monitor
 results. Swarm is native to torcho core: rosters and messages persist in
 `<state>/orchestration/swarm.json` through the same ordered single-writer path
-as the workspace, lease, and run tables. There is no external orch process,
+as `core-state.json` (`format_version = 5`). There is no external orch process,
 no daemon, no MagicDNS lookup, and no orch compatibility layer.
 
 A member name is 1 to 24 lowercase ASCII characters matching
@@ -61,9 +61,7 @@ torcho group send team --author writer-a --body '> @all quoted; plain status' --
 torcho group send team --author writer-a --file report.txt --no-wake
 ```
 
-`wake` re-sends a directed notice for an already-persisted message and never
-appends a second record; `--to` defaults to the message mentions and rejects
-`all`. `wait` captures the ordered writer's commit cursor before reading the
+`wait` captures the ordered writer's commit cursor before reading the
 board, then waits without polling for a matching committed message, timeout,
 or disconnect. After a core restart, pass the last consumed sequence as
 `--since` to resume from the persisted board. A failed storage write sends

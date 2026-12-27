@@ -97,6 +97,16 @@ belong to the program. Use `hc --skill` for ordinary terminals and
 - Report disposition is automatic at settle: non-empty trailing output is
   preserved, reliably empty is absent-confirmed, unreadable stays unknown.
   Final replies follow `Conclusion:` / `Evidence:` / `Uncovered:`.
+- `torcho file read --worktree <uuid> <path> --caller <agent> [--offset <n>] [--limit <n>]`
+  and `torcho file write --worktree <uuid> <path> --caller <agent>` (reads stdin
+  bytes) route confined Worktree file I/O through `worktree.file_read` and
+  `worktree.file_write`. Shared-checkout admission, write-scope requests,
+  personal directories, and file grants expose RPCs `dispatch.shared_admit`,
+  `dispatch.release_claim`, `authority.write_scope_request`,
+  `authority.write_scope_approve`, `authority.write_scope_confirm`,
+  `authority.write_scope_refuse`, `session.personal_dir`,
+  `worktree.file_grant`, and `worktree.file_revoke` (`core-state.json`
+  `format_version = 5`; `workspaces.json` is refused as legacy).
 
 ## Decision and group actions
 
