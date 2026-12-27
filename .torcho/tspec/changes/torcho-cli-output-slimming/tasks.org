@@ -267,7 +267,7 @@ Recorder: core-audit-verifier. Verified commits d93a85d6, 8dcba0eb, and 4e72e044
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* DOING Wave 3: 帮助用语清理、文档测试与隔离端到端验证
+* DONE Wave 3: 帮助用语清理、文档测试与隔离端到端验证
 :PROPERTIES:
 :ID: ed102b52-2eeb-4a29-8638-a3b567635b4b
 :HANDLE: wave-3
@@ -358,7 +358,7 @@ Recorder: batch1-final-verifier. Verified Criteria for CLI docs and skill contra
 :END:
 Accepted by batch1-final-verifier after independent verification.
 
-** VERIFY 在隔离会话与真实 Core/PTY 上端到端验证瘦身输出
+** DONE 在隔离会话与真实 Core/PTY 上端到端验证瘦身输出
 :PROPERTIES:
 :ID: ff750343-8076-472e-ae89-ff3cae99ec98
 :HANDLE: core-pty
@@ -380,3 +380,13 @@ Accepted by batch1-final-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:49.306Z
 :END:
 Serial verification passed: tests/cli_output_slimming (6/6) across isolated HC_SESSION and /var/tmp scratch state covering graph removal, graph.list RPC retention, ls/read defaults and overrides, doctor/authority/config summaries, and report absence. Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
+**** [PASS] 2026-12-27T03:54:47.284Z Accepted by cli-slimming-final-verifier
+:PROPERTIES:
+:ID: b5685181-77c2-4e5b-b892-b2ab87088435
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: bee963559a7e1d29fccf10348c47b842828ba5c5c033b718d81fffdb3838bfc8
+:RECORDED_AT: 2026-12-27T03:54:47.284Z
+:RECORDER: cli-slimming-final-verifier
+:END:
+Accepted by cli-slimming-final-verifier after independent verification.
