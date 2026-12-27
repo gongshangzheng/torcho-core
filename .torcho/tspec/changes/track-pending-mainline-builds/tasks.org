@@ -261,6 +261,13 @@ Core ~20aef68~ 已合入，不重复合入；Orca ~ctx_03d2a4d46101~ 执行安�
 :SLUG: ledger-sync-20261227-09
 :END:
 ~torcho-debrand-herdr~ is now 4/6 DONE (~2b3c4d5e~ accepted at ~a938c680~/~f386ae90~); leaves ~5e6f7a8b~ and ~6f7a8b9c~ remain open. Kept TODO pending those leaves and dual-repo installed brand verification.
+*** 2026-12-27 ledger sync 2 (torcho-core@f4f8cbca, torcho-app@f1f6db2)
+:PROPERTIES:
+:ID: be7542d7-b300-4aec-b579-72ab2486cbb8
+:SLUG: 2026-12-27-ledger-sync-2-torcho-core-f4f8cbca-torcho-app-f1f6db2
+:END:
+~torcho-debrand-herdr~ is now 6/6 DONE and ~state: completed~ (~65870e60~/~f4f8cbca~; ~5e6f7a8b~ accepted in ~1b16e53a~, ~6f7a8b9c~ accepted in ~65870e60~). ~torcho-app@f1f6db2~ (~0ae180b~) synced the ~Torcho Core.app~ baseline decision. Kept TODO pending dual-repo installed brand verification.
+
 * TODO Items 192 / 200：补安装版 tspec 行为验收
 :PROPERTIES:
 :ID: 1261ef96-3623-46e5-a9b4-0e515fdd020b
@@ -318,6 +325,14 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 2026-12-23 21:30 CST 复查 App ~origin/master=e80f974~。~sidebar-subagents@57c019f~ 相对此基线 ahead 1/behind 0 且 dirty：~bun.lock~ 修改，未跟踪 ~defaults/mods/sheet-side-roles/permission-roles.js~、~scripts/permission-roles.test.ts~ 和 ~tspec/changes/sidebar-permission-role-badge/~；三处未跟踪路径展开为 6 个文件。~webview-react-flow@82ba530~ ahead 5/behind 0 且 dirty：~bun.lock~、~src/extensions/webview.rs~ 修改，未跟踪 ~tspec/changes/task-graph-webview-host/~ 与 ~tspec/config.yaml~。~design-233-app@e80f974~ 有 54 个未跟踪文件，含 ~native-subagent-sidebar-visibility~、~sidebar-agent-terminal-id~、~sidebar-permission-role-badge~、~terminal-launch-app-acceptance~、~torcho-brand-surface-verification~、~torcho-session-execution-graph~、~torcho-viewer-wiki-entry~、~torcho-windows-install-lifecycle~ 和 ~torcho-workspace-task-graph~。使用 ~git status --porcelain=v1 -uall~ 展开计数；并行修订仍在继续。
 ** Criteria
 记录每树 SHA、相对基线计数、逐个脏文件、候选归属和修复复核；批准的 App 主分支构建、安装版父子/复制/无父/权限徽章验收分开交付。
+** Evidences
+*** 2026-12-27 ledger sync 2 (torcho-app@f1f6db2)
+:PROPERTIES:
+:ID: 044ed14d-df28-4ad7-8cba-1d6211df7d63
+:SLUG: 2026-12-27-ledger-sync-2-torcho-app-f1f6db2
+:END:
+~torcho-app@f1f6db2~ now validates 9/9 strictly (~Totals: 9 passed, 0 failed~) after ~c75fd81~ (strict tspec 0.1.0 migration) and ~0ae180b~/~f1f6db2~ (~Torcho Core.app~ baseline sync and retired ~tspec task graph~ doc ref removal). Kept TODO pending App build and installed GUI acceptance.
+
 * TODO Recheck tspec main, design and research worktrees
 :PROPERTIES:
 :ID: tmb00005-0000-4000-8000-000000000005
@@ -350,6 +365,13 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: ledger-sync-20261227-14
 :END:
 ~torcho-core@56db91e9~ now has 15/61 complete changes (0 warnings), including newly completed ~baseline-specs-sync~ (6/6, ~4709691c~), ~design-233-core-master-index~ (2/2, ~1480915d~), ~global-fsm~ (2/2, ~7e2428d6~), plus 13 verified changes marked ~state: completed~ in ~1645d7c6~; ~session-worktree-execution-root~ merged Slices 1-9 (~56db91e9~) while ~swe00001~/~swe00002~ remain open (0/2). ~dispatch-harness-options~ is 1/4 (~dho00000~ DONE at ~f273e2f9~; ~spec.org~ aligned at ~da62fd67~ and ~24772337~). ~torcho-debrand-herdr~ is 4/6. Still open: 187, 188, 192, 194, 196, 197, 199, 204, 205, 206, 208 (installed gate), 210, 213, 214, 215, 216, 219, 222 (installed gate), 228, 230 (installed gate), 231, 232 (installed/real-worker gate), 233, 235.
+*** 2026-12-27 ledger sync 2 (torcho-core@f4f8cbca, torcho-app@f1f6db2)
+:PROPERTIES:
+:ID: 43d0fc03-5e76-4619-9e29-630faac04100
+:SLUG: 2026-12-27-ledger-sync-2-torcho-core-f4f8cbca-torcho-app-f1f6db2
+:END:
+~torcho-core@f4f8cbca~: 31/65 changes ~state: completed~ and 34 active/planning (0 other active changes are 100% DONE). Newly settled: ~torcho-debrand-herdr~ 6/6 DONE (~65870e60~/~f4f8cbca~, ~state: completed~), ~dispatch-harness-options~ 3/4 DONE (~dho00001~ in ~1b16e53a~, ~dho00002~ in ~65870e60~; ~dho00003~ unblocked), ~global-fsm~ 7/7 split baseline FSMs published to ~.torcho/tspec/fsms/*.mmd~ (~057ab297~/~6d313d74~), and ~web/task-graph-host~ migrated off retired ~tspec task graph --json~ to ~torcho-spec~ ~./org-task-graph~ (~a758d004~/~9c008d72~). ~torcho-app@f1f6db2~ passes strict validation 9/9.
+
 * TODO Reconcile uncommitted evidence for 222/224/229/231
 :PROPERTIES:
 :ID: tmb00007-0000-4000-8000-000000000007
@@ -366,6 +388,13 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: ledger-sync-20261227-15
 :END:
 Merged on ~56db91e9~: 222 ~core-executable-self-autostart~ (2/2 DONE, ~8f3e48d4~/~d471cd5e~), 224 ~hc-command-reuse-and-read-batch~ (3/3 DONE, ~078081c7~), and 229 ~torcho-report-auto-disposition~ (3/3 DONE, ~a79d60e7~) plus ~cli-json-diagnostic-convergence~ (3/3 DONE, ~6ebeae7f~) and ~subagent-auto-return-and-wait~ (3/3 DONE, ~6570e0f8~). Item 231 ~dispatch-harness-options~ is 1/4 (~dho00000~ DONE at ~f273e2f9~; ~spec.org~ aligned at ~da62fd67~/~24772337~; ~launch_argv~ and flags already in master; ~dho00001~-~dho00003~ open). Installed-binary checks for 222 (~wpg00002~) and 231 (~dho00003~) remain open.
+*** 2026-12-27 ledger sync 2 (torcho-core@f4f8cbca)
+:PROPERTIES:
+:ID: 8a96c208-2e25-4c6e-b527-72ea0fae4ed1
+:SLUG: 2026-12-27-ledger-sync-2-torcho-core-f4f8cbca
+:END:
+Item 231 ~dispatch-harness-options~ is now 3/4 DONE (~dho00001~ accepted in ~1b16e53a~/~44159deb~, ~dho00002~ accepted in ~65870e60~/~f4f8cbca~). Only ~dho00003~ (installed dispatch harness verification) remains open.
+
 * TODO Lock the revision snapshot after author delivery
 :PROPERTIES:
 :ID: tmb00008-0000-4000-8000-000000000008
