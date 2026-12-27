@@ -1,5 +1,5 @@
 //! The ordered provision edge and the execute precondition: workspace, then
-//! terminal, then lease. Each stage's effect is visible before the next begins,
+//! terminal, then capability. Each stage's effect is visible before the next begins,
 //! and a refusal at any stage parks the run naming that stage.
 
 use crate::config::HostProvisioningRoots;

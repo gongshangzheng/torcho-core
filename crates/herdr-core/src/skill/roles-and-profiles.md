@@ -89,7 +89,7 @@ terminal name is `<work-role>-<short>` using the first 12 characters of the run
 id. When `--window` selects a Desktop pane, the terminal also carries
 `herdr.space` copied from the calling terminal's `herdr.space`, and never the
 caller's `herdr.tab`; an absent or suppressed Desktop pane carries no
-`herdr.space`. Explicit `--window tab` without a calling `herdr.space` fails with `desktop_space_unavailable`. The label is presentation data only and changes no permission, lease, lifecycle, or acceptance fact.
+`herdr.space`. Explicit `--window tab` without a calling `herdr.space` fails with `desktop_space_unavailable`. The label is presentation data only and changes no permission, lifecycle, or acceptance fact.
 
 The title comes from the leaf title, falls back to the leaf id when empty,
 strips newlines and control characters, collapses whitespace, and is truncated
