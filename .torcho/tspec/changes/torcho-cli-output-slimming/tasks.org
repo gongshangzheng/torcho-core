@@ -4,7 +4,7 @@
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: torcho-cli-output-slimming 实施任务（依赖 item 197 torcho-cli-convergence 先落地）。本阶段仅规划文档，不运行 Cargo，不改业务源码。
 
-* DOING Wave 1: CLI 呈现层瘦身（共享 cli/orch.rs，串行）
+* DONE Wave 1: CLI 呈现层瘦身（共享 cli/orch.rs，串行）
 :PROPERTIES:
 :ID: d583fa27-8b36-46cf-a207-3bf5c2cebf97
 :HANDLE: wave-1-cli-cli-orch-rs
@@ -136,7 +136,7 @@ Recorder: batch1-wave2-verifier. Verified Criteria for torcho read default 40-li
 :END:
 Accepted by batch1-wave2-verifier after independent verification.
 
-** VERIFY 实现 doctor、authority 与 config 默认摘要与 --full 展开
+** DONE 实现 doctor、authority 与 config 默认摘要与 --full 展开
 :PROPERTIES:
 :ID: 55e63031-ca64-41a1-8c20-e4c4b5610b11
 :HANDLE: doctor-authority-config-full
@@ -158,6 +158,25 @@ Accepted by batch1-wave2-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:44.713Z
 :END:
 Serial verification passed: cli::orch (19/19) and tests/cli_output_slimming (6/6, including doctor_authority_and_config_default_to_anomalies_or_one_summary). Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
+**** [PASS] 2026-12-27T03:44:48.871Z Independent verifier confirmed e2fd2270 PASS evidence and --full/summary contracts
+:PROPERTIES:
+:ID: f64030f7-a13f-47f9-bcb4-8c3531391e6d
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: d585da5207a67db8e20990fb9ab70770dc49555ebdd259f6e4190fa74c7867a8
+:RECORDED_AT: 2026-12-27T03:44:48.871Z
+:END:
+Independently inspected crates/herdr-core/src/cli/orch/doctor.rs, authority.rs, crates/herdr-core/src/cli/config.rs, config/sync.rs, and tests/cli_output_slimming.rs (doctor/authority/config compact anomaly/summary defaults with --full expansion, authority revoke printing unknown pending reconciliation, config sync reporting drift/unreachable peers and slot_digests under --full) matching Criteria and recorded e2fd2270 PASS evidence (cli::orch 19/19, tests/cli_output_slimming 6/6). Recorder: batch1-wave3-verifier.
+**** [PASS] 2026-12-27T03:44:49.281Z Accepted by batch1-wave3-verifier
+:PROPERTIES:
+:ID: 1046523b-3e7c-42e4-b702-d1c45e48afd7
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: d585da5207a67db8e20990fb9ab70770dc49555ebdd259f6e4190fa74c7867a8
+:RECORDED_AT: 2026-12-27T03:44:49.281Z
+:RECORDER: batch1-wave3-verifier
+:END:
+Accepted by batch1-wave3-verifier after independent verification.
 
 * DONE Wave 2: 提示、手册与帮助用语清理（与 Wave 1 文件互斥，可在 Wave 1 期间并行）
 :PROPERTIES:

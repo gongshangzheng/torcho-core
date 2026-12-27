@@ -132,7 +132,7 @@ Recorder: batch1-wave2-verifier. Verified Criteria for handoff conversation CLI,
 :END:
 Accepted by batch1-wave2-verifier after independent verification.
 
-** VERIFY Add isolated synthetic CLI integration and end-to-end coverage
+** DONE Add isolated synthetic CLI integration and end-to-end coverage
 :PROPERTIES:
 :ID: 48f8402c-5823-40d8-be55-6a3cb5faf6ce
 :HANDLE: add-isolated-synthetic-cli-integration-and-end-to-end-coverage
@@ -153,6 +153,25 @@ Accepted by batch1-wave2-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:39.157Z
 :END:
 Fixed write_core_state_fixture in tests/orchestration_handoff_portable.rs to preserve existing core-state.json v5 worktrees/repos instead of overwriting with CoreStore::empty(). Serial verification passed: tests/orchestration_handoff_portable (6/6) covering credential redaction, oversized bounding, offline authority isolation, managed single-writer transfer, revoked grant refusal, and delivery failure/unconfirmed outcomes. Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
+**** [PASS] 2026-12-27T03:44:48.075Z Independent verifier confirmed e2fd2270 PASS evidence and all 6 spec scenarios
+:PROPERTIES:
+:ID: 53fb6d5c-44b2-46b8-9707-33b865a6d254
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: e3e078ae135287ed43d446af4a474c1262623aef2297f5bbf67e4b3307768c8a
+:RECORDED_AT: 2026-12-27T03:44:48.075Z
+:END:
+Independently inspected commit e2fd2270 (write_core_state_fixture preserves core-state.json v5 worktrees/repos; handoff_delivery_failed and handoff_delivery_unconfirmed registered in crates/herdr-core/src/cli/orch/error.rs) and crates/herdr-core/tests/orchestration_handoff_portable.rs (6 tests covering filtered user/assistant import, credential redaction, bounded rendering, offline authority isolation, managed single-writer transfer, revoked grant refusal, and failed/unconfirmed delivery outcomes) matching Criteria and recorded e2fd2270 PASS evidence (6/6). Recorder: batch1-wave3-verifier.
+**** [PASS] 2026-12-27T03:44:48.457Z Accepted by batch1-wave3-verifier
+:PROPERTIES:
+:ID: f0f8162a-9604-4093-a5c2-d40016e6f77d
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: e3e078ae135287ed43d446af4a474c1262623aef2297f5bbf67e4b3307768c8a
+:RECORDED_AT: 2026-12-27T03:44:48.457Z
+:RECORDER: batch1-wave3-verifier
+:END:
+Accepted by batch1-wave3-verifier after independent verification.
 
 ** TODO Independent verifier review
 :PROPERTIES:
