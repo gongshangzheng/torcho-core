@@ -245,6 +245,13 @@ Core ~20aef68~ 已合入，不重复合入；Orca ~ctx_03d2a4d46101~ 执行安�
 :SLUG: ledger-sync-20261227-08
 :END:
 ~batch-terminal-identity-binding~ is 2/2 DONE (~777d5447~, ~state: completed~) and ~subagent-auto-return-and-wait~ is 3/3 DONE (~6570e0f8~, ~state: completed~); still open: ~torcho-delegation-and-reuse~ (3/9), ~reuse-and-retarget-subagent~ (1/5), ~torcho-cli-convergence~ (1/5), ~unify-run-node-agent-state~ (1/7), and ~run-recovery-acceptance-separation~ (0/2). Kept TODO pending those changes and installed-binary regression.
+*** 2026-12-27 ledger sync 4 (torcho-core@35a4318c)
+:PROPERTIES:
+:ID: ebdf104a-b872-4f88-9d1e-79b43a00b9cd
+:SLUG: 2026-12-27-ledger-sync-4-torcho-core-35a4318c
+:END:
+torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho-handoff-portable (5/5), and torcho-cli-output-slimming (9/9) after batch-1/2/3 merges (core_sm_engine 7/7, dead code deleted in ab58dd2d). Installed-binary Core regression gates remain honestly TODO.
+
 * TODO Item 188：补双仓已安装品牌核验
 :PROPERTIES:
 :ID: b571d971-1db6-406c-b867-228b5cc9b1d0
@@ -341,6 +348,12 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: 2026-12-27-ledger-sync-3-torcho-app-6c7d7d9
 :END:
 ~torcho-app@6c7d7d9~: ~3411c4bd~ approved, unlocking ~d1b5bf4d~, and 44 handles migrated. Kept TODO pending App build and installed GUI/external acceptance gates.
+*** 2026-12-27 ledger sync 4 (torcho-app@b855e96)
+:PROPERTIES:
+:ID: 71779892-2205-497b-acd7-a0732c0cf0d6
+:SLUG: 2026-12-27-ledger-sync-4-torcho-app-b855e96
+:END:
+torcho-app master@b855e96: sheet-side welcome icon switched from herdr.png to torcho.png (ac6460c), orphan defaults/frame/welcome/herdr.png deleted (16410dc), and full defaults/ asset/import/stale-ref audit confirmed 0 defects. Installed-binary/GUI checks remain TODO.
 
 * TODO Recheck tspec main, design and research worktrees
 :PROPERTIES:
@@ -365,6 +378,12 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: 2026-12-27-ledger-sync-3-torcho-spec-68584e1b
 :END:
 ~torcho-spec@68584e1b~: 19/32 completed, all non-E2E suites green, and 2 ~src~ bugs fixed. Kept TODO pending remaining active Changes, E2E, and installed-binary/external verification gates.
+*** 2026-12-27 ledger sync 4 (torcho-spec@72d9169c)
+:PROPERTIES:
+:ID: 6ea9c77c-3ccd-46ef-b519-66b9c7fd8aa7
+:SLUG: 2026-12-27-ledger-sync-4-torcho-spec-72d9169c
+:END:
+torcho-spec origin/main@72d9169c: task batch retired, change archive moved, change dependency/lifecycle/--state/cancel landed, task create --input landed, flake.nix+ci.yml completion cleanup merged (c6b03c62), OPENSPEC_* env vars aligned (e0a46238), and upstream reports 44/44 E2E green. External/installed gates remain TODO.
 
 * TODO Separate merged code from unimplemented design gaps
 :PROPERTIES:
@@ -395,6 +414,12 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: 2026-12-27-ledger-sync-3-torcho-core-5b9d4553-torcho-spec-68584e
 :END:
 ~torcho-core@5b9d4553~: 100% of non-cisco active Changes prepped with ~:HANDLE:~ and ~:DRIVER: orca~, 4 planning-stub proposals synced, 15/15 baseline spec gap map complete, and dead-code scan complete. ~torcho-spec@68584e1b~: 19/32 completed, all non-E2E suites green, and 2 ~src~ bugs fixed. ~torcho-app@6c7d7d9~: ~3411c4bd~ approved unlocking ~d1b5bf4d~, and 44 handles migrated. Kept all unverified installed-binary and external gates TODO.
+*** 2026-12-27 ledger sync 4 (torcho-core@35a4318c, torcho-spec@72d9169c, torcho-app@b855e96)
+:PROPERTIES:
+:ID: 60477f4f-61e7-4a30-8777-cc3c76f7829a
+:SLUG: 2026-12-27-ledger-sync-4-torcho-core-35a4318c-torcho-spec-72d916
+:END:
+torcho-core origin/master@35a4318c reaches 34/65 completed (27 active, 4 planning): agent-work-role-convergence, torcho-handoff-portable (5/5), and torcho-cli-output-slimming (9/9) are all state: completed; batch-1/2/3 merged with core_sm_engine 7/7 and dead code deleted (ab58dd2d). torcho-spec@72d9169c retired task batch, moved change archive, added change dependency/lifecycle/--state/cancel and task create --input, fixed flake.nix+ci.yml, aligned OPENSPEC_* env vars, and reports 44/44 E2E green. torcho-app@b855e96 keeps defaults/ clean with herdr.png removed. All unverified installed-binary and external gates remain honestly TODO.
 
 * TODO Reconcile uncommitted evidence for 222/224/229/231
 :PROPERTIES:
