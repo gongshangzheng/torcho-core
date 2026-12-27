@@ -45,7 +45,7 @@ Recorder: baseline-sync-verifier. Independently verified commit e329eb07 (merged
 :END:
 Accepted by baseline-sync-verifier after independent verification.
 
-* VERIFY Record retired wording and coordinate-role cleanup in delta specs
+* DONE Record retired wording and coordinate-role cleanup in delta specs
 :PROPERTIES:
 :ID: 8a738715-e002-42b6-8fde-44218d3a0a75
 :HANDLE: record-retired-wording-and-coordinate-role-cleanup-in-delta-specs
@@ -77,8 +77,27 @@ Audited all 10 modified capability delta specs against .torcho/tspec/specs/ and 
 :RECORDED_AT: 2026-12-27T02:04:00.206Z
 :END:
 Re-verified all 10 modified capability delta specs (roles-and-reports, role-profiles, swarm, host-bridge, direct-delegate, run-lifecycle, admission-scheduling, workspace-management, write-leases, release-channel) on origin/master@c0cca17a against 8a738715 Criteria. MODIFIED=24 and REMOVED=32 match .torcho/tspec/specs/ Requirement titles verbatim (0 mismatches). Scanned all ADDED/MODIFIED blocks for normative retired terms: 0 descriptions of coordinator as a fourth tier, 0 normative Herdr Core.app targets (only one REMOVED Reason line at host-bridge/spec.org:12 citing replacement by Torcho Core.app), and every mention of ~torcho delegate~ (6 in host-bridge, 3 in direct-delegate) explicitly marks it deleted and replaced by ~torcho dispatch~. Verified =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ passes (exit 0). No Rust files edited and no Cargo commands run.
+*** [PASS] 2026-12-27T02:05:58.807Z Independent verification PASS on 27064eb6 (ae1ccc88): MODIFIED=24, REMOVED=32, 0 mismatches, 0 normative retired terms
+:PROPERTIES:
+:ID: 3d6c4714-099d-4f7c-9db9-305a6bb85fcd
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 5daf194833f7befefcdbdf53808f161714c762c51d66ff58c2139b2701cc602e
+:RECORDED_AT: 2026-12-27T02:05:58.807Z
+:END:
+Recorder: baseline-sync-wave2-verifier. Independently verified commit ae1ccc88 (merged at 27064eb6) against 8a738715 Criteria across all 10 modified capability delta specs (roles-and-reports, role-profiles, swarm, host-bridge, direct-delegate, run-lifecycle, admission-scheduling, workspace-management, write-leases, release-channel). Confirmed MODIFIED=24 and REMOVED=32 match .torcho/tspec/specs/ Requirement titles verbatim (0 mismatches), with ADDED=25 in those 10 specs. Scanned all ADDED/MODIFIED blocks for normative retired terms: 0 Herdr Core.app targets (only one REMOVED Reason line at host-bridge/spec.org:12 citing replacement by Torcho Core.app), 9 torcho delegate hits (all explicitly marking it deleted/replaced by torcho dispatch), 5 HC_ORCH_ hits (all defensive stripping/rejection), 7 coordinator tier/role hits (all explicitly rejecting coordinator as a role/tier), and 1 torcho swarm hit (negative CLI WHEN check). Non-blocking drift note for a11deac9 baseline sync: run-lifecycle/spec.org:6,51 still cite format_version=4, whereas bf3b24a5 (merged at 076d8a4a) bumped core_store/mod.rs:35 FORMAT_VERSION to 5 (adding sessions and write_scope_requests). Ran =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ (valid, exit 0). No Rust edits and no Cargo commands run.
+*** [PASS] 2026-12-27T02:05:58.998Z Accepted by baseline-sync-wave2-verifier
+:PROPERTIES:
+:ID: 7d122092-9474-4d44-8d35-fce18390d234
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 5daf194833f7befefcdbdf53808f161714c762c51d66ff58c2139b2701cc602e
+:RECORDED_AT: 2026-12-27T02:05:58.998Z
+:RECORDER: baseline-sync-wave2-verifier
+:END:
+Accepted by baseline-sync-wave2-verifier after independent verification.
 
-* VERIFY Record Group modes, DecisionTree, handles, VERIFY guard and single daemon additions
+* DONE Record Group modes, DecisionTree, handles, VERIFY guard and single daemon additions
 :PROPERTIES:
 :ID: e24a9ea6-8b9a-47ee-b6c4-2232a6357d0f
 :HANDLE: record-group-modes-decision-tree-handles-verify-guard-and-single-daemon-additions
@@ -110,6 +129,25 @@ Audited all 5 new capability delta specs against landed source at origin/master@
 :RECORDED_AT: 2026-12-27T02:04:06.154Z
 :END:
 Re-verified all 5 new capability delta specs (group-collaboration: 8 reqs/17 scens, decision-tree: 6 reqs/12 scens, semantic-handles: 6 reqs/12 scens, verify-guard: 4 reqs/8 scens, single-core-daemon: 3 reqs/5 scens) on origin/master@c0cca17a against e24a9ea6 Criteria. Confirmed every requirement has at least one WHEN/THEN scenario (0 missing). Confirmed required contracts and exact source symbols: group-collaboration covers AdmissionTx row-level revision CAS, affinity_mismatch (collab/mod.rs:18), reservation_conflict, best_of_n >=2 distinct worktrees (collab/mod.rs:189), Waiting non-auto-wake, joined_seq watermark (swarm.rs:272, collab/mod.rs:96), GroupRow/BoardRecord, and <=120-char pointers; semantic-handles covers needs-you-<seq> (handles.rs:8); verify-guard covers worktree_dirty (verify_state.rs:13), self_verification_denied (authority.rs:15), and fixed [VERIFY] header (verify_state.rs:71); single-core-daemon covers core-state.json format_version=4 (core_store/mod.rs:32) and fail-closed legacy files (runs.json, leases.json). Verified =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ passes (exit 0). No Rust files edited and no Cargo commands run.
+*** [PASS] 2026-12-27T02:05:59.202Z Independent verification PASS on 27064eb6 (ae1ccc88): 5 new caps/27 reqs/54 scens, symbols verified (note v5 bump)
+:PROPERTIES:
+:ID: e8a79c8e-6c8d-4dd8-9032-a7f20e58ef10
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 5ef92d9d7b434854a668903743156d82c13f69533994646301256be76420e4e1
+:RECORDED_AT: 2026-12-27T02:05:59.202Z
+:END:
+Recorder: baseline-sync-wave2-verifier. Independently verified commit ae1ccc88 (merged at 27064eb6) against e24a9ea6 Criteria across all 5 new capability delta specs: group-collaboration (8 reqs/17 scens), decision-tree (6 reqs/12 scens), semantic-handles (6 reqs/12 scens), verify-guard (4 reqs/8 scens), and single-core-daemon (3 reqs/5 scens); 0 missing scenarios and 0 missing WHEN/THEN blocks. Spot-checked source symbols at 27064eb6: collab/mod.rs:18 KIND_AFFINITY_MISMATCH, collab/mod.rs:189 validate_best_of_n_launch, collab/mod.rs:96 and swarm.rs:272 joined_seq watermark preserved on re-join, swarm.rs:29 KIND_GROUP_ARCHIVED and swarm.rs:146 BoardRecord, core_sm/mod.rs:15 KIND_RESERVATION_CONFLICT, core_store/mod.rs:172 AdmissionTx, transactions.rs:4 tx_admission, handles.rs:8 NEEDS_YOU_PREFIX=needs-you-, core_store/mod.rs:646 validate_needs_you_links, verify_state.rs:13 KIND_DIRTY_WORKTREE and line 71 [VERIFY] header, authority.rs:15 KIND_SELF_VERIFICATION_DENIED, and core_store/mod.rs:36 LEGACY_FILES=[runs.json, leases.json] and line 39 KIND_FORMAT_VERSION_MISMATCH. Note for a11deac9 baseline sync: core_store/mod.rs:35 is now FORMAT_VERSION=5 after bf3b24a5 (merged at 076d8a4a, adding sessions and write_scope_requests at lines 128-130); e24a9ea6 matches its written Criteria (format_version=4, true at 4d0a7d42/c0cca17a when authored) and must be bumped 4->5 during a11deac9 sync. Ran =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ (valid, exit 0). No Rust edits and no Cargo commands run.
+*** [PASS] 2026-12-27T02:05:59.382Z Accepted by baseline-sync-wave2-verifier
+:PROPERTIES:
+:ID: f2a0e8ec-ad8b-482f-bc71-1cc3c9f144a7
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 5ef92d9d7b434854a668903743156d82c13f69533994646301256be76420e4e1
+:RECORDED_AT: 2026-12-27T02:05:59.382Z
+:RECORDER: baseline-sync-wave2-verifier
+:END:
+Accepted by baseline-sync-wave2-verifier after independent verification.
 
 * TODO Record WorkRole alignment items without touching source code
 :PROPERTIES:
