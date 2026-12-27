@@ -39,3 +39,7 @@
 
 - 非 macOS 平台在 MVP 之后是否沿用系统浏览器打开路径，还是在后续阶段补齐各自 WebView；MVP 不改动其他平台。
 - 旧内联模板删除时是否同时移除其专用命令行入口与测试，需在实施前对照 ~openspec~ 仓当前 CLI 契约确认具体删除清单。
+
+* 2026-12-27 Audit Note (~torcho-core@7317316c~, ~torcho-spec@ec0a6bd8~, ~torcho-app@d53c7fe~)
+
+历史段落按规划快照保留（原 ~openspec~ 仓现为 ~torcho-spec~）。当前跨仓状态：~torcho-app@d53c7fe~ 已存在 ~task_graph.open~ / ~task_graph.close~ / ~task_graph.status~（~src/commands.rs:100-102~、~src/window.rs:4266~、~docs/commands.md:557-572~）与 ~WKWebView~ 嵌入（~src/extensions/webview.rs~）；~torcho-core@7317316c~ 的 ~web/task-graph-host/src/snapshotSource.ts~ 已从退役 ~tspec task graph --json~ 迁至 ~torcho-spec~ ~./org-task-graph~ 导出（~a758d004~ / ~9c008d72~，9/9 测试通过）；~torcho-spec@ec0a6bd8~ 已在 ~packages/spec-viz/src/viewer/main.tsx~ 接入 ~/api/fsms~ 与 ~/api/research~（~a6e410eb~），但 ~src/core/templates/task-graph-html.ts~ 仍存在（删除仍未完成）。
