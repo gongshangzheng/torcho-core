@@ -59,6 +59,7 @@ Accepted by core-audit-verifier after independent verification.
 :DEPENDS_ON: 7fe7d016-9e53-4159-9b81-322cc1673e13
 :FILES: crates/herdr-core/src/cli
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~Ls~ 增加 ~--all~，默认在 CLI 层把 ~run.list~ 结果过滤为 ~active~、~waiting~、~verifying~、~failed~ 并渲染每运行一行 ~短句柄 · 状态 · 类型 · 1行 title~；短句柄取运行对应 ~Node~ 的句柄，缺失时取 ~run_id~ 前 8 个字符；类型取 ~work_role~；title 折叠换行并截断为 80 字符，缺失时用 ~change/leaf~ 或 ~direct:<task_key>~。默认 JSON 只输出短句柄、~run_id~、状态、类型与单行 title。显式 ~--state~、~--run-id~、~--handover~ 不被默认过滤收窄；~--all~ 与任一显式筛选混用在发 RPC 前以参数错误拒绝。在 ~cli/tests.rs~ 补充行渲染与参数互斥断言。
 *** Criteria
@@ -71,6 +72,7 @@ Accepted by core-audit-verifier after independent verification.
 :DEPENDS_ON: ba14daec-676c-460d-a061-5180979ca7b2
 :FILES: crates/herdr-core/src/cli
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~ReadBatchArgs~ 增加 ~--lines <n|all>~ 与 ~--max-width <n>~，默认保留尾部 40 行并把超过 200 字符的单行截断为前 199 字符加 ~…~；~--lines all~ 与 ~--max-width 0~ 取消对应限制；~--tail~ 的 16384 字节默认与语义不变。截断时追加一行说明并命名触发的限制与展开开关。共用截断辅助放在 ~crates/herdr-core/src/cli/output.rs~；默认限制同时作用于人类文本与 JSON ~text~ 字段。在 ~cli/tests.rs~ 补充默认、边界与取消限制的断言。
 *** Criteria
@@ -83,6 +85,7 @@ Accepted by core-audit-verifier after independent verification.
 :DEPENDS_ON: 86bd32d8-b2fe-42bf-9482-df9c5932f748
 :FILES: crates/herdr-core/src/cli
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~doctor~ 增加 ~--full~，默认只输出异常项（恢复屏障、~startup_reconciled: false~ 与启动错误、~unreadable_tables~ 条目、~git_locks~ 条目）或一行正常摘要；为 ~authority~ 各子命令增加 ~--full~，读子命令默认只输出异常项与一行摘要，~approve~、~revoke~、~role switch~ 保留一行结果并继续显示待对账的未知在途效果。在 ~crates/herdr-core/src/cli/config.rs~ 为 ~list~、~digest~、~sync~、~skill check~ 增加 ~--full~，默认只输出异常项与一行摘要，~sync~ 默认只列漂移或不可达 peer，~enable~ 与 ~disable~ 保留一行结果。所有命令的 RPC 调用、退出码与类型化错误不变。
 *** Criteria
@@ -203,6 +206,7 @@ Accepted by core-audit-verifier after independent verification.
 :DEPENDS_ON: 7fe7d016-9e53-4159-9b81-322cc1673e13, e25b8374-3089-40f0-8cef-8906523ffcfe
 :FILES: crates/herdr-core/tests,crates/herdr-core/src/cli/tests.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 更新 ~crates/herdr-core/tests/cli_docs.rs~ 与 ~tests/skill.rs~：从 torcho 帮助路径与旗标覆盖清单中移除 ~graph~ 与其旗标，新增断言 ~graph~、~delegate~ 与顶层 ~batch~ 帮助不存在，覆盖 ~ls --all~、~read --lines/--max-width~、~doctor/--full~、~authority/--full~ 与 ~config/--full~；保留 ~graph.list~ 作为 API-only 方法与 ~tests/orchestration_readiness.rs~ 的 RPC 覆盖。使 ~every_api_method_has_a_command_or_is_api_only~ 与手册断言在帮助删除 graph 后通过。
 *** Criteria
@@ -215,6 +219,7 @@ Accepted by core-audit-verifier after independent verification.
 :DEPENDS_ON: c728cd78-9c7b-4aa4-93f8-bc310435b1d3, 2d985044-a8c3-459f-ba49-0720621b9657
 :FILES: crates/herdr-core/tests
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 下的临时 XDG/state 目录中启动真实 core 与真实 PTY 运行，清理临时目录且不触碰生产 core。覆盖 ~torcho graph~ 未知子命令与 ~graph.list~ RPC 仍可用、~ls~ 默认关注集合与 ~--all~、显式筛选与混用拒绝、紧凑行与 JSON 字段、~read~ 默认行数与行宽截断及取消开关、~doctor~ / ~authority~ / ~config~ 默认摘要与 ~--full~ 恢复完整记录、以及帮助无旧词。Rust 构建与测试按共享目标目录串行执行，不在工作树生成 ~target~。
 *** Criteria
