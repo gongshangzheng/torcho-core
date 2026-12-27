@@ -64,6 +64,15 @@ Accepted by rng-slice1-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T07:20:42.088Z
 :END:
 Bumped FORMAT_VERSION 5 -> 6 in core_store/mod.rs with required CoreStateFile.edges (no skip_serializing_if, load rejects missing edges with recovery_required and v5 with format_version_mismatch), added core_store/node_graph.rs invariant validation (unique edge_uuid, non-empty origin, existing endpoints, no self-loop, no duplicate triple, single incoming spawned edge, acyclic spawned/depends_on/retry_of/supersedes, verifies source kind), idempotent append_edge, and resolve_caller_node + append_spawned_for_caller wired in batch_dispatch/stage.rs, delegate/run_delegate.rs, and delegate/retarget.rs. Kept TODO/partial because automatic typed fact-edge emission (handoff successor + handed_off_to, verifies, retry_of, supersedes, depends_on) remains for follow-up slice. Serial tests passed 128/128 (1 ignored) including runtime_node_graph 2/2 and core_sm_engine 7/7.
+*** [PARTIAL] 2026-12-27T07:27:31.064Z Independent verifier PARTIAL on f3e34eea (7a3d62c0): handoff successor & state guards solid; missing dispatch/retarget emission tests and edge-site coverage
+:PROPERTIES:
+:ID: fa907833-dd0a-4e8f-9875-0685700bb588
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 38cc01b49deae0c97c35375789105fa62891ddd1fbf8a1eb560217285176e139
+:RECORDED_AT: 2026-12-27T07:27:31.064Z
+:END:
+Recorder: rng-slice2-verifier. Inspected 7a3d62c0 merged into origin/master@f3e34eea (no Cargo, no Rust edits). Confirmed solid: append_typed_edge enforces RetryOf (failed/cancelled only) and Supersedes (terminal only) at core_store/node_graph.rs:321-345; handoff finish creates successor NodeRow and emits HandedOffTo idempotently only on success (core_store/handoff.rs, covered in runtime_node_graph.rs); batch_dispatch/stage.rs:734-805, delegate/run_delegate.rs:682-715, and delegate/retarget.rs:450-477 wire DependsOn/Verifies/RetryOf/Supersedes with retarget rollback cleanup. Gaps keeping 17f6edec TODO: (1) no integration tests exercise DependsOn/Verifies/RetryOf/Supersedes emission through batch_dispatch, run_delegate, or run_retarget (tests call append_typed_edge directly); (2) missing/ambiguous/cross-Core caller refusal, core_sm_api.rs/launch.rs creation sites, corrupt-edge load refusal, and client edge_kind rejection on mutating dispatch/delegate payloads lack dedicated tests; (3) note that core_store/handoff.rs creates the successor NodeRow as Active without updating Run.node_uuid or Agent.node_queue.
 
 * TODO Implement --cmd command Node execution, output capture, timeout and cancellation
 :PROPERTIES:
@@ -96,6 +105,15 @@ Bumped FORMAT_VERSION 5 -> 6 in core_store/mod.rs with required CoreStateFile.ed
 :RECORDED_AT: 2026-12-27T07:20:42.261Z
 :END:
 Added NodeGraphParams (deny_unknown_fields), NodeGraphNodeView (separate parent_node_uuids vs agent_parent_uuid, command facts without private paths), NodeGraphResult, read-only node.graph RPC (api/orchestration/node_graph.rs, api.rs), torcho get --graph CLI flag (cli/orch.rs, keeping torcho graph absent per cli/orch/tests.rs), and regenerated schema/hc.openrpc.json via HC_UPDATE_SCHEMA=1 (m0 13/13). Verified end-to-end in runtime_node_graph (unauth role_denied, unknown edge_kind rejected, worktree scoping with omitted_edge_count, session scoping, causal slice idempotency, CLI get --graph parity, --batch and multi-id conflicts, absent torcho graph verb). Kept TODO/partial because command stdout/stderr capture (4e19e209) and manual updates remain for follow-up slice.
+*** [PARTIAL] 2026-12-27T07:27:31.217Z Independent verifier PARTIAL on f3e34eea (8f3b8ff5/7a3d62c0): node.graph RPC, get --graph, and schema verified; manuals & 4e19e209 pending
+:PROPERTIES:
+:ID: a75ff672-2622-4d19-a8bd-e67729fcd866
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 4db88f12b7aad7423dd7eaffefca6d9dea9cb71424a46a1569f0cd5c942ff42d
+:RECORDED_AT: 2026-12-27T07:27:31.217Z
+:END:
+Recorder: rng-slice2-verifier. Inspected 8f3b8ff5 and 7a3d62c0 merged into origin/master@f3e34eea (no Cargo, no Rust edits). Confirmed read-only node.graph RPC, deny_unknown_fields NodeGraphParams, torcho get --graph CLI flag (torcho graph verb absent), regenerated schema/hc.openrpc.json, and runtime_node_graph.rs end-to-end checks (role_denied, unknown edge_kind rejected, worktree/session scoping, omitted_edge_count, stable ordering, CLI parity, flag conflicts). Gaps keeping 2583492e TODO: (1) prerequisite leaf 4e19e209 (--cmd output capture, timeout, cancel) is not implemented yet; (2) crates/herdr-core/src/skill/*.md and skills/torcho/SKILL.md have no node.graph or get --graph documentation updates in 8f3b8ff5 or 7a3d62c0; (3) separate graph-vs-log permission test and 235 Core mapping check remain pending.
 
 * TODO Verify runtime graph, metadata and --cmd end to end in isolated sessions
 :PROPERTIES:
