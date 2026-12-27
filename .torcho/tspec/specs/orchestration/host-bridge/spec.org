@@ -67,7 +67,7 @@ command; the shared clap tree SHALL live in ~cli/orch.rs~ and only the
 - *THEN* the CLI reports that no such subcommand exists and lists the flat verbs
 
 ** Requirement: Delegate runs the shipped steps in order
-~run.delegate~ SHALL 保持为派发 RPC 方法，接受 OpenSpec 与直传两种输入，由 ~torcho dispatch~ 单次调用。服务端 SHALL 强制工作区根目录设置，在状态锁外采样并按来源取得候选，以行级 revision CAS 原子准入并把 ~Admitted~ 记录落盘到 ~core-state.json~，随后创建或复用工作区、绑定 Worktree 与终端、启动不含协调者凭证的终端，并按观察到的事实推进运行。派发入口 SHALL 在准入前解析两级角色配置并 fail-closed 拒绝非法配置，终端启动 SHALL 写入 ~torcho.*~ 标签、角色环境变量与状态目录角色说明文件。
+~run.delegate~ SHALL 保持为派发 RPC 方法，接受 tspec 与直传两种输入，由 ~torcho dispatch~ 单次调用。服务端 SHALL 强制工作区根目录设置，在状态锁外采样并按来源取得候选，以行级 revision CAS 原子准入并把 ~Admitted~ 记录落盘到 ~core-state.json~，随后创建或复用工作区、绑定 Worktree 与终端、启动不含协调者凭证的终端，并按观察到的事实推进运行。派发入口 SHALL 在准入前解析两级角色配置并 fail-closed 拒绝非法配置，终端启动 SHALL 写入 ~torcho.*~ 标签、角色环境变量与状态目录角色说明文件。
 
 *** Scenario: Dispatch creates a provisioned, executing run
 - *WHEN* 协调者通过 ~torcho dispatch~ 派发已通过输入与共同准入校验的图叶或直传任务

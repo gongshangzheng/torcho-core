@@ -51,7 +51,7 @@ decision needs them.
 - *THEN* the record carries no exit code, signal, pid, or screen content
 
 ** Requirement: The record carries the master's field list
-~Run~ SHALL 保留原有字段（包括 ~acceptance~、~parent_terminal~、~parent_exited_ms~ 与 ~handover~）与 ~park_reason~ 只在停放时出现的约束，持久化在 ~core-state.json~（~format_version = 5~）的 ~runs~ 映射中，不再使用已退役的 ~runs.json~ 文件名。~TaskRef~ SHALL 保留必填字符串 ~change~、~leaf~ 与 ~source~ 以区分 OpenSpec 与直传。所有记录 SHALL 持久化必填 ~work_role~、~claim~、~acceptance~ 与 ~history~；缺少任一当前必填字段或引用不一致的记录 SHALL 被 ~CoreStore::load~ / ~validate_runs~ 拒绝并进入恢复屏障。
+~Run~ SHALL 保留原有字段（包括 ~acceptance~、~parent_terminal~、~parent_exited_ms~ 与 ~handover~）与 ~park_reason~ 只在停放时出现的约束，持久化在 ~core-state.json~（~format_version = 5~）的 ~runs~ 映射中，不再使用已退役的 ~runs.json~ 文件名。~TaskRef~ SHALL 保留必填字符串 ~change~、~leaf~ 与 ~source~ 以区分 tspec 与直传。所有记录 SHALL 持久化必填 ~work_role~、~claim~、~acceptance~ 与 ~history~；缺少任一当前必填字段或引用不一致的记录 SHALL 被 ~CoreStore::load~ / ~validate_runs~ 拒绝并进入恢复屏障。
 
 *** Scenario: A park reason exists exactly while parked
 - *WHEN* 调用方读取停放的运行记录
