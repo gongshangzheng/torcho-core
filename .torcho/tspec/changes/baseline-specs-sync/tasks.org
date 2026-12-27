@@ -251,7 +251,7 @@ Recorder: baseline-sync-apply-verifier. Independently verified commit 33a4c4bf (
 Accepted by baseline-sync-apply-verifier after independent verification.
 
 
-* VERIFY Independent verifier review of the docs-only change
+* DONE Independent verifier review of the docs-only change
 :PROPERTIES:
 :ID: a3ea4bcc-e571-4321-9977-7b1e1ea8f851
 :HANDLE: independent-verifier-review-of-the-docs-only-change
@@ -274,3 +274,22 @@ Accepted by baseline-sync-apply-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T02:14:01.591Z
 :END:
 Audited final review leaf a3ea4bcc on origin/master 170b379a (includes 23fb5e18 accepting a11deac9, 5/6 DONE) without running Cargo or editing Rust files. Confirmed: (1) all 5 prior leaves are DONE (ca94314b, 8a738715, e24a9ea6, 565587ec, a11deac9); (2) ~tspec spec validate --all --strict~ passed 15/15 (0 failed); (3) ~tspec change validate --all --strict --no-cache~ passed 61/61 (0 errors, 0 warnings, 6 pre-existing INFO); (4) format_version=5 is consistent across baseline-specs-sync (proposal.org, design.org, run-lifecycle, decision-tree, single-core-daemon), .torcho/tspec/specs/, and core_store/mod.rs:37 (with sessions at line 130 and write_scope_requests at line 132); (5) spot-checked source facts match deltas (LEGAL_ROLES 8 roles in roles.rs, HintSurface/KIND_AFFINITY_MISMATCH/validate_best_of_n_launch in collab/mod.rs, LEGACY_FILES=[runs.json, leases.json] in core_store/mod.rs:38, NEEDS_YOU_PREFIX in handles.rs:8, KIND_DIRTY_WORKTREE in verify_state.rs:27, BUNDLE_NAME=Torcho Core.app in macos_bundle.rs:9). Note: core_store/mod.rs:134 now also carries pub worktrees added by session-worktree-execution-root Slice 3 (62af47ff/4aaaae37), owned by that change for follow-up sync.
+*** [PASS] 2026-12-27T02:14:50.086Z Independent final review PASS on bc750a57 (824708e3): 6/6 DONE, 15/15 specs, 61/61 changes, format_version=5
+:PROPERTIES:
+:ID: 7f00745a-3852-4f92-93c8-ff3cdc507fa9
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 73cb50f712a48192f846e99a7c8c22e1c5b6218142cd6f44e581f86e4bc62390
+:RECORDED_AT: 2026-12-27T02:14:50.086Z
+:END:
+Recorder: baseline-sync-final-verifier. Independently verified final review leaf a3ea4bcc (submitted in 824708e3, merged at bc750a57) against Criteria without running Cargo or editing Rust files. Confirmed: (1) all 5 prior leaves are DONE (ca94314b, 8a738715, e24a9ea6, 565587ec, a11deac9); (2) =TSPEC_DIR=.torcho/tspec= ~tspec spec validate --all --strict~ passed 15/15 (exit 0); (3) =TSPEC_DIR=.torcho/tspec= ~tspec change validate --all --strict --no-cache~ passed 61/61 (exit 0); (4) format_version=5 is consistent across core_store/mod.rs:37, .torcho/tspec/specs/ (0 hits for format_version=4, 6 hits for 5), and baseline-specs-sync delta specs (0 hits for 4); (5) spot-checked remaining cited files (decision_tree.rs max_depth/timeout_action, role_config Profile supplement, core_sm_api.rs coordinator.token/group/decision, cli/orch.rs Dispatch/Group/Decision/Barrier/Role, machines.rs Torcho Core.app, platform/macos_bundle.rs Torcho Core.app/dev.herdr.core/herdr-core) match the applied specs. Noted follow-up outside this change: core_store/mod.rs:134 carries pub worktrees from session-worktree-execution-root Slice 3 (62af47ff/4aaaae37).
+*** [PASS] 2026-12-27T02:14:50.257Z Accepted by baseline-sync-final-verifier
+:PROPERTIES:
+:ID: 4463578a-346a-4384-951f-5cd785d2b38b
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 73cb50f712a48192f846e99a7c8c22e1c5b6218142cd6f44e581f86e4bc62390
+:RECORDED_AT: 2026-12-27T02:14:50.257Z
+:RECORDER: baseline-sync-final-verifier
+:END:
+Accepted by baseline-sync-final-verifier after independent verification.
