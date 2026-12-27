@@ -42,7 +42,7 @@ Recorder: core-audit-verifier. Verified commits 1db1f2d9, 3e6c1d54, 96e757de, an
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* VERIFY Extend dispatch item model, fingerprint and admission for targets and optional Task
+* DONE Extend dispatch item model, fingerprint and admission for targets and optional Task
 :PROPERTIES:
 :ID: a69a5cef-5ff7-4eab-a11e-d92967895a61
 :HANDLE: extend-dispatch-item-model-fingerprint-and-admission-for-targets-and-optional-task
@@ -62,6 +62,25 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:51.238Z
 :END:
 Serial verification passed: orchestration::batch (34/34), api::orchestration::batch_dispatch (11/11), tests/orchestration_cli_convergence (20/20), and tests/orchestration_cli_convergence_dispatch (6/6).
+*** [PASS] 2026-12-27T03:41:58.944Z Independent review PASS by batch1-final-verifier on 9e40798e
+:PROPERTIES:
+:ID: f98398b6-b748-42bd-b91d-33abee4852aa
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c1a01aa3d05abb4c85653c9d874e5d61fed10972f7818b8fff215c8903a23375
+:RECORDED_AT: 2026-12-27T03:41:58.944Z
+:END:
+Recorder: batch1-final-verifier. Verified Criteria for dispatch target model, fingerprint, optional Task admission, and cmd result fields against recorded serial PASS evidence (batch 34/34, batch_dispatch 11/11, cli_convergence 20/20, cli_convergence_dispatch 6/6).
+*** [PASS] 2026-12-27T03:41:59.277Z Accepted by batch1-final-verifier
+:PROPERTIES:
+:ID: 54fc4b95-b302-41e5-8888-db81bc8bafda
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c1a01aa3d05abb4c85653c9d874e5d61fed10972f7818b8fff215c8903a23375
+:RECORDED_AT: 2026-12-27T03:41:59.277Z
+:RECORDER: batch1-final-verifier
+:END:
+Accepted by batch1-final-verifier after independent verification.
 
 * TODO Implement to, fork and cmd execution targets with queue serialization
 :PROPERTIES:

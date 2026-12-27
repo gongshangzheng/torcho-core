@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Align role admission profiles and discovery
+* DONE Align role admission profiles and discovery
 :PROPERTIES:
 :ID: 1ccfef32-aa98-4809-8201-bfbbc658ae53
 :HANDLE: align-role-admission-profiles-and-discovery
@@ -31,3 +31,22 @@
 :RECORDED_AT: 2026-12-27T03:39:33.630Z
 :END:
 Fixed missing DiagnosticCode entries invalid_role_profile and role_skill_not_found in cli/orch/error.rs (previously mapped to internal_error). Serial verification passed: orchestration::roles (21/21), orchestration_role_admission (8/8), orchestration_role_profiles (6/6), and role_cli (7/7), covering eight work roles, permission tiers, ceilings, retired spellings, discovery, and invalid profile refusal.
+*** [PASS] 2026-12-27T03:41:54.853Z Independent review PASS by batch1-final-verifier on 9e40798e
+:PROPERTIES:
+:ID: 0d37db09-10d6-41f4-8895-ffb254046d1b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: d088ad4d7fdd4698e51284163a0b9c73a121971a8f9978c4b28777c0cff8e88c
+:RECORDED_AT: 2026-12-27T03:41:54.853Z
+:END:
+Recorder: batch1-final-verifier. Verified cli/orch/error.rs adds invalid_role_profile and role_skill_not_found matching orchestration/role_config.rs:11-12 across all 5 DiagnosticCode tables, and verified Criteria coverage against recorded serial PASS evidence (roles 21/21, role_admission 8/8, role_profiles 6/6, role_cli 7/7).
+*** [PASS] 2026-12-27T03:41:55.770Z Accepted by batch1-final-verifier
+:PROPERTIES:
+:ID: efae99f5-3736-48ac-a550-95499d5c6777
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: d088ad4d7fdd4698e51284163a0b9c73a121971a8f9978c4b28777c0cff8e88c
+:RECORDED_AT: 2026-12-27T03:41:55.770Z
+:RECORDER: batch1-final-verifier
+:END:
+Accepted by batch1-final-verifier after independent verification.

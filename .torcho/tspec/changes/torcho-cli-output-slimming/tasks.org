@@ -52,7 +52,7 @@ Recorder: core-audit-verifier. Verified commit d93a85d6 is an ancestor of b45061
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-** VERIFY 实现 torcho ls 默认关注过滤、--all 与紧凑行
+** DONE 实现 torcho ls 默认关注过滤、--all 与紧凑行
 :PROPERTIES:
 :ID: ba14daec-676c-460d-a061-5180979ca7b2
 :HANDLE: torcho-ls-all
@@ -74,8 +74,27 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:41.096Z
 :END:
 Serial verification passed: cli::orch (19/19, including ls_defaults_to_attention_rows_and_compact_fields) and tests/cli_output_slimming (6/6, including ls_default_filters_to_attention_and_all_and_filters_work).
+**** [PASS] 2026-12-27T03:41:57.348Z Independent review PASS by batch1-final-verifier on 9e40798e
+:PROPERTIES:
+:ID: 942e0ed1-af45-441d-b8a5-11ed3551848a
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 6abb05842964e59e10267474fcaea8a8d64f20d8d4edfdb120c5485b4b236c1f
+:RECORDED_AT: 2026-12-27T03:41:57.348Z
+:END:
+Recorder: batch1-final-verifier. Verified Criteria for torcho ls attention filtering, --all, compact 5-key JSON rows, and explicit filter behavior against recorded serial PASS evidence (cli::orch 19/19, tests/cli_output_slimming 6/6).
+**** [PASS] 2026-12-27T03:41:57.763Z Accepted by batch1-final-verifier
+:PROPERTIES:
+:ID: 5efc8cc7-666d-43b3-8009-0dce967aa66b
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 6abb05842964e59e10267474fcaea8a8d64f20d8d4edfdb120c5485b4b236c1f
+:RECORDED_AT: 2026-12-27T03:41:57.763Z
+:RECORDER: batch1-final-verifier
+:END:
+Accepted by batch1-final-verifier after independent verification.
 
-** TODO 实现 torcho read 默认行数与行宽限制及覆盖开关
+** VERIFY 实现 torcho read 默认行数与行宽限制及覆盖开关
 :PROPERTIES:
 :ID: 86bd32d8-b2fe-42bf-9482-df9c5932f748
 :HANDLE: torcho-read
@@ -229,7 +248,7 @@ Accepted by core-audit-verifier after independent verification.
 *** Criteria
 ~torcho --help~ 与所有子命令帮助的 about 行与命令说明不含 ~delegate~、~OpenSpec~ 或 ~tspec~ 字样；帮助命令列表不含 ~graph~、~delegate~ 与顶层 ~batch~；选择器字面命名空间与方法名保持原样；覆盖 torcho help drops legacy OpenSpec and delegate wording 与 Removed verbs do not appear as commands 场景。
 
-** VERIFY 更新 CLI 文档与手册契约测试
+** DONE 更新 CLI 文档与手册契约测试
 :PROPERTIES:
 :ID: 2d985044-a8c3-459f-ba49-0720621b9657
 :HANDLE: cli
@@ -251,6 +270,25 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:46.785Z
 :END:
 Serial verification passed: tests/cli_docs (3/3) and tests/skill (25/25). Note: cli::tests::every_api_method_has_a_command_or_is_api_only failed on unrelated terminal.label_assign (not part of output slimming; left untouched).
+**** [PASS] 2026-12-27T03:41:58.145Z Independent review PASS by batch1-final-verifier on 9e40798e
+:PROPERTIES:
+:ID: dc0e658f-021b-447e-bd90-23fa7dce07eb
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: da09a3dea5f7e70a1fbf8ffde0b2e6dffb00e5c21133dde218766e60f27cf715
+:RECORDED_AT: 2026-12-27T03:41:58.145Z
+:END:
+Recorder: batch1-final-verifier. Verified Criteria for CLI docs and skill contract tests against recorded serial PASS evidence (tests/cli_docs 3/3, tests/skill 25/25); unrelated terminal.label_assign failure noted outside scope.
+**** [PASS] 2026-12-27T03:41:58.579Z Accepted by batch1-final-verifier
+:PROPERTIES:
+:ID: 54e8c677-366b-4fc3-9e14-5e65978d1b4d
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: da09a3dea5f7e70a1fbf8ffde0b2e6dffb00e5c21133dde218766e60f27cf715
+:RECORDED_AT: 2026-12-27T03:41:58.579Z
+:RECORDER: batch1-final-verifier
+:END:
+Accepted by batch1-final-verifier after independent verification.
 
 ** TODO 在隔离会话与真实 Core/PTY 上端到端验证瘦身输出
 :PROPERTIES:

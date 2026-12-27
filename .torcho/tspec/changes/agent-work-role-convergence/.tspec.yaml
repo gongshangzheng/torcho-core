@@ -1,7 +1,7 @@
 schema: spec-driven-org
 id: 0ea5cf01-6184-41dd-90f3-ec63d75da284
 slug: agent-work-role-convergence
-state: active
+state: completed
 created: 2026-12-24
 depends_on:
   - 02b34a13-0482-4eeb-b9ca-c392e9147ca8 # baseline-specs-sync

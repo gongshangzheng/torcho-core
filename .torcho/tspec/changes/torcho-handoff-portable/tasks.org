@@ -50,7 +50,7 @@ Recorder: core-audit-verifier. Verified commits 76a1f3ac, 5329a487, and be5f5836
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-** VERIFY Extend handoff protocol and transactions for portable and offline sources
+** DONE Extend handoff protocol and transactions for portable and offline sources
 :PROPERTIES:
 :ID: 9994ba24-dcef-4357-a0d7-8cbd70782d6a
 :HANDLE: extend-handoff-protocol-and-transactions-for-portable-and-offline-sources
@@ -71,8 +71,27 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:39:35.557Z
 :END:
 Serial verification passed: orchestration::handoff_portable (9/9), orchestration::handoff (14/14), and orchestration::core_store (37/37), plus tests/orchestration_handoff_portable (6/6) after preserving existing core-state.json v5 worktrees/repos in write_core_state_fixture and registering handoff_delivery_failed/handoff_delivery_unconfirmed in cli/orch/error.rs.
+**** [PASS] 2026-12-27T03:41:56.332Z Independent review PASS by batch1-final-verifier on 9e40798e
+:PROPERTIES:
+:ID: f03fcebc-a8ca-472a-964d-46a54efee85e
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 9eea05ff19e81feb11dca346c24ecc46e559deb3fe6dc9eb9c91d505ee36bf12
+:RECORDED_AT: 2026-12-27T03:41:56.332Z
+:END:
+Recorder: batch1-final-verifier. Verified cli/orch/error.rs registers handoff_delivery_failed/handoff_delivery_unconfirmed matching api/orchestration/handoff.rs:802,804 and tests/orchestration_handoff_portable.rs:433-439 preserves core-state.json v5 worktrees/repos; verified recorded serial PASS evidence (handoff_portable 9/9, handoff 14/14, core_store 37/37, integration 6/6).
+**** [PASS] 2026-12-27T03:41:56.927Z Accepted by batch1-final-verifier
+:PROPERTIES:
+:ID: e910c622-3ae3-4919-b3d9-8eb5001cf286
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 9eea05ff19e81feb11dca346c24ecc46e559deb3fe6dc9eb9c91d505ee36bf12
+:RECORDED_AT: 2026-12-27T03:41:56.927Z
+:RECORDER: batch1-final-verifier
+:END:
+Accepted by batch1-final-verifier after independent verification.
 
-** TODO Wire pi new-session launch first-message delivery and CLI/API
+** VERIFY Wire pi new-session launch first-message delivery and CLI/API
 :PROPERTIES:
 :ID: 2a782a00-002e-4270-971b-9d82467b0c31
 :HANDLE: wire-pi-new-session-launch-first-message-delivery-and-cli-api
