@@ -66,6 +66,7 @@ pub fn format_contextual_cli_hint(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateGroupSpec {
     pub group_uuid: String,
+    pub board_id: crate::orchestration::swarm::BoardId,
     pub mode: GroupMode,
     pub owner_agent_uuid: String,
     pub initial_members: BTreeSet<String>,
@@ -80,6 +81,7 @@ pub fn create_group(spec: CreateGroupSpec) -> Result<GroupRow, RpcError> {
     let joined_seq: BTreeMap<String, u64> = member_agent_uuids.iter().map(|id| (id.clone(), 0)).collect();
     Ok(GroupRow {
         group_uuid: spec.group_uuid,
+        board_id: Some(spec.board_id),
         revision: 0,
         state: GroupState::Active,
         mode: spec.mode,

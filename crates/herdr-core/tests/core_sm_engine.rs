@@ -18,6 +18,7 @@ use herdr_core::orchestration::core_store::{
     OutboxReplayReport, OutboxStatus, QueueRemovalTx,
 };
 use herdr_core::orchestration::sandbox::EnforcementState;
+use herdr_core::orchestration::swarm::BoardId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -548,6 +549,7 @@ fn crash_restart_recovery_replay_and_collab_contract() {
     assert_eq!(
         create_group(CreateGroupSpec {
             group_uuid: "g-bad".into(),
+            board_id: BoardId::parse("board-g-bad").unwrap(),
             mode: GroupMode::ClaimBoard,
             owner_agent_uuid: "owner".into(),
             initial_members: BTreeSet::new(),
@@ -560,6 +562,7 @@ fn crash_restart_recovery_replay_and_collab_contract() {
     );
     let mut group = create_group(CreateGroupSpec {
         group_uuid: "g-cb".into(),
+        board_id: BoardId::parse("board-g-cb").unwrap(),
         mode: GroupMode::ClaimBoard,
         owner_agent_uuid: "owner".into(),
         initial_members: ["worker".to_string()].into_iter().collect(),
@@ -573,6 +576,7 @@ fn crash_restart_recovery_replay_and_collab_contract() {
 
     let bon = create_group(CreateGroupSpec {
         group_uuid: "g-bon".into(),
+        board_id: BoardId::parse("board-g-bon").unwrap(),
         mode: GroupMode::BestOfN,
         owner_agent_uuid: "owner".into(),
         initial_members: BTreeSet::new(),

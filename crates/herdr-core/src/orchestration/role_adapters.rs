@@ -29,8 +29,51 @@ impl SessionRef {
         if self.agent.trim().is_empty() {
             return Err(RpcError::invalid_params("session agent kind must not be blank"));
         }
+        if self.agent == "codex" {
+            self.validate_codex()?;
+        }
         Ok(())
     }
+
+    fn validate_codex(&self) -> Result<(), RpcError> {
+        if !is_thread_uuid(&self.native_session_id) {
+            return Err(RpcError::invalid_params(
+                "codex session native_session_id must be a Codex thread UUID",
+            ));
+        }
+        if self.provider.trim().is_empty() || self.model.trim().is_empty() {
+            return Err(RpcError::invalid_params("codex session requires non-blank provider and model"));
+        }
+        if self.account_home.trim().is_empty() || !Path::new(&self.account_home).is_absolute() {
+            return Err(RpcError::invalid_params("codex session account_home must be an absolute path"));
+        }
+        Ok(())
+    }
+
+    pub fn codex(
+        native_session_id: impl Into<String>,
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        account_home: impl Into<String>,
+    ) -> SessionRef {
+        SessionRef {
+            agent: "codex".into(),
+            native_session_id: native_session_id.into(),
+            provider: provider.into(),
+            model: model.into(),
+            account_home: account_home.into(),
+        }
+    }
+}
+
+fn is_thread_uuid(value: &str) -> bool {
+    let groups: Vec<&str> = value.split('-').collect();
+    if groups.len() != 5 {
+        return false;
+    }
+    [8usize, 4, 4, 4, 12].iter().zip(groups).all(|(length, group)| {
+        group.len() == *length && group.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
 
 /// Source session plus the optional fork cut point passed to `fork_args`.

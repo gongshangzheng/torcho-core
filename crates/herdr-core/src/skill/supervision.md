@@ -125,6 +125,10 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   `torcho group state <board> <name> <state>`,
   `torcho group wait <board> --member <name>`, and
   `torcho group monitor <board>`.
+- `torcho conversation search <scope> <target>` and
+  `torcho conversation show <scope> <target> <locator>` read Group boards and
+  verified Codex subagent sessions; only Codex is supported for subagent
+  scope, and full bodies require show.
 
 ## Operator commands
 

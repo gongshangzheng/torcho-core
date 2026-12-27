@@ -6,7 +6,7 @@
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -27,6 +27,54 @@ pub const KIND_INVALID_TRANSITION: &str = "invalid_transition";
 pub const KIND_HISTORICAL_READ_DENIED: &str = "historical_read_denied";
 pub const KIND_REVISION_CONFLICT: &str = "revision_conflict";
 pub const KIND_GROUP_ARCHIVED: &str = "group_archived";
+pub const KIND_NOT_FOUND: &str = "not_found";
+pub const KIND_INVALID_BINDING: &str = "invalid_binding";
+pub const KIND_UNRESOLVED: &str = "unresolved";
+
+/// A board identifier: a plain `[A-Za-z0-9][A-Za-z0-9._-]*` name without
+/// `..`. It is the value type shared by `Group.board_id` and `Board.board_id`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, JsonSchema)]
+#[serde(transparent)]
+pub struct BoardId(String);
+
+impl BoardId {
+    pub fn parse(value: &str) -> Result<BoardId, RpcError> {
+        validate_board_id(value)?;
+        Ok(BoardId(value.to_string()))
+    }
+
+    pub fn validate(&self) -> Result<(), RpcError> {
+        validate_board_id(self.as_str())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for BoardId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<BoardId> for String {
+    fn from(value: BoardId) -> Self {
+        value.0
+    }
+}
+
+impl std::borrow::Borrow<str> for BoardId {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for BoardId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +137,16 @@ pub enum MessageKind {
 }
 
 impl MessageKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            MessageKind::Claim => "claim",
+            MessageKind::Report => "report",
+            MessageKind::Steer => "steer",
+            MessageKind::Drift => "drift",
+            MessageKind::Note => "note",
+        }
+    }
+
     pub fn parse(value: &str) -> Result<MessageKind, RpcError> {
         match value {
             "claim" => Ok(MessageKind::Claim),
@@ -142,9 +200,14 @@ pub struct Message {
     pub mentions: Vec<String>,
 }
 
+/// The Board class: a subordinate board owned one-to-one by a Group. The
+/// Group owns the authoritative `board_id`; the Board references its owning
+/// Group through `group_uuid` and refuses to resolve without that link.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct BoardRecord {
-    pub board_id: String,
+pub struct Board {
+    pub board_id: BoardId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_uuid: Option<String>,
     pub updated_ms: u64,
     #[serde(default)]
     pub group_state: GroupState,
@@ -167,7 +230,35 @@ pub struct BoardRecord {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct SwarmFile {
     #[serde(default)]
-    pub boards: BTreeMap<String, BoardRecord>,
+    pub boards: BTreeMap<BoardId, Board>,
+}
+
+impl Board {
+    /// The sole linkage check: a Board resolves only when its `board_id`
+    /// matches the owning Group's persisted `board_id` in both directions.
+    pub fn verify_link(&self, group_board_id: &str, group_uuid: &str) -> Result<(), RpcError> {
+        if self.group_uuid.as_deref() != Some(group_uuid) {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!(
+                    "board {:?} does not name group {group_uuid:?} as its owner",
+                    self.board_id.as_str()
+                ),
+                "the Group owns board_id; a Board cannot be adopted by another Group",
+            ));
+        }
+        if self.board_id.as_str() != group_board_id {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!(
+                    "board {:?} does not match the owning Group's board_id {group_board_id:?}",
+                    self.board_id.as_str()
+                ),
+                "read the Group board_id; correspondence is immutable once created",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The swarm table: one file beside the other orchestration tables, written
@@ -175,7 +266,11 @@ pub struct SwarmFile {
 /// never overwritten.
 #[derive(Default)]
 pub struct Table {
-    pub boards: BTreeMap<String, BoardRecord>,
+    pub boards: BTreeMap<BoardId, Board>,
+    /// group_uuid -> board_id derived from the Group's persisted board_id.
+    group_boards: BTreeMap<String, BoardId>,
+    /// board_id -> group_uuid derived from the Board's persisted reference.
+    board_groups: BTreeMap<BoardId, String>,
     pub unreadable: Option<String>,
     dirty: AtomicBool,
 }
@@ -190,7 +285,43 @@ impl Table {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), None),
             Err(e) => (Default::default(), Some(format!("{}: {e}", path.display()))),
         };
-        Table { boards, unreadable, dirty: AtomicBool::new(false) }
+        let mut table = Table { boards, unreadable, ..Default::default() };
+        table.index_boards();
+        table
+    }
+
+    /// Rebuild the reverse Board->Group index from persisted `group_uuid`
+    /// values. Conflicting duplicates stay conflicting so reads and writes
+    /// fail closed instead of picking one correspondence.
+    fn index_boards(&mut self) {
+        self.board_groups.clear();
+        for (board_id, board) in &self.boards {
+            if let Some(group_uuid) = &board.group_uuid {
+                self.board_groups.insert(board_id.clone(), group_uuid.clone());
+            }
+        }
+    }
+
+    /// Synchronize the authoritative Group->Board link from core state. A
+    /// duplicate board_id across Groups removes the mapping so neither group
+    /// resolves.
+    pub fn attach_groups(&mut self, groups: &BTreeMap<String, crate::orchestration::core_sm::GroupRow>) {
+        self.group_boards.clear();
+        let mut seen: BTreeSet<BoardId> = BTreeSet::new();
+        let mut conflicts: BTreeSet<BoardId> = BTreeSet::new();
+        for (group_uuid, group) in groups {
+            let Some(board_id) = &group.board_id else { continue };
+            if board_id.validate().is_err() {
+                continue;
+            }
+            if !seen.insert(board_id.clone()) {
+                conflicts.insert(board_id.clone());
+            }
+            self.group_boards.insert(group_uuid.clone(), board_id.clone());
+        }
+        for board_id in conflicts {
+            self.group_boards.retain(|_, mapped| mapped != &board_id);
+        }
     }
 
     pub fn ensure_readable(&self) -> Result<(), RpcError> {
@@ -216,8 +347,108 @@ impl Table {
         self.dirty.store(true, Ordering::SeqCst);
     }
 
-    pub fn board(&self, board_id: &str) -> Result<Option<&BoardRecord>, RpcError> {
-        validate_board_id(board_id)?;
+    fn board_key(board_id: &str) -> Result<BoardId, RpcError> {
+        BoardId::parse(board_id)
+    }
+
+    /// Resolve a Board only through its persisted Group link. An absent board
+    /// stays `Ok(None)`; a present board without a unique matching Group is
+    /// rejected as an orphan or conflicting binding.
+    fn linked_board(&self, board_id: &str) -> Result<Option<&Board>, RpcError> {
+        self.ensure_readable()?;
+        let key = Self::board_key(board_id)?;
+        let Some(board) = self.boards.get(&key) else { return Ok(None) };
+        self.verify_board_link(&key, board)?;
+        Ok(Some(board))
+    }
+
+    fn linked_board_mut(&mut self, board_id: &str) -> Result<Option<&mut Board>, RpcError> {
+        self.ensure_readable()?;
+        let key = Self::board_key(board_id)?;
+        let Some(board) = self.boards.get(&key) else { return Ok(None) };
+        Self::verify_link_with(&key, board, &self.group_boards)?;
+        Ok(self.boards.get_mut(&key))
+    }
+
+    fn verify_board_link(&self, board_id: &BoardId, board: &Board) -> Result<(), RpcError> {
+        Self::verify_link_with(board_id, board, &self.group_boards)
+    }
+
+    fn verify_link_with(
+        board_id: &BoardId,
+        board: &Board,
+        group_boards: &BTreeMap<String, BoardId>,
+    ) -> Result<(), RpcError> {
+        let Some(group_uuid) = board.group_uuid.as_deref() else {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!("board {board_id:?} has no owning group_uuid"),
+                "legacy boards without a Group link are not guessed; recreate the Group through group.create",
+            ));
+        };
+        let Some(group_board_id) = group_boards.get(group_uuid) else {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!("board {board_id:?} names group {group_uuid:?}, which owns no matching board_id"),
+                "a Board exists only as its Group's subordinate board",
+            ));
+        };
+        board.verify_link(group_board_id.as_str(), group_uuid)
+    }
+
+    pub fn board(&self, board_id: &str) -> Result<Option<&Board>, RpcError> {
+        self.linked_board(board_id)
+    }
+
+    pub fn board_mut(&mut self, board_id: &str) -> Result<Option<&mut Board>, RpcError> {
+        self.linked_board_mut(board_id)
+    }
+
+    /// Resolve the unique Board for a Group UUID using the Group's persisted
+    /// board_id. Missing links return `unresolved`.
+    pub fn board_for_group(&self, group_uuid: &str) -> Result<Option<&Board>, RpcError> {
+        self.ensure_readable()?;
+        let Some(board_id) = self.group_boards.get(group_uuid) else {
+            return Err(RpcError::new(
+                KIND_UNRESOLVED,
+                format!("group {group_uuid:?} has no persisted board link"),
+                "legacy groups without board_id are not guessed",
+            ));
+        };
+        let Some(board) = self.boards.get(board_id) else {
+            return Err(RpcError::new(
+                KIND_UNRESOLVED,
+                format!("group {group_uuid:?} names board {board_id:?}, which has no Board record"),
+                "the Group and Board files are not updated transactionally; retry or inspect both",
+            ));
+        };
+        self.verify_board_link(board_id, board)?;
+        Ok(Some(board))
+    }
+
+    /// The Group->Board correspondence currently derived from core state.
+    pub fn group_board_id(&self, group_uuid: &str) -> Option<&BoardId> {
+        self.group_boards.get(group_uuid)
+    }
+
+    /// Boards whose persisted `group_uuid` names this Group, regardless of
+    /// whether the Group currently claims one of them.
+    pub fn boards_naming_group(&self, group_uuid: &str) -> Vec<BoardId> {
+        self.boards
+            .iter()
+            .filter(|(_, board)| board.group_uuid.as_deref() == Some(group_uuid))
+            .map(|(board_id, _)| board_id.clone())
+            .collect()
+    }
+
+    pub fn board_key_taken(&self, board_id: &BoardId) -> bool {
+        self.boards.contains_key(board_id) || self.board_groups.contains_key(board_id)
+    }
+
+    /// The raw persisted Board for an id, without requiring a Group link.
+    /// Only `group.create`'s retry path uses this, to tell a half-written
+    /// correspondence from a conflicting one.
+    pub fn raw_board(&self, board_id: &BoardId) -> Result<Option<&Board>, RpcError> {
         self.ensure_readable()?;
         Ok(self.boards.get(board_id))
     }
@@ -243,12 +474,7 @@ impl Table {
         let role = validate_optional_line("role", input.role)?;
         let terminal = validate_optional_line("terminal", input.terminal)?;
         let worktree = validate_optional_line("worktree", input.worktree)?;
-        self.ensure_readable()?;
-        let board = self.boards.entry(board_id.to_string()).or_insert_with(|| BoardRecord {
-            board_id: board_id.to_string(),
-            updated_ms: now_ms,
-            ..Default::default()
-        });
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         ensure_group_writable(board)?;
         let existing = board.members.iter().position(|member| member.name == input.name);
         let head_seq = board.messages.last().map_or(0, |last| last.seq);
@@ -307,8 +533,7 @@ impl Table {
     ) -> Result<Member, RpcError> {
         validate_board_id(board_id)?;
         validate_member_name(name)?;
-        self.ensure_readable()?;
-        let board = self.boards.get_mut(board_id).ok_or_else(|| member_not_found(name, board_id))?;
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| member_not_found(name, board_id))?;
         ensure_group_writable(board)?;
         let member = board
             .members
@@ -340,12 +565,7 @@ impl Table {
             Some(value) => MessageKind::parse(value)?,
         };
         let worktree = validate_optional_line("worktree", input.worktree)?;
-        self.ensure_readable()?;
-        let board = self.boards.entry(board_id.to_string()).or_insert_with(|| BoardRecord {
-            board_id: board_id.to_string(),
-            updated_ms: now_ms,
-            ..Default::default()
-        });
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         ensure_group_writable(board)?;
         let seq = board.messages.last().map_or(1, |last| last.seq + 1);
         let mentions = extract_mentions(&body);
@@ -374,8 +594,7 @@ impl Table {
     ) -> Result<Member, RpcError> {
         validate_board_id(board_id)?;
         validate_member_name(name)?;
-        self.ensure_readable()?;
-        let board = self.boards.get_mut(board_id).ok_or_else(|| member_not_found(name, board_id))?;
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| member_not_found(name, board_id))?;
         ensure_group_writable(board)?;
         let member = board
             .members
@@ -398,7 +617,9 @@ impl Table {
     /// Restore a member left waiting when a wait ends. A member stopped or
     /// killed while blocked keeps that state; only `waiting` becomes `working`.
     pub fn finish_wait(&mut self, board_id: &str, name: &str, now_ms: u64) -> Result<Option<Member>, RpcError> {
-        let Some(board) = self.boards.get_mut(board_id) else { return Ok(None) };
+        validate_board_id(board_id)?;
+        validate_member_name(name)?;
+        let Some(board) = self.linked_board_mut(board_id)? else { return Ok(None) };
         let Some(member) = board.members.iter_mut().find(|member| member.name == name) else {
             return Ok(None);
         };
@@ -424,28 +645,52 @@ impl Table {
     pub fn member(&self, board_id: &str, name: &str) -> Result<Option<Member>, RpcError> {
         validate_board_id(board_id)?;
         validate_member_name(name)?;
-        self.ensure_readable()?;
-        Ok(self.boards.get(board_id).and_then(|board| board.members.iter().find(|member| member.name == name)).cloned())
+        Ok(self
+            .linked_board(board_id)?
+            .and_then(|board| board.members.iter().find(|member| member.name == name))
+            .cloned())
     }
 
     pub fn create_group(
         &mut self,
-        board_id: &str,
+        group_uuid: &str,
+        board_id: &BoardId,
         owner_agent_uuid: &str,
         title: &str,
         description: Option<&str>,
         now_ms: u64,
-    ) -> Result<&BoardRecord, RpcError> {
-        validate_board_id(board_id)?;
+    ) -> Result<&Board, RpcError> {
+        board_id.validate()?;
         validate_owner_agent_uuid(owner_agent_uuid)?;
         let title = validate_group_title(title)?;
         let description = validate_group_description(description)?;
         self.ensure_readable()?;
         if self.boards.contains_key(board_id) {
-            return Err(RpcError::invalid_params(format!("group {board_id:?} already exists")));
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!("board {board_id:?} already exists"),
+                "each Group creates one new subordinate Board through group.create",
+            ));
         }
-        let record = BoardRecord {
-            board_id: board_id.to_string(),
+        if self.board_groups.get(board_id).is_some_and(|owner| owner != group_uuid)
+            || self.group_boards.iter().any(|(owner, bound)| owner != group_uuid && bound == board_id)
+        {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!("board {board_id:?} is already bound to a Group"),
+                "board_id must be unique across all Groups and Boards",
+            ));
+        }
+        if self.group_boards.get(group_uuid).is_some_and(|bound| bound != board_id) {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!("group {group_uuid:?} is already bound to another board"),
+                "Group-to-Board correspondence is immutable",
+            ));
+        }
+        let record = Board {
+            board_id: board_id.clone(),
+            group_uuid: Some(group_uuid.to_string()),
             updated_ms: now_ms,
             group_state: GroupState::Active,
             owner_agent_uuid: Some(owner_agent_uuid.to_string()),
@@ -454,9 +699,51 @@ impl Table {
             description,
             ..Default::default()
         };
-        self.boards.insert(board_id.to_string(), record);
+        self.board_groups.insert(board_id.clone(), group_uuid.to_string());
+        self.group_boards.insert(group_uuid.to_string(), board_id.clone());
+        self.boards.insert(board_id.clone(), record);
         self.mark_dirty();
         Ok(&self.boards[board_id])
+    }
+
+    /// Record the authoritative Group->Board link after core assigns
+    /// `GroupRow.board_id`. The Board record must already exist with the same
+    /// `group_uuid`.
+    pub fn bind_group_board(&mut self, group_uuid: &str, board_id: &BoardId) -> Result<(), RpcError> {
+        board_id.validate()?;
+        self.ensure_readable()?;
+        let Some(board) = self.boards.get(board_id) else {
+            return Err(RpcError::new(
+                KIND_UNRESOLVED,
+                format!("group {group_uuid:?} names missing board {board_id:?}"),
+                "Group and Board files are written separately; retry or inspect both",
+            ));
+        };
+        if board.group_uuid.as_deref() != Some(group_uuid) {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!("board {board_id:?} belongs to another Group"),
+                "a Board cannot be adopted or rebound by another Group",
+            ));
+        }
+        if let Some(existing) = self.group_boards.get(group_uuid)
+            && existing != board_id
+        {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!("group {group_uuid:?} is already bound to board {existing:?}"),
+                "Group-to-Board correspondence is immutable",
+            ));
+        }
+        if self.group_boards.iter().any(|(owner, bound)| owner != group_uuid && bound == board_id) {
+            return Err(RpcError::new(
+                KIND_INVALID_BINDING,
+                format!("board {board_id:?} is already bound to another Group"),
+                "each Group and Board form one immutable correspondence",
+            ));
+        }
+        self.group_boards.insert(group_uuid.to_string(), board_id.clone());
+        Ok(())
     }
 
     pub fn update_group_metadata(
@@ -468,8 +755,7 @@ impl Table {
         now_ms: u64,
     ) -> Result<(String, String, u64), RpcError> {
         validate_board_id(board_id)?;
-        self.ensure_readable()?;
-        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         ensure_group_writable(board)?;
         ensure_group_owner(board, actor_agent_uuid)?;
         if let Some(title) = title {
@@ -493,8 +779,7 @@ impl Table {
         now_ms: u64,
     ) -> Result<u64, RpcError> {
         validate_board_id(board_id)?;
-        self.ensure_readable()?;
-        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         ensure_group_owner(board, actor_agent_uuid)?;
         ensure_group_revision(board, expected_revision)?;
         if board.group_state != GroupState::Active {
@@ -520,8 +805,7 @@ impl Table {
         now_ms: u64,
     ) -> Result<u64, RpcError> {
         validate_board_id(board_id)?;
-        self.ensure_readable()?;
-        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         ensure_group_owner(board, actor_agent_uuid)?;
         ensure_group_revision(board, expected_revision)?;
         if board.group_state != GroupState::Waiting {
@@ -548,8 +832,7 @@ impl Table {
         now_ms: u64,
     ) -> Result<(u64, Vec<DeliverMessageIntent>), RpcError> {
         validate_board_id(board_id)?;
-        self.ensure_readable()?;
-        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         if !timeout_observed {
             ensure_group_owner(board, actor_agent_uuid)?;
         }
@@ -577,8 +860,7 @@ impl Table {
         now_ms: u64,
     ) -> Result<u64, RpcError> {
         validate_board_id(board_id)?;
-        self.ensure_readable()?;
-        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         ensure_group_owner(board, actor_agent_uuid)?;
         ensure_group_revision(board, expected_revision)?;
         if board.group_state == GroupState::Archived {
@@ -599,8 +881,7 @@ impl Table {
     pub fn remove_member(&mut self, board_id: &str, name: &str, now_ms: u64) -> Result<(), RpcError> {
         validate_board_id(board_id)?;
         validate_member_name(name)?;
-        self.ensure_readable()?;
-        let board = self.boards.get_mut(board_id).ok_or_else(|| group_not_found(board_id))?;
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         ensure_group_writable(board)?;
         let Some(index) = board.members.iter().position(|member| member.name == name) else {
             return Err(member_not_found(name, board_id));
@@ -623,7 +904,7 @@ impl Table {
         now_ms: u64,
     ) -> Result<(Message, Vec<DeliverMessageIntent>), RpcError> {
         let message = self.post(board_id, input, now_ms)?;
-        let board = &self.boards[board_id];
+        let board = self.linked_board(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         let intents = fanout_intents_for_message(board, &message, sender_agent_uuid);
         Ok((message, intents))
     }
@@ -637,8 +918,7 @@ impl Table {
     ) -> Result<Vec<Message>, RpcError> {
         validate_board_id(board_id)?;
         validate_member_name(member_name)?;
-        self.ensure_readable()?;
-        let board = self.boards.get(board_id).ok_or_else(|| group_not_found(board_id))?;
+        let board = self.linked_board(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         let member = board
             .members
             .iter()
@@ -667,7 +947,7 @@ impl Table {
 }
 
 pub fn fanout_intents_for_message(
-    board: &BoardRecord,
+    board: &Board,
     message: &Message,
     sender_agent_uuid: &str,
 ) -> Vec<DeliverMessageIntent> {
@@ -687,14 +967,17 @@ pub fn fanout_intents_for_message(
                     .any(|member| member.name == name.as_str() && member.state != MemberState::Killed)
         })
         .map(|recipient_agent_uuid| DeliverMessageIntent {
-            group_uuid: board.board_id.clone(),
+            group_uuid: board
+                .group_uuid
+                .clone()
+                .expect("a validated Board always carries its owning group_uuid"),
             message_id: message.seq,
             recipient_agent_uuid,
         })
         .collect()
 }
 
-fn ensure_group_writable(board: &BoardRecord) -> Result<(), RpcError> {
+fn ensure_group_writable(board: &Board) -> Result<(), RpcError> {
     if board.group_state == GroupState::Archived {
         return Err(RpcError::new(
             KIND_GROUP_ARCHIVED,
@@ -705,7 +988,7 @@ fn ensure_group_writable(board: &BoardRecord) -> Result<(), RpcError> {
     Ok(())
 }
 
-fn ensure_group_owner(board: &BoardRecord, actor_agent_uuid: &str) -> Result<(), RpcError> {
+fn ensure_group_owner(board: &Board, actor_agent_uuid: &str) -> Result<(), RpcError> {
     match board.owner_agent_uuid.as_deref() {
         Some(owner) if owner == actor_agent_uuid => Ok(()),
         _ => Err(RpcError::new(
@@ -716,7 +999,7 @@ fn ensure_group_owner(board: &BoardRecord, actor_agent_uuid: &str) -> Result<(),
     }
 }
 
-fn ensure_group_revision(board: &BoardRecord, expected_revision: u64) -> Result<(), RpcError> {
+fn ensure_group_revision(board: &Board, expected_revision: u64) -> Result<(), RpcError> {
     if board.revision != expected_revision {
         return Err(RpcError::new(
             KIND_REVISION_CONFLICT,
@@ -753,7 +1036,7 @@ fn validate_group_description(description: Option<&str>) -> Result<String, RpcEr
     Ok(value.to_string())
 }
 
-fn group_not_found(board_id: &str) -> RpcError {
+pub(crate) fn group_not_found(board_id: &str) -> RpcError {
     RpcError::new(
         "not_found",
         format!("group {board_id:?} was not found"),
@@ -1164,12 +1447,12 @@ pub struct WaitScan {
     pub last_seq: u64,
 }
 
-pub fn scan_wait(board: Option<&BoardRecord>, member: &str, since: u64, mentions_only: bool) -> WaitScan {
+pub fn scan_wait(board: Option<&Board>, member: &str, since: u64, mentions_only: bool) -> WaitScan {
     scan_wait_with_grant(board, member, since, mentions_only, false)
 }
 
 pub fn scan_wait_with_grant(
-    board: Option<&BoardRecord>,
+    board: Option<&Board>,
     member: &str,
     since: u64,
     mentions_only: bool,

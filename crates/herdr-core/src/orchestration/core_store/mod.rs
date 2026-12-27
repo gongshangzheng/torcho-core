@@ -803,6 +803,13 @@ impl CoreStore {
 
     pub fn insert_group(&mut self, row: GroupRow) -> Result<(), RpcError> {
         validate_group_creation(row.mode, &row.owner_agent_uuid, row.acceptance_gate.as_deref())?;
+        let board_id = row.board_id.as_ref().ok_or_else(|| {
+            RpcError::new(
+                crate::orchestration::swarm::KIND_INVALID_BINDING,
+                format!("group {} has no persisted board_id", row.group_uuid),
+                "create groups through group.create so core assigns their board_id",
+            )
+        })?;
         if self.state.groups.contains_key(&row.group_uuid) {
             return Err(RpcError::new(
                 KIND_INVALID_TRANSITION,
@@ -810,16 +817,50 @@ impl CoreStore {
                 "use a fresh UUID or update the existing row",
             ));
         }
+        if self.state.groups.values().any(|existing| existing.board_id.as_ref() == Some(board_id)) {
+            return Err(RpcError::new(
+                crate::orchestration::swarm::KIND_INVALID_BINDING,
+                format!("board_id {board_id} is already bound to another group"),
+                "each board belongs to exactly one Group",
+            ));
+        }
         self.state.groups.insert(row.group_uuid.clone(), row);
         Ok(())
     }
 
     pub fn update_group(&mut self, row: GroupRow) -> Result<(), RpcError> {
-        if !self.state.groups.contains_key(&row.group_uuid) {
+        let Some(existing) = self.state.groups.get(&row.group_uuid) else {
             return Err(not_found("group", &row.group_uuid));
+        };
+        if existing.group_uuid != row.group_uuid || existing.board_id != row.board_id {
+            return Err(RpcError::new(
+                crate::orchestration::swarm::KIND_INVALID_BINDING,
+                format!(
+                    "group {} cannot change group_uuid or board_id after creation",
+                    row.group_uuid
+                ),
+                "correspondence between a Group and its Board is immutable",
+            ));
         }
         self.state.groups.insert(row.group_uuid.clone(), row);
         Ok(())
+    }
+
+    /// Resolve the unique Board id persisted on a Group. Missing values stay
+    /// unresolved; the store never guesses a correspondence.
+    pub fn group_board_id(&self, group_uuid: &str) -> Result<&str, RpcError> {
+        let group = self.state.groups.get(group_uuid).ok_or_else(|| not_found("group", group_uuid))?;
+        group
+            .board_id
+            .as_ref()
+            .map(crate::orchestration::swarm::BoardId::as_str)
+            .ok_or_else(|| {
+                RpcError::new(
+                    crate::orchestration::swarm::KIND_UNRESOLVED,
+                    format!("group {group_uuid} has no persisted board_id"),
+                    "legacy groups without a board link are not guessed; rebind through group.create",
+                )
+            })
     }
 
     pub fn update_agent_revocation_epoch(

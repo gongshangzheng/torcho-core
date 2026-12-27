@@ -16,12 +16,27 @@ A member moves through `working`, `waiting`, `stopped`, and `killed`; `killed`
 is terminal and cannot be rejoined, transitioned, woken, or resurrected by a
 later `join`.
 
+Each Group owns one immutable `board_id` and one subordinate Board whose
+`group_uuid` names the Group. `group.create` is the only entry point that
+creates a Board; it returns the generated `board_id` to use with `group join`,
+`group send`, and the other board commands. `group.join` refuses
+`--owner-agent-uuid`, `--title`, and `--description` with `invalid_binding`,
+and unknown or orphan boards are rejected without creating a Board.
+
 ```sh
-torcho group join team --name writer-a --terminal t5 --role executor --worktree /repo --owner-agent-uuid owner-1 --title 'Team board' --description 'Scope coordination'
-torcho group roster team --probe
-torcho group state team writer-a stopped
-torcho group state team writer-a killed
+torcho group create --group team --mode hierarchical --owner owner-1
+torcho group join <board_id> --name writer-a --terminal t5 --role executor --worktree /repo
+torcho group roster <board_id> --probe
+torcho group state <board_id> writer-a stopped
+torcho group state <board_id> writer-a killed
 ```
+
+Read-only history over a Group Board or a verified Codex subagent uses
+`torcho conversation search <scope> <target>` and
+`torcho conversation show <scope> <target> <locator>`. Search returns bounded
+summaries, stable locators, and bound cursors; show reads original bodies with
+bounded before and after context. Neither command writes a board or wakes a
+member.
 
 `swarm.post` validates and appends the message to the board first, flushes it
 to disk, and only then attempts wakeups. Each `@name` or `@all` is parsed

@@ -913,6 +913,32 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     } else {
         None
     };
+    let codex_session = if fork.is_none() && sandbox_plan.is_none() {
+        let runtime_dir = core
+            .paths
+            .socket
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| core.paths.state.clone());
+        match crate::orchestration::conversation::codex::bind_dispatch_argv(
+            &argv,
+            Path::new(&workspace.path),
+            &runtime_dir,
+        ) {
+            Ok(Some((wrapped, session))) => {
+                argv = wrapped;
+                Some(session)
+            }
+            Ok(None) => None,
+            Err(err) => {
+                park_step(core, &run_id, attempt, "Codex session binding", &err).await;
+                return Err(err);
+            }
+        }
+    } else {
+        None
+    };
     let run_params = RunParams {
         argv,
         line: None,
@@ -1066,6 +1092,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             agent.terminal_address = Some(address.clone());
             agent.worktree_uuid = Some(workspace.workspace_id.clone());
             if let Some(session) = pi_session {
+                agent.session = Some(session);
+            }
+            if let Some(session) = codex_session {
                 agent.session = Some(session);
             }
             agent.state = crate::orchestration::core_sm::AgentState::Ready;

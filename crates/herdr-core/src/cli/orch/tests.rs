@@ -127,6 +127,8 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("decision status".into(), "decision.status"),
         ("group create".into(), "group.create"),
         ("group claim".into(), "group.claim"),
+        ("conversation search".into(), "orchestration.conversation.search"),
+        ("conversation show".into(), "orchestration.conversation.show"),
         ("handoff request".into(), "handoff.request"),
         ("handoff conversation".into(), "handoff.request"),
         ("handoff get".into(), "handoff.get"),

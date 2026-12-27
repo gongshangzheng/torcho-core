@@ -101,7 +101,7 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
                         target_cwd: None,
                         source_session: crate::orchestration::role_adapters::SessionRef {
                             agent: "codex".into(),
-                            native_session_id: "sess-1".into(),
+                            native_session_id: "0199b3c0-0000-7000-8000-000000000001".into(),
                             provider: "openai".into(),
                             model: "gpt-5".into(),
                             account_home: "/home/pi".into(),
@@ -110,7 +110,7 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
                     mode: crate::orchestration::handoff::HandoffMode::FullSession,
                     source_session: crate::orchestration::role_adapters::SessionRef {
                         agent: "codex".into(),
-                        native_session_id: "sess-1".into(),
+                        native_session_id: "0199b3c0-0000-7000-8000-000000000001".into(),
                         provider: "openai".into(),
                         model: "gpt-5".into(),
                         account_home: "/home/pi".into(),

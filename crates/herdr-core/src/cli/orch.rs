@@ -86,6 +86,11 @@ enum Cmd {
         #[command(subcommand)]
         action: super::core_sm::GroupCmd,
     },
+    /// Read-only conversation search and locator reads over group Boards and verified Codex sessions.
+    Conversation {
+        #[command(subcommand)]
+        action: ConversationCmd,
+    },
     /// List direct child agents of the verified caller (distinct from Run-level ls).
     Agent {
         #[command(subcommand)]
@@ -133,6 +138,14 @@ enum HandoffCmd {
     Launch(HandoffLaunchParams),
     /// Cancel a requested handoff before release.
     Cancel(HandoffCancelParams),
+}
+
+#[derive(Subcommand)]
+enum ConversationCmd {
+    /// Search one explicit group or Codex subagent conversation target.
+    Search(crate::api::ConversationSearchParams),
+    /// Read one stable locator with optional bounded adjacent context.
+    Show(crate::api::ConversationShowParams),
 }
 
 #[derive(clap::Args)]
@@ -934,6 +947,10 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
         },
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
+        Cmd::Conversation { action } => match action {
+            ConversationCmd::Search(p) => conversation::search(&paths, p)?,
+            ConversationCmd::Show(p) => conversation::show(&paths, p)?,
+        },
         Cmd::File { action } => return Ok((file::run_file(&paths, action)?, 0)),
         Cmd::Agent { action } => super::agent::run(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
@@ -1165,6 +1182,7 @@ fn shell_quote_word(arg: &str) -> String {
 
 mod authority;
 mod automation;
+mod conversation;
 mod dispatch;
 mod doctor;
 mod error;

@@ -1,4 +1,4 @@
-use super::{BoardRecord, MENTION_ALL, Member, MemberState, Message, mentions_of};
+use super::{Board, MENTION_ALL, Member, MemberState, Message, mentions_of};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -115,7 +115,7 @@ fn unread_for(member: &Member, messages: &[Message]) -> (Vec<u64>, bool) {
 /// One-shot, stateless stall inspection. Only reads the board and the optional
 /// observation map; no member state is rewritten.
 pub fn inspect(
-    board: Option<&BoardRecord>,
+    board: Option<&Board>,
     now_ms: u64,
     idle_seconds: f64,
     observed: &BTreeMap<String, ObservedStatus>,
@@ -186,7 +186,7 @@ pub fn inspect(
     };
     let stalled = matches!(reason, StallReason::UnreadMention | StallReason::IdleTimeout);
     MonitorFacts {
-        board_id: board.map(|board| board.board_id.clone()).unwrap_or_default(),
+        board_id: board.map(|board| board.board_id.as_str().to_string()).unwrap_or_default(),
         head_seq,
         last_activity_ms,
         idle_seconds,

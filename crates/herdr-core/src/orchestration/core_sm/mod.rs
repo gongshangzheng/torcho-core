@@ -837,6 +837,11 @@ pub enum GroupMode {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct GroupRow {
     pub group_uuid: String,
+    /// Immutable owning-board reference; the Group class owns `board_id` as
+    /// a typed attribute. Legacy rows without it stay unresolved rather than
+    /// being guessed from titles, `history_ref`, or member sets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_id: Option<crate::orchestration::swarm::BoardId>,
     pub revision: u64,
     pub state: GroupState,
     pub mode: GroupMode,
