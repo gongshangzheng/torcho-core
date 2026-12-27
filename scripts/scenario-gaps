@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """List spec scenarios with no matching test keywords in the test sources.
 
-Reads openspec/specs/**/*.org, pairs each *** Scenario: title with the
+Reads .torcho/tspec/specs/**/*.org, pairs each *** Scenario: title with the
 preceding ** Requirement: title, and treats a scenario as covered when one
 test source file contains every keyword of the title. Keywords are the
 lowercase alphanumeric words of length >= 3 outside the stopword list,
@@ -33,7 +33,7 @@ def test_sources():
 
 
 def scenarios():
-    for spec in sorted((ROOT / "openspec/specs").rglob("*.org")):
+    for spec in sorted((ROOT / ".torcho/tspec/specs").rglob("*.org")):
         relative = spec.relative_to(ROOT).as_posix()
         requirement = ""
         for line in spec.read_text(encoding="utf-8").splitlines():
