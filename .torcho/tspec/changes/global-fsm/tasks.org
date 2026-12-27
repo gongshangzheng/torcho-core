@@ -2,11 +2,12 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
-* TODO 按生命周期拆分全局状态机并迁移引用
+* VERIFY 按生命周期拆分全局状态机并迁移引用
 :PROPERTIES:
 :ID: 332aae0b-a723-454a-898f-f463509be5bf
 :HANDLE: 332aae0b-a723-454a-898f-f463509be5bf
 :FILES: .torcho/tspec/changes/global-fsm/**
+:DRIVER: orca
 :END:
 按 ~design.org~ 的文件映射拆分七台机器，迁移状态引用和 Viewer 消费契约。保留旧基线，发布前检查后继 Change 的状态与写域差异。
 ** Criteria
@@ -18,11 +19,22 @@
 :END:
 拆分无损：对照 ~Scenario: Every declared machine is reachable and closed~ 和 ~Scenario: 按机器组合全局视图~，原有状态、转换和注释逐项一致，引用按本机短名和状态 ID 定位。
 对照 ~Scenario: Every declared machine is reachable and closed~ 和 ~Scenario: 按机器组合全局视图~，原有状态、转换和注释逐项一致，引用按本机短名和状态 ID 定位。
-* TODO 严格校验各机并复核发布边界
+** Evidences
+*** [PASS] 2026-12-27T01:58:04.820Z Lossless 7-machine FSM split verified on a94cf462 (29 states, 81 edges, 6 notes, 0 diffs)
+:PROPERTIES:
+:ID: 897f68c2-c8df-4422-8c14-3c56855c3c3c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 6b97f3bc89c5ebb93ae9fde84a94019bdd06b0219c0424d97b56a27bc28f0ecf
+:RECORDED_AT: 2026-12-27T01:58:04.820Z
+:END:
+Base commit: a94cf462 (origin/master). Verified the 7 split files under .torcho/tspec/changes/global-fsm/fsms/ (previously split in c2d047cf) against preserved baseline .torcho/tspec/fsms/global-fsm.mmd via multiset comparison: exact 100% match with 29 states, 81 edges (7 init, 5 terminal), 6 notes, zero state/edge/note diffs. Headers and counts: node.mmd (terminating, N_, 8/21/2), agent.mmd (terminating, A_, 8/33/0), group.mmd (terminating, G_, 3/8/1), decision-tree.mmd (persistent, DT_, 2/3/0), decision-cursor.mmd (persistent, DC_, 2/5/1), worktree.mmd (persistent, W_, 4/7/1), recovery-barrier.mmd (persistent, B_, 2/4/1). Every edge resolves strictly to local state IDs or [*]. Verified zero stale target=global-fsm or changes/global-fsm/fsms/global-fsm.mmd references; proposal.org:52 references legacy baseline .torcho/tspec/fsms/global-fsm.mmd only as migration comparison. Verified eight-role vocabulary across proposal.org, design.org, fsms/node.mmd, and spec.org (tester and WorkRole::Worker appear only as replaced/removed notes; Role::Worker remains). Verified successor references: unify-run-node-agent-state/design.org references fsms/node.mmd and fsms/agent.mmd and notes Group constantization; torcho-cli-entity-discovery/spec-revisions.org tracks removed Agent states. Baseline .torcho/tspec/fsms/global-fsm.mmd left untouched. No Rust files modified and no Cargo commands run.
+* VERIFY 严格校验各机并复核发布边界
 :PROPERTIES:
 :ID: e61202bf-a080-48a9-82e6-0880d1fd61fd
 :HANDLE: e61202bf-a080-48a9-82e6-0880d1fd61fd
 :FILES: .torcho/tspec/changes/global-fsm/**
+:DRIVER: orca
 :END:
 使用支持生命周期的 ~tspec~ 在隔离副本检查完整模型与负例；主代理复核引用和后继合成顺序。未经授权不归档、不改基线。
 ** Criteria
@@ -33,3 +45,13 @@
 :VERIFIER: intelligence
 :END:
 独立校验与视图隔离：核对 ~Scenario: 本机生命周期独立校验~ 和 ~Scenario: Active change delta does not appear as baseline~，持久循环通过，缺失终止出口、死锁、不可达或歧义均被拒绝，未发布模型不混入基线。
+** Evidences
+*** [PASS] 2026-12-27T01:58:05.129Z Isolated lifecycle validation, negative cases, and baseline isolation pass on a94cf462
+:PROPERTIES:
+:ID: ea817337-38ee-44c3-b379-8cc0eb21a31d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: b2d92f34fd5041dcdadd8544f696b3aae315cb01b72bebfec3aeb3c98c4b2e36
+:RECORDED_AT: 2026-12-27T01:58:05.129Z
+:END:
+Base commit: a94cf462 (origin/master). Executed isolated validation with tspec 0.1.0 using temporary root /var/tmp/gf-iso-* (TSPEC_DIR=tspec -C <tmp>, cleaned up on exit): (1) intact global-fsm with empty baseline fsms/: ~tspec change validate global-fsm --strict --no-cache~ exit 0; (2) empty baseline ~tspec fsm list --json~ returned [] (exit 0), confirming active change deltas under changes/global-fsm/fsms/ do not appear in baseline; (3) copying all 7 split files into isolated baseline fsms/: ~tspec fsm list --json~ exit 0 returning all 7 exact (slug, lifecycle) pairs, and ~tspec fsm show node~ / ~tspec fsm show recovery-barrier~ (~--json~) exit 0; (4) node.mmd removing N_Completed --> [*] failed exit 1 (Deadlock non-terminal state); (5) node.mmd replacing N_Completed --> [*] with self-loop failed exit 1 (Non-terminating state cannot reach [*]); (6) recovery-barrier.mmd removing all outgoing edges from B_Set failed exit 1 (Deadlock non-terminal state); removing only B_Set --> B_Clear while keeping self-loop B_Set --> B_Set exited 0 (noted: self-loop satisfies non-deadlock check on persistent FSM); (7) group.mmd removing G_Active --> G_Waiting failed exit 1 (Unreachable isolated state); (8) decision-tree.mmd duplicating (DT_Unregistered, decision.tree_put, guard) failed exit 1 (Non-deterministic transition); (9) worktree.mmd slug=wrong-name failed exit 1 (slug does not match filename stem). Repository baseline .torcho/tspec/fsms/global-fsm.mmd remains untouched (still legacy target=global-fsm, so repo-root ~tspec fsm list --json~ returns fsm_error until authorized atomic publication replaces it with the 7 split files); synthesis order documented in design.org covers unify-run-node-agent-state, session-worktree-execution-root, and agent-work-role-convergence. No Rust files modified, no archive performed, no Cargo commands run.
