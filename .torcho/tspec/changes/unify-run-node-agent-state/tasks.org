@@ -213,7 +213,7 @@ Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@
 :END:
 Accepted by batch2-final-verifier after independent verification.
 
-** VERIFY Regenerate schema, CLI, and skill documentation
+** DONE Regenerate schema, CLI, and skill documentation
 :PROPERTIES:
 :ID: c116f17d-015a-4f74-adc2-7958ed8d8e4d
 :HANDLE: regenerate-schema-cli-and-skill-documentation
@@ -234,6 +234,25 @@ Accepted by batch2-final-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T06:58:14.164Z
 :END:
 Added removed_group_wake_rpc_and_cli_are_rejected in crates/herdr-core/tests/orchestration_unified_state.rs asserting group.wake RPC fails with JSON-RPC -32601 (unknown method) and ~torcho group wake~ CLI exits non-zero with empty stdout and stderr refusal. Serial verification passed on 866efc25: tests/m0 (13/13), tests/cli_docs (3/3), and tests/orchestration_unified_state (4/4, covering pending decision projection in get/wait, fail-edge acceptance, and removed group.wake rejection).
+**** [PASS] 2026-12-27T06:59:10.808Z Independent verifier PASS on 6fbf52a2 (3ccc8b35 group.wake rejection + 20/20 m0/cli_docs/unified_state)
+:PROPERTIES:
+:ID: d3a5499a-73f3-4bc9-bf9c-ace636d2444f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 6d4b8eeb4eedb54177b3a382d8138265918b902df7912f5e4d8414d5bc7aac64
+:RECORDED_AT: 2026-12-27T06:59:10.808Z
+:END:
+Recorder: batch6-verifier. Verified 3ccc8b35 is merged into origin/master@6fbf52a2. Audited removed_group_wake_rpc_and_cli_are_rejected in crates/herdr-core/tests/orchestration_unified_state.rs: asserts group.wake RPC returns JSON-RPC -32601 unknown method and torcho --json group wake exits non-zero with empty stdout and non-empty stderr refusal (minor note: stderr text is checked non-empty rather than substring-matched). Reviewed recorded serial PASS evidence: tests/m0 (13/13), tests/cli_docs (3/3), and tests/orchestration_unified_state (4/4; 20/20 total, 25/25 batch-6 total). Cargo not re-run in this audit.
+**** [PASS] 2026-12-27T06:59:11.050Z Accepted by batch6-verifier
+:PROPERTIES:
+:ID: 8a06f762-54bd-4aa6-afcf-bcb11c55a060
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 6d4b8eeb4eedb54177b3a382d8138265918b902df7912f5e4d8414d5bc7aac64
+:RECORDED_AT: 2026-12-27T06:59:11.050Z
+:RECORDER: batch6-verifier
+:END:
+Accepted by batch6-verifier after independent verification.
 
 ** TODO Independent verifier review
 :PROPERTIES:
