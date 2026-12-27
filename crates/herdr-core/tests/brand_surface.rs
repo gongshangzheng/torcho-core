@@ -165,7 +165,14 @@ fn skill_stubs_and_embedded_manuals_use_torcho_and_keep_technical_names() {
     }
     assert!(!herdr_core_skill.contains("Herdr"), "skills/herdr-core/SKILL.md still carries Herdr brand copy");
     let torcho_skill = read("skills/torcho/SKILL.md");
-    for needle in ["name: torcho", "over herdr-core", "`torcho --skill`", "`hc --skill`"] {
+    for needle in [
+        "name: torcho",
+        "over herdr-core",
+        "`torcho --skill`",
+        "`hc --skill`",
+        "`torcho get --graph [<node>]`",
+        "`node.graph`",
+    ] {
         assert_contains("skills/torcho/SKILL.md", &torcho_skill, needle);
     }
     let help = read("crates/herdr-core/src/help.txt");
@@ -202,6 +209,16 @@ fn skill_stubs_and_embedded_manuals_use_torcho_and_keep_technical_names() {
     assert_contains("lifecycle-and-rounds.md", &lifecycle, "`herdr.space`");
     let provisioning = read("crates/herdr-core/src/skill/worktree-provisioning.md");
     assert_contains("worktree-provisioning.md", &provisioning, "Torcho never");
+    let supervision = read("crates/herdr-core/src/skill/supervision.md");
+    for needle in ["torcho get --graph", "node.graph", "format_version = 6"] {
+        assert_contains("supervision.md", &supervision, needle);
+    }
+    let admission = read("crates/herdr-core/src/skill/admission-and-graph.md");
+    for needle in ["torcho get --graph", "node.graph", "format_version = 6"] {
+        assert_contains("admission-and-graph.md", &admission, needle);
+    }
+    let swarm = read("crates/herdr-core/src/skill/swarm.md");
+    assert_contains("swarm.md", &swarm, "format_version = 6");
 }
 
 #[test]

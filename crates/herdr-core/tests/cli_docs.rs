@@ -343,6 +343,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("get", "--full", Some(false)),
         ("get", "--batch", Some(true)),
         ("get", "--store-id", Some(true)),
+        ("get", "--graph", Some(false)),
         ("ls", "--all", Some(false)),
         ("ls", "--checkout", Some(true)),
         ("ls", "--change", Some(true)),
@@ -482,6 +483,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho ls",
         "torcho get",
         "torcho get --batch",
+        "torcho get --graph",
         "torcho read",
         "torcho agent ls --children",
         "torcho send",
@@ -504,6 +506,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho group wait",
         "torcho group monitor",
         "decision pending:",
+        "node.graph",
+        "format_version = 6",
     ] {
         assert!(supervision.contains(needle), "model-facing supervision manual misses {needle:?}");
     }
@@ -527,6 +531,9 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     assert!(!supervision.contains("torcho graph"), "model-facing manual drops the removed graph verb");
     assert!(!stub.contains("torcho graph"), "torcho stub drops the removed graph verb");
     for needle in ["torcho --skill", "torcho group send", "torcho decision tree-put"] {
+        assert!(stub.contains(needle), "torcho stub misses {needle:?}");
+    }
+    for needle in ["torcho get --graph", "node.graph"] {
         assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
     let roles_reference = include_str!("../src/skill/roles-and-profiles.md");
@@ -557,6 +564,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho dispatch /repo req-3 --items '[{\"cmd\":\"true\"}]'",
         "torcho dispatch /repo req-4 --items-file -",
         "torcho get --batch req-3",
+        "torcho get --graph",
+        "torcho get --graph node-1",
         "torcho authority roles",
         "torcho authority roles planner --json",
         "torcho authority roles planner --checkout /repo",
