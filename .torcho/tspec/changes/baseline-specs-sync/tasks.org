@@ -45,7 +45,7 @@ Recorder: baseline-sync-verifier. Independently verified commit e329eb07 (merged
 :END:
 Accepted by baseline-sync-verifier after independent verification.
 
-* TODO Record retired wording and coordinate-role cleanup in delta specs
+* VERIFY Record retired wording and coordinate-role cleanup in delta specs
 :PROPERTIES:
 :ID: 8a738715-e002-42b6-8fde-44218d3a0a75
 :HANDLE: record-retired-wording-and-coordinate-role-cleanup-in-delta-specs
@@ -68,8 +68,17 @@ Accepted by baseline-sync-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T02:00:18.253Z
 :END:
 Audited all 10 modified capability delta specs against .torcho/tspec/specs/ and origin/master@4d0a7d42. Covered 4 previously untouched baseline requirements carrying retired terms: host-bridge "Successor delegation reuses an existing workspace" (replaced via REMOVED+ADDED without torcho delegate/lease tables), host-bridge "Local packaging, installation, and one-command rollback" (replaced via REMOVED+ADDED for Torcho Core.app), run-lifecycle "The record carries the master field list" (MODIFIED to core-state.json runs map), and swarm "Member and board name constraints" (MODIFIED to single-writer board storage). Fixed torcho skill check --global -> torcho config skill check --global in release-channel/spec.org. Aligned host-bridge CLI surface to cli/orch.rs and cli/core_sm.rs (retired report/graph/top-level skill/group wake; added barrier/role/agent/automation/config skill). Left task TODO pending DEPENDS_ON ca94314b acceptance by independent verifier.
+*** [PASS] 2026-12-27T02:04:00.206Z Verified retired-wording cleanup across all 10 modified delta specs on c0cca17a; ready for VERIFY
+:PROPERTIES:
+:ID: c795f21c-4c79-4094-8314-89c9c12f89e3
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 5daf194833f7befefcdbdf53808f161714c762c51d66ff58c2139b2701cc602e
+:RECORDED_AT: 2026-12-27T02:04:00.206Z
+:END:
+Re-verified all 10 modified capability delta specs (roles-and-reports, role-profiles, swarm, host-bridge, direct-delegate, run-lifecycle, admission-scheduling, workspace-management, write-leases, release-channel) on origin/master@c0cca17a against 8a738715 Criteria. MODIFIED=24 and REMOVED=32 match .torcho/tspec/specs/ Requirement titles verbatim (0 mismatches). Scanned all ADDED/MODIFIED blocks for normative retired terms: 0 descriptions of coordinator as a fourth tier, 0 normative Herdr Core.app targets (only one REMOVED Reason line at host-bridge/spec.org:12 citing replacement by Torcho Core.app), and every mention of ~torcho delegate~ (6 in host-bridge, 3 in direct-delegate) explicitly marks it deleted and replaced by ~torcho dispatch~. Verified =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ passes (exit 0). No Rust files edited and no Cargo commands run.
 
-* TODO Record Group modes, DecisionTree, handles, VERIFY guard and single daemon additions
+* VERIFY Record Group modes, DecisionTree, handles, VERIFY guard and single daemon additions
 :PROPERTIES:
 :ID: e24a9ea6-8b9a-47ee-b6c4-2232a6357d0f
 :HANDLE: record-group-modes-decision-tree-handles-verify-guard-and-single-daemon-additions
@@ -92,6 +101,15 @@ Audited all 10 modified capability delta specs against .torcho/tspec/specs/ and 
 :RECORDED_AT: 2026-12-27T02:00:19.802Z
 :END:
 Audited all 5 new capability delta specs against landed source at origin/master@4d0a7d42. single-core-daemon & decision-tree: updated core-state.json format_version 3 -> 4, runs replacing removed executions mirror, LEGACY_FILES=["runs.json","leases.json"], noted workspaces.json remains a transition constant in workspace/mod.rs. semantic-handles: added needs-you-<seq> handle and CoreStore::validate_needs_you_links(). group-collaboration: documented core_sm::GroupRow (Active only) vs swarm::BoardRecord (Active/Waiting/Archived, title/description, group_wake/group_archived), preserved joined_seq on re-join (swarm.rs:272, collab/mod.rs:92), CompactAgentSummary vs CompactNodeReport fields, and HintSurface::{Report, Decide}. verify-guard verified against verify_state.rs (worktree_dirty, self_verification_denied, [VERIFY] header). Tightened >500-char requirements to clear both strict warnings. Left task TODO pending DEPENDS_ON ca94314b acceptance by independent verifier.
+*** [PASS] 2026-12-27T02:04:06.154Z Verified all 5 new capability delta specs and source symbols on c0cca17a; ready for VERIFY
+:PROPERTIES:
+:ID: ceed0c8d-8127-4bc7-aefc-1604bc762b0d
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 5ef92d9d7b434854a668903743156d82c13f69533994646301256be76420e4e1
+:RECORDED_AT: 2026-12-27T02:04:06.154Z
+:END:
+Re-verified all 5 new capability delta specs (group-collaboration: 8 reqs/17 scens, decision-tree: 6 reqs/12 scens, semantic-handles: 6 reqs/12 scens, verify-guard: 4 reqs/8 scens, single-core-daemon: 3 reqs/5 scens) on origin/master@c0cca17a against e24a9ea6 Criteria. Confirmed every requirement has at least one WHEN/THEN scenario (0 missing). Confirmed required contracts and exact source symbols: group-collaboration covers AdmissionTx row-level revision CAS, affinity_mismatch (collab/mod.rs:18), reservation_conflict, best_of_n >=2 distinct worktrees (collab/mod.rs:189), Waiting non-auto-wake, joined_seq watermark (swarm.rs:272, collab/mod.rs:96), GroupRow/BoardRecord, and <=120-char pointers; semantic-handles covers needs-you-<seq> (handles.rs:8); verify-guard covers worktree_dirty (verify_state.rs:13), self_verification_denied (authority.rs:15), and fixed [VERIFY] header (verify_state.rs:71); single-core-daemon covers core-state.json format_version=4 (core_store/mod.rs:32) and fail-closed legacy files (runs.json, leases.json). Verified =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ passes (exit 0). No Rust files edited and no Cargo commands run.
 
 * TODO Record WorkRole alignment items without touching source code
 :PROPERTIES:
