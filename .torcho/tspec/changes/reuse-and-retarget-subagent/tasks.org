@@ -41,7 +41,7 @@ Recorder: core-audit-verifier. Verified commits b4893bd3, d67314d2, a71c7d62, bb
 :RECORDER: core-audit-verifier
 :END:
 Accepted by core-audit-verifier after independent verification.
-* TODO Wire delegate --to retarget path with new Node and verification binding
+* VERIFY Wire delegate --to retarget path with new Node and verification binding
 :PROPERTIES:
 :ID: b3fe8861-ea60-4296-b02f-b0bb0be5ef91
 :HANDLE: wire-delegate-to-retarget-path-with-new-node-and-verification-binding
@@ -51,7 +51,17 @@ Accepted by core-audit-verifier after independent verification.
 在 ~DelegateParams~ 新增 ~--to~ 与 ~--prompt~ 校验，~run.delegate~ 携带 ~--to~ 时进入再指派路径：解析 Agent 句柄、调用纯决策校验准入、拒绝与 ~--fork~ 组合、复用既有 worktree 与终端、递增写租约代次并创建新 Node 与独立验收命令集合。
 ** Criteria
 测试覆盖：空闲句柄再指派成功且不新建 Agent、worktree、终端或分支；未知或歧义句柄、非空闲、唯一持有者不满足、跨仓、写域冲突与 ~--to~ 加 ~--fork~ 均在副作用前拒绝；未携带 ~--to~ 的新建与 ~--fork~ 行为不变。
-* TODO Expose git-observed hot info in run.list and compact torcho ls
+** Evidences
+*** [PASS] 2026-12-27T03:46:03.986Z Delegate --to retarget path verified via orchestration::retarget (9/9) and orchestration_retarget_item215 (8/8, 1 ignored)
+:PROPERTIES:
+:ID: b120d889-9460-4f67-8c19-47156fa03aff
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 0f9265e1e90b85a6554c062aa49df4a3561d660f327a27f791918ab2a592ceb4
+:RECORDED_AT: 2026-12-27T03:46:03.986Z
+:END:
+Serial verification passed on 9e40798e: orchestration::retarget (9/9) and tests/orchestration_retarget_item215 (8/8 passed, 1 ignored requiring real Pi session capture), covering idle reuse, selector refusals before mutation, net branch diff, dirty blockers, and private new generation.
+* VERIFY Expose git-observed hot info in run.list and compact torcho ls
 :PROPERTIES:
 :ID: 031c0bbe-90a2-44e0-bbfd-46d797a50edd
 :HANDLE: expose-git-observed-hot-info-in-run-list-and-compact-torcho-ls
@@ -61,6 +71,16 @@ Accepted by core-audit-verifier after independent verification.
 在 ~run.list~ 与 ~RunView~ 增加读取时派生的 ~latest_commit~、~hot_dirs~ 与观察失败原因字段，由状态锁外调用 git 观察 worktree 得到；在 ~cli/orch.rs~ 保持紧凑的 ~torcho ls~ 输出，每行显示身份、状态、最新提交短 hash 与 subject、热目录，完整结构走 ~--json~ 或 ~--full~。
 ** Criteria
 测试覆盖：空闲 subagent 的 ~ls~ 与 ~run.list~ 显示来自实际提交的最新提交与热目录，未声明 ~:FILES:~ 时热目录不为空；worktree 缺失或 git 失败时字段缺失并带原因且列表不失败；紧凑输出每行一个空闲 subagent。
+** Evidences
+*** [PASS] 2026-12-27T03:46:07.428Z Implemented conditional latest_commit/hot_dirs/hot_info_error rendering in cli/orch/format.rs; verified 34/34
+:PROPERTIES:
+:ID: f23c21c9-a24d-4e09-9ee2-ca04cbeba5ea
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 559470c972d3c9e561755c6beb7a443b6eca351b2779b2d7666a635823358a46
+:RECORDED_AT: 2026-12-27T03:46:07.428Z
+:END:
+Updated describe_ls and compact_ls_json in crates/herdr-core/src/cli/orch/format.rs to render latest_commit, hot_dirs, and hot_info_error when present while leaving compact ls output at exact 4 segments / 5 JSON keys when absent; added unit assertions in crates/herdr-core/src/cli/orch/tests.rs. Serial verification passed: cli::orch (19/19), tests/cli_output_slimming (6/6, preserving the 5-key assertion at cli_output_slimming.rs:138), and orchestration::retarget (9/9).
 * TODO Rank reusable idle subagents by git change similarity with must-new exclusions
 :PROPERTIES:
 :ID: 3b967dc9-a169-4d46-a5ea-10f9588f5550
