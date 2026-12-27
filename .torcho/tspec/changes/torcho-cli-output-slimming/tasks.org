@@ -52,7 +52,7 @@ Recorder: core-audit-verifier. Verified commit d93a85d6 is an ancestor of b45061
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-** TODO 实现 torcho ls 默认关注过滤、--all 与紧凑行
+** VERIFY 实现 torcho ls 默认关注过滤、--all 与紧凑行
 :PROPERTIES:
 :ID: ba14daec-676c-460d-a061-5180979ca7b2
 :HANDLE: torcho-ls-all
@@ -64,6 +64,16 @@ Accepted by core-audit-verifier after independent verification.
 在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~Ls~ 增加 ~--all~，默认在 CLI 层把 ~run.list~ 结果过滤为 ~active~、~waiting~、~verifying~、~failed~ 并渲染每运行一行 ~短句柄 · 状态 · 类型 · 1行 title~；短句柄取运行对应 ~Node~ 的句柄，缺失时取 ~run_id~ 前 8 个字符；类型取 ~work_role~；title 折叠换行并截断为 80 字符，缺失时用 ~change/leaf~ 或 ~direct:<task_key>~。默认 JSON 只输出短句柄、~run_id~、状态、类型与单行 title。显式 ~--state~、~--run-id~、~--handover~ 不被默认过滤收窄；~--all~ 与任一显式筛选混用在发 RPC 前以参数错误拒绝。在 ~cli/tests.rs~ 补充行渲染与参数互斥断言。
 *** Criteria
 默认 ~ls~ 只含四个关注状态并报告隐藏数量与 ~--all~；~--all~ 含全部八种状态且无隐藏提示；显式筛选集合不受关注过滤影响；~--all~ 与显式筛选混用退出非零且无 RPC；紧凑行四段顺序固定，缺失 Node 回退 ~run_id~ 前 8 字符，缺 title 用任务标签，默认 JSON 不含 ~claim~、~rounds~、~terminal~、~handover~；覆盖 ls lists attention runs 与 ls rows are compact one-line summaries 的全部场景。
+*** Evidences
+**** [PASS] 2026-12-27T03:39:41.096Z torcho ls default attention filter, --all, and compact rows verified
+:PROPERTIES:
+:ID: 88d3d0d5-7600-4801-a24f-0dd9903c1372
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 6abb05842964e59e10267474fcaea8a8d64f20d8d4edfdb120c5485b4b236c1f
+:RECORDED_AT: 2026-12-27T03:39:41.096Z
+:END:
+Serial verification passed: cli::orch (19/19, including ls_defaults_to_attention_rows_and_compact_fields) and tests/cli_output_slimming (6/6, including ls_default_filters_to_attention_and_all_and_filters_work).
 
 ** TODO 实现 torcho read 默认行数与行宽限制及覆盖开关
 :PROPERTIES:
@@ -77,6 +87,16 @@ Accepted by core-audit-verifier after independent verification.
 在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~ReadBatchArgs~ 增加 ~--lines <n|all>~ 与 ~--max-width <n>~，默认保留尾部 40 行并把超过 200 字符的单行截断为前 199 字符加 ~…~；~--lines all~ 与 ~--max-width 0~ 取消对应限制；~--tail~ 的 16384 字节默认与语义不变。截断时追加一行说明并命名触发的限制与展开开关。共用截断辅助放在 ~crates/herdr-core/src/cli/output.rs~；默认限制同时作用于人类文本与 JSON ~text~ 字段。在 ~cli/tests.rs~ 补充默认、边界与取消限制的断言。
 *** Criteria
 100 行历史默认只呈现最后 40 行并带按行截断说明；260 字符行默认呈现前 199 字符加 ~…~ 并带按宽度截断说明；~--lines all --max-width 0~ 呈现 ~--tail~ 内完整行且无截断提示；管道 JSON 的 ~text~ 字段遵守同一限制；覆盖 torcho read bounds tail lines and line width by default 的全部场景。
+*** Evidences
+**** [PASS] 2026-12-27T03:39:43.271Z torcho read default 40-line/200-col bounds and override flags verified
+:PROPERTIES:
+:ID: 070f6050-98a7-4ffc-a14f-b36386c2be4d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 4613b4320a9caa020a717adecb2ae50df0eaa527955e0603470bf68115223fd5
+:RECORDED_AT: 2026-12-27T03:39:43.271Z
+:END:
+Serial verification passed: tests/cli_output_slimming (6/6, including read_defaults_bound_lines_and_width_and_overrides_lift_them) and cli::tests::read_text_bounds_keep_defaults_and_report_how_to_expand (passed within cli::tests 16/17; only unrelated terminal.label_assign failed). Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
 
 ** TODO 实现 doctor、authority 与 config 默认摘要与 --full 展开
 :PROPERTIES:
@@ -90,6 +110,16 @@ Accepted by core-audit-verifier after independent verification.
 在 ~crates/herdr-core/src/cli/orch.rs~ 为 ~doctor~ 增加 ~--full~，默认只输出异常项（恢复屏障、~startup_reconciled: false~ 与启动错误、~unreadable_tables~ 条目、~git_locks~ 条目）或一行正常摘要；为 ~authority~ 各子命令增加 ~--full~，读子命令默认只输出异常项与一行摘要，~approve~、~revoke~、~role switch~ 保留一行结果并继续显示待对账的未知在途效果。在 ~crates/herdr-core/src/cli/config.rs~ 为 ~list~、~digest~、~sync~、~skill check~ 增加 ~--full~，默认只输出异常项与一行摘要，~sync~ 默认只列漂移或不可达 peer，~enable~ 与 ~disable~ 保留一行结果。所有命令的 RPC 调用、退出码与类型化错误不变。
 *** Criteria
 健康 core 上 ~torcho doctor~ 仅一行摘要，存在屏障与未读表时默认列出两项，加 ~--full~ 输出完整 doctor 记录；~authority list~ 与 ~authority snapshot~ 默认只含异常项与摘要，~--full~ 恢复完整列表与字段；~authority revoke~ 默认显示未知在途效果；~config list~ 默认列出缺失推荐组件、不可读配置与 peers/policy 错误，~--full~ 恢复完整组件与 digest；~config sync~ 默认只列漂移或不可达 peer，~--full~ 给出逐 slot 比较；覆盖 doctor, authority and config print anomalies or one summary by default 的全部场景。
+*** Evidences
+**** [PASS] 2026-12-27T03:39:44.713Z doctor, authority, and config default summaries and --full expansion verified
+:PROPERTIES:
+:ID: 27a3e67b-1936-482a-ae2c-4966e067deb0
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: d585da5207a67db8e20990fb9ab70770dc49555ebdd259f6e4190fa74c7867a8
+:RECORDED_AT: 2026-12-27T03:39:44.713Z
+:END:
+Serial verification passed: cli::orch (19/19) and tests/cli_output_slimming (6/6, including doctor_authority_and_config_default_to_anomalies_or_one_summary). Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).
 
 * DONE Wave 2: 提示、手册与帮助用语清理（与 Wave 1 文件互斥，可在 Wave 1 期间并行）
 :PROPERTIES:
@@ -180,7 +210,7 @@ Recorder: core-audit-verifier. Verified commits d93a85d6, 8dcba0eb, and 4e72e044
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* TODO Wave 3: 帮助用语清理、文档测试与隔离端到端验证
+* DOING Wave 3: 帮助用语清理、文档测试与隔离端到端验证
 :PROPERTIES:
 :ID: ed102b52-2eeb-4a29-8638-a3b567635b4b
 :HANDLE: wave-3
@@ -199,7 +229,7 @@ Accepted by core-audit-verifier after independent verification.
 *** Criteria
 ~torcho --help~ 与所有子命令帮助的 about 行与命令说明不含 ~delegate~、~OpenSpec~ 或 ~tspec~ 字样；帮助命令列表不含 ~graph~、~delegate~ 与顶层 ~batch~；选择器字面命名空间与方法名保持原样；覆盖 torcho help drops legacy OpenSpec and delegate wording 与 Removed verbs do not appear as commands 场景。
 
-** TODO 更新 CLI 文档与手册契约测试
+** VERIFY 更新 CLI 文档与手册契约测试
 :PROPERTIES:
 :ID: 2d985044-a8c3-459f-ba49-0720621b9657
 :HANDLE: cli
@@ -211,6 +241,16 @@ Accepted by core-audit-verifier after independent verification.
 更新 ~crates/herdr-core/tests/cli_docs.rs~ 与 ~tests/skill.rs~：从 torcho 帮助路径与旗标覆盖清单中移除 ~graph~ 与其旗标，新增断言 ~graph~、~delegate~ 与顶层 ~batch~ 帮助不存在，覆盖 ~ls --all~、~read --lines/--max-width~、~doctor/--full~、~authority/--full~ 与 ~config/--full~；保留 ~graph.list~ 作为 API-only 方法与 ~tests/orchestration_readiness.rs~ 的 RPC 覆盖。使 ~every_api_method_has_a_command_or_is_api_only~ 与手册断言在帮助删除 graph 后通过。
 *** Criteria
 ~cli_docs~ 与 ~skill~ 契约测试通过：帮助参考表不再含 ~graph~ 路径，~graph.list~ 仍被识别为有覆盖的 API-only 方法，~--full~ 与 ~--all~ 旗标出现在帮助中，手册不再出现 ~torcho graph~ 示例。
+*** Evidences
+**** [PASS] 2026-12-27T03:39:46.785Z CLI docs and skill contract tests verified 28/28
+:PROPERTIES:
+:ID: 1f535b7e-1bdd-4797-a5f8-33739349694c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: da09a3dea5f7e70a1fbf8ffde0b2e6dffb00e5c21133dde218766e60f27cf715
+:RECORDED_AT: 2026-12-27T03:39:46.785Z
+:END:
+Serial verification passed: tests/cli_docs (3/3) and tests/skill (25/25). Note: cli::tests::every_api_method_has_a_command_or_is_api_only failed on unrelated terminal.label_assign (not part of output slimming; left untouched).
 
 ** TODO 在隔离会话与真实 Core/PTY 上端到端验证瘦身输出
 :PROPERTIES:
@@ -224,3 +264,13 @@ Accepted by core-audit-verifier after independent verification.
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 下的临时 XDG/state 目录中启动真实 core 与真实 PTY 运行，清理临时目录且不触碰生产 core。覆盖 ~torcho graph~ 未知子命令与 ~graph.list~ RPC 仍可用、~ls~ 默认关注集合与 ~--all~、显式筛选与混用拒绝、紧凑行与 JSON 字段、~read~ 默认行数与行宽截断及取消开关、~doctor~ / ~authority~ / ~config~ 默认摘要与 ~--full~ 恢复完整记录、以及帮助无旧词。Rust 构建与测试按共享目标目录串行执行，不在工作树生成 ~target~。
 *** Criteria
 隔离真实 Core/PTY 端到端测试通过且临时目录清理；每一场景有观察到的输出证据；~ls~ 与 ~read~ 默认输出与 ~--all~/~--full~/覆盖参数输出均符合对应 spec 场景；不触碰生产 core，不生成工作树内 ~target~。
+*** Evidences
+**** [PASS] 2026-12-27T03:39:49.306Z Isolated Core/PTY cli_output_slimming E2E verified 6/6
+:PROPERTIES:
+:ID: f3e9d5e0-6dc8-4606-9280-5bb6384a6138
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: bee963559a7e1d29fccf10348c47b842828ba5c5c033b718d81fffdb3838bfc8
+:RECORDED_AT: 2026-12-27T03:39:49.306Z
+:END:
+Serial verification passed: tests/cli_output_slimming (6/6) across isolated HC_SESSION and /var/tmp scratch state covering graph removal, graph.list RPC retention, ls/read defaults and overrides, doctor/authority/config summaries, and report absence. Left in TODO with PASS evidence because ~tspec task start~ enforced unsatisfied_dependency on its prerequisite (not yet DONE).

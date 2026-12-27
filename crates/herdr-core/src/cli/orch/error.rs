@@ -35,6 +35,10 @@ pub(super) enum DiagnosticCode {
     IdempotencyConflict,
     ForkUnsupported,
     HandoffModeUnsupported,
+    HandoffDeliveryFailed,
+    HandoffDeliveryUnconfirmed,
+    InvalidRoleProfile,
+    RoleSkillNotFound,
     InternalError,
 }
 
@@ -69,6 +73,10 @@ impl DiagnosticCode {
         Self::IdempotencyConflict,
         Self::ForkUnsupported,
         Self::HandoffModeUnsupported,
+        Self::HandoffDeliveryFailed,
+        Self::HandoffDeliveryUnconfirmed,
+        Self::InvalidRoleProfile,
+        Self::RoleSkillNotFound,
         Self::InternalError,
     ];
 
@@ -102,6 +110,10 @@ impl DiagnosticCode {
             Self::IdempotencyConflict => "idempotency_conflict",
             Self::ForkUnsupported => "fork_unsupported",
             Self::HandoffModeUnsupported => "handoff_mode_unsupported",
+            Self::HandoffDeliveryFailed => "handoff_delivery_failed",
+            Self::HandoffDeliveryUnconfirmed => "handoff_delivery_unconfirmed",
+            Self::InvalidRoleProfile => "invalid_role_profile",
+            Self::RoleSkillNotFound => "role_skill_not_found",
             Self::InternalError => "internal_error",
         }
     }
@@ -136,6 +148,10 @@ impl DiagnosticCode {
             "idempotency_conflict" => Self::IdempotencyConflict,
             "fork_unsupported" => Self::ForkUnsupported,
             "handoff_mode_unsupported" => Self::HandoffModeUnsupported,
+            "handoff_delivery_failed" => Self::HandoffDeliveryFailed,
+            "handoff_delivery_unconfirmed" => Self::HandoffDeliveryUnconfirmed,
+            "invalid_role_profile" => Self::InvalidRoleProfile,
+            "role_skill_not_found" => Self::RoleSkillNotFound,
             "internal" | "internal_error" | _ => Self::InternalError,
         }
     }
@@ -169,6 +185,10 @@ impl DiagnosticCode {
             | Self::IdempotencyConflict
             | Self::ForkUnsupported
             | Self::HandoffModeUnsupported
+            | Self::HandoffDeliveryFailed
+            | Self::HandoffDeliveryUnconfirmed
+            | Self::InvalidRoleProfile
+            | Self::RoleSkillNotFound
             | Self::InternalError => 1,
         }
     }

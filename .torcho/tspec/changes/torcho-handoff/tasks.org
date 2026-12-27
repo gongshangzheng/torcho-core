@@ -87,7 +87,7 @@ Recorder: core-audit-verifier. Verified commits 8ba44928, bb5c1dcd, and ea39c77a
 :RECORDER: core-audit-verifier
 :END:
 Accepted by core-audit-verifier after independent verification.
-** TODO Implement atomic handoff store transactions
+** VERIFY Implement atomic handoff store transactions
 :PROPERTIES:
 :ID: 0b86f14b-18aa-4394-bf89-6da50987f0c5
 :HANDLE: implement-atomic-handoff-store-transactions
@@ -98,6 +98,16 @@ Accepted by core-audit-verifier after independent verification.
 Implement CAS release and admission, durable intent and recovery.
 *** Criteria
 Tests cover atomicity, stale intents, restarts and exclusive binding.
+*** Evidences
+**** [PASS] 2026-12-27T03:39:54.956Z Atomic handoff store transactions verified via core_store (37/37) and handoff (14/14)
+:PROPERTIES:
+:ID: 8a051974-00b0-4352-88d7-ce6287d9cf2d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 5b71622044f6141f281e497b2006ed73ef993097d20e8602cb9933b2fab8e826
+:RECORDED_AT: 2026-12-27T03:39:54.956Z
+:END:
+Serial verification passed: orchestration::core_store (37/37, covering handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec, handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn, and handoff_transactions_preserve_exclusivity_across_restart_and_retries) and orchestration::handoff (14/14).
 ** TODO Integrate process lifecycle and public interface
 :PROPERTIES:
 :ID: d8a88642-e647-4f94-8023-1fe260b827d3
