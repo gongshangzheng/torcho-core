@@ -3,16 +3,27 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 
-* TODO Integrate boundary decisions into successor changes
+* DOING Integrate boundary decisions into successor changes
 :PROPERTIES:
 :ID: dpr00001-0000-4000-8000-000000000001
 :HANDLE: integrate-boundary-decisions-into-successor-changes
 :FILES: crates/herdr-core/src/orchestration,crates/herdr-core/src/api
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 把六类决策、统一门禁、稳定句柄与发现链接入运行 Change；命令矩阵唯一归属 235 Core。
 *** Criteria
 每个后续入口声明决策类别和门禁输入；底层转换零旁路；Agent 不推荐裸 ~hc~。
+** Evidences
+*** [PARTIAL] 2026-12-27T02:05:25.223Z Partial integration audit on a938c680: 235 and runtime gates linked, 6-class tags/direct-writes/hc mentions still open
+:PROPERTIES:
+:ID: bfbd2579-2a3f-497c-bfd4-a0ef1b105e4d
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 430f0adcc0341715658b830c798e198699398a04b5e0a28f788fa0b4599c115a
+:RECORDED_AT: 2026-12-27T02:05:25.223Z
+:END:
+Audited successor changes on origin/master a938c680 without running Cargo, editing Rust files, or touching files owned by baseline-specs-sync or design-233-core-master-index. Already integrated: (1) torcho-cli-entity-discovery explicitly cites design-principles-runtime-boundary for the unified Principal gate, UUID-derived handles, tombstones, and bare-hc ban (design.org:300, spec-revisions.org:195,205, tasks.org:14); (2) runtime gate and boundary primitives landed across torcho-authority-and-permissions, hc-command-reuse-and-read-batch, hc-doctor-barrier-convergence, kill-command-ownership, subagent-auto-return-and-wait, terminal-launch-timeout-placement, cli-json-diagnostic-convergence, and session-worktree-execution-root Slice 1 (4d0a7d42). Gaps preventing VERIFY: (a) zero successor changes explicitly declare the six-class decision routing taxonomy (FactQuery/ComplexJudgment/ExternalInfoRequired/AuthorizedDefault/AuthorityRequested/GateOrShapeFailed); (b) zero-bypass migration remains open in unify-run-node-agent-state leaf 461f6e4b (direct state writes in handoff and run_kill), run-recovery-acceptance-separation (rra00001), and task-submit-verifier-runtime (501dbca2); (c) Agent-facing docs still mention hc --skill / hc (crates/herdr-core/src/skill/supervision.md:14,87 and skills/torcho/SKILL.md:8), owned by torcho-cli-entity-discovery leaf e67938bb (TODO). Kept in DOING with honest partial evidence.
 * TODO Verify guidance and authority surfaces
 :PROPERTIES:
 :ID: dpr00002-0000-4000-8000-000000000002
