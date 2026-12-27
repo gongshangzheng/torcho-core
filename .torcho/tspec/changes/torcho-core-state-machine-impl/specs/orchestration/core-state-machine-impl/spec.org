@@ -29,11 +29,11 @@
 - *THEN* 系统记录 ~stale_intent~ 且保持该 ~Node~ 当前状态不变
 
 ** Requirement: Agent persists immutable parent_agent_uuid with recovery validation
-~Agent~ 行 SHALL 持久化不可变一等字段 ~parent_agent_uuid: Option<UUID>~，作为父查子（~agent.children [--status <state>]~）、子查父（~agent.parent~）、权限级联撤销与父退出清理的唯一真源。重启对账 MUST 校验无悬空引用与无环。
+~Agent~ 行 SHALL 持久化不可变一等字段 ~parent_agent_uuid: Option<UUID>~，作为统一 ~agent.list~ 的父子投影、权限级联撤销与父退出清理的唯一真源。~agent.list~ 取代原拟定的独立 ~agent.children~ 与 ~agent.parent~ RPC；重启对账 MUST 校验无悬空引用与无环。
 
-*** Scenario: Parent lists children filtered by status and child queries parent
-- *WHEN* 父 Agent 派出多个 Subagent 且部分已退出，调用 ~agent.children --status Active~ 与子侧 ~agent.parent~
-- *THEN* 父查子仅返回匹配 ~Active~ 的 Subagent，子查父返回该父 Agent 的 UUID、显示名与当前状态
+*** Scenario: Unified agent.list projects parent-child relationships
+- *WHEN* 父 Agent 派出多个 Subagent 且部分已退出，调用 ~agent.list~ 或 ~torcho agent ls~，并按需传入 ~--all~ 或 ~--parent~
+- *THEN* 响应按调用者作用域返回直接子 Agent，~--parent~ 返回父 Agent 的句柄或 ~None~，不依赖独立父子 RPC
 
 *** Scenario: Startup reconciliation refuses dangling or cyclic parent pointers
 - *WHEN* 守护进程启动加载的 ~Agent~ 行包含不存在或成环的 ~parent_agent_uuid~
@@ -61,8 +61,8 @@
 - *THEN* 该 Subagent 默认以带界面方式启动，侧边栏按 ~parent_agent_uuid~ 呈现，且父退出时仍清理子资源
 
 *** Scenario: Compact query and report payloads omit verbose logs by default
-- *WHEN* 调用方未传详请 opt-in 参数调用 ~agent.children~
-- *THEN* 响应默认仅含 ~id~、~role~、~state~ 与单行摘要，不包含完整日志或全文 diff
+- *WHEN* 调用方未传详请 opt-in 参数调用 ~agent.list~
+- *THEN* 响应默认仅含 ~handle~、~role~、~state~、~commit~、~title~ 等紧凑字段，不包含完整日志或全文 diff
 
 ** Requirement: Group operates as a mode-bound collaboration domain with acceptance gate
 ~Group~ SHALL 保留唯一 ~owner_agent_uuid~、禁自审、~Waiting~ 不自动唤醒、~joined_seq~ 水位与轻量状态指针，声明 ~hierarchical~ / ~claim_board~ / ~best_of_n~；后两者创建前 MUST 绑定客观验收标准，且 ~claim_board~ 认领按依赖/上下文亲和度与权限匹配过滤。
@@ -82,17 +82,17 @@
 - *WHEN* Agent 调用 ~torcho graph~ 且观测到多个无冲突 ~ready~ 叶子并具备客观验收标准
 - *THEN* 返回结果末尾附带一句简短的 ~claim_board~ 建议提示，不倾倒整本协作手册且不强制改变执行模式
 
-** Requirement: Agent selector enforces explicit reasoned decisions
-Agent 选择器 SHALL 初始仅列业务选项与唯一内置 ~unknown~（无默认/推荐/阻塞分类），选 ~unknown~ 后才返回当前可用的 ~forward_parent~/~post_group~/~needs_authority~ 二级选项；按 ~(owner_agent_uuid, seq)~ 编 ~dec-<N>~，强制 ~--reason~，无效选项转 ~Waiting(needs_authority)~。
+** Requirement: Agent selector enforces explicit decisions with optional reason
+Agent 选择器 SHALL 初始仅列业务选项与唯一内置 ~unknown~（无默认/推荐/阻塞分类），选 ~unknown~ 后才返回当前可用的 ~forward_parent~/~post_group~/~needs_authority~ 二级选项；按 ~(owner_agent_uuid, seq)~ 编 ~dec-<N>~，~--reason~ 可选且仅在需要解释时提供，无效选项直接返回类型化错误且不改变状态。
 
-*** Scenario: Valid choice commits with mandatory audit reason
-- *WHEN* Agent 以合法 ~--choice~ 与非空 ~--reason~ 提交 ~torcho decide~
-- *THEN* 系统记录该决策理由并提交对应转移；缺失 ~--reason~ 时拒绝提交
+*** Scenario: Valid choice commits with an optional explanation
+- *WHEN* Agent 以合法 ~--choice~ 提交 ~torcho decide~，并在需要解释时附加 ~--reason~
+- *THEN* 系统提交对应转移；提供理由时持久化该理由，未提供理由时也允许提交
 
 *** Scenario: Unknown opens second-stage routing with available exits only
-- *WHEN* Agent 以 ~--choice unknown --reason "..."~ 提交初始决策
+- *WHEN* Agent 以 ~--choice unknown~ 提交初始决策
 - *THEN* 后端返回二级转交 Decision，仅含当前可用的 ~forward_parent~、~post_group~（单赢家 CAS 认领）与 ~needs_authority~
 
-*** Scenario: Invalid choice suspends directly to Waiting needs_authority
-- *WHEN* Agent 提交不在合法集合内的 ~--choice~ 或在二级转交中选择 ~needs_authority~
-- *THEN* 目标 ~Node~ 直接自动转入 ~Waiting(needs_authority)~ 挂起并保留审计记录，不返回重试循环错误
+*** Scenario: Invalid choice returns a typed error without state change
+- *WHEN* Agent 提交不在合法集合内的 ~--choice~
+- *THEN* 后端直接返回类型化错误，目标 ~Node~ 的状态与 revision 保持不变，不自动转入 ~Waiting(needs_authority)~
