@@ -63,10 +63,13 @@ pub fn entry(st: &CoreState, record: &Run) -> Value {
         "workspace": workspace,
         "wait": wait.as_ref().map(|w| {
             let mut value = json!({
-                "wait_reason": w.wait_reason,
+                "wait_reason": w.reason_label(),
+                "wait_cause": w.wait_cause,
+                "wait_detail": w.wait_detail,
                 "wait_owner": w.wait_owner,
                 "release_event": w.release_event,
                 "return_point": w.return_point,
+                "resume_state": w.resume_state,
                 "cause": park_cause.map(|c| c.name()),
             });
             if let Some(id) = w.needs_you_id.as_deref() {

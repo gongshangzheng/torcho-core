@@ -7,10 +7,15 @@ use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey, Ba
 use crate::orchestration::core_sm::{
     AgentEvent, AgentRow, AgentState, AgentTransitionContext, GroupRow, KIND_INVALID_TRANSITION,
     KIND_RESERVATION_CONFLICT, KIND_STALE_INTENT, NodeEvent, NodeRow, NodeState, NodeTransitionContext, QueueEntry,
-    QueueReservation, RuntimeEdge, transition_agent, transition_node, validate_group_creation,
-    validate_node_summary, validate_node_title, validate_parent_tree,
+    QueueReservation, ResumeState, RuntimeEdge, reject_unresolved_decision_cursor, transition_agent, transition_node,
+    validate_group_creation, validate_node_summary, validate_node_title, validate_parent_tree,
 };
 use crate::orchestration::sandbox::EnforcementState;
+pub use crate::orchestration::types::{
+    ConfirmationStatus, PauseKind, PauseRecord, ReleaseKind, ReleaseRecord, ScopeConfirmation, WakeDraft,
+    WakeEventKind, WakeOption, WakePayload,
+};
+use crate::orchestration::types::{WaitOwner, WaitReason};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -43,6 +48,9 @@ pub use handoff::{
 
 pub const CORE_STATE_FILE: &str = "core-state.json";
 pub const FORMAT_VERSION: u32 = 6;
+pub const NODE_RECORD_LIMIT: usize = 32;
+pub const KIND_CONFIRMATION_EXPIRED: &str = "confirmation_expired";
+pub const KIND_CONFIRMATION_NOT_FOUND: &str = "confirmation_not_found";
 pub const LEGACY_FILES: [&str; 3] = ["runs.json", "leases.json", "workspaces.json"];
 
 pub const KIND_LEGACY_FORMAT_REFUSED: &str = "legacy_format_refused";
@@ -61,6 +69,10 @@ fn revision_conflict(entity: &str, id: &str, expected: u64, actual: u64) -> RpcE
 
 fn not_found(entity: &str, id: &str) -> RpcError {
     RpcError::new(KIND_NOT_FOUND, format!("{entity} {id} not found"), "check the UUID and reload core state")
+}
+
+fn recovery_required(detail: impl Into<String>) -> RpcError {
+    RpcError::new(KIND_RECOVERY_REQUIRED, detail, "stop startup in recovery barrier and inspect core-state.json")
 }
 
 fn is_handle_slug(slug: &str) -> bool {
@@ -153,6 +165,14 @@ pub struct CoreStateFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(skip)]
     pub repos: BTreeMap<String, crate::orchestration::types::RepoRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wake_payloads: Vec<WakePayload>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub release_records: BTreeMap<String, Vec<ReleaseRecord>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pause_records: Vec<PauseRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scope_confirmations: BTreeMap<String, ScopeConfirmation>,
 
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
@@ -191,6 +211,10 @@ impl Default for CoreStateFile {
             worktree_file_grants: Vec::new(),
             worktrees: BTreeMap::new(),
             repos: BTreeMap::new(),
+            wake_payloads: Vec::new(),
+            release_records: BTreeMap::new(),
+            pause_records: Vec::new(),
+            scope_confirmations: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
             batches: crate::orchestration::batch::BatchTable::default(),
             deterministic_results: BTreeMap::new(),
@@ -549,26 +573,820 @@ impl CoreStore {
         event: NodeEvent,
         ctx: &NodeTransitionContext,
     ) -> Result<NodeRow, RpcError> {
+        self.tx_node_event_at(node_uuid, event, ctx, crate::runtime::now_ms())
+    }
+
+    fn tx_node_event_at(
+        &mut self,
+        node_uuid: &str,
+        event: NodeEvent,
+        ctx: &NodeTransitionContext,
+        now_ms: u64,
+    ) -> Result<NodeRow, RpcError> {
         let mut node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
+        reject_unresolved_decision_cursor(&node, event)?;
+        let old_state = node.state;
         let old_attempt = node.attempt;
-        let transition = transition_node(node.state, event, ctx)?;
+        let old_wait = node.wait.clone();
+        if matches!(event, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) && old_state == NodeState::Waiting {
+            if event == NodeEvent::RequirementsChanged {
+                let current_wait = old_wait
+                    .as_ref()
+                    .ok_or_else(|| recovery_required(format!("node {node_uuid} is Waiting without a wait record")))?;
+                let change = ctx.wait_info.as_ref().unwrap_or(current_wait);
+                self.record_pause_change(
+                    &node,
+                    PauseKind::RequirementsChanged,
+                    current_wait,
+                    &change.wait_owner,
+                    &change.wait_detail,
+                    now_ms,
+                )?;
+            }
+            return Ok(node);
+        }
+        let mut effective = ctx.clone();
+        if event == NodeEvent::SignalReady {
+            let Some(wait) = old_wait.clone() else {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!("node {node_uuid} SignalReady requires a waiting node"),
+                    "resume only a node that is currently Waiting",
+                ));
+            };
+            effective.wait_info = Some(wait.clone());
+            effective.release_record_matches = self.release_record_matches(node_uuid, &wait, &effective);
+        }
+        if event == NodeEvent::Block
+            && let Some(wait) = effective.wait_info.as_mut()
+            && wait.needs_you_id.is_none()
+            && WakeEventKind::for_wait(wait.wait_cause).is_some()
+        {
+            wait.needs_you_id = Some(self.allocate_needs_you_id());
+        }
+        let transition = transition_node(old_state, event, &effective)?;
         node.state = transition.next_state;
         if transition.increment_attempt {
             node.attempt = node.attempt.saturating_add(1);
             self.advance_run_attempt(&node, old_attempt);
         }
         if transition.record_receipt {
-            node.deterministic_receipt = ctx.deterministic_receipt.clone();
+            node.deterministic_receipt = effective.deterministic_receipt.clone();
         }
-        if transition.clear_wait {
-            node.wait = None;
-            node.park_cause = None;
-        } else if event == NodeEvent::Block {
-            node.wait = ctx.wait_info.clone();
-        }
+        apply_wait_bookkeeping(&mut node, event, effective.wait_info.as_ref(), transition.clear_wait);
         node.revision = node.revision.saturating_add(1);
+        self.record_node_event(&node, old_state, event, &effective, old_wait.as_ref(), now_ms)?;
         self.state.nodes.insert(node.node_uuid.clone(), node.clone());
         Ok(node)
+    }
+
+    pub(crate) fn wait_owner_for_parent(&self, record: &crate::orchestration::run::Run) -> WaitOwner {
+        record
+            .parent_terminal
+            .as_deref()
+            .and_then(|parent| {
+                self.state
+                    .agents
+                    .values()
+                    .find(|agent| agent.terminal_address.as_deref() == Some(parent))
+                    .map(|agent| WaitOwner::Agent(agent.agent_uuid.clone()))
+            })
+            .unwrap_or_else(|| WaitOwner::Human("owner".into()))
+    }
+
+    pub(crate) fn release_record_matches(
+        &self,
+        node_uuid: &str,
+        wait: &crate::orchestration::core_sm::NodeWaitInfo,
+        ctx: &NodeTransitionContext,
+    ) -> bool {
+        let records = self.state.release_records.get(node_uuid).map(Vec::as_slice).unwrap_or_default();
+        let matched = match wait.wait_cause {
+            WaitReason::NeedsInfo => records.iter().any(|record| {
+                record.wait_id == wait.wait_id(node_uuid)
+                    && record.event == ReleaseKind::InfoSupplied
+                    && record.principal == wait.wait_owner
+            }),
+            WaitReason::NeedsSignoff => records.iter().any(|record| {
+                record.wait_id == wait.wait_id(node_uuid)
+                    && matches!(record.event, ReleaseKind::SignoffGranted | ReleaseKind::SignoffRejected)
+                    && record.principal == wait.wait_owner
+            }),
+            WaitReason::NeedsAuthority => records.iter().any(|record| {
+                record.wait_id == wait.wait_id(node_uuid)
+                    && record.event == ReleaseKind::AuthorityConsumed
+                    && record.principal == wait.wait_owner
+            }),
+            WaitReason::PausedByHuman => records
+                .iter()
+                .any(|record| record.wait_id == wait.wait_id(node_uuid) && record.event == ReleaseKind::ScopeConfirmed),
+            WaitReason::DecisionPending => {
+                self.state.nodes.get(node_uuid).is_none_or(|node| node.decision_cursor.is_none())
+            }
+            WaitReason::OrphanedObserved => false,
+        };
+        matched && ctx.release_condition_revalidated && !ctx.cancel_outranks_resume
+    }
+
+    fn record_node_event(
+        &mut self,
+        node: &NodeRow,
+        old_state: NodeState,
+        event: NodeEvent,
+        ctx: &NodeTransitionContext,
+        old_wait: Option<&crate::orchestration::core_sm::NodeWaitInfo>,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        match event {
+            NodeEvent::Block => {
+                let wait = ctx.wait_info.clone().ok_or_else(|| {
+                    RpcError::new(
+                        KIND_INVALID_TRANSITION,
+                        format!("node {} Block requires a wait record", node.node_uuid),
+                        "pass a typed wait_info for Block",
+                    )
+                })?;
+                self.record_wake(node, &wait, ctx.wake.as_ref(), now_ms)?;
+            }
+            NodeEvent::HumanPause | NodeEvent::RequirementsChanged => {
+                let wait = ctx.wait_info.clone().ok_or_else(|| {
+                    RpcError::new(
+                        KIND_INVALID_TRANSITION,
+                        format!("node {} pause requires a wait record", node.node_uuid),
+                        "pass a typed wait_info for pause events",
+                    )
+                })?;
+                if old_state != NodeState::Waiting {
+                    self.record_pause(node, event, &wait, now_ms)?;
+                }
+            }
+            NodeEvent::SignalReady => {
+                let wait = old_wait.cloned().or(ctx.wait_info.clone()).ok_or_else(|| {
+                    RpcError::new(
+                        KIND_INVALID_TRANSITION,
+                        format!("node {} SignalReady requires the wait record it releases", node.node_uuid),
+                        "read the wait before releasing it",
+                    )
+                })?;
+                self.record_release(node, &wait, now_ms)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn apply_requirements_change(
+        &mut self,
+        node_uuid: &str,
+        wait_owner: &WaitOwner,
+        detail: &str,
+        now_ms: u64,
+    ) -> Result<NodeRow, RpcError> {
+        if !matches!(wait_owner, WaitOwner::Human(_)) {
+            return Err(RpcError::invalid_params("requirements_changed requires a human wait_owner"));
+        }
+        let current = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
+        reject_unresolved_decision_cursor(&current, NodeEvent::RequirementsChanged)?;
+        if current.state == NodeState::Waiting {
+            let wait = current
+                .wait
+                .as_ref()
+                .ok_or_else(|| recovery_required(format!("node {node_uuid} is Waiting without a wait record")))?;
+            self.record_pause_change(&current, PauseKind::RequirementsChanged, wait, wait_owner, detail, now_ms)?;
+            return Ok(current);
+        }
+        let resume_state = ResumeState::from_node_state(current.state)?;
+        let wait = crate::orchestration::core_sm::NodeWaitInfo {
+            wait_cause: WaitReason::PausedByHuman,
+            wait_detail: detail.to_string(),
+            wait_owner: wait_owner.clone(),
+            release_event: "signal_ready".into(),
+            return_point: "requirements_change".into(),
+            resume_state,
+            needs_you_id: None,
+        };
+        let ctx = NodeTransitionContext { wait_info: Some(wait), ..Default::default() };
+        self.tx_node_event_at(node_uuid, NodeEvent::RequirementsChanged, &ctx, now_ms)
+    }
+
+    pub fn apply_human_pause(
+        &mut self,
+        node_uuid: &str,
+        wait_owner: &WaitOwner,
+        detail: &str,
+        now_ms: u64,
+    ) -> Result<NodeRow, RpcError> {
+        if !matches!(wait_owner, WaitOwner::Human(_)) {
+            return Err(RpcError::invalid_params("human_pause requires a human wait_owner"));
+        }
+        let current = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
+        reject_unresolved_decision_cursor(&current, NodeEvent::HumanPause)?;
+        if current.state == NodeState::Waiting {
+            current
+                .wait
+                .as_ref()
+                .ok_or_else(|| recovery_required(format!("node {node_uuid} is Waiting without a wait record")))?;
+            return Ok(current);
+        }
+        let resume_state = ResumeState::from_node_state(current.state)?;
+        let wait = crate::orchestration::core_sm::NodeWaitInfo {
+            wait_cause: WaitReason::PausedByHuman,
+            wait_detail: detail.to_string(),
+            wait_owner: wait_owner.clone(),
+            release_event: "signal_ready".into(),
+            return_point: "human_pause".into(),
+            resume_state,
+            needs_you_id: None,
+        };
+        let ctx = NodeTransitionContext { wait_info: Some(wait), ..Default::default() };
+        self.tx_node_event_at(node_uuid, NodeEvent::HumanPause, &ctx, now_ms)
+    }
+
+    pub fn apply_block(
+        &mut self,
+        node_uuid: &str,
+        wait_cause: WaitReason,
+        wait_owner: &WaitOwner,
+        wait_detail: &str,
+        return_point: &str,
+        wake: Option<WakeDraft>,
+        now_ms: u64,
+    ) -> Result<NodeRow, RpcError> {
+        let current = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
+        reject_unresolved_decision_cursor(&current, NodeEvent::Block)?;
+        if wait_cause == WaitReason::NeedsSignoff
+            && let WaitOwner::Agent(agent_uuid) = wait_owner
+            && current.code_writers.contains(agent_uuid)
+        {
+            return Err(RpcError::new(
+                crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED,
+                format!("agent {agent_uuid} wrote code for node {node_uuid} and cannot sign off"),
+                "route sign-off to an independent principal",
+            ));
+        }
+        let wait = crate::orchestration::core_sm::NodeWaitInfo {
+            wait_cause,
+            wait_detail: wait_detail.to_string(),
+            wait_owner: wait_owner.clone(),
+            release_event: if wait_cause == WaitReason::OrphanedObserved {
+                "cancel".into()
+            } else {
+                "signal_ready".into()
+            },
+            return_point: return_point.to_string(),
+            resume_state: ResumeState::from_node_state(current.state)?,
+            needs_you_id: None,
+        };
+        wait.validate()?;
+        let ctx = NodeTransitionContext { wait_info: Some(wait), wake, ..Default::default() };
+        self.tx_node_event_at(node_uuid, NodeEvent::Block, &ctx, now_ms)
+    }
+
+    pub fn record_release_event(
+        &mut self,
+        node_uuid: &str,
+        event: ReleaseKind,
+        principal: &WaitOwner,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        principal.validate()?;
+        let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
+        let wait = node.wait.as_ref().ok_or_else(|| {
+            RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("node {node_uuid} has no wait record"),
+                "record a release only for a Waiting node",
+            )
+        })?;
+        let compatible = match event {
+            ReleaseKind::InfoSupplied => wait.wait_cause == WaitReason::NeedsInfo,
+            ReleaseKind::SignoffGranted | ReleaseKind::SignoffRejected => wait.wait_cause == WaitReason::NeedsSignoff,
+            ReleaseKind::AuthorityConsumed => wait.wait_cause == WaitReason::NeedsAuthority,
+            ReleaseKind::ScopeConfirmed => wait.wait_cause == WaitReason::PausedByHuman,
+            ReleaseKind::Resumed => {
+                return Err(RpcError::invalid_params(
+                    "resumed release records are written only when the node actually resumes",
+                ));
+            }
+        };
+        if !compatible {
+            return Err(RpcError::invalid_params(format!(
+                "release event {event:?} does not match wait cause {}",
+                wait.wait_cause.as_str()
+            )));
+        }
+        if matches!(
+            event,
+            ReleaseKind::InfoSupplied
+                | ReleaseKind::SignoffGranted
+                | ReleaseKind::SignoffRejected
+                | ReleaseKind::AuthorityConsumed
+        ) && principal != &wait.wait_owner
+        {
+            return Err(RpcError::invalid_params("release record principal must match the named wait owner"));
+        }
+        if matches!(event, ReleaseKind::SignoffGranted | ReleaseKind::SignoffRejected)
+            && let WaitOwner::Agent(agent_uuid) = principal
+            && node.code_writers.contains(agent_uuid)
+        {
+            return Err(RpcError::new(
+                crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED,
+                format!("agent {agent_uuid} wrote code for node {node_uuid} and cannot sign off"),
+                "route sign-off to an independent principal",
+            ));
+        }
+        let wait_id = wait.wait_id(node_uuid);
+        if self
+            .state
+            .release_records
+            .get(node_uuid)
+            .is_some_and(|records| records.iter().any(|record| record.wait_id == wait_id && record.event == event))
+        {
+            return Ok(());
+        }
+        self.push_release_record(
+            node_uuid,
+            ReleaseRecord { event, principal: principal.clone(), wait_id, recorded_ms: now_ms },
+        );
+        Ok(())
+    }
+
+    pub fn record_scope_confirmation(&mut self, confirmation: ScopeConfirmation) -> Result<(), RpcError> {
+        if confirmation.token.trim().is_empty() || confirmation.scope_version.trim().is_empty() {
+            return Err(RpcError::invalid_params("confirmation token and scope_version must not be blank"));
+        }
+        if confirmation.expires_at_ms <= confirmation.confirmed_ms {
+            return Err(RpcError::invalid_params("confirmation expires_at_ms must be later than confirmed_ms"));
+        }
+        confirmation.confirmer.validate()?;
+        if !matches!(&confirmation.confirmer, WaitOwner::Human(_)) {
+            return Err(RpcError::invalid_params("scope confirmation requires a human confirmer"));
+        }
+        if !self.state.nodes.contains_key(&confirmation.node_uuid) {
+            return Err(not_found("node", &confirmation.node_uuid));
+        }
+        if self.state.scope_confirmations.contains_key(&confirmation.token) {
+            return Err(RpcError::invalid_params(format!(
+                "scope confirmation token {:?} already exists",
+                confirmation.token
+            )));
+        }
+        for existing in self.state.scope_confirmations.values_mut() {
+            if existing.node_uuid == confirmation.node_uuid
+                && existing.status == ConfirmationStatus::Active
+                && (existing.scope_version != confirmation.scope_version
+                    || existing.expires_at_ms <= confirmation.confirmed_ms)
+            {
+                existing.status = ConfirmationStatus::Expired;
+                existing.expired_ms.get_or_insert(confirmation.confirmed_ms);
+            }
+        }
+        self.state.scope_confirmations.insert(confirmation.token.clone(), confirmation);
+        Ok(())
+    }
+
+    pub fn expire_confirmations(&mut self, now_ms: u64) -> Vec<String> {
+        let mut expired = Vec::new();
+        for confirmation in self.state.scope_confirmations.values_mut() {
+            if confirmation.status == ConfirmationStatus::Active && confirmation.expires_at_ms <= now_ms {
+                confirmation.status = ConfirmationStatus::Expired;
+                confirmation.expired_ms = Some(now_ms);
+                expired.push(confirmation.token.clone());
+            }
+        }
+        expired
+    }
+
+    pub fn resume_paused_node(
+        &mut self,
+        node_uuid: &str,
+        confirmation_token: Option<&str>,
+        now_ms: u64,
+    ) -> Result<NodeRow, RpcError> {
+        self.expire_confirmations(now_ms);
+        let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
+        if node.state != NodeState::Waiting {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("node {node_uuid} is {}, not Waiting", node.state.name()),
+                "resume only a Waiting node",
+            ));
+        }
+        let wait = node.wait.as_ref().ok_or_else(|| {
+            RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("node {node_uuid} is not waiting"),
+                "resume only a Waiting node",
+            )
+        })?;
+        wait.validate()
+            .map_err(|err| recovery_required(format!("node {node_uuid} has invalid wait record: {}", err.message)))?;
+        let mut consumed_token = None;
+        if wait.wait_cause == WaitReason::PausedByHuman {
+            let token = confirmation_token.ok_or_else(|| {
+                RpcError::new(
+                    KIND_CONFIRMATION_NOT_FOUND,
+                    "resuming a paused node requires a scope confirmation token",
+                    "confirm the current scope version first",
+                )
+            })?;
+            let Some(confirmation) = self.state.scope_confirmations.get(token).cloned() else {
+                return Err(RpcError::new(
+                    KIND_CONFIRMATION_NOT_FOUND,
+                    format!("scope confirmation {token:?} not found"),
+                    "confirm the current scope version first",
+                ));
+            };
+            if confirmation.node_uuid != node_uuid {
+                return Err(RpcError::new(
+                    KIND_CONFIRMATION_NOT_FOUND,
+                    format!("scope confirmation {token:?} belongs to a different node"),
+                    "use the confirmation issued for this node",
+                ));
+            }
+            if confirmation.status == ConfirmationStatus::Expired || confirmation.expires_at_ms <= now_ms {
+                if let Some(entry) = self.state.scope_confirmations.get_mut(token) {
+                    entry.status = ConfirmationStatus::Expired;
+                    entry.expired_ms.get_or_insert(now_ms);
+                }
+                return Err(RpcError::new(
+                    KIND_CONFIRMATION_EXPIRED,
+                    format!("scope confirmation {token:?} expired"),
+                    "keep the node paused and request a fresh human confirmation from a named adjudicator",
+                ));
+            }
+            if confirmation.status == ConfirmationStatus::Consumed {
+                return Err(RpcError::new(
+                    KIND_CONFIRMATION_EXPIRED,
+                    format!("scope confirmation {token:?} was already consumed"),
+                    "keep the node paused and request a fresh human confirmation",
+                ));
+            }
+            self.record_release_event(node_uuid, ReleaseKind::ScopeConfirmed, &confirmation.confirmer, now_ms)?;
+            consumed_token = Some(token.to_string());
+        }
+        let ctx = NodeTransitionContext { release_condition_revalidated: true, ..Default::default() };
+        let resumed = self.tx_node_event_at(node_uuid, NodeEvent::SignalReady, &ctx, now_ms)?;
+        if let Some(token) = consumed_token
+            && let Some(entry) = self.state.scope_confirmations.get_mut(&token)
+        {
+            entry.status = ConfirmationStatus::Consumed;
+            entry.consumed_ms = Some(now_ms);
+        }
+        Ok(resumed)
+    }
+
+    pub fn wake_payloads_for(&self, node_uuid: &str) -> Vec<WakePayload> {
+        self.state.wake_payloads.iter().filter(|payload| payload.node_uuid == node_uuid).cloned().collect()
+    }
+
+    pub fn release_records_for(&self, node_uuid: &str) -> Vec<ReleaseRecord> {
+        self.state.release_records.get(node_uuid).cloned().unwrap_or_default()
+    }
+
+    pub fn pause_records_for(&self, node_uuid: &str) -> Vec<PauseRecord> {
+        self.state.pause_records.iter().filter(|record| record.node_uuid == node_uuid).cloned().collect()
+    }
+
+    pub fn scope_confirmation(&self, token: &str) -> Option<&ScopeConfirmation> {
+        self.state.scope_confirmations.get(token)
+    }
+
+    pub(crate) fn push_release_record(&mut self, node_uuid: &str, record: ReleaseRecord) {
+        let records = self.state.release_records.entry(node_uuid.to_string()).or_default();
+        records.push(record);
+        if records.len() > NODE_RECORD_LIMIT {
+            let excess = records.len() - NODE_RECORD_LIMIT;
+            records.drain(..excess);
+        }
+    }
+
+    pub(crate) fn validate_wake(
+        &self,
+        node_uuid: &str,
+        wait: &crate::orchestration::core_sm::NodeWaitInfo,
+        draft: Option<&WakeDraft>,
+    ) -> Result<(), RpcError> {
+        let Some(kind) = WakeEventKind::for_wait(wait.wait_cause) else {
+            return Ok(());
+        };
+        let wake_id = wake_id_for(node_uuid, wait, kind);
+        if self.state.wake_payloads.iter().any(|payload| payload.wake_id == wake_id) {
+            return Ok(());
+        }
+        if let Some(draft) = draft {
+            draft.validate()?;
+            return Ok(());
+        }
+        if wait.wait_detail.trim().is_empty() {
+            return Err(RpcError::new(
+                "wake_payload_incomplete",
+                format!("node {node_uuid} wait {} has an empty question", wait.wait_cause.as_str()),
+                "record a non-empty wait detail or a full wake payload before waking",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn record_wake(
+        &mut self,
+        node: &NodeRow,
+        wait: &crate::orchestration::core_sm::NodeWaitInfo,
+        draft: Option<&WakeDraft>,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        wait.validate()?;
+        self.validate_wake(&node.node_uuid, wait, draft)?;
+        let Some(kind) = WakeEventKind::for_wait(wait.wait_cause) else {
+            return Ok(());
+        };
+        let wake_id = wake_id_for(&node.node_uuid, wait, kind);
+        if self.state.wake_payloads.iter().any(|payload| payload.wake_id == wake_id) {
+            return Ok(());
+        }
+        if let Some(draft) = draft {
+            self.state.wake_payloads.push(WakePayload {
+                wake_id,
+                node_uuid: node.node_uuid.clone(),
+                kind,
+                question: draft.question.clone(),
+                basis: draft.basis.clone(),
+                options: draft.options.clone(),
+                recommendation: draft.recommendation.clone(),
+                impact: draft.impact.clone(),
+                recorded_ms: now_ms,
+            });
+            return Ok(());
+        }
+        let (options, recommendation, impact) = match kind {
+            WakeEventKind::Authority => (
+                vec![
+                    WakeOption {
+                        id: "approve".into(),
+                        label: "Approve the requested authority".into(),
+                        impact: format!("records an append-only authority release for node {}", node.node_uuid),
+                    },
+                    WakeOption {
+                        id: "deny".into(),
+                        label: "Deny the requested authority".into(),
+                        impact: format!(
+                            "keeps node {} waiting until it is cancelled or a new request is approved",
+                            node.node_uuid
+                        ),
+                    },
+                ],
+                "Review the request and record an authority decision before resuming the node".to_string(),
+                format!(
+                    "node {} remains Waiting until a matching authority release record is appended",
+                    node.node_uuid
+                ),
+            ),
+            WakeEventKind::Decision => (
+                vec![WakeOption {
+                    id: "answer".into(),
+                    label: "Answer the pending decision question".into(),
+                    impact: format!(
+                        "advances the decision cursor for node {} through a declared option",
+                        node.node_uuid
+                    ),
+                }],
+                "Answer the pending decision question with one of its declared options".to_string(),
+                format!("node {} remains Waiting until the decision cursor is resolved", node.node_uuid),
+            ),
+            WakeEventKind::Info => (
+                vec![
+                    WakeOption {
+                        id: "supply_info".into(),
+                        label: "Supply the missing information".into(),
+                        impact: format!("appends an InfoSupplied release record for node {}", node.node_uuid),
+                    },
+                    WakeOption {
+                        id: "decline".into(),
+                        label: "Decline to supply the information".into(),
+                        impact: format!("keeps node {} waiting until it is cancelled", node.node_uuid),
+                    },
+                ],
+                "Supply the missing information or cancel the node".to_string(),
+                format!("node {} remains Waiting until an InfoSupplied release record is appended", node.node_uuid),
+            ),
+            WakeEventKind::Signoff => (
+                vec![
+                    WakeOption {
+                        id: "grant_signoff".into(),
+                        label: "Grant sign-off".into(),
+                        impact: format!("appends a SignoffGranted release record for node {}", node.node_uuid),
+                    },
+                    WakeOption {
+                        id: "reject_signoff".into(),
+                        label: "Reject sign-off".into(),
+                        impact: format!("appends a SignoffRejected release record for node {}", node.node_uuid),
+                    },
+                ],
+                "Grant or reject sign-off before the node returns to verification".to_string(),
+                format!(
+                    "node {} remains Waiting until a SignoffGranted or SignoffRejected record is appended",
+                    node.node_uuid
+                ),
+            ),
+        };
+        self.state.wake_payloads.push(WakePayload {
+            wake_id,
+            node_uuid: node.node_uuid.clone(),
+            kind,
+            question: wait.wait_detail.clone(),
+            basis: format!(
+                "node {} recorded {} for wait_owner {}",
+                node.node_uuid,
+                wait.wait_cause.as_str(),
+                wait.wait_owner.as_wire()
+            ),
+            options,
+            recommendation,
+            impact,
+            recorded_ms: now_ms,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn record_pause(
+        &mut self,
+        node: &NodeRow,
+        event: NodeEvent,
+        wait: &crate::orchestration::core_sm::NodeWaitInfo,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        let kind = match event {
+            NodeEvent::HumanPause => PauseKind::HumanPause,
+            NodeEvent::RequirementsChanged => PauseKind::RequirementsChanged,
+            _ => return Ok(()),
+        };
+        self.record_pause_change(node, kind, wait, &wait.wait_owner, &wait.wait_detail, now_ms)
+    }
+
+    fn record_pause_change(
+        &mut self,
+        node: &NodeRow,
+        kind: PauseKind,
+        current_wait: &crate::orchestration::core_sm::NodeWaitInfo,
+        principal: &WaitOwner,
+        detail: &str,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        principal.validate()?;
+        let wait_id = current_wait.wait_id(&node.node_uuid);
+        if self.state.pause_records.iter().any(|record| {
+            record.node_uuid == node.node_uuid
+                && record.event == kind
+                && record.wait_id == wait_id
+                && record.wait_detail == detail
+                && record.principal == *principal
+        }) {
+            return Ok(());
+        }
+        self.state.pause_records.push(PauseRecord {
+            event: kind,
+            node_uuid: node.node_uuid.clone(),
+            wait_id,
+            principal: principal.clone(),
+            wait_detail: detail.to_string(),
+            resume_state: current_wait.resume_state,
+            recorded_ms: now_ms,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn record_release(
+        &mut self,
+        node: &NodeRow,
+        wait: &crate::orchestration::core_sm::NodeWaitInfo,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        self.push_release_record(
+            &node.node_uuid,
+            ReleaseRecord {
+                event: ReleaseKind::Resumed,
+                principal: wait.wait_owner.clone(),
+                wait_id: wait.wait_id(&node.node_uuid),
+                recorded_ms: now_ms,
+            },
+        );
+        Ok(())
+    }
+
+    fn validate_human_attention(&self) -> Result<(), RpcError> {
+        for node in self.state.nodes.values() {
+            match (&node.state, &node.wait) {
+                (NodeState::Waiting, Some(wait)) => wait.validate().map_err(|err| {
+                    recovery_required(format!("node {} has invalid wait record: {}", node.node_uuid, err.message))
+                })?,
+                (NodeState::Waiting, None) => {
+                    return Err(recovery_required(format!("node {} is Waiting without a wait record", node.node_uuid)));
+                }
+                (_, Some(_)) => {
+                    return Err(recovery_required(format!(
+                        "node {} is {} but carries a wait record",
+                        node.node_uuid,
+                        node.state.name()
+                    )));
+                }
+                (_, None) => {}
+            }
+        }
+        for (node_uuid, records) in &self.state.release_records {
+            if !self.state.nodes.contains_key(node_uuid) {
+                return Err(recovery_required(format!("release records reference missing node {node_uuid}")));
+            }
+            if records.len() > NODE_RECORD_LIMIT {
+                return Err(recovery_required(format!(
+                    "node {node_uuid} carries {} release records above the {NODE_RECORD_LIMIT} record limit",
+                    records.len()
+                )));
+            }
+            let mut previous_ms = 0;
+            for record in records {
+                record.principal.validate().map_err(|err| {
+                    recovery_required(format!("node {node_uuid} release record has invalid principal: {}", err.message))
+                })?;
+                if record.wait_id.trim().is_empty() {
+                    return Err(recovery_required(format!("node {node_uuid} release record has a blank wait_id")));
+                }
+                if record.recorded_ms < previous_ms {
+                    return Err(recovery_required(format!("node {node_uuid} release records are not in append order")));
+                }
+                previous_ms = record.recorded_ms;
+            }
+        }
+        let mut wake_ids = BTreeSet::new();
+        for payload in &self.state.wake_payloads {
+            if !self.state.nodes.contains_key(&payload.node_uuid) {
+                return Err(recovery_required(format!(
+                    "wake payload {} references missing node {}",
+                    payload.wake_id, payload.node_uuid
+                )));
+            }
+            if payload.wake_id.trim().is_empty() || !wake_ids.insert(payload.wake_id.as_str()) {
+                return Err(recovery_required(format!(
+                    "wake payload {} has a blank or duplicate wake_id",
+                    payload.wake_id
+                )));
+            }
+            let draft = WakeDraft {
+                question: payload.question.clone(),
+                basis: payload.basis.clone(),
+                options: payload.options.clone(),
+                recommendation: payload.recommendation.clone(),
+                impact: payload.impact.clone(),
+            };
+            draft.validate().map_err(|err| {
+                recovery_required(format!("wake payload {} is incomplete: {}", payload.wake_id, err.message))
+            })?;
+        }
+        for record in &self.state.pause_records {
+            if !self.state.nodes.contains_key(&record.node_uuid) {
+                return Err(recovery_required(format!("pause record references missing node {}", record.node_uuid)));
+            }
+            record.principal.validate().map_err(|err| {
+                recovery_required(format!(
+                    "node {} pause record has invalid principal: {}",
+                    record.node_uuid, err.message
+                ))
+            })?;
+            if record.wait_id.trim().is_empty() {
+                return Err(recovery_required(format!("node {} pause record has a blank wait_id", record.node_uuid)));
+            }
+        }
+        for (token, confirmation) in &self.state.scope_confirmations {
+            if token != &confirmation.token || token.trim().is_empty() {
+                return Err(recovery_required("scope confirmation key does not match its token"));
+            }
+            if !self.state.nodes.contains_key(&confirmation.node_uuid) {
+                return Err(recovery_required(format!(
+                    "scope confirmation {token} references missing node {}",
+                    confirmation.node_uuid
+                )));
+            }
+            if confirmation.scope_version.trim().is_empty() {
+                return Err(recovery_required(format!("scope confirmation {token} has a blank scope_version")));
+            }
+            confirmation.confirmer.validate().map_err(|err| {
+                recovery_required(format!("scope confirmation {token} has invalid confirmer: {}", err.message))
+            })?;
+            if !matches!(&confirmation.confirmer, WaitOwner::Human(_)) {
+                return Err(recovery_required(format!("scope confirmation {token} must be confirmed by a human")));
+            }
+            if confirmation.expires_at_ms <= confirmation.confirmed_ms {
+                return Err(recovery_required(format!(
+                    "scope confirmation {token} expires at or before its confirmation time"
+                )));
+            }
+            if confirmation.status == ConfirmationStatus::Expired && confirmation.expired_ms.is_none() {
+                return Err(recovery_required(format!("expired scope confirmation {token} has no expired_ms")));
+            }
+            if confirmation.status == ConfirmationStatus::Consumed && confirmation.consumed_ms.is_none() {
+                return Err(recovery_required(format!("consumed scope confirmation {token} has no consumed_ms")));
+            }
+        }
+        Ok(())
     }
 
     pub fn load(dir: &Path) -> Result<Self, RpcError> {
@@ -635,6 +1453,7 @@ impl CoreStore {
         store.validate_node_graph()?;
         store.validate_decision_cursors()?;
         store.validate_needs_you_links()?;
+        store.validate_human_attention()?;
         store.validate_runs()?;
         store.validate_sessions()?;
         store.validate_write_scope_requests()?;
@@ -648,6 +1467,7 @@ impl CoreStore {
     pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
         self.state.batches.check_integrity()?;
         self.validate_node_graph()?;
+        self.validate_human_attention()?;
         self.validate_sessions()?;
         self.validate_write_scope_requests()?;
         self.validate_shared_scope()?;
@@ -860,6 +1680,33 @@ impl CoreStore {
     }
 }
 
+fn apply_wait_bookkeeping(
+    node: &mut NodeRow,
+    event: NodeEvent,
+    wait: Option<&crate::orchestration::core_sm::NodeWaitInfo>,
+    clear_wait: bool,
+) {
+    if event == NodeEvent::Cancel || clear_wait {
+        node.wait = None;
+        node.park_cause = None;
+        return;
+    }
+    if matches!(event, NodeEvent::Block | NodeEvent::HumanPause | NodeEvent::RequirementsChanged)
+        && let Some(wait) = wait
+    {
+        node.wait = Some(wait.clone());
+    }
+}
+
+fn wake_id_for(node_uuid: &str, wait: &crate::orchestration::core_sm::NodeWaitInfo, kind: WakeEventKind) -> String {
+    let base = format!("{}:{}", wait.wait_id(node_uuid), kind.as_str());
+    if kind == WakeEventKind::Decision && !wait.wait_detail.trim().is_empty() {
+        format!("{base}:{}", wait.wait_detail.trim())
+    } else {
+        base
+    }
+}
+
 mod node_graph;
 mod outbox;
 mod transactions;
@@ -870,5 +1717,7 @@ pub use node_graph::{NodeGraphSlice, build_node_graph_slice};
 mod tests;
 #[cfg(test)]
 mod tests_decision_tree;
+#[cfg(test)]
+mod tests_human_attention;
 #[cfg(test)]
 mod tests_shared_scope;

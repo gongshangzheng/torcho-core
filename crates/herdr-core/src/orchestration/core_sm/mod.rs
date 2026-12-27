@@ -5,6 +5,7 @@
 use crate::orchestration::decision_tree::DecisionCursor;
 use crate::orchestration::role_adapters::SessionRef;
 use crate::orchestration::sandbox::EnforcementState;
+use crate::orchestration::types::{RecoveryOwner, WaitOwner, WaitReason, WakeDraft};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -82,13 +83,17 @@ pub enum NodeEvent {
     NormalTurnEnd,
     DeterministicCompleted,
     VerificationPassed,
+    HumanPause,
+    RequirementsChanged,
     Fail,
     Cancel,
     ExecutorLost,
+    ClaimBoardClaim,
+    HandoffRelease,
 }
 
 impl NodeEvent {
-    pub const ALL: [NodeEvent; 10] = [
+    pub const ALL: [NodeEvent; 14] = [
         NodeEvent::DependenciesSatisfied,
         NodeEvent::Activate,
         NodeEvent::Block,
@@ -96,9 +101,13 @@ impl NodeEvent {
         NodeEvent::NormalTurnEnd,
         NodeEvent::DeterministicCompleted,
         NodeEvent::VerificationPassed,
+        NodeEvent::HumanPause,
+        NodeEvent::RequirementsChanged,
         NodeEvent::Fail,
         NodeEvent::Cancel,
         NodeEvent::ExecutorLost,
+        NodeEvent::ClaimBoardClaim,
+        NodeEvent::HandoffRelease,
     ];
 
     pub fn name(self) -> &'static str {
@@ -110,9 +119,13 @@ impl NodeEvent {
             NodeEvent::NormalTurnEnd => "normal_turn_end",
             NodeEvent::DeterministicCompleted => "deterministic_completed",
             NodeEvent::VerificationPassed => "verification_passed",
+            NodeEvent::HumanPause => "human_pause",
+            NodeEvent::RequirementsChanged => "requirements_changed",
             NodeEvent::Fail => "fail",
             NodeEvent::Cancel => "cancel",
             NodeEvent::ExecutorLost => "executor_lost",
+            NodeEvent::ClaimBoardClaim => "claim_board_claim",
+            NodeEvent::HandoffRelease => "handoff_release",
         }
     }
 }
@@ -124,13 +137,103 @@ pub struct QueueReservation {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct NodeWaitInfo {
-    pub wait_reason: String,
-    pub wait_owner: String,
+    pub wait_cause: WaitReason,
+    pub wait_detail: String,
+    pub wait_owner: WaitOwner,
     pub release_event: String,
     pub return_point: String,
+    pub resume_state: ResumeState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_you_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeState {
+    Pending,
+    Ready,
+    Active,
+    Verifying,
+}
+
+impl ResumeState {
+    pub fn from_node_state(state: NodeState) -> Result<Self, RpcError> {
+        match state {
+            NodeState::Pending => Ok(Self::Pending),
+            NodeState::Ready => Ok(Self::Ready),
+            NodeState::Active => Ok(Self::Active),
+            NodeState::Verifying => Ok(Self::Verifying),
+            _ => Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("node state {} cannot enter Waiting", state.name()),
+                "resume only nodes in Pending, Ready, Active, or Verifying",
+            )),
+        }
+    }
+
+    pub fn node_state(self) -> NodeState {
+        match self {
+            Self::Pending => NodeState::Pending,
+            Self::Ready => NodeState::Ready,
+            Self::Active => NodeState::Active,
+            Self::Verifying => NodeState::Verifying,
+        }
+    }
+}
+
+impl NodeWaitInfo {
+    pub fn validate(&self) -> Result<(), RpcError> {
+        self.wait_owner.validate()?;
+        if self.release_event != "signal_ready" && self.release_event != "cancel" {
+            return Err(RpcError::invalid_params("release_event must be signal_ready or cancel"));
+        }
+        if self.return_point.trim().is_empty() {
+            return Err(RpcError::invalid_params("return_point must not be blank"));
+        }
+        let valid_owner = match self.wait_cause {
+            WaitReason::PausedByHuman => matches!(self.wait_owner, WaitOwner::Human(_)),
+            WaitReason::OrphanedObserved => matches!(self.wait_owner, WaitOwner::RecoveryOwner(_)),
+            WaitReason::NeedsAuthority
+            | WaitReason::DecisionPending
+            | WaitReason::NeedsInfo
+            | WaitReason::NeedsSignoff => {
+                matches!(self.wait_owner, WaitOwner::Human(_) | WaitOwner::Agent(_))
+            }
+        };
+        if !valid_owner {
+            return Err(RpcError::invalid_params(format!(
+                "wait_owner is not valid for wait_cause {}",
+                self.wait_cause.as_str()
+            )));
+        }
+        if self.wait_cause == WaitReason::OrphanedObserved && self.release_event != "cancel" {
+            return Err(RpcError::invalid_params("orphaned_observed waits release only by cancel"));
+        }
+        if self.wait_cause != WaitReason::OrphanedObserved && self.release_event == "cancel" {
+            return Err(RpcError::invalid_params("only orphaned_observed waits use release_event cancel"));
+        }
+        Ok(())
+    }
+
+    pub fn wait_id(&self, node_uuid: &str) -> String {
+        self.needs_you_id
+            .clone()
+            .unwrap_or_else(|| format!("wait:{node_uuid}:{}:{}", self.wait_cause.as_str(), self.return_point))
+    }
+
+    pub fn reason_label(&self) -> String {
+        if self.wait_detail.trim().is_empty() {
+            self.wait_cause.as_str().to_string()
+        } else {
+            format!("{}: {}", self.wait_cause.as_str(), self.wait_detail)
+        }
+    }
+
+    pub fn recovery_owner(value: RecoveryOwner) -> WaitOwner {
+        WaitOwner::RecoveryOwner(value)
+    }
 }
 
 /// Typed cause recorded when a Node enters `Waiting`.
@@ -341,10 +444,14 @@ pub struct NodeTransitionContext {
     pub actor_agent_uuid: Option<String>,
     pub queue_head_matches: bool,
     pub queue_entry_token_matches: bool,
+    pub claim_board_valid: bool,
     pub agent_ready_or_idle: bool,
     pub queue_membership_count: usize,
     pub wait_info: Option<NodeWaitInfo>,
     pub release_condition_revalidated: bool,
+    pub release_record_matches: bool,
+    pub cancel_outranks_resume: bool,
+    pub wake: Option<WakeDraft>,
     pub deterministic_receipt: Option<String>,
 }
 
@@ -371,6 +478,23 @@ pub fn transition_node(
         clear_wait: false,
         record_receipt: false,
     };
+    let block_from =
+        matches!(state, NodeState::Ready | NodeState::Active | NodeState::Verifying) && event == NodeEvent::Block;
+    let pause_from = matches!(state, NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Verifying)
+        && matches!(event, NodeEvent::HumanPause | NodeEvent::RequirementsChanged);
+    if block_from || pause_from {
+        let wait_info = ctx.wait_info.as_ref().ok_or_else(|| invalid_transition("node", state.name(), event.name()))?;
+        wait_info.validate()?;
+        if wait_info.resume_state.node_state() != state {
+            return Err(invalid_transition("node", state.name(), event.name()));
+        }
+        let is_pause_event = matches!(event, NodeEvent::HumanPause | NodeEvent::RequirementsChanged);
+        let is_pause_cause = matches!(wait_info.wait_cause, WaitReason::PausedByHuman);
+        if is_pause_event != is_pause_cause {
+            return Err(invalid_transition("node", state.name(), event.name()));
+        }
+        return Ok(stay(NodeState::Waiting));
+    }
     match (state, event) {
         (NodeState::Pending, NodeEvent::DependenciesSatisfied) => Ok(stay(NodeState::Ready)),
         (NodeState::Pending, NodeEvent::Cancel) => Ok(stay(NodeState::Cancelled)),
@@ -393,12 +517,6 @@ pub fn transition_node(
                 emit_remove_queued_node: ctx.queue_membership_count == 1,
                 ..stay(NodeState::Cancelled)
             })
-        }
-        (NodeState::Active, NodeEvent::Block) => {
-            if ctx.wait_info.is_none() {
-                return Err(invalid_transition("node", state.name(), event.name()));
-            }
-            Ok(stay(NodeState::Waiting))
         }
         (NodeState::Active, NodeEvent::NormalTurnEnd) => Ok(stay(NodeState::Verifying)),
         (NodeState::Active, NodeEvent::DeterministicCompleted) => {
@@ -423,12 +541,27 @@ pub fn transition_node(
             }
             Ok(NodeTransition { next_state: NodeState::Ready, increment_attempt: true, ..stay(NodeState::Ready) })
         }
-        (NodeState::Waiting, NodeEvent::SignalReady) => {
-            if !ctx.release_condition_revalidated {
+        (NodeState::Active, NodeEvent::HandoffRelease) => Ok(stay(NodeState::Ready)),
+        (NodeState::Ready, NodeEvent::ClaimBoardClaim) => {
+            if !ctx.claim_board_valid {
                 return Err(invalid_transition("node", state.name(), event.name()));
             }
-            Ok(NodeTransition { next_state: NodeState::Active, clear_wait: true, ..stay(NodeState::Active) })
+            Ok(stay(NodeState::Ready))
         }
+        (NodeState::Waiting, NodeEvent::SignalReady) => {
+            if !ctx.release_condition_revalidated || !ctx.release_record_matches || ctx.cancel_outranks_resume {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            let resume =
+                ctx.wait_info.as_ref().ok_or_else(|| invalid_transition("node", state.name(), event.name()))?;
+            resume.validate()?;
+            if resume.release_event != "signal_ready" || resume.wait_cause == WaitReason::OrphanedObserved {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            let next = resume.resume_state.node_state();
+            Ok(NodeTransition { next_state: next, clear_wait: true, ..stay(next) })
+        }
+        (NodeState::Waiting, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) => Ok(stay(NodeState::Waiting)),
         (NodeState::Waiting, NodeEvent::Cancel) => Ok(NodeTransition {
             next_state: NodeState::Cancelled,
             emit_head_ended: true,
@@ -505,19 +638,33 @@ pub fn apply_node_event(
             "route VerificationPassed to an independent principal with matching grant",
         ));
     }
-    if row.decision_cursor.is_some() && !matches!(event, NodeEvent::Cancel | NodeEvent::Fail) {
-        return Err(RpcError::new(
-            KIND_DECISION_PENDING,
-            format!("node {} has an unresolved decision cursor and cannot apply event {}", row.node_uuid, event.name()),
-            "answer the current decision question or wait for its exit before advancing the node",
-        ));
+    reject_unresolved_decision_cursor(row, event)?;
+    if row.state == NodeState::Waiting && matches!(event, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) {
+        let wait_info = row.wait.as_ref().ok_or_else(|| invalid_transition("node", row.state.name(), event.name()))?;
+        wait_info.validate()?;
+        return Ok(NodeTransition {
+            next_state: NodeState::Waiting,
+            increment_attempt: false,
+            emit_head_ended: false,
+            emit_remove_queued_node: false,
+            clear_wait: false,
+            record_receipt: false,
+        });
     }
-    let tr = transition_node(row.state, event, ctx)?;
+    let effective_ctx = if row.state == NodeState::Waiting && event == NodeEvent::SignalReady && ctx.wait_info.is_none()
+    {
+        let mut owned = ctx.clone();
+        owned.wait_info = row.wait.clone();
+        Some(owned)
+    } else {
+        None
+    };
+    let tr = transition_node(row.state, event, effective_ctx.as_ref().unwrap_or(ctx))?;
     row.state = tr.next_state;
     if tr.increment_attempt {
         row.attempt = row.attempt.saturating_add(1);
     }
-    if event == NodeEvent::Block {
+    if matches!(event, NodeEvent::Block | NodeEvent::HumanPause | NodeEvent::RequirementsChanged) {
         row.wait = ctx.wait_info.clone();
     } else if tr.clear_wait || event == NodeEvent::Cancel {
         row.wait = None;
@@ -530,6 +677,17 @@ pub fn apply_node_event(
     }
     row.revision = row.revision.saturating_add(1);
     Ok(tr)
+}
+
+pub(crate) fn reject_unresolved_decision_cursor(row: &NodeRow, event: NodeEvent) -> Result<(), RpcError> {
+    if row.decision_cursor.is_some() && !matches!(event, NodeEvent::Cancel | NodeEvent::Fail) {
+        return Err(RpcError::new(
+            KIND_DECISION_PENDING,
+            format!("node {} has an unresolved decision cursor and cannot apply event {}", row.node_uuid, event.name()),
+            "answer the current decision question or wait for its exit before advancing the node",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

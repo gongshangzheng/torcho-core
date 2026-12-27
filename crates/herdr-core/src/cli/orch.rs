@@ -81,6 +81,11 @@ enum Cmd {
         #[command(subcommand)]
         action: super::core_sm::DecisionCmd,
     },
+    /// Node attention: pause, requirements-changed, scope confirmation, and resume with typed owners.
+    Node {
+        #[command(subcommand)]
+        action: super::core_sm::NodeCmd,
+    },
     /// Mode-bound Groups: create, claim_board affinity claim, owner-only wake, message send, and board reads.
     Group {
         #[command(subcommand)]
@@ -933,6 +938,7 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
             HandoffCmd::Cancel(p) => one(&paths, "handoff.cancel", to(&p))?,
         },
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
+        Cmd::Node { action } => super::core_sm::run_node(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
         Cmd::File { action } => return Ok((file::run_file(&paths, action)?, 0)),
         Cmd::Agent { action } => super::agent::run(&paths, action)?,

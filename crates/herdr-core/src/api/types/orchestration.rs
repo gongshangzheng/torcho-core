@@ -236,6 +236,12 @@ pub struct RunView {
     pub claim: Option<crate::orchestration::run::ClaimSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub park_reason: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wake_payloads: Vec<crate::orchestration::types::WakePayload>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_records: Vec<crate::orchestration::types::ReleaseRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pause_records: Vec<crate::orchestration::types::PauseRecord>,
     pub report_status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_location: Option<String>,
@@ -1395,12 +1401,14 @@ pub struct BarrierClearResult {
 
 mod authority_role;
 mod handoff_decision;
+mod node_attention;
 mod shared_scope;
 mod swarm;
 mod worktree_file;
 
 pub use authority_role::*;
 pub use handoff_decision::*;
+pub use node_attention::*;
 pub use shared_scope::*;
 pub use swarm::*;
 pub use worktree_file::*;

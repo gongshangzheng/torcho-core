@@ -506,7 +506,7 @@ impl CoreStore {
         }
         let mut requester_node = self.state.nodes.get(&req.node_uuid).ok_or_else(|| not_found("node", &req.node_uuid))?.clone();
 
-        let (owner_label, queued_decision_node, decision_insert) = match req.approver_agent_uuid.as_deref() {
+        let (wait_owner, queued_decision_node, decision_insert) = match req.approver_agent_uuid.as_deref() {
             Some(approver_id) => {
                 if approver_id == req.requester_agent_uuid {
                     return Err(RpcError::new(
@@ -520,7 +520,11 @@ impl CoreStore {
                     if !self.state.nodes.contains_key(&existing_wait_node) {
                         return Err(not_found("node", &existing_wait_node));
                     }
-                    (format!("agent:{approver_id}"), Some(existing_wait_node), None)
+                    (
+                        crate::orchestration::types::WaitOwner::Agent(approver_id.to_string()),
+                        Some(existing_wait_node),
+                        None,
+                    )
                 } else {
                     transition_agent(
                         approver.state,
@@ -554,17 +558,42 @@ impl CoreStore {
                         expected_attempt: 0,
                     });
                     approver.revision = approver.revision.saturating_add(1);
-                    (format!("agent:{approver_id}"), Some(decision_uuid), Some((decision_node, approver)))
+                    (
+                        crate::orchestration::types::WaitOwner::Agent(approver_id.to_string()),
+                        Some(decision_uuid),
+                        Some((decision_node, approver)),
+                    )
                 }
             }
-            None => ("human:owner".into(), None, None),
+            None => (crate::orchestration::types::WaitOwner::Human("owner".into()), None, None),
         };
 
+        let resume_state = match requester_node.state {
+            NodeState::Active => crate::orchestration::core_sm::ResumeState::Active,
+            NodeState::Waiting => requester_node
+                .wait
+                .as_ref()
+                .map(|wait| wait.resume_state)
+                .unwrap_or(crate::orchestration::core_sm::ResumeState::Active),
+            _ => {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!(
+                        "node {} cannot request write-scope extension from state {}",
+                        req.node_uuid,
+                        requester_node.state.name()
+                    ),
+                    "submit write-scope requests only from an Active or Waiting task node",
+                ));
+            }
+        };
         let wait_info = NodeWaitInfo {
-            wait_reason: "needs_authority".into(),
-            wait_owner: owner_label,
-            release_event: "write_scope_decision".into(),
+            wait_cause: crate::orchestration::types::WaitReason::NeedsAuthority,
+            wait_detail: format!("write-scope request {} awaits a decision", req.request_id),
+            wait_owner,
+            release_event: "signal_ready".into(),
             return_point: format!("write_scope_request:{}", req.request_id),
+            resume_state,
             needs_you_id: None,
         };
         if requester_node.state == NodeState::Active {
@@ -574,18 +603,14 @@ impl CoreStore {
                 &NodeTransitionContext { wait_info: Some(wait_info.clone()), ..Default::default() },
             )?;
             requester_node.state = tr.next_state;
-            requester_node.wait = Some(wait_info);
+            requester_node.wait = Some(wait_info.clone());
             requester_node.revision = requester_node.revision.saturating_add(1);
         } else if requester_node.state == NodeState::Waiting {
-            requester_node.wait = Some(wait_info);
+            wait_info.validate()?;
+            requester_node.wait = Some(wait_info.clone());
             requester_node.revision = requester_node.revision.saturating_add(1);
-        } else {
-            return Err(RpcError::new(
-                KIND_INVALID_TRANSITION,
-                format!("node {} cannot request write-scope extension from state {}", req.node_uuid, requester_node.state.name()),
-                "submit write-scope requests only from an Active or Waiting task node",
-            ));
         }
+        self.record_wake(&requester_node, &wait_info, None, crate::runtime::now_ms())?;
 
         let record = super::session_scope::WriteScopeRequestRecord {
             request_id: req.request_id,

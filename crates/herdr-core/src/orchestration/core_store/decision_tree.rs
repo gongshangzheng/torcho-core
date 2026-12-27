@@ -5,12 +5,13 @@
 use super::{CoreStore, KIND_RECOVERY_REQUIRED, not_found};
 use crate::orchestration::authority::Principal;
 use crate::orchestration::core_sm::{
-    KIND_INVALID_TRANSITION, NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, apply_node_event,
-    transition_handoff_release,
+    KIND_INVALID_TRANSITION, NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, ResumeState,
+    apply_node_event, transition_handoff_release,
 };
 use crate::orchestration::decision_tree::{
     AdvanceOutcome, DecisionCursor, DecisionPathOutcome, DecisionTree, LeafAction,
 };
+use crate::orchestration::types::{ReleaseKind, ReleaseRecord, WaitOwner, WaitReason};
 use crate::rpc::RpcError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,15 +44,8 @@ pub struct DecisionTickOutcome {
     pub chosen_path: Vec<String>,
 }
 
-fn principal_label(principal: &Principal) -> String {
-    match principal {
-        Principal::Human(id) => format!("human:{id}"),
-        Principal::Agent(id) => format!("agent:{id}"),
-    }
-}
-
 fn pending_reason(tree_id: &str, question_id: &str) -> String {
-    format!("decision_pending: {tree_id}/{question_id}")
+    format!("{tree_id}/{question_id}")
 }
 
 fn decision_return_point(tree_id: &str, chosen_path: &[String]) -> String {
@@ -125,10 +119,12 @@ impl CoreStore {
         };
         let needs_you_id = self.allocate_needs_you_id();
         let wait = NodeWaitInfo {
-            wait_reason: pending_reason(&cursor.tree_id, &cursor.current_question_id),
-            wait_owner: principal_label(wait_owner),
+            wait_cause: WaitReason::DecisionPending,
+            wait_detail: pending_reason(&cursor.tree_id, &cursor.current_question_id),
+            wait_owner: WaitOwner::from_principal(wait_owner),
             release_event: "signal_ready".to_string(),
             return_point: "decision_tree".to_string(),
+            resume_state: ResumeState::Active,
             needs_you_id: Some(needs_you_id),
         };
         apply_node_event(
@@ -142,12 +138,15 @@ impl CoreStore {
                 let chosen_path = cursor.chosen_path.clone();
                 let pending_hint = Some(tree.pending_hint(&cursor));
                 node.decision_cursor = Some(cursor.clone());
+                if let Some(wait) = node.wait.as_ref() {
+                    self.record_wake(&node, wait, None, now_ms)?;
+                }
                 DecisionAnswerReceipt { cursor: Some(cursor), chosen_path, leaf_action: None, pending_hint }
             }
             DecisionPathOutcome::Leaf { cursor, action } => {
                 node.revision = node.revision.saturating_add(cursor.chosen_path.len().saturating_sub(1) as u64);
                 node.decision_cursor = Some(cursor.clone());
-                self.apply_decision_exit(&mut node, &cursor, action, "escalate")?;
+                self.apply_decision_exit(&mut node, &cursor, action, "escalate", now_ms)?;
                 DecisionAnswerReceipt {
                     cursor: None,
                     chosen_path: cursor.chosen_path,
@@ -177,19 +176,29 @@ impl CoreStore {
             .ok_or_else(|| decision_recovery(format!("node {node_uuid} cursor references unknown tree {:?}", cursor.tree_id)))?;
         match tree.advance(&mut cursor, slug, now_ms)? {
             AdvanceOutcome::Question => {
-                let wait = node.wait.as_mut().ok_or_else(|| {
-                    decision_recovery(format!("node {node_uuid} cursor node has no wait record"))
-                })?;
-                wait.wait_reason = pending_reason(&cursor.tree_id, &cursor.current_question_id);
+                let wait = node
+                    .wait
+                    .as_mut()
+                    .ok_or_else(|| decision_recovery(format!("node {node_uuid} cursor node has no wait record")))?;
+                if wait.wait_cause != WaitReason::DecisionPending {
+                    return Err(decision_recovery(format!(
+                        "node {node_uuid} cursor wait has cause {}, expected decision_pending",
+                        wait.wait_cause.as_str()
+                    )));
+                }
+                wait.wait_detail = pending_reason(&cursor.tree_id, &cursor.current_question_id);
                 node.decision_cursor = Some(cursor.clone());
                 node.revision = node.revision.saturating_add(1);
+                if let Some(wait) = node.wait.as_ref() {
+                    self.record_wake(&node, wait, None, now_ms)?;
+                }
                 let pending_hint = tree.pending_hint(&cursor);
                 let chosen_path = cursor.chosen_path.clone();
                 self.state.nodes.insert(node.node_uuid.clone(), node);
                 Ok(DecisionAnswerReceipt { cursor: Some(cursor), chosen_path, leaf_action: None, pending_hint: Some(pending_hint) })
             }
             AdvanceOutcome::Leaf(action) => {
-                self.apply_decision_exit(&mut node, &cursor, action, reason.unwrap_or("escalate"))?;
+                self.apply_decision_exit(&mut node, &cursor, action, reason.unwrap_or("escalate"), now_ms)?;
                 self.state.nodes.insert(node.node_uuid.clone(), node);
                 Ok(DecisionAnswerReceipt {
                     cursor: None,
@@ -221,19 +230,21 @@ impl CoreStore {
             )));
         }
         let return_point = decision_return_point(&cursor.tree_id, &cursor.chosen_path);
-        let needs_you_id = node
-            .wait
-            .as_ref()
-            .and_then(|w| w.needs_you_id.clone())
-            .unwrap_or_else(|| self.allocate_needs_you_id());
+        let needs_you_id =
+            node.wait.as_ref().and_then(|w| w.needs_you_id.clone()).unwrap_or_else(|| self.allocate_needs_you_id());
+        let resume_state = node.wait.as_ref().map(|w| w.resume_state).unwrap_or(ResumeState::Active);
         node.decision_cursor = None;
-        node.wait = Some(NodeWaitInfo {
-            wait_reason: format!("needs_authority: {reason}"),
-            wait_owner: principal_label(wait_owner),
+        let wait = NodeWaitInfo {
+            wait_cause: WaitReason::NeedsAuthority,
+            wait_detail: reason.to_string(),
+            wait_owner: WaitOwner::from_principal(wait_owner),
             release_event: "signal_ready".to_string(),
             return_point: return_point.clone(),
+            resume_state,
             needs_you_id: Some(needs_you_id.clone()),
-        });
+        };
+        self.record_wake(&node, &wait, None, crate::runtime::now_ms())?;
+        node.wait = Some(wait);
         node.revision = node.revision.saturating_add(1);
         self.state.nodes.insert(node.node_uuid.clone(), node);
         Ok(DecisionEscalation {
@@ -262,7 +273,7 @@ impl CoreStore {
         let mut outcomes = Vec::new();
         for (node_uuid, cursor, action) in due {
             let mut node = self.state.nodes.get(&node_uuid).cloned().ok_or_else(|| not_found("node", &node_uuid))?;
-            self.apply_decision_exit(&mut node, &cursor, action, "timeout")?;
+            self.apply_decision_exit(&mut node, &cursor, action, "timeout", now_ms)?;
             self.state.nodes.insert(node_uuid.clone(), node);
             outcomes.push(DecisionTickOutcome { node_uuid, action, chosen_path: cursor.chosen_path });
         }
@@ -314,23 +325,55 @@ impl CoreStore {
         cursor: &DecisionCursor,
         action: LeafAction,
         reason: &str,
+        now_ms: u64,
     ) -> Result<(), RpcError> {
+        let released_wait = node.wait.clone();
         match action {
             LeafAction::Continue => {
                 node.decision_cursor = None;
                 apply_node_event(
                     node,
                     NodeEvent::SignalReady,
-                    &NodeTransitionContext { release_condition_revalidated: true, ..Default::default() },
+                    &NodeTransitionContext {
+                        release_condition_revalidated: true,
+                        release_record_matches: true,
+                        ..Default::default()
+                    },
                 )?;
+                if let Some(wait) = released_wait {
+                    self.push_release_record(
+                        node.node_uuid.clone(),
+                        ReleaseRecord {
+                            event: ReleaseKind::Resumed,
+                            principal: wait.wait_owner.clone(),
+                            wait_id: wait.wait_id(&node.node_uuid),
+                            recorded_ms: now_ms,
+                        },
+                    );
+                }
             }
             LeafAction::Replan => {
                 node.decision_cursor = None;
                 apply_node_event(
                     node,
                     NodeEvent::SignalReady,
-                    &NodeTransitionContext { release_condition_revalidated: true, ..Default::default() },
+                    &NodeTransitionContext {
+                        release_condition_revalidated: true,
+                        release_record_matches: true,
+                        ..Default::default()
+                    },
                 )?;
+                if let Some(wait) = released_wait {
+                    self.push_release_record(
+                        node.node_uuid.clone(),
+                        ReleaseRecord {
+                            event: ReleaseKind::Resumed,
+                            principal: wait.wait_owner.clone(),
+                            wait_id: wait.wait_id(&node.node_uuid),
+                            recorded_ms: now_ms,
+                        },
+                    );
+                }
                 let tr = transition_handoff_release(node.state)?;
                 node.state = tr.next_state;
                 node.revision = node.revision.saturating_add(1);
@@ -350,14 +393,19 @@ impl CoreStore {
                     .as_ref()
                     .and_then(|w| w.needs_you_id.clone())
                     .unwrap_or_else(|| self.allocate_needs_you_id());
+                let resume_state = node.wait.as_ref().map(|w| w.resume_state).unwrap_or(ResumeState::Active);
                 node.decision_cursor = None;
-                node.wait = Some(NodeWaitInfo {
-                    wait_reason: format!("needs_authority: {reason}"),
+                let wait = NodeWaitInfo {
+                    wait_cause: WaitReason::NeedsAuthority,
+                    wait_detail: reason.to_string(),
                     wait_owner,
                     release_event: "signal_ready".to_string(),
                     return_point: decision_return_point(&cursor.tree_id, &cursor.chosen_path),
+                    resume_state,
                     needs_you_id: Some(needs_you_id),
-                });
+                };
+                self.record_wake(node, &wait, None, now_ms)?;
+                node.wait = Some(wait);
                 node.revision = node.revision.saturating_add(1);
             }
         }

@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Code-only phase. Typed WaitReason, WaitOwner, and ResumeState fields, HumanPause and RequirementsChanged transitions, node pause/resume API and CLI, and wake, release, and pause records are implemented in the working tree. Cargo build/check/test and OpenRPC schema regeneration were intentionally not run, so every task remains TODO until serial Cargo validation and independent review pass.
 
 * TODO Replace free-form Node wait fields with typed WaitReason, WaitOwner, and ResumeState
 :PROPERTIES:

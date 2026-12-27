@@ -37,6 +37,20 @@ pub(super) fn node(id: &str, state: NodeState) -> NodeRow {
     }
 }
 
+pub(super) fn waiting_node(id: &str) -> NodeRow {
+    let mut row = node(id, NodeState::Waiting);
+    row.wait = Some(crate::orchestration::core_sm::NodeWaitInfo {
+        wait_cause: crate::orchestration::types::WaitReason::NeedsAuthority,
+        wait_detail: "test wait".into(),
+        wait_owner: crate::orchestration::types::WaitOwner::Human("owner".into()),
+        release_event: "signal_ready".into(),
+        return_point: "test".into(),
+        resume_state: crate::orchestration::core_sm::ResumeState::Active,
+        needs_you_id: None,
+    });
+    row
+}
+
 pub(super) fn agent(id: &str, state: AgentState, parent: Option<&str>, worktree: Option<&str>) -> AgentRow {
     AgentRow {
         agent_uuid: id.into(),
@@ -1195,7 +1209,7 @@ fn write_scope_requests_persist_round_trip_preserve_pending_on_conflict_and_vali
     let dir = scratch("write-scope-v5");
     let mut store = CoreStore::empty();
     store.insert_agent(agent("a1", AgentState::Active, None, Some("wt-1"))).unwrap();
-    store.insert_node(node("n1", NodeState::Waiting)).unwrap();
+    store.insert_node(waiting_node("n1")).unwrap();
     store.insert_node(node("dec-1", NodeState::Ready)).unwrap();
 
     let req = WriteScopeRequestRecord {
@@ -1294,7 +1308,7 @@ fn write_scope_requests_persist_round_trip_preserve_pending_on_conflict_and_vali
     let bad_path_state = CoreStateFile {
         format_version: FORMAT_VERSION,
         agents: BTreeMap::from([("a1".into(), agent("a1", AgentState::Active, None, Some("wt-1")))]),
-        nodes: BTreeMap::from([("n1".into(), node("n1", NodeState::Waiting))]),
+        nodes: BTreeMap::from([("n1".into(), waiting_node("n1"))]),
         write_scope_requests: BTreeMap::from([(
             "wsr-bad".into(),
             WriteScopeRequestRecord {

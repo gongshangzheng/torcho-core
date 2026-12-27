@@ -1,12 +1,13 @@
 //! Daemon finish hook driving `core_sm::NodeState` transitions directly from
 //! observed PTY exit facts. No 9-state or `ParkKind` logic remains.
 
-use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
+use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo, ResumeState};
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::{self, TerminalObservation};
 use crate::orchestration::run::{ParkCause, Run, Survival, VerifyRecord};
+use crate::orchestration::types::{RecoveryOwner, WaitOwner, WaitReason};
 use crate::orchestration::verify_state;
 use crate::orchestration::workspace::Table as WorkspaceTable;
 use crate::rpc::RpcError;
@@ -73,10 +74,16 @@ pub fn observe_finish_in(
                     _ => "observed exit".to_string(),
                 };
                 let wait_info = NodeWaitInfo {
-                    wait_reason: format!("orphaned_observed: parent exited and child finished with {exit_desc}"),
-                    wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "parent".into()),
+                    wait_cause: WaitReason::OrphanedObserved,
+                    wait_detail: format!("parent exited and child finished with {exit_desc}"),
+                    wait_owner: WaitOwner::RecoveryOwner(if record.parent_terminal.is_some() {
+                        RecoveryOwner::Parent
+                    } else {
+                        RecoveryOwner::Authority
+                    }),
                     release_event: "cancel".into(),
                     return_point: "orphan_converge".into(),
+                    resume_state: ResumeState::Active,
                     needs_you_id: None,
                 };
                 let observed = Observed::with_wait(now_ms, wait_info, ParkCause::OrphanedObserved);
@@ -96,13 +103,15 @@ pub fn observe_finish_in(
                 chain.steps.iter().filter(|step| step.state == crate::orchestration::run::StepState::Verified).count();
             let remaining = chain.steps.get(chain.current).map(|step| step.task.leaf.clone()).unwrap_or_default();
             let wait_info = NodeWaitInfo {
-                wait_reason: format!(
-                    "needs_authority: chain_incomplete: program exited after {verified} of {} steps verified; remaining step {remaining}",
+                wait_cause: WaitReason::NeedsAuthority,
+                wait_detail: format!(
+                    "chain_incomplete: program exited after {verified} of {} steps verified; remaining step {remaining}",
                     chain.steps.len()
                 ),
-                wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
+                wait_owner: runs.wait_owner_for_parent(&record),
                 release_event: "signal_ready".into(),
                 return_point: "chain".into(),
+                resume_state: ResumeState::Active,
                 needs_you_id: None,
             };
             let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);
@@ -128,13 +137,15 @@ pub fn observe_finish_in(
             _ => String::new(),
         };
         let wait_info = NodeWaitInfo {
-            wait_reason: format!(
-                "needs_authority: killed: terminal {} was killed before a normal exit with {exit_desc}{chain_detail}",
+            wait_cause: WaitReason::NeedsAuthority,
+            wait_detail: format!(
+                "killed: terminal {} was killed before a normal exit with {exit_desc}{chain_detail}",
                 terminal.address
             ),
-            wait_owner: record.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
+            wait_owner: runs.wait_owner_for_parent(&record),
             release_event: "signal_ready".into(),
             return_point: "execute".into(),
+            resume_state: ResumeState::Active,
             needs_you_id: None,
         };
         let observed = Observed::with_wait(now_ms, wait_info, ParkCause::Other);

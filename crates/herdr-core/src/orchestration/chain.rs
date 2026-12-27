@@ -3,11 +3,12 @@
 //! recorded evidence. It never skips a failed step and never kills a completed
 //! chain; the coordinator explicitly kills the retained terminal.
 
-use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo};
+use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo, ResumeState};
 use crate::orchestration::report::{self, DeclaredCommand};
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict::AcceptanceOutcome;
 use crate::orchestration::run::{ChainStep, Evidence, ParkCause, Run, StepState};
+use crate::orchestration::types::WaitReason;
 use crate::runtime::{Core, State};
 use std::path::Path;
 use std::sync::Arc;
@@ -116,11 +117,14 @@ fn commit_record(core: &Core, st: &mut State, record: Run) -> bool {
 fn park_next(core: &Core, st: &mut State, next: Run, detail: String, cause: ParkCause, now_ms: u64) -> bool {
     let run_id = next.run_id.clone();
     let attempt = next.attempt;
+    let wait_owner = st.orchestration.core.wait_owner_for_parent(&next);
     let wait_info = NodeWaitInfo {
-        wait_reason: format!("needs_authority: {detail}"),
-        wait_owner: next.parent_terminal.clone().unwrap_or_else(|| "authority".into()),
+        wait_cause: WaitReason::NeedsAuthority,
+        wait_detail: detail,
+        wait_owner,
         release_event: "signal_ready".into(),
         return_point: "chain".into(),
+        resume_state: ResumeState::Active,
         needs_you_id: None,
     };
     let observed = Observed::with_wait(now_ms, wait_info, cause);

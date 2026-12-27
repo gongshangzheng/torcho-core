@@ -3,8 +3,14 @@ use super::*;
 #[test]
 fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
     assert_eq!(NodeState::ALL.len(), 8);
-    assert_eq!(NodeEvent::ALL.len(), 10);
+    assert_eq!(NodeEvent::ALL.len(), 14);
     let default_ctx = NodeTransitionContext::default();
+    let resume_state = |state| match state {
+        NodeState::Pending => ResumeState::Pending,
+        NodeState::Ready => ResumeState::Ready,
+        NodeState::Verifying => ResumeState::Verifying,
+        _ => ResumeState::Active,
+    };
     let mut allowed = 0;
     for state in NodeState::ALL {
         for event in NodeEvent::ALL {
@@ -16,12 +22,34 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
                     queue_membership_count: 1,
                     ..default_ctx.clone()
                 },
-                (NodeState::Active, NodeEvent::Block) => NodeTransitionContext {
+                (NodeState::Ready, NodeEvent::ClaimBoardClaim) => {
+                    NodeTransitionContext { claim_board_valid: true, ..default_ctx.clone() }
+                }
+                (NodeState::Ready | NodeState::Active | NodeState::Verifying, NodeEvent::Block) => {
+                    NodeTransitionContext {
+                        wait_info: Some(NodeWaitInfo {
+                            wait_cause: WaitReason::NeedsAuthority,
+                            wait_detail: "approval".into(),
+                            wait_owner: WaitOwner::Agent("owner".into()),
+                            release_event: "signal_ready".into(),
+                            return_point: "merge".into(),
+                            resume_state: resume_state(state),
+                            needs_you_id: None,
+                        }),
+                        ..default_ctx.clone()
+                    }
+                }
+                (
+                    NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Verifying,
+                    NodeEvent::HumanPause | NodeEvent::RequirementsChanged,
+                ) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {
-                        wait_reason: "needs_authority".into(),
-                        wait_owner: "agent:owner".into(),
+                        wait_cause: WaitReason::PausedByHuman,
+                        wait_detail: "paused".into(),
+                        wait_owner: WaitOwner::Human("owner".into()),
                         release_event: "signal_ready".into(),
-                        return_point: "merge".into(),
+                        return_point: "pause".into(),
+                        resume_state: resume_state(state),
                         needs_you_id: None,
                     }),
                     ..default_ctx.clone()
@@ -32,9 +60,20 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
                 (NodeState::Active, NodeEvent::ExecutorLost) => {
                     NodeTransitionContext { queue_entry_token_matches: true, ..default_ctx.clone() }
                 }
-                (NodeState::Waiting, NodeEvent::SignalReady) => {
-                    NodeTransitionContext { release_condition_revalidated: true, ..default_ctx.clone() }
-                }
+                (NodeState::Waiting, NodeEvent::SignalReady) => NodeTransitionContext {
+                    wait_info: Some(NodeWaitInfo {
+                        wait_cause: WaitReason::NeedsAuthority,
+                        wait_detail: "approval".into(),
+                        wait_owner: WaitOwner::Agent("owner".into()),
+                        release_event: "signal_ready".into(),
+                        return_point: "merge".into(),
+                        resume_state: ResumeState::Active,
+                        needs_you_id: None,
+                    }),
+                    release_condition_revalidated: true,
+                    release_record_matches: true,
+                    ..default_ctx.clone()
+                },
                 (NodeState::Verifying, NodeEvent::VerificationPassed) => {
                     NodeTransitionContext { actor_agent_uuid: Some("verifier-1".into()), ..default_ctx.clone() }
                 }
@@ -46,7 +85,7 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
             }
         }
     }
-    assert_eq!(allowed, 15);
+    assert_eq!(allowed, 29);
 
     // Waiting rejects DeterministicCompleted; Active rejects VerificationPassed directly.
     assert_eq!(
@@ -368,10 +407,12 @@ fn waiting_decision_row() -> NodeRow {
         attempt: 1,
         queue_reservation: None,
         wait: Some(NodeWaitInfo {
-            wait_reason: "decision_pending: triage/q1".into(),
-            wait_owner: "human:owner-1".into(),
+            wait_cause: WaitReason::DecisionPending,
+            wait_detail: "triage/q1".into(),
+            wait_owner: WaitOwner::Human("owner-1".into()),
             release_event: "signal_ready".into(),
             return_point: "decision_tree".into(),
+            resume_state: ResumeState::Active,
             needs_you_id: Some("needs-you-1".into()),
         }),
         park_cause: None,

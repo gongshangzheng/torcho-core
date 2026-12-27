@@ -313,7 +313,7 @@ pub(in crate::api) async fn run_wait(core: Ctx<'_>, p: RunWaitParams) -> Result<
                 let wait = st.orchestration.core.run_wait(&record);
                 let wait_reason = match &decision_pending {
                     Some(pending) => Some(format!("decision_pending: {}/{}", pending.tree_id, pending.question_id)),
-                    None => wait.map(|wait| wait.wait_reason.clone()),
+                    None => wait.map(|wait| wait.reason_label()),
                 };
                 return Ok(RunWaitResult {
                     chain_progress: super::chain_progress_view(&record),

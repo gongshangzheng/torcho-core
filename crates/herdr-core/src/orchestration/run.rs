@@ -574,10 +574,12 @@ fn test_install_run(
     checked: bool,
 ) {
     let wait = (state == NodeState::Waiting).then(|| crate::orchestration::core_sm::NodeWaitInfo {
-        wait_reason: "needs_authority: test".into(),
-        wait_owner: "owner".into(),
+        wait_cause: crate::orchestration::types::WaitReason::NeedsAuthority,
+        wait_detail: "test".into(),
+        wait_owner: crate::orchestration::types::WaitOwner::Human("owner".into()),
         release_event: "signal_ready".into(),
         return_point: "test".into(),
+        resume_state: crate::orchestration::core_sm::ResumeState::Active,
         needs_you_id: None,
     });
     let park = (state == NodeState::Waiting).then_some(ParkCause::Other);
