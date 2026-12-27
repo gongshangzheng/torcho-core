@@ -789,7 +789,9 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
                         human.push_str(&format!(" · {count} files differ from merge base"));
                     }
                 }
-                if candidates.is_empty() {
+                if target["independent_acceptance"].as_bool() == Some(true) {
+                    human.push_str(" must open new (independent acceptance or blind review)");
+                } else if candidates.is_empty() {
                     human.push_str(" none eligible");
                 } else {
                     human.push_str("\nConfirm a candidate before dispatching with --to <handle>.");
