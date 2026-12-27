@@ -84,7 +84,7 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   `Verifier`/custom grants, else uses `Run.work_role`, batch `effective.role`,
   or `torcho.role`. Piped/`--json` returns compact `{agents, hidden?}`.
   `--workspace`, `--parent`, and `--run` append only those fields using
-  handles/names. No `--full` or `agent list` alias; `hc` has no `agent`.
+  handles/names. No `--full` or `agent list` alias; use `torcho agent ls` (the `hc` transport has no `agent` command).
 - `torcho role self` inside a run terminal reports effective grants, work role,
   role contract, and the checkout command for re-checking (capability only;
   labels/prompts are display data).
