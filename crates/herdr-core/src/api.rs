@@ -380,6 +380,27 @@ methods! { Ctx<'_>;
     "handoff.cancel" => orchestration::handoff_cancel, HandoffCancelParams => crate::orchestration::core_store::HandoffTransaction,
         "Cancel a requested handoff before source exit or release. Requires coordinator credentials.",
         errors ["role_denied", "not_found", "invalid_transition", "internal"];
+    "dispatch.shared_admit" => orchestration::dispatch_shared_admit, DispatchSharedAdmitParams => DispatchSharedAdmitResult,
+        "Atomically admit tasks onto a shared Worktree generation with task write-domain exclusion, explicit --force pair authorization, and once-only overlap notifications. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "workspace_mismatch", "write_domain_held", "reservation_conflict", "revision_conflict", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "dispatch.release_claim" => orchestration::dispatch_release_claim, DispatchReleaseClaimParams => DispatchReleaseClaimResult,
+        "Release a task write-domain claim only when stop is confirmed, retaining unconfirmed claims marked unknown and emitting once-only steer release notifications. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "recovery_required", "internal"];
+    "authority.write_scope_request" => orchestration::authority_write_scope_request, WriteScopeRequestSubmitParams => WriteScopeRequestSubmitResult,
+        "Persist a task-scoped write extension request, park the requesting Node in Waiting(needs_authority), and queue at most one durable decision Node for an eligible Agent approver. Requires coordinator credentials.",
+        errors ["role_denied", "permission_denied", "not_found", "workspace_mismatch", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "authority.write_scope_approve" => orchestration::authority_write_scope_approve, WriteScopeRequestApproveParams => WriteScopeRequestApproveResult,
+        "Evaluate write conflicts for a pending WriteScopeRequest and move Pending to Applying when disjoint or authorized with --force. Plain conflicts leave the request Pending. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "workspace_mismatch", "write_domain_held", "revision_conflict", "invalid_transition", "recovery_required", "internal"];
+    "authority.write_scope_confirm" => orchestration::authority_write_scope_confirm, WriteScopeRequestConfirmParams => WriteScopeRequestConfirmResult,
+        "Confirm sandbox enforcement for an Applying WriteScopeRequest, merge the task-scoped delta, bump scope_version, and emit once-only steer overlap notifications. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "revision_conflict", "invalid_transition", "recovery_required", "internal"];
+    "authority.write_scope_refuse" => orchestration::authority_write_scope_refuse, WriteScopeRequestRefuseParams => WriteScopeRequestRefuseResult,
+        "Refuse a pending WriteScopeRequest and remove any obsolete queued decision Node reference from the approver queue. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "revision_conflict", "invalid_transition", "recovery_required", "internal"];
+    "session.personal_dir" => orchestration::session_personal_dir, SessionPersonalDirParams => SessionPersonalDirResult,
+        "Resolve, validate, and optionally create an isolated per-Change personal work directory (<change>/workspace/<agent-handle>/) strictly inside the agent's bound Worktree. Creation requires coordinator credentials.",
+        errors ["role_denied", "permission_denied", "not_found", "invalid_params", "recovery_required", "internal"];
     "rpc.discover" => rpc_discover, Empty => serde_json::Value,
         "The whole API as an OpenRPC document: every method with its params, result and errors in JSON Schema.",
         errors [];

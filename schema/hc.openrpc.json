@@ -1532,6 +1532,47 @@
         ],
         "type": "object"
       },
+      "ConflictPair": {
+        "properties": {
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "intersection": {
+            "type": "string"
+          },
+          "left_handle": {
+            "type": "string"
+          },
+          "left_task": {
+            "type": "string"
+          },
+          "right_handle": {
+            "type": "string"
+          },
+          "right_task": {
+            "type": "string"
+          },
+          "uncertain": {
+            "type": "boolean"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "left_task",
+          "left_handle",
+          "right_task",
+          "right_handle",
+          "worktree_uuid",
+          "generation",
+          "intersection",
+          "uncertain"
+        ],
+        "type": "object"
+      },
       "CoreInfo": {
         "properties": {
           "id": {
@@ -1815,6 +1856,70 @@
           "workspace_id",
           "agent_handle",
           "node_handle"
+        ],
+        "type": "object"
+      },
+      "DispatchReleaseClaimResult": {
+        "properties": {
+          "released_notifications": {
+            "items": {
+              "$ref": "#/components/schemas/OverlapNotification"
+            },
+            "type": "array"
+          },
+          "retained_unknown": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "released_notifications",
+          "retained_unknown"
+        ],
+        "type": "object"
+      },
+      "DispatchSharedAdmitResult": {
+        "properties": {
+          "agent_revisions": {
+            "additionalProperties": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "approved_overlaps": {
+            "items": {
+              "$ref": "#/components/schemas/ConflictPair"
+            },
+            "type": "array"
+          },
+          "first_task_messages": {
+            "items": {
+              "$ref": "#/components/schemas/OverlapNotification"
+            },
+            "type": "array"
+          },
+          "node_revisions": {
+            "additionalProperties": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "steer_notifications": {
+            "items": {
+              "$ref": "#/components/schemas/OverlapNotification"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "approved_overlaps",
+          "first_task_messages",
+          "steer_notifications",
+          "node_revisions",
+          "agent_revisions"
         ],
         "type": "object"
       },
@@ -4083,6 +4188,13 @@
         ],
         "type": "string"
       },
+      "NotificationChannel": {
+        "enum": [
+          "first_task_message",
+          "steer"
+        ],
+        "type": "string"
+      },
       "ObservedStatus": {
         "enum": [
           "live",
@@ -4090,6 +4202,25 @@
           "unknown"
         ],
         "type": "string"
+      },
+      "OverlapNotification": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/NotificationChannel"
+          },
+          "recipient_task": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient_task",
+          "channel",
+          "body"
+        ],
+        "type": "object"
       },
       "PendingInviteSummary": {
         "properties": {
@@ -5700,6 +5831,70 @@
         ],
         "type": "object"
       },
+      "ScopeEntry": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "dir",
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "pattern",
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "whole_tree",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "SendResult": {
         "properties": {
           "started": {
@@ -5739,6 +5934,39 @@
         ],
         "type": "object"
       },
+      "SessionPersonalDirResult": {
+        "properties": {
+          "agent_handle": {
+            "type": "string"
+          },
+          "agent_uuid": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "relative_dir": {
+            "type": "string"
+          },
+          "validated_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent_uuid",
+          "agent_handle",
+          "change",
+          "relative_dir",
+          "created"
+        ],
+        "type": "object"
+      },
       "SessionRef": {
         "additionalProperties": false,
         "description": "Native session identity copied onto an `AgentRow` and read by `--fork`,\nHandoff Mode A, and `compact_control`. `agent` names the agent kind whose\nadapter produced this session and must not be blank.",
@@ -5765,6 +5993,53 @@
           "provider",
           "model",
           "account_home"
+        ],
+        "type": "object"
+      },
+      "SharedAdmissionItemParam": {
+        "additionalProperties": false,
+        "properties": {
+          "admission_id": {
+            "type": "string"
+          },
+          "agent_uuid": {
+            "type": "string"
+          },
+          "expected_agent_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expected_node_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "force": {
+            "default": false,
+            "type": "boolean"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ScopeEntry"
+            },
+            "type": "array"
+          },
+          "upstream_can_manage": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_uuid",
+          "expected_node_revision",
+          "agent_uuid",
+          "expected_agent_revision",
+          "admission_id",
+          "scopes"
         ],
         "type": "object"
       },
@@ -7094,6 +7369,165 @@
           "retention_intents",
           "active_agents",
           "preflight"
+        ],
+        "type": "object"
+      },
+      "WriteScopeRequestApproveResult": {
+        "properties": {
+          "approved_overlaps": {
+            "items": {
+              "$ref": "#/components/schemas/ConflictPair"
+            },
+            "type": "array"
+          },
+          "record": {
+            "$ref": "#/components/schemas/WriteScopeRequestRecord"
+          }
+        },
+        "required": [
+          "record",
+          "approved_overlaps"
+        ],
+        "type": "object"
+      },
+      "WriteScopeRequestConfirmResult": {
+        "properties": {
+          "record": {
+            "$ref": "#/components/schemas/WriteScopeRequestRecord"
+          },
+          "steer_notifications": {
+            "items": {
+              "$ref": "#/components/schemas/OverlapNotification"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "record",
+          "steer_notifications"
+        ],
+        "type": "object"
+      },
+      "WriteScopeRequestRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_overlaps": {
+            "items": {
+              "$ref": "#/components/schemas/ConflictPair"
+            },
+            "type": "array"
+          },
+          "decision_node_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delta_digest": {
+            "type": "string"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "permission_epoch": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "requested_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ScopeEntry"
+            },
+            "type": "array"
+          },
+          "requester_agent_uuid": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scope_version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WriteScopeRequestState"
+          },
+          "worktree_generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "state",
+          "revision",
+          "requester_agent_uuid",
+          "node_uuid",
+          "worktree_uuid",
+          "worktree_generation",
+          "scope_version",
+          "permission_epoch",
+          "delta_digest",
+          "requested_scopes"
+        ],
+        "type": "object"
+      },
+      "WriteScopeRequestRefuseResult": {
+        "properties": {
+          "record": {
+            "$ref": "#/components/schemas/WriteScopeRequestRecord"
+          }
+        },
+        "required": [
+          "record"
+        ],
+        "type": "object"
+      },
+      "WriteScopeRequestState": {
+        "enum": [
+          "pending",
+          "applying",
+          "applied",
+          "recovering",
+          "closed"
+        ],
+        "type": "string"
+      },
+      "WriteScopeRequestSubmitResult": {
+        "properties": {
+          "queued_decision_node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "record": {
+            "$ref": "#/components/schemas/WriteScopeRequestRecord"
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "record",
+          "reused"
         ],
         "type": "object"
       }
@@ -17340,6 +17774,776 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/HandoffTransaction"
+        }
+      }
+    },
+    {
+      "description": "Atomically admit tasks onto a shared Worktree generation with task write-domain exclusion, explicit --force pair authorization, and once-only overlap notifications. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_mismatch"
+          },
+          "message": "workspace_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "write_domain_held"
+          },
+          "message": "write_domain_held"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "reservation_conflict"
+          },
+          "message": "reservation_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "dispatch.shared_admit",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "approver",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "items",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/SharedAdmissionItemParam"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "worktree_generation",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "worktree_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DispatchSharedAdmitResult"
+        }
+      }
+    },
+    {
+      "description": "Release a task write-domain claim only when stop is confirmed, retaining unconfirmed claims marked unknown and emitting once-only steer release notifications. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "dispatch.release_claim",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "confirmed_stopped",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DispatchReleaseClaimResult"
+        }
+      }
+    },
+    {
+      "description": "Persist a task-scoped write extension request, park the requesting Node in Waiting(needs_authority), and queue at most one durable decision Node for an eligible Agent approver. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_mismatch"
+          },
+          "message": "workspace_mismatch"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.write_scope_request",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "approver_agent_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "approver_waiting_on_requester",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "delta_digest",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "permission_epoch",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "request_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "requested_scopes",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/ScopeEntry"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "requester_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "scope_version",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "worktree_generation",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "worktree_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WriteScopeRequestSubmitResult"
+        }
+      }
+    },
+    {
+      "description": "Evaluate write conflicts for a pending WriteScopeRequest and move Pending to Applying when disjoint or authorized with --force. Plain conflicts leave the request Pending. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_mismatch"
+          },
+          "message": "workspace_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "write_domain_held"
+          },
+          "message": "write_domain_held"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.write_scope_approve",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "approver",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "expected_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "force",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "request_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "upstream_can_manage",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WriteScopeRequestApproveResult"
+        }
+      }
+    },
+    {
+      "description": "Confirm sandbox enforcement for an Applying WriteScopeRequest, merge the task-scoped delta, bump scope_version, and emit once-only steer overlap notifications. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.write_scope_confirm",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "expected_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "request_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sandbox_confirmed_and_current",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WriteScopeRequestConfirmResult"
+        }
+      }
+    },
+    {
+      "description": "Refuse a pending WriteScopeRequest and remove any obsolete queued decision Node reference from the approver queue. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "authority.write_scope_refuse",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "expected_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "reason",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "request_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WriteScopeRequestRefuseResult"
+        }
+      }
+    },
+    {
+      "description": "Resolve, validate, and optionally create an isolated per-Change personal work directory (<change>/workspace/<agent-handle>/) strictly inside the agent's bound Worktree. Creation requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "session.personal_dir",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "change",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "create",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "path",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SessionPersonalDirResult"
         }
       }
     },
