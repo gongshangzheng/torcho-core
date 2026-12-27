@@ -114,10 +114,12 @@ fn write_core_state_fixture(s: &Session, workspace_id: &str) {
             session: None,
         })
         .unwrap();
-    let mut value = serde_json::to_value(store.state()).unwrap();
-    value["worktree_bindings"] = json!({workspace_id: "source-agent"});
     let dir = s.root.join("state/herdr-core/test/orchestration");
-    std::fs::create_dir_all(&dir).unwrap();
+    let mut value: Value = serde_json::from_slice(&std::fs::read(dir.join("core-state.json")).unwrap()).unwrap();
+    let store_value = serde_json::to_value(store.state()).unwrap();
+    value["nodes"] = store_value["nodes"].clone();
+    value["agents"] = store_value["agents"].clone();
+    value["worktree_bindings"] = json!({workspace_id: "source-agent"});
     std::fs::write(dir.join("core-state.json"), serde_json::to_vec_pretty(&value).unwrap()).unwrap();
 }
 
