@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Add Node metadata fields, closed node_kind and deterministic description fallbacks
+* DONE Add Node metadata fields, closed node_kind and deterministic description fallbacks
 :PROPERTIES:
 :ID: 5fc3b481-7765-4355-a7af-07c4f4d98c64
 :HANDLE: add-node-metadata-fields-closed-node-kind-and-deterministic-description-fallbacks
@@ -24,6 +24,25 @@
 :RECORDED_AT: 2026-12-27T07:20:41.942Z
 :END:
 Implemented NodeKind (root|task|prompt|verify|command|decision), required NodeRow fields (node_kind, title, summary) with no serde default, validate_node_title/validate_node_summary/normalize_node_metadata in core_sm/mod.rs, daemon assignment across batch_dispatch/stage.rs, delegate/run_delegate.rs, delegate/retarget.rs, and core_store/shared_scope.rs, and view exposure on RunView, RunMinimal, BatchItemView, and NodeGraphNodeView. Serial tests passed: m0 13/13 (HC_UPDATE_SCHEMA=1), core_store 37/37, core_sm 11/11, batch_read 14/14, cli::orch 19/19, agent_ls 7/7, agent_ls_roles 3/3, cli_docs 3/3, core_sm_engine 7/7, orchestration_retarget_item215 8/8 (1 ignored), orchestration_unified_state 4/4, runtime_node_graph 2/2. Not self-accepted; ready for independent verifier.
+*** [PASS] 2026-12-27T07:21:45.608Z Independent verifier PASS on 93c698ef (8f3b8ff5): NodeKind, v6 schema, validation/fallbacks, 128/128 tests
+:PROPERTIES:
+:ID: dfd8233b-2c68-4882-9b32-d6021f3a721b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: dfc31b5d0f97f69124d85aca77c4c018db4a4f3b4b9a0c5f051d4f9405986150
+:RECORDED_AT: 2026-12-27T07:21:45.608Z
+:END:
+Recorder: rng-slice1-verifier. Verified 8f3b8ff5 is merged into origin/master@93c698ef. Audited core_sm/mod.rs (closed 6-variant NodeKind, required NodeRow fields node_kind/title/summary with no serde default, validate_node_title/validate_node_summary/normalize_node_metadata enforcing single-line/no-control-char titles, length bounds, explicit preservation, and deterministic fallbacks), core_store/mod.rs (FORMAT_VERSION=6, required edges field, v5 format_version_mismatch and missing-edges/missing-metadata recovery_required refusals, write-side title/summary validation), batch_dispatch/stage.rs (Command/Verify/Task/Prompt assignment), and runtime_node_graph.rs (v6 persistence, all 6 NodeKind values, invalid input rejections, node.graph and CLI get --graph exposure). Confirmed recorded serial test sum equals exactly 128/128 (m0 13, core_store 37, core_sm 11, batch_read 14, cli::orch 19, agent_ls 7, agent_ls_roles 3, cli_docs 3, core_sm_engine 7, orchestration_retarget_item215 8, orchestration_unified_state 4, runtime_node_graph 2). Non-blocking follow-up note: dedicated E2E comparison test for Scenario Only an independent prompt creates a work node (dispatch vs supplement send) remains open for 17f6edec/27bfb3bb. Cargo not re-run in this audit.
+*** [PASS] 2026-12-27T07:21:46.008Z Accepted by rng-slice1-verifier
+:PROPERTIES:
+:ID: ed7a0335-b228-4ff2-8093-1128b2cfa26c
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: dfc31b5d0f97f69124d85aca77c4c018db4a4f3b4b9a0c5f051d4f9405986150
+:RECORDED_AT: 2026-12-27T07:21:46.008Z
+:RECORDER: rng-slice1-verifier
+:END:
+Accepted by rng-slice1-verifier after independent verification.
 
 * TODO Implement append-only runtime Node graph, automatic spawned tree and typed fact edge derivation
 :PROPERTIES:
