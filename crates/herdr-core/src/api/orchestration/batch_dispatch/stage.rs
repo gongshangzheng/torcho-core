@@ -645,6 +645,23 @@ pub(super) fn validate_cmd_target(
     admission_id: &str,
 ) -> Result<(), RpcError> {
     let state = core.state();
+    if let Some(claim) = claim
+        && let Some(wt) = core.worktree(worktree_uuid)
+    {
+        let scopes = crate::api::orchestration::delegate::placement::scopes_from_claim(claim)?;
+        if !scopes.is_empty() {
+            crate::api::orchestration::delegate::placement::check_shared_claim_conflicts(
+                core,
+                worktree_uuid,
+                wt.generation,
+                admission_id,
+                admission_id,
+                &scopes,
+                false,
+                false,
+            )?;
+        }
+    }
     if !state.nodes.is_empty() || !state.agents.is_empty() {
         let held = state.worktree_bindings.get(worktree_uuid).filter(|holder| !holder.is_empty());
         if let Some(holder) = held {
