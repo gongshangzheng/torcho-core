@@ -41,7 +41,7 @@ Recorder: design-233-verifier. Reviewed commit 71d7c05c (in origin/master ce00d5
 :RECORDER: design-233-verifier
 :END:
 Accepted by design-233-verifier after independent verification.
-* VERIFY Lock reviewable package set
+* DONE Lock reviewable package set
 :PROPERTIES:
 :ID: idx00002-0000-4000-8000-000000000002
 :HANDLE: lock-reviewable-package-set
@@ -62,3 +62,22 @@ Accepted by design-233-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T02:04:36.262Z
 :END:
 Generated .torcho/tspec/changes/design-233-core-master-index/review-lock.org at origin/master@c0cca17a without running Cargo or editing Rust files. Ran TSPEC_DIR=.torcho/tspec ~tspec change validate~ --strict --no-cache --report findings on all 35 Core packages (21 successor + 14 reused/merged): 35 pass clean, 0 errors, 0 warnings (including torcho-cli-entity-discovery now passing; torcho-debrand-herdr updated to 3 DONE / 1 VERIFY / 2 TODO). Verified all 13 .mmd FSM files across 10 packages via ~tspec fsm list~ --change --json (all rc=0; ~tspec~ has no standalone fsm validate subcommand). Recorded all 6 local branch/worktree citations with exact SHAs, ancestor_of_c0cca17a=false, and clean/no-worktree state (handoff-research@f8e437df, staghorn@b2abd963, conversation-search-change@da74b607, task-subagent-continuation@79a1ffa6, agent-list-cli@a12d4079, review-agent-ls-bbdb131@bbdb1310). External cross-repo citations (torcho-spec 72efecbe, torcho-app bad705f, sidebar-subagents@57c019f, webview-react-flow@82ba530) marked external/not re-scanned. git diff --check exited 0 and 0 untracked files existed prior to adding review-lock.org.
+*** [PASS] 2026-12-27T02:06:03.517Z Independent verification PASS on be7c541e (b8fa62ac): 35/35 Core packages valid, 13/13 FSMs valid, 6/6 non-ancestor SHAs verified
+:PROPERTIES:
+:ID: 17abcbb1-b9ee-4003-ae86-8334d5dc2ce7
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 3f9e5b3e0b84a2b3a0816a37044143eec55727d5b80238a46200c381ece25478
+:RECORDED_AT: 2026-12-27T02:06:03.517Z
+:END:
+Recorder: design-233-lock-verifier. Independently verified b8fa62ac (merged at be7c541e) and review-lock.org against idx00002 Criteria. Commit b8fa62ac modifies only .torcho/tspec/changes/design-233-core-master-index/{review-lock.org,tasks.org} (no Rust edits, no Cargo run). Verified review-lock.org covers all required sections (21 successor packages, 14 reused/merged packages, 6 branch/worktree refs, failure raw output, open items, untracked files) and respects Core/external/stale-branch scenarios. Re-ran =TSPEC_DIR=.torcho/tspec= ~tspec change validate <pkg> --strict --no-cache~ across all 35 Core packages on be7c541e: 35 passed, 0 failed, 0 errors, 0 warnings. Re-ran ~tspec fsm list --change <pkg> --json~ across all 10 FSM-bearing packages: 13/13 .mmd files matched, 0 errors. Verified all 6 cited local non-ancestor SHAs against be7c541e (handoff-research@f8e437df no_worktree, staghorn@b2abd963 clean, conversation-search-change@da74b607 clean, task-subagent-continuation@79a1ffa6 clean, agent-list-cli@a12d4079 clean, review-agent-ls-bbdb131@bbdb1310 clean; all ancestor=false). Delta noted after c0cca17a snapshot: torcho-debrand-herdr progressed from 3 DONE / 1 VERIFY / 2 TODO to 4 DONE / 2 TODO at be7c541e via f386ae90/a938c680; installed-version acceptance gates remain open.
+*** [PASS] 2026-12-27T02:06:15.364Z Accepted by design-233-lock-verifier
+:PROPERTIES:
+:ID: b5756564-c031-4ad1-a74d-5edd63caf004
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 3f9e5b3e0b84a2b3a0816a37044143eec55727d5b80238a46200c381ece25478
+:RECORDED_AT: 2026-12-27T02:06:15.364Z
+:RECORDER: design-233-lock-verifier
+:END:
+Accepted by design-233-lock-verifier after independent verification.
