@@ -259,3 +259,20 @@ torcho-spec 侧规划根是各自工作树的 ~tspec/~（非 ~.torcho/tspec~）�
   - 参数与精简收敛：~tspec task create~ 与 ~task edit~ 的 ~--description <org>~ / ~--criteria <org>~，以及移除 ~tspec automation show --full~（~4bc40a8a~ / ~08ce4726~）。
   - 拆分后的全局 FSM（~1606a1ee~ / ~61ec3ddf~，~tspec/fsms/~）：~change.mmd~、~criterion-settlement.mmd~、~decision.mmd~、~task.mmd~。
   - 服务端端点（~src/core/org-task-graph-serve.ts:456~）：~GET /api/fsms~。
+
+* G. 2026-12-27 跨仓增量对齐注记（只读核对）
+
+核对基准：~torcho-core@d631e2a7~ 与 ~torcho-spec@8f8a9221~（只读检查 ~/Volumes/LEGION_PSSD/code/torcho-spec~，未修改 ~torcho-spec~ 任何文件，未运行 Cargo）。
+
+- *torcho-core@d631e2a7 增量进展*：
+  - ~global-fsm~ 7 份拆分基线状态机已发布到 ~.torcho/tspec/fsms/*.mmd~（~057ab297~ / ~6d313d74~）。
+  - ~torcho-debrand-herdr~ 达成 6/6 DONE 且 ~state: completed~（~65870e60~ / ~f4f8cbca~），全仓现为 31/65 completed、34 active/planning，其余 34 项中 0 项达到 100% DONE。
+  - ~dispatch-harness-options~ 达成 3/4 DONE（~dho00001~ 于 ~1b16e53a~、~dho00002~ 于 ~65870e60~ 独立验收通过；~dho00003~ 已解锁）。
+  - ~web/task-graph-host~ 已从退役 ~tspec task graph --json~ 迁移到 ~torcho-spec~ ~./org-task-graph~ 导出（~a758d004~ / ~9c008d72~）。
+  - ~task-graph-ui-package~（~6109cddc~ / ~93b94212~）与 ~torcho-app-fork~（~55b37b10~ / ~d631e2a7~）已补齐只读跨仓对齐证据，均维持 TODO。
+  - 4 个近期移入变更（~torcho-human-attention~、~torcho-human-attention-node-fsm~、~torcho-conversation-search~、~settle-live-run-for-reuse~）已补全 ~:HANDLE:~，~tspec task next~ 可正常查询。
+
+- *torcho-spec@8f8a9221 相对 9eb02b71 增量变更（只读核实）*：
+  - 服务端与可视化接线：~GET /api/research~ 与 SSE 快照投影（~c3b71636~、~f7de339f~）；~packages/spec-viz~ ~viewer/main.tsx~ 接入 ~/api/fsms~ 与 ~/api/research~ 并校验 research 快照（~a6e410eb~）。
+  - FSM 语义与安全护栏：仅全局 FSM 跨机调用校验、受管引用与保持 UUID 的重命名（~d5ec1cb4~），首次强制确认与归档发布 UUID 重命名（~a8ce4e46~）。
+  - CLI 契约与文档收敛：Org 任务写入净计数增量（~9e2412d5~ / ~093585ed~）；~tspec change list~ 四列摘要表与生命周期计数（~7727fa4d~ / ~8dacf3eb~）；~change list~ E2E、~show~/~show-diff~ 与 ~validate~ 测试对齐新命令面（~58c80a65~、~c932d7bf~、~5567bbc2~）；~docs-lab/~ 与模板测试收敛到单一 ~tspec~ Skill 与 ~tspec/.tspec.yaml~（~e401e4a3~、~b7304702~、~acb5afaf~、~502775ea~）。

@@ -8,6 +8,7 @@
 :ID: 2c0fa187-259a-4ce9-9855-ae1a2f237126
 :FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs
 :RESOURCES: shared-cargo
+:HANDLE: replace-free-form-node-wait-fields-with-typed-wait-reason-wait-owner-and-resume-state
 :END:
 在 crates/herdr-core/src/orchestration/types.rs 与 core_sm/mod.rs 中把 WaitReason 扩展为 needs_authority、decision_pending、needs_info、needs_signoff、paused_by_human、orphaned_observed 的闭合域并作为 NodeWaitInfo 的 wait_cause 字段类型，增加 wait_detail、必填 release_event、return_point 与强类型 resume_state；把 wait_owner 建为闭合 WaitOwner 域（Human(id)、Agent(uuid)、RecoveryOwner(parent|authority)），只在 serde 序列化/反序列化边界处理 human:<id>、agent:<uuid>、parent、authority 线格式。补齐写入拒绝与载入 fail closed 的字段校验，不保留字符串前缀解析。
 ** Criteria
@@ -18,6 +19,7 @@
 :DEPENDS_ON: 2c0fa187-259a-4ce9-9855-ae1a2f237126
 :FILES: crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/orchestration/run/parking.rs,crates/herdr-core/src/orchestration/run/recover.rs,crates/herdr-core/src/orchestration/run/hooks.rs,crates/herdr-core/src/orchestration/run/authority_gate.rs,crates/herdr-core/src/orchestration/core_store/decision_tree.rs
 :RESOURCES: shared-cargo
+:HANDLE: convert-existing-wait-writers-and-gate-adjudicator-resolution-to-typed-wait-records
 :END:
 把 run/parking.rs、run/recover.rs、run/hooks.rs、run/authority_gate.rs、run/transition.rs 与 core_store/decision_tree.rs 的全部等待写入点改为强类型 wait_cause 与 wait_detail、按原因规则写出 WaitOwner 类型化 owner、显式设置 resume_state=active，并保持既有 return_point 阶段标签不变；门禁边界把 Ask 的 Option<Principal> 解析为具名主体并转换为 WaitOwner，解析不到时拒绝而不写等待；run/transition.rs 的 apply_edge 在 Block、HumanPause、RequirementsChanged 时写入等待记录。内部不重新解析 owner 字符串。
 ** Criteria
@@ -28,6 +30,7 @@
 :DEPENDS_ON: a2e893b7-b51b-4afe-9b98-e7201f7303bd
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs
 :RESOURCES: shared-cargo
+:HANDLE: add-human-pause-and-requirements-changed-transitions-with-idempotency-and-cancellation-priority
 :END:
 在 core_sm/mod.rs 的 transition_node 中新增 HumanPause 与 RequirementsChanged 事件，使 Pending、Ready、Active、Verifying 进入 Waiting(paused_by_human) 并记录 resume_state；Waiting 上重复暂停事件幂等不变；扩展 Block 入口到 Ready 与 Verifying；SignalReady 按 resume_state 释放回 Pending、Ready、Active 或 Verifying，释放条件重验失败时保持 Waiting 与原有记录；保留 unify 目标机未删除的 ClaimBoardClaim 与 HandoffRelease 边，Cancel 在所有非终态可用，Waiting 上的 Fail 与已删除的 VerificationFailed 显式拒绝，同一写者事务中 Cancel 优先于 SignalReady。未列出的组合保持显式拒绝。
 ** Criteria
@@ -38,6 +41,7 @@
 :DEPENDS_ON: 5ba8bd2a-ed58-44d2-9652-5aa6bb407897
 :FILES: crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/cli/core_sm.rs,crates/herdr-core/src/orchestration/core_store/mod.rs
 :RESOURCES: shared-cargo
+:HANDLE: wire-human-pause-and-requirements-changed-through-api-and-cli-with-typed-owners
 :END:
 在 api/orchestration/core_sm_api.rs 与 cli/core_sm.rs 中接入 HumanPause 与 RequirementsChanged 入口，把 human:<id> 线格式在入口解析为 WaitOwner::Human 后传入核心，记录暂停原因与 resume_state，并写入只追加的暂停与需求变更记录；等待记录与暂停记录跨重启保留，重启后保持 Waiting 且不自动恢复执行，畸形等待记录 fail closed 报 recovery_required，而非等待状态的重启路径保持不变。
 ** Criteria
