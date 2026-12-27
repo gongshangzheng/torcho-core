@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Verify all 32 mappings and evidence classes
+* DONE Verify all 32 mappings and evidence classes
 :PROPERTIES:
 :ID: idx00001-0000-4000-8000-000000000001
 :HANDLE: verify-all-32-mappings-and-evidence-classes
@@ -22,6 +22,25 @@
 :RECORDED_AT: 2026-12-27T01:59:29.835Z
 :END:
 Verified all 32 registered items (187,188,192,194,196,197,199,201,202,204,205,206,208,209,210,211,213,214,215,216,219,220,222,224,225,226,227,228,229,230,231,232) against torcho-core@4d0a7d42 (audit baseline; remote master moved to a94cf462 during audit), torcho-spec main@72efecbe (094182b is ancestor, clean), and torcho-app master@bad705f (clean). Every Change path and quoted Requirement/Scenario matched its owning Change. Updated proposal.org from stale adb14aa baseline to exact task states, ancestry, and evidence classes: reuse (187,188,196,197,208), merged-unverified (201,220,222,224,225,226,227,229,230,231,232), supplement/supplement_design (192,194,199,205,206,219,228), held (202,211), review-only (204,214,215,216), external (209,210,213). Confirmed installed ~/.local/share/torcho-core/current still points to 2026-12-23 active/Torcho Core.app, so all installed-version acceptance gates remain open.
+*** [PASS] 2026-12-27T02:02:27.887Z Independent verification PASS on ce00d508 (71d7c05c): 32 unique rows, 35 Change dirs, 23 ancestors, 6 unmerged SHAs, 31 task counts verified
+:PROPERTIES:
+:ID: 740df67c-cc02-4aba-8051-6a70db9330f3
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 7431afbe0cf46f159afb6fbf1cb410a5bf66a26d4d4b0ee02882fe555f8cbb2f
+:RECORDED_AT: 2026-12-27T02:02:27.887Z
+:END:
+Recorder: design-233-verifier. Reviewed commit 71d7c05c (in origin/master ce00d508) against idx00001 Criteria. Verified in torcho-core: 32 unique item rows partitioned disjointly into external (3), held (2), merged-unverified (11), reuse (5), review-only (4), supplement (2), supplement_design (5); 21 successor + 14 reused/merged = 35 Change directories all exist under .torcho/tspec/changes/; all 23 cited ancestor SHAs are ancestors of 4d0a7d42; all 6 cited unmerged candidate SHAs (f8e437d, b2abd96, da74b60, 79a1ffa, a12d407, bbdb131) exist and are not ancestors of 4d0a7d42; all 31 cited torcho-core tasks.org counts (including nested tasks in unify-run-node-agent-state, torcho-handoff-portable, task-graph-ui-package, torcho-report-auto-disposition) match 4d0a7d42; ~/.local/share/torcho-core/current -> active/Torcho Core.app (Dec 23 11:15), keeping installed-version gates open. Strict validation exited 0 with 0 errors and 0 warnings. Cross-repo citations (torcho-spec 72efecbe, torcho-app bad705f) were not re-scanned outside this worktree.
+*** [PASS] 2026-12-27T02:02:28.376Z Accepted by design-233-verifier
+:PROPERTIES:
+:ID: 51fc53d7-1568-4170-8836-4891c5c52286
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 7431afbe0cf46f159afb6fbf1cb410a5bf66a26d4d4b0ee02882fe555f8cbb2f
+:RECORDED_AT: 2026-12-27T02:02:28.376Z
+:RECORDER: design-233-verifier
+:END:
+Accepted by design-233-verifier after independent verification.
 * TODO Lock reviewable package set
 :PROPERTIES:
 :ID: idx00002-0000-4000-8000-000000000002
