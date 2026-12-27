@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Write proposal, design and delta specs for baseline alignment
+* DONE Write proposal, design and delta specs for baseline alignment
 :PROPERTIES:
 :ID: ca94314b-d892-4ab8-9818-346c7f19ce71
 :HANDLE: write-proposal-design-and-delta-specs-for-baseline-alignment
@@ -25,6 +25,25 @@
 :RECORDED_AT: 2026-12-27T01:59:44.093Z
 :END:
 Audited proposal.org, design.org, .tspec.yaml, and all 15 delta specs under .torcho/tspec/changes/baseline-specs-sync/ against baseline .torcho/tspec/specs/ and landed origin/master@4d0a7d42. Updated .openspec.yaml -> .tspec.yaml, core-state.json format_version 3 -> 4 (runs replacing executions), WorkRole convergence status (landed in 59273163), converged CLI surface (without report/graph/top-level skill/group wake), GroupRow vs BoardRecord, joined_seq preservation, HintSurface::{Report, Decide}, CompactAgentSummary vs CompactNodeReport, needs-you-<seq>, and 4 previously untouched baseline requirements (Successor delegation reuses an existing workspace, Local packaging/installation/rollback, The record carries the master field list, Member and board name constraints). Ran =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache --report findings~ (exit 0, 0 errors, 0 warnings). Docs-only change; no Rust source files, baseline specs, or Cargo commands touched.
+*** [PASS] 2026-12-27T02:02:07.136Z Independent verification PASS on ce00d508 (e329eb07): 15 delta specs, 0 title mismatches, 0 strict issues, docs-only
+:PROPERTIES:
+:ID: abf10966-5ef5-461a-83f7-a0a2c4c61525
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: a57a9715ff2a2b2d7c70d0a750dd199d10ae6502d234cccbc6472933edcecf0c
+:RECORDED_AT: 2026-12-27T02:02:07.136Z
+:END:
+Recorder: baseline-sync-verifier. Independently verified commit e329eb07 (merged at ce00d508) against ca94314b Criteria: all 13 changed files stay under .torcho/tspec/changes/baseline-specs-sync/ (zero Rust sources, baseline specs, or schema edits); 15 delta specs present with 5 independent new capability dirs (decision-tree, group-collaboration, semantic-handles, single-core-daemon, verify-guard); MODIFIED=24 and REMOVED=32 match .torcho/tspec/specs/ Requirement titles verbatim (0 mismatches); ADDED=52 all carry scenarios (0 missing). Spot-checked source facts at ce00d508: core_store/mod.rs format_version=4 with runs replacing executions and LEGACY_FILES=[runs.json, leases.json]; zero WorkRole::Worker/WorkRole::Tester in crates/herdr-core/src/ (commit 59273163); collab/mod.rs HintSurface::{Report, Decide}; GroupRow (core_sm/mod.rs:695) vs BoardRecord (swarm.rs:146); joined_seq preserved (swarm.rs:272, collab/mod.rs:96); handles.rs NEEDS_YOU_PREFIX=needs-you-; verify_state.rs worktree_dirty and authority.rs self_verification_denied; release-channel delta documents Torcho Core.app. Ran =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ (valid, exit 0) and ~--report findings~ (0 errors, 0 warnings). No Cargo commands run.
+*** [PASS] 2026-12-27T02:02:13.429Z Accepted by baseline-sync-verifier
+:PROPERTIES:
+:ID: 47108de0-5ee7-4428-a532-cc604f427910
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: a57a9715ff2a2b2d7c70d0a750dd199d10ae6502d234cccbc6472933edcecf0c
+:RECORDED_AT: 2026-12-27T02:02:13.429Z
+:RECORDER: baseline-sync-verifier
+:END:
+Accepted by baseline-sync-verifier after independent verification.
 
 * TODO Record retired wording and coordinate-role cleanup in delta specs
 :PROPERTIES:
