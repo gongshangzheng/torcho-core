@@ -2126,6 +2126,13 @@
         ],
         "type": "object"
       },
+      "FileAccessOp": {
+        "enum": [
+          "read",
+          "write"
+        ],
+        "type": "string"
+      },
       "FileReadResult": {
         "properties": {
           "first": {
@@ -7310,6 +7317,85 @@
           "created_ms",
           "common_dir",
           "name"
+        ],
+        "type": "object"
+      },
+      "WorktreeFileGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "delegable": {
+            "type": "boolean"
+          },
+          "grant_id": {
+            "type": "string"
+          },
+          "grantee_agent_uuid": {
+            "type": "string"
+          },
+          "grantor_agent_uuid": {
+            "type": "string"
+          },
+          "is_dir": {
+            "type": "boolean"
+          },
+          "machine_id": {
+            "type": "string"
+          },
+          "ops": {
+            "items": {
+              "$ref": "#/components/schemas/FileAccessOp"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "worktree_generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "worktree_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "grantor_agent_uuid",
+          "grantee_agent_uuid",
+          "machine_id",
+          "worktree_uuid",
+          "worktree_generation",
+          "path",
+          "is_dir",
+          "ops",
+          "delegable",
+          "active"
+        ],
+        "type": "object"
+      },
+      "WorktreeFileGrantResult": {
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/WorktreeFileGrant"
+          }
+        },
+        "required": [
+          "grant"
+        ],
+        "type": "object"
+      },
+      "WorktreeFileRevokeResult": {
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/WorktreeFileGrant"
+          }
+        },
+        "required": [
+          "grant"
         ],
         "type": "object"
       },
@@ -18544,6 +18630,555 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/SessionPersonalDirResult"
+        }
+      }
+    },
+    {
+      "description": "Record a scoped downward Worktree file read/write grant for a direct child after enforcing strict permission-subset and sandbox-policy inheritance guards. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_mismatch"
+          },
+          "message": "workspace_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "machine_unknown"
+          },
+          "message": "machine_unknown"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "worktree.file_grant",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "child_sandbox_policy",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "delegable",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "grantee_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "grantee_permissions",
+          "required": true,
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        {
+          "name": "grantor_agent_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "grantor_permissions",
+          "required": true,
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        {
+          "name": "is_dir",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "machine_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "ops",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/FileAccessOp"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "parent_sandboxed",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sandbox_platform_supported",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "sandbox_policy_parse_ok",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "worktree_generation",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "worktree_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WorktreeFileGrantResult"
+        }
+      }
+    },
+    {
+      "description": "Revoke a Worktree file grant only after sandbox enforcement confirmation. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "worktree.file_revoke",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "grant_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sandbox_confirmed",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/WorktreeFileRevokeResult"
+        }
+      }
+    },
+    {
+      "description": "Read a working file inside a Worktree after verifying caller grant or direct-parent derivation, path boundaries, and symlink confinement.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "machine_unknown"
+          },
+          "message": "machine_unknown"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "io"
+          },
+          "message": "io"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "worktree.file_read",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Calling agent handle or UUID.",
+          "name": "caller",
+          "required": true,
+          "schema": {
+            "description": "Calling agent handle or UUID.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Maximum number of lines to read.",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "description": "Maximum number of lines to read.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "First line (1-based) to read.",
+          "name": "offset",
+          "required": false,
+          "schema": {
+            "description": "First line (1-based) to read.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Relative path inside the worktree.",
+          "name": "path",
+          "required": true,
+          "schema": {
+            "description": "Relative path inside the worktree.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Target worktree UUID.",
+          "name": "worktree",
+          "required": true,
+          "schema": {
+            "description": "Target worktree UUID.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/FileReadResult"
+        }
+      }
+    },
+    {
+      "description": "Write a working file inside a Worktree after verifying caller grant or direct-parent derivation, protected checkout, task write-domain claims, path boundaries, and symlink confinement.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "protected_checkout"
+          },
+          "message": "protected_checkout"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "write_domain_held"
+          },
+          "message": "write_domain_held"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "machine_unknown"
+          },
+          "message": "machine_unknown"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "io"
+          },
+          "message": "io"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "worktree.file_write",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Calling agent handle or UUID.",
+          "name": "caller",
+          "required": true,
+          "schema": {
+            "description": "Calling agent handle or UUID.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Base64 file bytes (populated from stdin by `torcho file write`).",
+          "name": "data",
+          "required": false,
+          "schema": {
+            "default": "",
+            "description": "Base64 file bytes (populated from stdin by `torcho file write`).",
+            "type": "string"
+          }
+        },
+        {
+          "name": "node_uuid",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Relative path inside the worktree.",
+          "name": "path",
+          "required": true,
+          "schema": {
+            "description": "Relative path inside the worktree.",
+            "type": "string"
+          }
+        },
+        {
+          "description": "Target worktree UUID.",
+          "name": "worktree",
+          "required": true,
+          "schema": {
+            "description": "Target worktree UUID.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/FileResult"
         }
       }
     },

@@ -24,6 +24,7 @@ pub mod role_switch;
 pub mod session_scope;
 pub mod shared_scope;
 pub mod worktree;
+pub mod worktree_file;
 
 pub use role_switch::{RoleSwitchIntent, RoleSwitchIntentStatus};
 pub use session_scope::{SessionRecord, WriteScopeRequestRecord};
@@ -32,6 +33,7 @@ pub use shared_scope::{
     QueueWriteScopeRequestTx, SharedAdmissionItem, SharedAdmissionReceipt, SharedAdmissionTx, TaskWriteClaim,
 };
 pub use worktree::{WorkspaceCutoverReport, WorktreeRecord};
+pub use worktree_file::{FileAccessOp, GrantWorktreeFileTx, WorktreeFileAuthResult, WorktreeFileGrant};
 
 pub use handoff::{
     HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,
@@ -141,6 +143,8 @@ pub struct CoreStateFile {
     pub approved_overlaps: Vec<shared_scope::ApprovedOverlapRecord>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub overlap_notifications_sent: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktree_file_grants: Vec<worktree_file::WorktreeFileGrant>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub worktrees: BTreeMap<String, worktree::WorktreeRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -180,6 +184,7 @@ impl Default for CoreStateFile {
             task_write_claims: BTreeMap::new(),
             approved_overlaps: Vec::new(),
             overlap_notifications_sent: BTreeSet::new(),
+            worktree_file_grants: Vec::new(),
             worktrees: BTreeMap::new(),
             repos: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
@@ -617,6 +622,7 @@ impl CoreStore {
         store.validate_shared_scope()?;
         store.validate_repos()?;
         store.validate_worktrees()?;
+        store.validate_worktree_file_grants()?;
         Ok(store)
     }
 
@@ -627,6 +633,7 @@ impl CoreStore {
         self.validate_shared_scope()?;
         self.validate_repos()?;
         self.validate_worktrees()?;
+        self.validate_worktree_file_grants()?;
         std::fs::create_dir_all(dir)
             .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;
         let path = dir.join(CORE_STATE_FILE);

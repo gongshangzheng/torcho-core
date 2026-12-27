@@ -388,6 +388,7 @@ mod swarm;
 pub(in crate::api) mod terminal_io;
 mod window;
 mod workspace;
+mod worktree_file;
 
 pub(in crate::api) use admission_grant::*;
 pub(in crate::api) use agent_list::agent_list;
@@ -403,6 +404,7 @@ pub(in crate::api) use shared_scope::*;
 pub(in crate::api) use swarm::*;
 pub(in crate::api) use terminal_io::*;
 pub(in crate::api) use workspace::*;
+pub(in crate::api) use worktree_file::*;
 
 pub(super) enum ReservationKind {
     Creating,

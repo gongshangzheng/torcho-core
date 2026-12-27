@@ -1286,8 +1286,10 @@ mod authority_role;
 mod handoff_decision;
 mod shared_scope;
 mod swarm;
+mod worktree_file;
 
 pub use authority_role::*;
 pub use handoff_decision::*;
 pub use shared_scope::*;
 pub use swarm::*;
+pub use worktree_file::*;
