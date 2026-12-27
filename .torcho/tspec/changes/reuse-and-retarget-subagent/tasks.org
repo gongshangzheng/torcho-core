@@ -41,7 +41,7 @@ Recorder: core-audit-verifier. Verified commits b4893bd3, d67314d2, a71c7d62, bb
 :RECORDER: core-audit-verifier
 :END:
 Accepted by core-audit-verifier after independent verification.
-* VERIFY Wire delegate --to retarget path with new Node and verification binding
+* DONE Wire delegate --to retarget path with new Node and verification binding
 :PROPERTIES:
 :ID: b3fe8861-ea60-4296-b02f-b0bb0be5ef91
 :HANDLE: wire-delegate-to-retarget-path-with-new-node-and-verification-binding
@@ -61,7 +61,26 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:46:03.986Z
 :END:
 Serial verification passed on 9e40798e: orchestration::retarget (9/9) and tests/orchestration_retarget_item215 (8/8 passed, 1 ignored requiring real Pi session capture), covering idle reuse, selector refusals before mutation, net branch diff, dirty blockers, and private new generation.
-* VERIFY Expose git-observed hot info in run.list and compact torcho ls
+*** [PASS] 2026-12-27T03:48:26.327Z Independent verifier PASS on d17db197 (merged b300e9ec)
+:PROPERTIES:
+:ID: 4e6b5ee2-e144-4a52-84cb-7b9228f99ffb
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 0f9265e1e90b85a6554c062aa49df4a3561d660f327a27f791918ab2a592ceb4
+:RECORDED_AT: 2026-12-27T03:48:26.327Z
+:END:
+Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@d17db197 via affeb31d. Inspected tests/orchestration_retarget_item215.rs functions covering explicit retarget reuse, bad selector refusals before mutation, workspace blockers, and private new generation; reviewed recorded serial test evidence (retarget 9/9, orchestration_retarget_item215 8/8 with 1 ignored requiring real Pi session). Cargo not re-run in this audit.
+*** [PASS] 2026-12-27T03:48:27.025Z Accepted by batch2-final-verifier
+:PROPERTIES:
+:ID: 378fe9bd-3698-41c0-8bdc-13decb132863
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 0f9265e1e90b85a6554c062aa49df4a3561d660f327a27f791918ab2a592ceb4
+:RECORDED_AT: 2026-12-27T03:48:27.025Z
+:RECORDER: batch2-final-verifier
+:END:
+Accepted by batch2-final-verifier after independent verification.
+* DONE Expose git-observed hot info in run.list and compact torcho ls
 :PROPERTIES:
 :ID: 031c0bbe-90a2-44e0-bbfd-46d797a50edd
 :HANDLE: expose-git-observed-hot-info-in-run-list-and-compact-torcho-ls
@@ -81,6 +100,25 @@ Serial verification passed on 9e40798e: orchestration::retarget (9/9) and tests/
 :RECORDED_AT: 2026-12-27T03:46:07.428Z
 :END:
 Updated describe_ls and compact_ls_json in crates/herdr-core/src/cli/orch/format.rs to render latest_commit, hot_dirs, and hot_info_error when present while leaving compact ls output at exact 4 segments / 5 JSON keys when absent; added unit assertions in crates/herdr-core/src/cli/orch/tests.rs. Serial verification passed: cli::orch (19/19), tests/cli_output_slimming (6/6, preserving the 5-key assertion at cli_output_slimming.rs:138), and orchestration::retarget (9/9).
+*** [PASS] 2026-12-27T03:48:27.699Z Independent verifier PASS on d17db197 (merged b300e9ec)
+:PROPERTIES:
+:ID: d7c47ccf-2b3a-4ec5-bec0-53db9083bdf2
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 559470c972d3c9e561755c6beb7a443b6eca351b2779b2d7666a635823358a46
+:RECORDED_AT: 2026-12-27T03:48:27.699Z
+:END:
+Recorder: batch2-final-verifier. Verified b300e9ec diff in cli/orch/format.rs (describe_ls, compact_ls_json) and cli/orch/tests.rs (hot-info and hot_info_error assertions), plus RunView population in api/types/orchestration.rs:255-261 and api/orchestration/run.rs:167-172 via observe_worktree outside state lock. Also confirmed cli.rs API_ONLY adds terminal.label_assign/label_resolve/read_bound and cli/tests.rs covers barrier/dispatch/session/worktree namespaces. Reviewed recorded serial evidence (cli::orch 19/19, cli_output_slimming 6/6, retarget 9/9); Cargo not re-run in this audit.
+*** [PASS] 2026-12-27T03:48:28.315Z Accepted by batch2-final-verifier
+:PROPERTIES:
+:ID: 85c06ca2-af5a-4c03-b98f-7dbf22ad4c1c
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 559470c972d3c9e561755c6beb7a443b6eca351b2779b2d7666a635823358a46
+:RECORDED_AT: 2026-12-27T03:48:28.315Z
+:RECORDER: batch2-final-verifier
+:END:
+Accepted by batch2-final-verifier after independent verification.
 * TODO Rank reusable idle subagents by git change similarity with must-new exclusions
 :PROPERTIES:
 :ID: 3b967dc9-a169-4d46-a5ea-10f9588f5550

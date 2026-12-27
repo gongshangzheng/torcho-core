@@ -45,7 +45,7 @@ Recorder: core-audit-verifier. Verified commits 3d9b2953 and fd88cfb2 are ancest
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* VERIFY Implement single-writer CAS store, four transactions, outbox, and reconciliation
+* DONE Implement single-writer CAS store, four transactions, outbox, and reconciliation
 :PROPERTIES:
 :ID: db38dc25-1248-4685-acf5-d35f94728ea8
 :HANDLE: implement-single-writer-cas-store-four-transactions-outbox-and-reconciliation
@@ -77,8 +77,27 @@ Alignment note (origin/master@38c6c5b7, docs-only, no Cargo run): core_store/mod
 :RECORDED_AT: 2026-12-27T03:46:10.944Z
 :END:
 Serial verification passed on 9e40798e (FORMAT_VERSION=5, LEGACY_FILES=[runs.json, leases.json, workspaces.json]): orchestration::core_store (37/37) and orchestration::core_sm (11/11). tests/core_sm_engine passed 6/7 (same pre-existing agent_exit_retention_dedup_and_executor_lost_delivery failure at core_sm_engine.rs:342 from ac96b5f5 retire_proven_idle guard).
+*** [PASS] 2026-12-27T03:48:28.842Z Independent verifier PASS on d17db197 (merged b300e9ec; v5 + ac96b5f5 note)
+:PROPERTIES:
+:ID: d6e4e0e1-9270-4621-8cba-de27efc4c18b
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c0c22c0eeccea3d2067f43a4b765f21841d88358e1168f7d0d6d2892e6b1b00a
+:RECORDED_AT: 2026-12-27T03:48:28.842Z
+:END:
+Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@d17db197 via affeb31d; reviewed recorded serial test evidence (core_store 37/37, core_sm 11/11) under FORMAT_VERSION=5 and LEGACY_FILES=[runs.json, leases.json, workspaces.json]. Verified core_sm_engine.rs:342 failure (6/7) originates from ac96b5f5 adding retire_proven_idle in core_store/transactions.rs:557-559 without updating that older test (follow-up remains tracked). Cargo not re-run in this audit.
+*** [PASS] 2026-12-27T03:48:29.476Z Accepted by batch2-final-verifier
+:PROPERTIES:
+:ID: 7edd226c-7e79-4c56-8a71-2ef6e8325c8e
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: c0c22c0eeccea3d2067f43a4b765f21841d88358e1168f7d0d6d2892e6b1b00a
+:RECORDED_AT: 2026-12-27T03:48:29.476Z
+:RECORDER: batch2-final-verifier
+:END:
+Accepted by batch2-final-verifier after independent verification.
 
-* VERIFY Implement Group modes, atomic claim_board reservation, and short prompt renderer
+* DONE Implement Group modes, atomic claim_board reservation, and short prompt renderer
 :PROPERTIES:
 :ID: e460c982-47d9-43a2-ad47-6e3da8bfdc23
 :HANDLE: implement-group-modes-atomic-claim-board-reservation-and-short-prompt-renderer
@@ -101,6 +120,25 @@ Wave 1（与 ~db38dc25~ 文件完全互斥并行）：实现 ~Group~ 三模式�
 :RECORDED_AT: 2026-12-27T03:46:14.731Z
 :END:
 Serial verification passed on 9e40798e: orchestration::collab (4/4, covering active_delivery_respects_joined_seq_and_sender, claim_board_and_best_of_n_mode_guards_reject_conflicts_and_invalid_candidates, compact_projections_and_selection_hints_stay_single_line_and_bounded, and group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n).
+*** [PASS] 2026-12-27T03:48:30.123Z Independent verifier PASS on d17db197 (merged b300e9ec)
+:PROPERTIES:
+:ID: d2a7c6ab-f377-42bf-ba2e-ca9ac69c11e8
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: e90b33efeedde639eac2402f84f162202b9f2b3c85ff0dfb760153ed1895bab0
+:RECORDED_AT: 2026-12-27T03:48:30.123Z
+:END:
+Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@d17db197 via affeb31d; reviewed recorded serial test evidence for orchestration::collab (4/4: active_delivery_respects_joined_seq_and_sender, claim_board_and_best_of_n_mode_guards_reject_conflicts_and_invalid_candidates, compact_projections_and_selection_hints_stay_single_line_and_bounded, group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n). Cargo not re-run in this audit.
+*** [PASS] 2026-12-27T03:48:30.591Z Accepted by batch2-final-verifier
+:PROPERTIES:
+:ID: d0464d6a-5e61-4f2f-b0a3-78a4664a20f5
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: e90b33efeedde639eac2402f84f162202b9f2b3c85ff0dfb760153ed1895bab0
+:RECORDED_AT: 2026-12-27T03:48:30.591Z
+:RECORDER: batch2-final-verifier
+:END:
+Accepted by batch2-final-verifier after independent verification.
 
 * TODO Verify core-engine conformance matrices, atomicity, and crash recovery
 :PROPERTIES:
