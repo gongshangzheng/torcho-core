@@ -242,3 +242,20 @@ torcho-spec 侧规划根是各自工作树的 ~tspec/~（非 ~.torcho/tspec~）�
 | ~torcho-spec~ ~task-graph-design-wiki~ / ~change-quick~ 等 | ~design-235-tspec-cli/tspec/changes/~ | 冻结 Wiki 与 Quick 轻路径不在本包修改范围；本包演练只用 ~tspec task next --change <id>~、~task tree --change <id>~、~change new~ 目标契约 |
 
 以上所有 ~torcho-spec~ 侧条目均只作为跨仓引用，本 worker 未修改 ~torcho-spec~ 仓库任何文件。另说明：本设计阶段运行 ~tspec change validate ... --full~ 是因为本机已装 tspec 0.1.0 校验器支持该参数、用于全量校验设计稿；目标产品命令契约中 ~--full~ 一律删除，真实缓存绕过开关为 ~change validate --no-cache~（归 tspec 235），二者不混写进产品 Skill/Help。
+
+* F. 2026-12-27 跨仓落地对齐注记（只读核对）
+
+核对基准：~torcho-core@6276dcd5~ 与 ~torcho-spec@9eb02b71~（只读检查 ~/Volumes/LEGION_PSSD/code/torcho-spec~，未修改 ~torcho-spec~ 任何文件，未运行 Cargo）。
+
+- *torcho-core@6276dcd5 已落地接缝*：
+  - 受管 Worktree 文件 RPC（~crates/herdr-core/src/api.rs:404-415~）：~worktree.file_grant~、~worktree.file_revoke~、~worktree.file_read~、~worktree.file_write~。
+  - CLI 文件入口（~crates/herdr-core/src/cli/orch/file.rs~）：~torcho file read/write --worktree~ 路由至 ~worktree.file_read~ 与 ~worktree.file_write~。
+  - 共享写域与个人工作目录 RPC（~crates/herdr-core/src/api.rs:383-403~）：~session.personal_dir~、~dispatch.shared_admit~、~dispatch.release_claim~、~authority.write_scope_request~、~authority.write_scope_approve~、~authority.write_scope_confirm~、~authority.write_scope_refuse~。
+  - 注：以上 RPC/CLI 已合入代码面；235 目标树的 ~run list/log/cancel~、~child~ 域与删除顶层 ~ls/kill/report~ 等仍按本包 ~tasks.org~ 推进。
+
+- *torcho-spec@9eb02b71 已落地 CLI/FSM/API（只读核实）*：
+  - FSM 写命令（~01d74a2a~ / ~07f116dc~，~src/cli/command-definitions/registry.ts~）：~tspec fsm create~、~edit~、~remove~、~rename~；另有 ~%% id~ / ~%% ref~ 头与跨机调用校验（~3c4f21f7~ / ~2afd04de~）。
+  - Task 关系与属性命令（~registry.ts~）：~tspec task dependency list/add/remove/set~、~tspec task tag list/add/remove/set~、~tspec task property list/set/unset~（~9eb02b71~ / ~84b4197e~）。
+  - 参数与精简收敛：~tspec task create~ 与 ~task edit~ 的 ~--description <org>~ / ~--criteria <org>~，以及移除 ~tspec automation show --full~（~4bc40a8a~ / ~08ce4726~）。
+  - 拆分后的全局 FSM（~1606a1ee~ / ~61ec3ddf~，~tspec/fsms/~）：~change.mmd~、~criterion-settlement.mmd~、~decision.mmd~、~task.mmd~。
+  - 服务端端点（~src/core/org-task-graph-serve.ts:456~）：~GET /api/fsms~。
