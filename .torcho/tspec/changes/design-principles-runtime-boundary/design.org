@@ -9,13 +9,13 @@
 
 ** Decision routing
 
-入口先把请求分成六类：事实查询只读底层快照；自主判断按已授权默认规则执行；复杂判断返回候选与证据；缺外部信息返回需要人类提供的字段；授权请求交给权限门；异常恢复调用底层恢复转换。决策函数不探测，也不把猜测升级为事实。
+入口先把请求分成六类：~FactQuery~ 只读底层快照；~ComplexJudgment~ 返回候选、证据和影响；~ExternalInfoRequired~ 返回需要人类提供的字段；~AuthorizedDefault~ 按已授权默认规则执行；~AuthorityRequested~ 交给权限门；~GateOrShapeFailed~ 返回稳定拒绝原因和下一步。异常恢复（~Recovery~）由状态属主作为恢复转换执行。决策函数不探测，也不把猜测升级为事实。
 
-~fsms/runtime-decision.mmd~ 根据本轮共同决策重建；未找到该六分流的原始 Mermaid 图。既有 ~torcho-decision-tree~ 的选择游标属于另一个运行契约，本图不替代它。
+~fsms/runtime-decision.mmd~ 保留六类请求分支；~Recovery~ 仅从已批准的 ~AuthorityRequested~ 进入状态属主恢复转换。既有 ~torcho-decision-tree~ 的选择游标属于另一个运行契约，本图不替代它。
 
 ** Authority surface
 
-权限输入是已认证 Principal、动作、资源、状态和有效权限，不是可执行文件名或调用路径。~hc~ 保持人类运维入口；Agent 结果、Help、Skill 和错误提示不推荐裸 ~hc~。Torcho 经进程内 HC API 复用终端、机器路由和 Git 能力，不经 CLI 子进程注入或解析输出。
+权限输入包含已认证 Principal、动作、资源、状态和有效权限；可执行文件名和调用路径不参与授权判定。~hc~ 保持人类运维入口；Agent 结果、Help、Skill 和错误提示不推荐裸 ~hc~。Torcho 经进程内 HC API 复用终端、机器路由和 Git 能力，不经 CLI 子进程注入或解析输出。
 
 ** Identity and discovery
 

@@ -15,13 +15,13 @@ stateDiagram-v2
     R_Classified --> R_Missing : ExternalInfoRequired [name human input]
     R_Classified --> R_Authorized : AuthorizedDefault [policy and guards pass]
     R_Classified --> R_Authority : AuthorityRequested [authority owner evaluates scope and state]
-    R_Classified --> R_Recovery : Recovery [state owner owns transition]
     R_Classified --> R_Refused : GateOrShapeFailed [stable reason and next step]
     R_Facts --> [*] : Terminal / no mutation
     R_Candidate --> [*] : Terminal / caller chooses
     R_Missing --> [*] : Terminal / wait for human input
     R_Authorized --> [*] : Terminal / state transition persisted
-    R_Authority --> [*] : Terminal / authority decision only
+    R_Authority --> R_Recovery : Recovery [approved plan; state owner executes from snapshot]
+    R_Authority --> [*] : Terminal / no approved recovery plan
     R_Recovery --> [*] : Terminal / evidence retained
     R_Refused --> [*] : Terminal / zero side effects
     note right of R_Classified
