@@ -78,6 +78,7 @@ fn assert_dispatch_refusal_has_no_side_effects(
     assert_eq!(after.terminals, before.terminals, "terminal records must not change");
     assert_eq!(after.worktrees, before.worktrees, "worktree files must not change");
     assert_eq!(after.workspaces_file, before.workspaces_file, "workspaces.json must not change");
+    assert!(after.workspaces_file.is_none(), "legacy workspaces.json must not be created");
     assert_eq!(after.core_state_file, before.core_state_file, "core-state.json must not change");
     assert_eq!(after.terminals_file, before.terminals_file, "terminals.json must not change");
     assert_eq!(torcho(s, &["--json", "get", "--batch", request_id]).status.code(), Some(3), "no batch record");

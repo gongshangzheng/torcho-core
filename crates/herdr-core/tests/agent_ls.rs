@@ -125,18 +125,22 @@ fn rich_session() -> Rich {
     }
     std::fs::write(state_file(&s, "terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
 
-    let ws_path = state_file(&s, "orchestration/workspaces.json");
-    let mut ws_doc: Value = serde_json::from_slice(&std::fs::read(&ws_path).unwrap()).unwrap();
-    let ws_name_alpha = ws_doc["workspaces"][&ws_alpha]["name"].as_str().unwrap().to_string();
-    let repo_id = ws_doc["workspaces"][&ws_alpha]["repo_id"].clone();
-    let common_dir = ws_doc["workspaces"][&ws_alpha]["common_dir"].clone();
+    let core_path = state_file(&s, "orchestration/core-state.json");
+    let mut core_doc: Value = std::fs::read(&core_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({"format_version": 5}));
+    let ws_name_alpha = core_doc["worktrees"][&ws_alpha]["name"].as_str().unwrap().to_string();
+    let repo_id = core_doc["worktrees"][&ws_alpha]["repo_id"].clone();
+    let common_dir = core_doc["worktrees"][&ws_alpha]["common_dir"].clone();
+    let machine_id = core_doc["worktrees"][&ws_alpha]["machine_id"].clone();
     for (id, name, path) in [
         ("ws-synthetic-nongit", "ws-nongit-name", &nongit_dir),
         ("ws-synthetic-unborn", "ws-unborn-name", &unborn_dir),
         ("ws-synthetic-missing", "ws-missing-name", &missing_dir),
     ] {
-        ws_doc["workspaces"][id] = json!({
-            "workspace_id": id,
+        core_doc["worktrees"][id] = json!({
+            "worktree_uuid": id,
             "generation": 1,
             "repo_id": repo_id,
             "path": path.display().to_string(),
@@ -144,15 +148,10 @@ fn rich_session() -> Rich {
             "created_ms": 1,
             "common_dir": common_dir,
             "name": name,
+            "machine_id": machine_id,
+            "protected": false,
         });
     }
-    std::fs::write(&ws_path, serde_json::to_vec_pretty(&ws_doc).unwrap()).unwrap();
-
-    let core_path = state_file(&s, "orchestration/core-state.json");
-    let mut core_doc: Value = std::fs::read(&core_path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_else(|| json!({"format_version": 5}));
     core_doc.as_object_mut().unwrap().remove("executions");
     core_doc["format_version"] = json!(5);
     let agents = [
@@ -639,7 +638,7 @@ fn listing_has_zero_write_side_effects_and_preserves_run_list() {
     let core_path = state_file(s, "orchestration/core-state.json");
     let ws_path = state_file(s, "orchestration/workspaces.json");
     let core_before = std::fs::read(&core_path).unwrap();
-    let ws_before = std::fs::read(&ws_path).unwrap();
+    assert!(!ws_path.exists(), "legacy workspaces.json must not be created");
     let run_list_params = json!({
         "coordinator_token": COORDINATOR, "caller": null,
         "paths": ["src/lib.rs"], "prompt": "src/lib.rs edit"
@@ -658,7 +657,7 @@ fn listing_has_zero_write_side_effects_and_preserves_run_list() {
     let _ = rpc(s, "agent.list", json!({"caller": null, "coordinator_token": null}));
 
     assert_eq!(std::fs::read(&core_path).unwrap(), core_before, "core-state.json unchanged");
-    assert_eq!(std::fs::read(&ws_path).unwrap(), ws_before, "workspaces.json unchanged");
+    assert!(!ws_path.exists(), "legacy workspaces.json must not be created");
     let run_list_after = rpc_ok(s, "run.list", run_list_params);
     assert_eq!(run_list_after, run_list_before, "run.list / reuse candidates response unchanged");
     assert_eq!(git(&f.path_alpha, &["status", "--porcelain"]), "", "HEAD observation does not touch index/worktree");
