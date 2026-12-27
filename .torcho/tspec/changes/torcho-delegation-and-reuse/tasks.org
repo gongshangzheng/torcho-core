@@ -136,6 +136,7 @@ Accepted by core-audit-verifier after independent verification.
 :FILES: crates/herdr-core/src/orchestration/session_ops.rs,crates/herdr-core/src/orchestration/session_ops/tests.rs,crates/herdr-core/src/orchestration/mod.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: New module orchestration/session_ops.rs exports CompactOutcome (native, fallback_summary, unavailable), compact_command(agent) -> Some("/compact") for claude, codex, pi, opencode and None otherwise, Budget::new(budget_tokens) defaulting to 16_000 tokens with byte cap min(64_000, tokens*4), strip_reasoning removing thinking segments, fallback_summary(run, budget) building newest-first text from rounds, report, and evidence, trimmed to budget, prefixed by the context-and-no-reasoning declaration and returning None when empty, and decide_compact(agent, state, terminal_present, send_result) -> CompactOutcome as the pure decision the handoff Mode B path drives; the module is pub(in crate::api::orchestration) so no RPC or CLI can reach it; mod.rs exports the module; session_ops tests pass.
+:DRIVER: orca
 :END:
 新建 ~orchestration/session_ops.rs~ 模块并在 ~orchestration/mod.rs~ 导出，实现 ~compact_control~ 的纯决策部分（~decide_compact~、~compact_command~、~Budget~、~strip_reasoning~、~fallback_summary~），可见性限制为 handoff 处理器可达。
 ** Criteria
@@ -149,6 +150,7 @@ Accepted by core-audit-verifier after independent verification.
 :FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs,crates/herdr-core/src/orchestration/graph.rs,crates/herdr-core/src/orchestration/graph/tests.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: admission::Facts gathers agent_scopes from non-terminal runs' effective snapshots; plan and plan_batch run write_scope_covers after startup/refusal checks and before capacity, holding failures as HeldReason::WriteScopeOutOfScope (name write_scope_out_of_scope) with the offending path in detail; graph::report adds claimable_by and out_of_scope per leaf and a Counts.out_of_scope that excludes ready; batch_dispatch.rs recomputes the check outside tx_admission and refuses with write_scope_out_of_scope without creating a Run; admission, graph, and batch tests pass.
+:DRIVER: orca
 :END:
 在 ~admission/mod.rs~ 把写域包含检查前移到入窗前并新增 ~HeldReason::WriteScopeOutOfScope~，在 ~graph.rs~ 新增 ~claimable_by~、~out_of_scope~ 与独立计数，在 ~batch_dispatch.rs~ 的事务外复算。
 ** Criteria
@@ -162,6 +164,7 @@ Accepted by core-audit-verifier after independent verification.
 :FILES: crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/tests.rs,crates/herdr-core/src/orchestration/core_store/handoff.rs,crates/herdr-core/src/orchestration/handoff.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/delegate/modes.rs,crates/herdr-core/src/api/orchestration/handoff.rs,crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/api.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: DelegateParams gains fork and fork_through; delegate.rs resolves fork to source_agent_uuid, refuses fork_unsupported when the source lacks a session or is not Active/Idle, and otherwise runs the unchanged admission, write_scope_covers, worktree-from-source-HEAD, two-key attenuation, and insert_agent path with parent_agent_uuid set to the source and session copied, passing ForkLaunch to the adapter at launch; delegate.rs recomputes write_scope_covers outside tx_admission and refuses write_scope_out_of_scope without creating a Run; HandoffRequest and HandoffAuditRecord gain mode and source_session with validate refusing missing fields; HandoffPhase gains Compacting between Requested and SourceExited for Mode B; handoff::mode_a_compatible requires exact agent, provider, model, accountHome and Mode A drives the --fork delegate path after source exit; api/orchestration/handoff.rs owns the compact_control IO step (run.send "/compact" with only_if idle and wait, OSC 7501 working-to-idle completion, fallback to session_ops offline summary) and records the outcome on the transaction; Handoff env gains TORCHO_HANDOFF_MODE and Mode-A-only TORCHO_HANDOFF_SESSION; api.rs mounts no compact method; core_store, handoff, delegate, api, and type tests pass.
+:DRIVER: orca
 :END:
 在 ~api/types/orchestration.rs~ 与 ~api/orchestration/delegate.rs~ 新增 ~fork~、~fork_through~ 与 fork 派发路径，在 ~core_store/handoff.rs~ 与 ~orchestration/handoff.rs~ 新增 ~mode~、~source_session~、~Compacting~ 与 ~mode_a_compatible~，在 ~api/orchestration/handoff.rs~ 内实现 ~compact_control~ 的 IO 步骤并调用 ~session_ops~ 的纯决策；~api.rs~ 不新增任何 compact 方法。
 ** Criteria
@@ -175,6 +178,7 @@ fork 派发五步任一失败时无新 Agent、worktree 或终端；衰减失败
 :FILES: crates/herdr-core/src/orchestration/config.rs,crates/herdr-core/src/orchestration/run/provision.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: TorchoConfig gains experimental: ExperimentalConfig { reuse_idle_agent_by_write_scope: bool } defaulting to false under deny_unknown_fields; when true admission reuses an Idle agent holding a Leased worktree whose write_scope covers task.files after passing check_worktree_exclusivity SoleHolderMatched and first_conflict, recording reused_agent_uuid, and falls back to the new-agent path with reuse_refused on failure; config and provision tests pass.
+:DRIVER: orca
 :END:
 在 ~orchestration/config.rs~ 新增 ~ExperimentalConfig~ 与开关字段，在 ~run/provision.rs~ 消费开关以决定复用或新建。
 ** Criteria
@@ -188,6 +192,7 @@ fork 派发五步任一失败时无新 Agent、worktree 或终端；衰减失败
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/worked-examples.md,skills/torcho/SKILL.md,docs/commands.md,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
 :ACCEPTANCE: torcho delegate exposes --fork <source> and --fork-through <item>; torcho handoff gains --mode and --source-session flags and no compact subcommand is added; torcho graph output shows claimable_by, out_of_scope, and the separate out_of_scope count; torcho role output shows can_delegate and can_grant_delegation; schema/hc.openrpc.json is regenerated via HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0; supervision.md and SKILL.md document --fork as a delegate parameter, handoff --mode full|compact with the note that daily compaction uses send "/compact", both handoff modes, the two delegation keys, and the experimental switch without leaking internal enums; cli tests, cli_docs, and skill tests pass.
+:DRIVER: orca
 :END:
 同步更新 ~cli/orch.rs~、~cli/tests.rs~、内置手册、~skills/torcho/SKILL.md~ 与 ~docs/commands.md~，并按项目流程重新生成 ~schema/hc.openrpc.json~。
 ** Criteria

@@ -49,6 +49,7 @@
 :FILES: crates/herdr-core/src/orchestration/graph.rs,crates/herdr-core/src/orchestration/graph/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --lib orchestration::graph
+:DRIVER: orca
 :END:
 将图读取调用参数改为显式包含 ~--full~ 与 ~--json~，解析并暴露 ~sourceSha256~；缺失 ~files~、~resources~ 或 ~entry~ 等关键准入字段时显式报错（禁止 ~#[serde(default)]~ 静默置空）；支持同仓多 ~change~ 快照读取且不写仓内 ~task-graph.json~。
 *** Criteria
@@ -62,6 +63,7 @@
 :FILES: crates/herdr-core/src/orchestration/batch.rs,crates/herdr-core/src/orchestration/batch/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --lib orchestration::batch
+:DRIVER: orca
 :END:
 实现 ~BatchRecord~、~BatchItem~ 与服务端 SHA-256 ~content_fingerprint~（覆盖 ~core_id~、~store_id~、稳定 ~orgId~/direct 键、批级默认与项级覆盖配置、~worktreeUUID~、~sourceSha256~ 与 ~scope~ 摘要）；提供 ~(core_id, store_id, request_id)~ 判定（未命中、同内容命中、异内容冲突、~in_progress~）及受非终态 ~Node~/活跃 ~Agent~ 绑定保护的同事务清理函数；严禁保存凭证或持有者令牌。
 *** Criteria
@@ -75,6 +77,7 @@
 :FILES: crates/herdr-core/src/orchestration/admission/mod.rs,crates/herdr-core/src/orchestration/admission/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --lib orchestration::admission
+:DRIVER: orca
 :END:
 以显式选中集合为候选同时保留完整图依赖；沿用现有容量配置与窗口规则（整批同时容纳、无绕过开关、不排队、不启子集）；新增批内与跨活跃实体的写域及独占资源仲裁、双向一对一 ~Worktree~-~Agent~ 独占校验钩子（区分 ~BindAgent~ 与同 ~Agent~ ~Leased~ sole-holder 排队），以及 ~item 128~ 冻结 ~scope~ 逐项包含校验和 Planner 分层写域接口。
 *** Criteria
@@ -95,6 +98,7 @@
 :FILES: crates/herdr-core/src/api/orchestration/batch_read.rs,crates/herdr-core/src/api/orchestration/batch_read/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --lib api::orchestration::batch_read
+:DRIVER: orca
 :END:
 实现 ~run.get_batch~（默认最小载荷、~--full~ 展开）、多键 ~batch.get~、多 ~change~ ~graph.list~、~run.read_batch~（每项独立长度上限）与多 ~worktreeUUID~ ~workspace.preflight_batch~（读取 ~Worktree~ 状态、retention 意图与活跃绑定）；按输入顺序返回，任一 ID 缺失时整批原子报错并列出全部缺失 ID，零副作用、无令牌泄露。
 *** Criteria
@@ -108,6 +112,7 @@
 :FILES: crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/src/api/orchestration/batch_dispatch/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --lib api::orchestration::batch_dispatch
+:DRIVER: orca
 :END:
 串联阶段 0（图快照、角色上限、~item 128~ 范围包含检查、重复/非法/跨仓选择器整批拒绝、SHA-256 指纹）、阶段 1（锁内幂等判定、~Worktree.BindAgent~ / sole-holder 门禁、~core-engine~ 单快照原子提交屏障）与阶段 2（逐项 ~DispatchStart~ 事务与外部启动、兄弟项保留、失败审计、~unknown~ 占用保留、不自动重派）；遵循 ~Group~ 唯一群主与非发信人广播边界。
 *** Criteria
@@ -128,6 +133,7 @@
 :FILES: crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api.rs,crates/herdr-core/src/api/types/orchestration.rs,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
 :ACCEPTANCE: HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0
+:DRIVER: orca
 :END:
 导出 ~batch~、~batch_read~、~batch_dispatch~ 模块与类型，注册批量 RPC 方法并保持既有单项接口兼容；使用 ~HC_UPDATE_SCHEMA=1~ 重新生成 ~schema/hc.openrpc.json~。
 *** Criteria
@@ -148,6 +154,7 @@
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --lib cli::tests
+:DRIVER: orca
 :END:
 扩展 ~get~、~batch~、~graph~、~read~、~workspace preflight~、~kill~、~close~、~reap~、~send~（遵循 ~Group~ 规则）与批量派发命令；实现单 ID JSON 返回对象、多 ID 返回数组（对齐 ~item 156~）与退出码 ~0/12/13/14~ 映射；保证单次 CLI 调用对应一次 API 调用。
 *** Criteria
@@ -161,6 +168,7 @@ CLI 测试通过，验证参数解析、保序输出、退出码分类与一次�
 :FILES: crates/herdr-core/src/skill/supervision.md,skills/torcho/SKILL.md,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --test cli_docs --test skill
+:DRIVER: orca
 :END:
 指引模型默认采用批量读取（对齐 ~tspec task show <id...> [--full]~ 与 ~torcho get/batch/graph~）与显式批量派发，记录幂等标识、服务端指纹、退出码 ~0/12/13/14~、与 ~item 128~ 范围及 ~item 168~ 双向独占的边界，以及 MCP 能力边界。
 *** Criteria
@@ -181,6 +189,7 @@ CLI 测试通过，验证参数解析、保序输出、退出码分类与一次�
 :FILES: crates/herdr-core/tests/batch_dispatch.rs
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test -p herdr-core --test batch_dispatch
+:DRIVER: orca
 :END:
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下运行真实 Core 与 PTY 测试并清理 scratch，覆盖：对接真实 ~tspec task show <id...> --full~ 与 ~task graph --full~ 读取 ~sourceSha256~；未选叶不占槽；依赖/写域/容量/范围越界/重复或非法选择器/跨仓导致整批拒绝（退出码 ~12~、无记录、同键可重试）；两个 ~Agent~ 争夺同一 ~worktreeUUID~ 拒绝；单快照提交与重启后同键同内容返回原结果且不重复启动；同键异内容冲突；跨 Core 不命中；处理中重复命中返回 ~14~；提交后单项失败保留兄弟项、记录审计、返回 ~13~、不自动重派；~batch.get~ / ~run.get_batch~ 批量查询；无令牌泄露。
 *** Criteria
