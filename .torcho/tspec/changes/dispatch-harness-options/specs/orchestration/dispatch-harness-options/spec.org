@@ -43,11 +43,11 @@
 *** Scenario: Empty model identifies the rejected field
 
 - *WHEN* harness 请求显式传入空或纯空白 model
-- *THEN* 显式 ~--json~ 的 stdout 恰有一条错误对象，含 ~code=invalid_params~ 和 ~field=model~；普通模式 stdout 为空且 stderr 只给一行诊断；无 RPC
+- *THEN* 显式 ~--json~ 的 stdout 为空且 stderr 恰有一行 JSON 错误对象（~{"error":{"kind","message","hint","field"?}}~，~dispatch~ 保留 ~{"status":"refused","request_id"?,"error":...}~），含 ~kind=invalid_params~ 且 ~message~ 指明 ~--model~（~unknown_harness~ 额外含 ~field=harness~ 并以退出码 ~2~ 返回）；普通模式 stdout 为空且 stderr 输出不超过两行的 ~error:~ / ~hint:~ 短文本；无 RPC
 
 ** Requirement: Missing program refusals carry a one-line actionable hint
 
-非 ~cmd~ 项缺少非空 program 时 SHALL 保留 ~invalid_params~、原 message、退出码和无提交语义。JSON 用 ~next~ 承载单行提示，普通模式将必要修复动作纳入同一句 stderr 诊断；提示区分单任务 harness/显式 program 和批量 default/per-item program 选项。
+非 ~cmd~ 项缺少非空 program 时 SHALL 保留 ~invalid_params~、原 message、退出码和无提交语义。显式 ~--json~ 在 stderr 输出单行 JSON（~{"error":{"kind","message","hint"}}~，~dispatch~ 保留 ~{"status":"refused","request_id"?,"error":...}~）并用 ~hint~ 承载单行提示；普通模式 stdout 为空且 stderr 输出不超过两行的 ~error:~ 与 ~hint:~ 诊断（~unknown_harness~ 退出码为 ~2~）；提示区分单任务 harness/显式 program 和批量 default/per-item program 选项。
 
 *** Scenario: Single-task missing program hint names harness and explicit program options
 
