@@ -3,14 +3,25 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Resolve Item 229 and Item 231 integration contract
+* VERIFY Resolve Item 229 and Item 231 integration contract
 :PROPERTIES:
 :ID: dho00000-0000-4000-8000-000000000000
 :HANDLE: resolve-item-229-and-item-231-integration-contract
+:DRIVER: orca
 :END:
 协调者确认 229 与 231 的整合顺序及三份共享文件合并策略；无论顺序，结构化断言都显式传 ~--json~，普通模式断言单行诊断。
 *** Criteria
 记录共享文件 ~crates/herdr-core/src/cli/orch.rs~、~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~ 的合并顺序、report/dispatch 同行合并结果和错误输出契约；不实现、不构建、不安装。
+** Evidences
+*** [PASS] 2026-12-27T02:05:23.872Z Verified merged 229/231/diagnostic integration contract on a938c680 across all 3 shared files
+:PROPERTIES:
+:ID: 9226f377-3e37-4060-b526-446d6e7ba22c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 6fbb706a675e7d33b370bb915d296312767783278f778f9e6f42f1601203afff
+:RECORDED_AT: 2026-12-27T02:05:23.872Z
+:END:
+Audited origin/master a938c680 without running Cargo or modifying Rust files. Merge order and current converged state across all 3 shared files (crates/herdr-core/src/cli/orch.rs, crates/herdr-core/src/skill/supervision.md, skills/torcho/SKILL.md): (1) Item 229 torcho-report-auto-disposition (3/3 DONE at a79d60e7) landed first: public torcho report CLI verb is absent while run.report RPC stays registered for internal/protocol callers (verified at cli/orch/tests.rs:174); (2) Item 231 harness implementation landed cleanly alongside dispatch: orchestration/role_adapters.rs:76 (launch_argv), cli/orch.rs:576-584 (--harness/--model/--effort flags), cli/orch/dispatch.rs:95-110 (single-task pre-RPC conflict checks and shell-quoted overrides.program compilation), api/orchestration/batch_dispatch.rs:119-121 (missing_program_error one-line hint naming --harness codex|pi, -- <command...>, --default-program, and overrides.program), skill/supervision.md:10,37-43, and skills/torcho/SKILL.md:12; (3) cli-json-diagnostic-convergence (3/3 DONE at 6ebeae7f / a1bad13f) finalized the error output contract: closed DiagnosticCode registry in cli/orch/error.rs, report_dispatch_refusal at cli/orch/error.rs:242, unknown_harness mapped to exit 2 in rpc.rs:57 and cli/orch.rs:835,844, explicit --json renders one JSON line on stderr (stdout empty on errors), and plain mode renders short error:/hint: lines on stderr. Note for dho00002/dho00003: dispatch-harness-options/spec.org lines 42 and 50 still contain older draft wording mentioning stdout/code/next; assertions in follow-up leaves must target the settled cli-json-diagnostic-convergence stderr JSON contract (kind/message/hint/field?). No implementation, build, or install performed in this leaf.
 * TODO Integrate pure harness argv construction
 :PROPERTIES:
 :ID: dho00001-0000-4000-8000-000000000001
