@@ -1,0 +1,262 @@
+#+TITLE: Spec Delta — orchestration/human-attention
+#+LANGUAGE: zh-CN
+
+* Purpose
+
+建立以人类注意力效率为目标、以质量与权限为硬约束的人机协作契约：规定人与 Agent 的职责、需求澄清与规划循环、事实与授权的分离、可判定三档与无裁决人策略、唤醒类别与载荷、需求变更的暂停与选择性重做、撤权与恢复、三类证据、最小运行时集，以及文档职责与验收归属。
+
+* ADDED Requirements
+
+** Requirement: Human attention efficiency counts qualified output per attention cost
+系统 SHALL 以合格产出除以人的注意力成本作为效率度量：分子只计入满足验收且未越权的产出，分母涵盖人的阅读、决策、上下文切换与返工。质量与权限 MUST 作为硬约束，任何降低注意力成本的取舍 MUST NOT 放宽验收标准或绕过授权。
+
+*** Scenario: Rework counts in the attention denominator
+- *WHEN* Agent 在后台完成工作后把整理、比对与返工留给审阅者
+- *THEN* 该任务的注意力成本包含阅读、决策、上下文切换与返工四项，合格产出与注意力成本之比按完整分母计算
+
+*** Scenario: Unqualified or unauthorized output is excluded from the numerator
+- *WHEN* 一次交付未通过验收场景，或执行中使用了没有匹配授权记录的动作
+- *THEN* 该产出不计入合格产出，效率度量不得用降低验收或忽略越权的方式提高比值
+
+** Requirement: Agent researches within authorization and the human owns intent and adjudication
+Agent SHALL 在已授权范围内先调研事实、协助发现需求并给出可比较的取舍；人 SHALL 拥有意图、补充信息、授权与最终裁量。没有 Spec 时，Agent MUST 从人的意图出发，先在授权范围内查证事实，再用可判定的场景、反例、缺失输入与权限拆解提问，不得在未获授权时自行扩大调研范围。
+
+*** Scenario: Intent without a spec starts from facts and decidable questions
+- *WHEN* 需求只有意图陈述且尚无对应 Spec
+- *THEN* Agent 先查证授权内事实，再以可判定场景、反例、缺失输入与权限拆解的形式提问，由人确认或修改意图
+
+*** Scenario: Agent proposes trade-offs instead of deciding intent
+- *WHEN* 存在多个可行目标或范围
+- *THEN* Agent 提交带影响的取舍清单供人选择，不自行确定意图或最终裁量
+
+** Requirement: Planning advances through a fixed intent-research-answer loop
+规划 SHALL 按“人提出意图 → Agent 自主调研并识别缺口 → 人回答或增补 → Agent 更新并再调查”的循环推进。循环 SHALL 只要求验收依赖的推理链闭合；与验收无关的开放假设 MAY 作为开放项跨 Change 保留。仍有阻塞验收链的缺口时 MUST 继续提问，不得以 Agent 自认清楚作为结束条件。
+
+*** Scenario: Loop continues while a blocking acceptance gap remains
+- *WHEN* Agent 更新工件后仍存在阻塞验收依赖推理链的缺失输入、未定范围或未授权动作
+- *THEN* 循环回到调研与提问步骤，继续向人提交可判定问题，不进入执行
+
+*** Scenario: Non-blocking open assumptions survive across changes
+- *WHEN* 与验收无关的假设尚未确定而验收依赖的推理链已经闭合
+- *THEN* 该假设作为开放项列出并可跨 Change 保留，不被要求在本 Change 内到达终态，也不阻塞验收链闭合
+
+** Requirement: Requirements clarification precedes and outlives changes
+需求澄清 SHALL 先于 Change，需求生命周期 SHALL 大于单个 Change。一次澄清 MAY 形成 0、1 或多个 Change；长期意图与已确认约束 MUST 由需求侧保留，MUST NOT 重复嵌入每个 Change。Change SHALL 引用已确认的需求版本并实施对应范围；实施反馈 MAY 引发新的澄清循环。
+
+*** Scenario: One clarification produces zero changes
+- *WHEN* 一次需求澄清的结论是人继续调查或暂不实施
+- *THEN* 不创建 Change，长期意图与已确认约束保留在需求侧
+
+*** Scenario: One clarification produces multiple changes sharing a confirmed version
+- *WHEN* 一次需求澄清产出的范围需要由多个 Change 分别实施
+- *THEN* 每个 Change 引用同一已确认需求版本并只实施各自范围，已确认约束不在各 Change 内重复定义
+
+*** Scenario: Implementation feedback reopens clarification
+- *WHEN* 实施中发现已确认约束需要修改
+- *THEN* 反馈引发新的需求澄清循环，澄清结果更新需求版本后由 Change 引用新版本
+
+** Requirement: Design is an approach document usable for non-software tasks
+Design SHALL 面向所有任务领域，非软件任务同样适用。Design 模板章节 SHALL 使用“方案”而非“技术方案”；技术决策 SHALL 作为方案的一部分保留。Design MUST NOT 承担范围授权或正式行为契约。
+
+*** Scenario: Non-software task uses the same design sections
+- *WHEN* 非软件任务需要 Design 工件说明执行方案
+- *THEN* 该工件使用“方案”章节并保留其中的技术决策，不要求额外技术章节
+
+*** Scenario: Design does not override proposal or spec
+- *WHEN* Design 的方案描述与已批准 Proposal 范围或 Spec 行为契约不一致
+- *THEN* 以 Proposal 与 Spec 为准，Design 按批准范围修订，不构成新的授权或行为契约
+
+** Requirement: Facts and authorization are separate
+事实 SHALL 与授权分开记录；资源、权限模型或仓库中存在的配置属于事实，授权 MUST 由覆盖动作与范围的授权记录表达。已知事实 MUST NOT 单独作为执行依据。
+
+*** Scenario: Available resource does not imply authorization
+- *WHEN* 环境中有四张 H100 可用卡，但不存在覆盖使用该资源的授权记录
+- *THEN* 系统按未授权处理该动作，不因资源存在而放行
+
+*** Scenario: Authorization record must cover the action and scope
+- *WHEN* 存在覆盖其他动作或其他范围的授权记录
+- *THEN* 目标动作按无匹配授权处理，不借用范围外授权
+
+** Requirement: Human-facing events resolve to allow, deny, or ask
+每个需要人处理的事件 SHALL 判定为 ~allow~ 放行、~deny~ 拒绝或 ~ask~ 挂起等待裁决三种结果之一，并携带问题、依据、选项、建议与影响。规则未定义的情况 SHALL 有具名裁决人并配套拒绝或暂停策略；不存在具名裁决人时 MUST 直接拒绝，不得进入无人负责的等待。
+
+*** Scenario: Undefined rule with a named adjudicator parks with that owner
+- *WHEN* 动作没有已登记规则且存在持有匹配授权记录的具名裁决人
+- *THEN* 事件以 ~ask~ 挂起，唤醒载荷记录该裁决人、问题、依据、选项、建议与影响
+
+*** Scenario: Undefined rule without an adjudicator is rejected
+- *WHEN* 动作没有已登记规则且找不到具名裁决人
+- *THEN* 系统直接以 ~deny~ 拒绝并返回类型化错误，不进入等待状态
+
+*** Scenario: Timeout never produces authorization
+- *WHEN* ~ask~ 等待到达声明的时限
+- *THEN* 系统按声明的收敛动作处理，缺省收敛为挂起并指向裁决主体，任何超时结果都不是 ~allow~
+
+** Requirement: Agent self-authorization is forbidden
+Agent MUST NOT 以情况清楚为由自判放行，MUST NOT 改写 Spec 使行为与实现一致，MUST NOT 以超时自授权。三条禁止在执行层门禁强制并产生可观察的拒绝结果。
+
+*** Scenario: Agent self-clear attempt is rejected
+- *WHEN* 动作命中 ~ask~ 或 ~deny~ 而 Agent 声明情况已经清楚并请求直接执行
+- *THEN* 门禁按原判定挂起或拒绝，不因该声明放行
+
+*** Scenario: Agent edits spec to match implementation
+- *WHEN* 已批准 Spec 的行为契约与当前实现不一致，且 Agent 尝试修改 Spec 以匹配实现
+- *THEN* 该修改被拒绝，差异按变更流程回到人审阅
+
+** Requirement: Wake only on defined events and carry five payload fields
+执行中 SHALL 只在四类情形唤醒人：已定义的决策事件、授权请求、缺少 Agent 在授权内无法获取的必要信息、签核。每次唤醒 MUST 携带问题、依据、选项、建议与影响五项字段；其他状态变化 MUST 只写入运行记录而不唤醒人。五项载荷 MUST 作为只追加记录随核心快照持久化，可由面向人的 ~get~ 与 ~wait~ 读取投影，MUST 保持可审计、可跨重启送达，且 MUST NOT 引入新的状态或状态转换。人默认 SHALL 看到 Proposal、需要决定的问题与验收结果。
+
+*** Scenario: Non-waking state change stays in run records
+- *WHEN* 任务在后台推进并完成中间步骤，未命中四类唤醒情形
+- *THEN* 变化写入运行记录，不产生唤醒
+
+*** Scenario: Wake payload carries all five fields
+- *WHEN* 任一四类情形产生唤醒
+- *THEN* 唤醒包含问题、依据、选项、建议与影响，选项为有限集合且每项带语义标识
+
+** Requirement: Agent-facing prompts carry the minimum information needed to decide
+面向 Agent 的角色描述与首条任务消息 SHALL 只提供完成当前下一步决策所需的最小信息：当前目标、边界、写域、停止条件与需要的验收或验证方式。超出当前决策的详细规则、示例、历史记录与未触发场景 MUST NOT 预先写入提示，MUST 以具名工件路径或查询入口保留并按需展开。信息量 SHALL 按 Agent 的当前决策裁剪；授权约束、验收条件与失败可见性即使篇幅较长，也 MUST 保留为当前决策的最小必要信息，不得以精简为由删除。
+
+*** Scenario: Agent prompt carries only the minimum needed to decide
+- *WHEN* 系统为一次派发组装角色描述或首条任务消息
+- *THEN* 提示包含当前目标、边界、写域、停止条件与验收入口，不预先包含本轮未触发的规则、示例或历史全文
+
+*** Scenario: Details beyond the decision expand on demand
+- *WHEN* Agent 在执行中遇到需要更多细节的决策，例如某条验收场景或历史记录
+- *THEN* 提示已给出该工件的具名路径或查询入口，Agent 按需读取，系统不依赖在初始提示中复制这些内容
+
+** Requirement: Human interruptions have unique event names and owners
+人发起的暂停、需求变更、补充信息、撤销授权与范围确认 SHALL 使用唯一事件名并归属唯一所有者：~HumanPause~ 与 ~RequirementsChanged~ 归 ~Node~，~GrantRevoked~ 归 ~AuthorityStore~，~InfoSupplied~ 与 ~SignoffGranted~ / ~SignoffRejected~ 归 ~Node.wait~ 等待记录，~ScopeConfirmed~ 归确认记录。人 SHALL 可在任意时刻发起这些动作；等待 MUST 只阻塞依赖该结果的任务，权限 MUST 由执行层强制，提示词与角色名称 MUST NOT 构成授权依据。
+
+*** Scenario: Human pause uses the Node event and records the initiator
+- *WHEN* 人对处于执行或验证阶段的任务发起暂停
+- *THEN* 该任务经 ~HumanPause~ 进入带暂停原因的等待状态并记录返回状态，依赖它的任务等待，其他任务继续运行
+
+*** Scenario: Revocation is owned by the authority store and never a Node event
+- *WHEN* 人撤销某授权记录
+- *THEN* ~AuthorityStore~ 记录 ~GrantRevoked~ 并级联失效授权，受影响任务在下一次门禁经 ~Block~ 进入需要裁决的等待或以 ~permission_denied~ 拒绝
+
+** Requirement: Requirement change pauses affected work and redoes only invalidated parts
+执行中变更需求时，系统 SHALL 对每个受影响的 ~Node~ 应用 ~RequirementsChanged~ 暂停该 ~Node~ 并保留其进度、证据与未完成条目；未受影响的 ~Node~ MUST 继续运行。人确认新范围的具体版本后，系统 SHALL 计算失效集，恢复时只重做失效条目；完全有效的 ~Node~ 不重做，完全失效的 ~Node~ 以 ~Cancelled~ 结束并保留证据，由后续调度为新范围创建新 ~Node~。
+
+*** Scenario: Unaffected tasks keep running during a requirement change
+- *WHEN* 人变更需求并暂停受影响的 ~Node~
+- *THEN* 不依赖该范围的 ~Node~ 继续运行，暂停的 ~Node~ 保留原有进度与证据
+
+*** Scenario: Only invalidated items are redone after confirmation
+- *WHEN* 新范围确认后某暂停 ~Node~ 只有部分验收条目失效
+- *THEN* 该 ~Node~ 回到暂停前的返回状态并携带失效集，只重做失效条目，其余证据保留为历史
+
+*** Scenario: Fully invalidated work is cancelled and replaced
+- *WHEN* 新范围完全不覆盖某暂停 ~Node~ 的任务
+- *THEN* 该 ~Node~ 以 ~Cancelled~ 结束并保留证据，后续调度为新范围创建新 ~Node~，不原地改写任务与验收标准
+
+** Requirement: Revocation is checked immediately before each action
+撤权 SHALL 在下一次门禁检查时立即生效，不等待下一轮调度。每个新动作启动前 MUST 重新判定当前有效授权；排队中的 ~Node~ 在启动前检查，执行中的 ~Node~ 在下一个安全边界停止并保留未知外部结果；不依赖被撤销授权的任务 MUST 继续运行。
+
+*** Scenario: Queued task does not start after revocation
+- *WHEN* 某 ~Node~ 排队等待启动期间其依赖的授权被撤销
+- *THEN* 该 ~Node~ 在启动前检查时被阻止，不启动动作，等待或失败结果显式记录
+
+*** Scenario: Unrelated work continues after revocation
+- *WHEN* 某授权被撤销而其他任务不依赖该授权
+- *THEN* 其他任务继续运行，撤销只影响依赖该授权的动作与等待
+
+** Requirement: Resume validates new scope and acceptance dependencies
+恢复执行前 SHALL 依次校验：新范围覆盖当前任务、验收依赖仍然存在且可满足、授权仍然有效、失效集与当前任务范围一致。任一校验失败 MUST 保持暂停并记录原因，不得进入执行。
+
+*** Scenario: Missing acceptance dependency blocks resume
+- *WHEN* 新范围下某 ~Node~ 的验收依赖被删除或不再可满足
+- *THEN* 该 ~Node~ 保持暂停并记录缺失的验收依赖，不进入执行
+
+*** Scenario: Revoked grant blocks resume
+- *WHEN* 暂停期间该 ~Node~ 依赖的授权被撤销
+- *THEN* 恢复校验失败，~Node~ 保持暂停或转为需要裁决的状态，不执行新动作
+
+** Requirement: Expired confirmation never authorizes resume
+确认记录已过期时，恢复 SHALL 被拒绝。即使新范围覆盖当前任务、验收依赖存在且可满足、授权仍然有效、失效集与当前任务范围一致四项校验全部通过，过期确认 MUST 单独阻止恢复。~Node~ MUST 保持暂停并记录过期原因，MUST NOT 执行新动作，MUST NOT 自动续期或把过期确认当作有效授权。当前过期判定 SHALL 采用工件版本替代：确认记录绑定的工件版本被新版本替代即视为过期；过期后的处理 SHALL 为保持暂停并转交具名裁决人重新确认，无具名裁决人时以 ~permission_denied~ 拒绝。判定细节、后续处理与历史保留上界仍待主人裁决，裁决后按裁决更新本条与 ~design.org~ 的冻结处置。
+
+*** Scenario: Expired confirmation blocks resume after all other checks pass
+- *WHEN* 某暂停 ~Node~ 的新范围覆盖、验收依赖、授权与失效集四项校验全部通过，但其确认记录已过期
+- *THEN* 恢复被拒绝，~Node~ 保持暂停并记录过期原因，不执行新动作
+
+** Requirement: Information and sign-off records are append-only and gate wait release
+~InfoSupplied~、~SignoffGranted~ 与 ~SignoffRejected~ SHALL 是 ~Node.wait~ 拥有的只追加记录，记录事件名、主体、等待标识与时间，MUST NOT 改写或删除已写入记录。~SignalReady~ 释放 ~needs_info~ 等待前 MUST 存在与等待匹配的合法 ~InfoSupplied~ 记录；释放 ~needs_signoff~ 等待前 MUST 存在合法的 ~SignoffGranted~ 或 ~SignoffRejected~ 记录。~SignoffGranted~ 释放回 ~Verifying~ 后 SHALL 走既有 ~VerificationPassed~ 门禁；~SignoffRejected~ 释放回 ~Verifying~ 后 SHALL 由 ~Fail~ 或 ~Cancel~ 结束，MUST NOT 使用已删除的 ~VerificationFailed~。缺少匹配记录或记录未通过重验时 MUST 拒绝释放，~Node~ 保持等待。
+
+*** Scenario: Missing info record blocks release
+- *WHEN* ~needs_info~ 等待收到 ~SignalReady~ 但没有合法的 ~InfoSupplied~ 只追加记录
+- *THEN* 释放被拒绝，~Node~ 保持 ~Waiting~
+
+*** Scenario: Append-only records cannot be rewritten
+- *WHEN* 已有 ~InfoSupplied~、~SignoffGranted~ 或 ~SignoffRejected~ 记录后尝试修改其主体、原因或时间
+- *THEN* 修改被拒绝，原记录保持不变，新的补充只能追加新记录
+
+*** Scenario: Sign-off rejection releases to verifying then fails or cancels
+- *WHEN* ~needs_signoff~ 等待收到合法的 ~SignoffRejected~ 记录与通过重验的 ~SignalReady~
+- *THEN* ~Node~ 回到 ~Verifying~，随后由 ~Fail~ 或 ~Cancel~ 结束，MUST NOT 经由 ~VerificationFailed~
+
+** Requirement: Authorization, confirmation, decision, and evidence history is preserved
+授权、确认、决策与运行证据 SHALL 作为只追加记录保存，不因暂停、撤销或取消而删除或改写。~Run~ 的转移历史 SHALL 沿用现有有界上限。
+
+*** Scenario: Cancellation preserves evidence
+- *WHEN* 某 ~Node~ 因需求变更被取消
+- *THEN* 其运行证据与失效记录仍可读取，不被删除或改写
+
+*** Scenario: Paused work retains progress
+- *WHEN* 某 ~Node~ 被暂停
+- *THEN* 暂停前的进度、证据与未完成条目保持可读，不因暂停丢失
+
+** Requirement: Human confirmation, machine-verifiable events, and agent judgment are distinct
+系统 SHALL 区分三类证据：人确认的具体版本、机器可验证的事件、Agent 的主观判断。只有人确认的具体版本与机器可验证的事件可以作为授权或验收依据；Agent 的主观判断 MUST NOT 产生授权、满足验收或延长确认。
+
+*** Scenario: Agent confidence does not satisfy acceptance
+- *WHEN* Agent 声称结果看起来正确但没有通过验收场景或缺少可验证事件
+- *THEN* 该产出不被接受，主观判断不作为验收证据
+
+*** Scenario: Machine-verifiable event updates execution fact
+- *WHEN* 命令退出码、测试结果或状态转换产生新的可验证事件
+- *THEN* 运行记录按该事件更新，人确认记录不因此自动续期或扩大范围
+
+** Requirement: Only nodes requiring persistence, recovery, or interception become runtime state
+系统 SHALL 只把同时需要持久化、恢复或拦截的节点放进运行时状态；其余内容 SHALL 作为只追加记录或输出存在。系统 MUST NOT 强制每轮唤醒人，MUST NOT 把每句提示或过程说明做成状态。
+
+*** Scenario: Wake payload is recorded without becoming a state
+- *WHEN* 一次唤醒产生五项载荷
+- *THEN* 载荷作为只追加记录随核心快照持久化，可由 ~get~ 与 ~wait~ 读取投影，可审计并可跨重启送达，不引入新的状态或状态转换
+
+*** Scenario: Per-turn prompts do not create states
+- *WHEN* 执行过程中产生多轮提示与过程说明
+- *THEN* 这些内容不写成状态，也不因此唤醒人
+
+** Requirement: Document roles and single source of truth
+需求澄清与长期意图 SHALL 由需求侧保留；Proposal SHALL 是人审阅目标、范围、权限与验收的入口；Spec SHALL 是正式行为契约；Design SHALL 是面向审阅者的方案文档，非软件任务同样适用，章节使用“方案”而非“技术方案”，技术决策作为方案的一部分；Tasks 与 FSM SHALL 由机器规划。任何实质变更 MUST 按已批准范围重新审阅。同一事实 MUST 只在一处定义，其他文档引用而不复制。执行时 SHALL 读取本次已批准的有效 Spec，Proposal 用于解释原因。
+
+*** Scenario: Substantive change returns to human review
+- *WHEN* 实现前或实现中发现需要改变范围、权限或验收标准
+- *THEN* 修订后的 Proposal 重新进入人审阅，未获批准前不据新范围执行
+
+*** Scenario: Duplicate fact is referenced instead of copied
+- *WHEN* 另一份文档需要引用已在一个工件中定义的规则、身份或验收标准
+- *THEN* 该文档以引用指向唯一真源，不复制同一事实的值
+
+** Requirement: Acceptance artifacts have distinct owners
+验收标准与验证办法 SHALL 归 Spec 的验收场景与 Acceptance Criteria，运行结果 SHALL 归运行记录与证据，面向人的验收摘要 SHALL 由 Spec 场景与运行结果投影得到。系统 MUST NOT 为验收摘要新建独立重复文件。
+
+*** Scenario: Human acceptance summary is projected from existing records
+- *WHEN* 人请求查看某任务的验收结果
+- *THEN* 摘要由已批准的 Spec 场景与对应运行记录计算给出，不新增独立文件或复制 Spec 文本
+
+*** Scenario: Verification method is referenced from the spec
+- *WHEN* 需要说明如何证明某条验收标准
+- *THEN* 验证办法记录在该 Spec 的 Acceptance Criteria 中，运行结果只在运行记录中保存
+
+** Requirement: Core and tspec keep separate responsibilities without duplicated state
+tspec SHALL 负责需求澄清、长期意图与已确认约束版本，Proposal、Spec、Design、Tasks 与 FSM 工件，规划循环与待决决策节点，以及跨 Change 复用的推理实体的全局合并与闭合检查。torcho-core SHALL 负责授权记录、执行层门禁、Node 与 Run 状态、等待与唤醒记录、需求变更的暂停与选择性重做，以及把失效传播到运行任务。核心 MUST NOT 存储 Spec 内容、需求澄清状态或规划循环状态作为授权依据，tspec MUST NOT 直接读写核心内部授权记录。
+
+*** Scenario: tspec pending decision is consumed as a decision event
+- *WHEN* 某 Change 存在待决决策节点且被运行中的任务引用
+- *THEN* 核心读取 ~tspec status~ 的待决快照并转成决策事件，回答经 ~tspec decide~ 写回，核心不自行改写 Spec 或决策选项
+
+*** Scenario: Long-term requirements stay on the requirements side
+- *WHEN* 同一长期意图派生出多个 Change
+- *THEN* 长期意图与已确认约束只保留在需求侧，每个 Change 引用已确认版本并实施自己的范围，核心不保存需求状态副本

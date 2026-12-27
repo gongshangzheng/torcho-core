@@ -1,0 +1,235 @@
+#+TITLE: Spec Delta — orchestration/conversation-search
+#+LANGUAGE: zh-CN
+
+* Purpose
+
+定义 Torcho 的只读历史消息检索与上下文读取。检索把 group 的现有追加式消息记录与 Codex 原生 subagent 会话作为权威来源，提供统一入口、显式作用域、过滤分页、稳定定位、权限过滤、精简输出和可重建派生索引。本能力不建立讨论生命周期或压缩状态机。
+
+* ADDED Requirements
+
+** Requirement: Unified read-only conversation API has explicit scope and target
+~orchestration.conversation.search~、~orchestration.conversation.show~ 与对应的 ~torcho conversation search~、~torcho conversation show~ SHALL 接受显式 ~scope~（~group~ 或 ~subagent~）及目标句柄或稳定 UUID，并通过类型化错误拒绝缺失、歧义或未知作用域。两个 RPC SHALL 是只读的，不追加消息、不唤醒成员、不修改 provider 会话、不触发压缩、不写入任何权威记录。
+
+*** Scenario: Search requires an explicit scope
+- *WHEN* 调用方省略 ~scope~ 或传入未知值
+- *THEN* 服务端返回 ~invalid_params~，且不读取或写入任何 group 或 provider 会话
+
+*** Scenario: Search resolves a stable target without name ambiguity
+- *WHEN* 调用方使用 group UUID、agent UUID 或既有解析句柄查询，同时存在相同显示名称的其他对象
+- *THEN* 服务端只解析到调用方指定的稳定目标；目标无法唯一解析时返回类型化错误且不猜测对象
+
+** Requirement: Search filters are local, documented, and deterministic
+检索 SHALL 支持关键词、时间、角色、作者或成员、消息种类、来源和限制数量等过滤。首版 SHALL 使用本地词法匹配和已有依赖，不承诺语义或向量检索。group SHALL 接受关键词、时间、作者或成员、kind 与 source，拒绝 role；subagent SHALL 接受关键词、时间、role 与 source，拒绝 author、member、kind。不适用于当前 scope 的过滤字段 SHALL 返回 ~invalid_params~。多个过滤条件 SHALL 以可重复的既定规则组合，缺失或不适用于来源的过滤字段不得被伪装成匹配事实。
+
+*** Scenario: Keyword, time, role, and author filters select only matching original messages
+- *WHEN* group 或 Codex 会话中存在不同作者、角色、时间和消息种类的多条消息，调用方同时指定关键词、时间窗与作者条件
+- *THEN* 只返回全部过滤条件均满足的原始消息摘要，结果中包含触发匹配的片段而非无关正文
+
+*** Scenario: Scope-specific filters are rejected outside their domain
+- *WHEN* 调用方在 group scope 请求 ~role~，或在 subagent scope 请求 ~author~、~member~ 或 ~kind~
+- *THEN* 服务端返回 ~invalid_params~，不静默忽略过滤字段或扩大结果集
+
+** Requirement: Search results are compact and carry stable locators
+默认结果 SHALL 只返回少量匹配摘要、来源、目标、时间、角色、匹配片段和稳定定位，不默认返回完整消息正文。~search~ 默认 SHALL 最多返回 20 条，每条摘要 SHALL 最多保留 240 个 Unicode 字符。每一结果 SHALL 带有可用于后续 ~show~ 读取完整上下文的定位句柄；完整内容 SHALL 通过 ~orchestration.conversation.show~、~torcho conversation show~ 或既有读取接口读取，不把搜索结果默认变成全文输出。~show~ 默认 SHALL 只返回目标正文与零条相邻上下文，~before~、~after~ 各 SHALL 不超过 50，~full=true~ SHALL 只取消本地摘要截断，不绕过权限、来源一致性或读取边界。
+
+*** Scenario: Default output stays compact
+- *WHEN* 一条很长的 group 消息或 Codex item 匹配查询
+- *THEN* 默认响应只包含有界摘要和定位信息，不包含完整正文或未匹配内容，且人类输出与管道 JSON 都遵守精简约束
+
+*** Scenario: Full content is obtained through a follow-up show read
+- *WHEN* 调用方使用搜索结果中的定位句柄请求完整上下文或显式展开完整内容
+- *THEN* ~show~ 返回的正文与权威来源对应的同一消息或 item 一致，正文不来自压缩摘要或终端屏幕
+
+** Requirement: Pagination has stable ordering and bound cursors
+检索结果 SHALL 使用稳定的时间与来源定位排序，默认降序并允许显式升序。响应 SHALL 返回绑定作用域、目标、过滤条件、排序、页大小、来源版本、已认证调用者身份和有效授权状态的不透明游标；同一快照下逐页结果不得重复或遗漏。每次翻页 SHALL 重新认证调用者，并按当前权限、归属和撤销状态校验目标与结果范围；跨身份、跨参数、跨目标、跨版本或授权变化后的游标 SHALL 被拒绝，且不得返回被撤销范围的条目或计数。
+
+*** Scenario: Stable pagination traverses all matching messages once
+- *WHEN* 一个查询的匹配结果超过单页上限，调用方按响应游标连续翻页
+- *THEN* 每页顺序一致、无重复、无遗漏，直到 ~has_more=false~ 时覆盖完整匹配集合
+
+*** Scenario: Cursor cannot be reused across a different query
+- *WHEN* 调用方把针对一个目标或过滤条件生成的游标用于另一个目标、时间窗或排序
+- *THEN* 服务端返回 ~invalid_params~ 且不返回下一页数据
+
+*** Scenario: Cursor from an older source version is rejected
+- *WHEN* 来源版本或 Codex ~itemsRevision~ 在上一页建立后改变，调用方继续使用旧游标
+- *THEN* 服务端返回 ~stale_cursor~，不静默跳过、重排或混合两个来源版本的结果
+
+*** Scenario: Cursor cannot be continued by another authenticated identity
+- *WHEN* 调用者取得一页结果后，另一个已认证身份提交该游标
+- *THEN* 服务端按当前身份重新校验并拒绝该游标，不返回原调用者的条目、摘要、匹配数或页状态
+
+*** Scenario: Revocation invalidates a cursor before the next page
+- *WHEN* 调用者的读取授权、历史读取授权、成员资格或 Group/Board 可见关系在上一页之后被撤销、过期或收窄，调用者继续使用旧游标
+- *THEN* 服务端在返回下一页前重新判定权限，以类型化拒绝或 ~stale_cursor~ 失败关闭，不返回被撤销范围的条目、摘要、计数或 ~has_more~ 信息
+
+** Requirement: Group search uses swarm.json as the sole authority
+~scope=group~ SHALL 只读取 ~orchestration/swarm.json~ 的 ~board.messages~ 作为 group 消息权威源，稳定定位 SHALL 为 ~board_id~ 与消息 ~seq~ 的组合。检索 SHALL NOT 写入或改写 ~swarm.json~，不得把显示名称当作永久 UUID，也不得改变现有群状态。
+
+*** Scenario: Real group messages are searchable without changing the board
+- *WHEN* 一个真实 group 板包含多条追加式消息，调用方按成员、关键词和时间检索
+- *THEN* 返回对应 ~board_id~ 与 ~seq~ 的定位和摘要，同时板文件的成员、群状态、消息序号和正文保持不变
+
+*** Scenario: Group target identity is resolved explicitly
+- *WHEN* 调用方提供 Group UUID，而 ~swarm.json~ 中只有板标识与历史引用
+- *THEN* 服务端通过已定义且经过验证的解析关系定位唯一板记录；没有唯一关系时返回类型化拒绝而不是按标题或名称猜测
+
+*** Scenario: Missing or conflicting Group/Board correspondence is not guessed
+- *WHEN* 一个 Group 没有唯一从属 Board、一个 Board 没有唯一所属 Group、出现重复对应，或 ~history_ref~ 与记录身份不一致
+- *THEN* 服务端返回类型化 ~unresolved~ 或 ~invalid_binding~，不按名称、标题、~history_ref~ 或成员集合猜测目标
+
+*** Scenario: Group creation establishes its one subordinate Board
+- *WHEN* 已授权的协调者通过 ~group.create~ 创建一个尚不存在的 Group
+- *THEN* core 在已认证创建事务中生成唯一且不可变的 ~GroupRow.board_id~，校验该值符合板标识规则且未被任何 Group 或 Board 占用，建立该 Group 及其唯一从属 Board，并分别持久化 ~core-state.json~ 与 ~swarm.json~；~group.create~ 是创建 ~BoardRecord~ 的唯一入口，不存在跨文件事务，单侧中断时按 group UUID 或 board_id 检索返回 ~unresolved~，重试只确认同一个对应关系，不创建第二块 Board、不删除、不猜测、不新增状态机
+
+*** Scenario: Ordinary join or group member cannot create or change a Board
+- *WHEN* 普通 ~swarm.join~ 调用者、普通群成员或只持有该 Group 普通成员资格的调用者请求创建一个 Board、指定另一个 Group 的 Board 或改变现有对应关系
+- *THEN* core 返回类型化 ~role_denied~、~permission_denied~ 或 ~invalid_binding~，不创建第二个 Board、不改变归属、不返回该 Group 的成员或消息信息
+
+*** Scenario: Posting to or monitoring an unknown Board cannot create a BoardRecord
+- *WHEN* 调用方对没有所属 Group、已被删除或不属于目标 Group 的 ~board_id~ 执行 ~swarm.post~、~swarm_monitor~ 写入或其他看板修改
+- *THEN* core 在修改内存状态和持久化前返回类型化 ~not_found~、~invalid_board~ 或 ~invalid_binding~，不向 ~swarm.json~ 插入新的 ~BoardRecord~，不追加消息、不产生唤醒或等待状态变化
+
+*** Scenario: Joining an unknown Board cannot create a BoardRecord
+- *WHEN* 调用方对一个不存在或不属于任何 Group 的 ~board_id~ 执行 ~swarm.join~，即使携带 ~owner_agent_uuid~ 或 ~title~ 参数
+- *THEN* core 在修改内存状态和持久化前返回类型化 ~not_found~、~invalid_board~ 或 ~invalid_binding~，不调用 ~Table::create_group~ 或 ~or_insert_with~ 分支，~swarm.json~ 的板键集合保持不变，不创建新的 ~BoardRecord~
+
+*** Scenario: Every BoardRecord write path requires the persisted Group board link
+- *WHEN* 调用方对一个孤立、缺失或与 ~GroupRow.board_id~ 不一致的 ~board_id~ 调用任一写入方法：~Table::join~、~Table::set_state~、~Table::post~、~Table::begin_wait~、~Table::finish_wait~、~Table::mark_working~、~Table::update_group_metadata~、~Table::group_wait~、~Table::group_wake~、~Table::group_abandon_wait~、~Table::group_archive~、~Table::remove_member~、~Table::post_group_message~，或经 ~swarm.join~、~swarm.state~、~swarm.post~、~swarm.post_group_message~、~swarm.wait~、~swarm.monitor --wake~ 间接调用
+- *THEN* core 在同一绑定校验处返回类型化 ~unresolved~、~invalid_binding~、~not_found~ 或 ~invalid_board~，不修改该 ~BoardRecord~ 的成员、消息、~group_state~、~title~、~description~、~revision~ 或 ~updated_ms~，不置脏 ~swarm.json~，也不返回任何内容或计数
+
+*** Scenario: Legacy Group without a persisted Board link is not guessed
+- *WHEN* 旧 ~GroupRow~ 缺少 ~board_id~，或只有孤立 Board、重复 Group→Board 关联，或 Board 水位与 GroupRow 不一致
+- *THEN* 服务端返回 ~unresolved~ 或 ~invalid_binding~，不根据标题、名称、~history_ref~、成员集合或最近修改时间猜测，也不在读取时自动创建或迁移关联
+
+*** Scenario: Orphan Board is rejected for reads and writes alike
+- *WHEN* 调用方按 ~board_id~ 或 group UUID 读取、检索或写入一个没有唯一所属 Group 的孤立 ~BoardRecord~
+- *THEN* 服务端统一返回 ~unresolved~ 或 ~invalid_binding~，不返回该 Board 的消息、摘要、成员、计数或存在性，读取与写入使用同一条拒绝规则，首版不存在可查询孤立 Board 内容的受权路径
+
+*** Scenario: Board correspondence is immutable once created
+- *WHEN* 一个 Group 已经创建并持久化了 ~board_id~，调用方尝试改写该字段、为同一 Group 增加第二块 Board、解除对应或删除后重建为另一个 Group 的 Board
+- *THEN* 服务端返回 ~invalid_binding~，不提供绑定、改绑或解绑操作；~CoreStore::update_group~ 对 ~board_id~ 与 ~group_uuid~ 的改写被拒绝，原对应关系和 ~BoardRecord~ 保持不变
+
+*** Scenario: Cross-group Board correspondence and rebinding are rejected
+- *WHEN* 调用者尝试把已属于某个 Group 的 Board 挂到另一个 Group，或把既有 Board 重新解释为另一个 Group 的从属看板
+- *THEN* 服务端返回 ~invalid_binding~，~GroupRow.board_id~ 和原 Board 关系保持不变；~CoreStore::update_group~ 对 ~board_id~ 或 ~group_uuid~ 不能改写的行执行校验，首版不存在可调用的绑定、改绑或解绑操作，也不以新授权绕过一一对应
+
+** Requirement: Group search preserves joined_seq and historical-read denial
+group 检索 SHALL 复用现有读取权限与成员 ~joined_seq~ 水位。默认查询 SHALL 只返回调用者可见且序号严格大于其水位的消息。显式查询加入前范围且缺少独立有效、经审计的历史读取授权时，服务端 SHALL 返回 ~historical_read_denied~，并且响应不得泄露正文、匹配数量、序号码或目标存在性。
+
+*** Scenario: Pre-join search is denied without a historical-read grant
+- *WHEN* 一个成员的 ~joined_seq~ 为 10，未持有历史读取授权，搜索加入前关键词
+- *THEN* 返回 ~historical_read_denied~，结果不包含任何加入前正文、匹配数或消息序号
+
+*** Scenario: Authorized historical search matches the existing read grant boundary
+- *WHEN* 成员持有作用域匹配且经审计的历史读取授权并搜索加入前消息
+- *THEN* 只返回授权范围内的原始消息摘要，且不扩大授权范围或返回其他目标
+
+** Requirement: Codex is the only supported subagent provider in v1
+~scope=subagent~ SHALL 仅通过 provider 适配器读取已校验的原生会话；首版仅支持 Codex app-server v2，其余 provider 返回 ~unsupported~。适配器 SHALL 验证 ~experimentalApi~、分页列表、~thread/items/read~、~thread/searchOccurrences~、~historyMode~ 与来源修订校验；能力缺失或 ~legacy~ 模式时失败关闭，不回退到屏幕、摘要或路径猜测。
+
+*** Scenario: Codex message admission requires a complete original message
+- *WHEN* Codex 返回已完成 turn 中的 ~userMessage~ 或 ~agentMessage~
+- *THEN* 只有可见、类型可确认且原始身份成立的 item 被纳入历史；partial、~commentary~、phase unknown 的不可判定项、~contextCompaction~ 摘要和未完成 turn 不作为完整结果，~MessagePhase~ 缺省不得当作 ~final_answer~，turn 的 ~completed~ 状态不得替代原始身份校验
+
+*** Scenario: Codex returns native message locators
+- *WHEN* 一个拥有可验证 ~SessionRef~ 的已完成 Codex 运行被调用方检索，且线程包含可见 user 或 assistant 消息
+- *THEN* 返回 Codex 原生线程引用、稳定 ~turnId~ 与 ~itemId~、有界摘要和可用于 ~show~ 的定位句柄
+
+*** Scenario: Unsupported providers fail without fallback
+- *WHEN* 调用方检索 agy、Claude、Pi 或 OpenCode/ACP 会话
+- *THEN* 返回类型化 ~unsupported~，不读取终端屏幕、不解析 agy 私有 SQLite payload、不返回 compact 或 fallback 摘要、不猜测本地文件路径
+
+*** Scenario: Codex capability mismatch fails closed
+- *WHEN* Codex app-server 未提供 ~thread/items/read~、分页历史、~thread/searchOccurrences~、~historyMode~ 或可验证的来源修订，或线程处于 ~legacy~ history mode
+- *THEN* 返回类型化 ~unsupported~，不改为解析 rollout JSONL、抓取终端屏幕或把完整线程 hydration 当成已验证结果
+
+*** Scenario: In-progress Codex turn is not complete history
+- *WHEN* ~thread/searchOccurrences~ 命中 user 消息或 assistant 的 partial 回复，但该 item 所属 turn 仍为 ~inProgress~
+- *THEN* 查询返回 ~incomplete~ 或不纳入该 partial item，不把进行中回复当作已完成历史，也不混合后续完成的正文
+
+*** Scenario: Real Codex sample remains distinct from compressed output
+- *WHEN* Codex 原生线程中存在一条真实 user 或 assistant item，随后同一线程发生压缩或摘要更新
+- *THEN* 检索该原始 item 仍返回相同的线程引用、~turnId~、~itemId~、角色和来源片段；压缩摘要不会成为该 item 的替代结果
+
+** Requirement: Search requires a verifiable native session reference
+普通 dispatch 与恢复流程 SHALL 通过受管本地 ~codex app-server~ 调用 ~thread/start~ 或 ~thread/resume~，校验返回的 ~Thread.id~、~historyMode~、~modelProvider~、~model~、cwd 与精确 ~CODEX_HOME~，再通过受支持的 ~--remote~ 入口把终端关联到同一线程。只有全部成功后才保存包含 provider、原生线程 UUID、account home 与 model 的 ~SessionRef~；失败或不匹配时不得写入假引用。旧记录缺少引用或 provider 不匹配时，检索 SHALL 返回 ~unresolved~；不得根据 cwd、文件名、时间、rollout 路径或终端屏幕推断会话。
+
+*** Scenario: Newly dispatched Codex subagent gets a searchable reference
+- *WHEN* 普通 dispatch 启动一个 Codex subagent，provider 成功通过 app-server 建立原生线程并返回稳定 ~Thread.id~
+- *THEN* ~AgentRow.session~ 记录经过验证的 Codex 线程引用，后续 ~scope=subagent~ 检索能够定位该线程
+
+*** Scenario: Failed or mismatched thread binding does not save a reference
+- *WHEN* app-server 线程创建或恢复失败、返回的 ~Thread.id~ 与预期不符、~CODEX_HOME~ 不一致，或终端未能连接到同一线程
+- *THEN* 派发失败且 ~AgentRow.session~ 不写入引用，不保留猜测得到的会话 ID
+
+*** Scenario: Restored reference must verify the same native thread
+- *WHEN* 调用方恢复带有 ~SessionRef~ 的 Codex 会话
+- *THEN* 服务端通过 ~thread/resume~ 按 ~native_session_id~ 恢复并校验身份与账户环境，成功后沿用同一引用；校验失败返回 ~unresolved~，不扫描最近 rollout 或 cwd
+
+*** Scenario: Legacy record without session reference is not guessed
+- *WHEN* 一个完成运行的历史记录只有一个 cwd 和终端地址，没有可验证原生会话引用
+- *THEN* 检索返回 ~unresolved~ 或不可检索状态，不读取同目录其他会话，也不使用终端屏幕内容
+
+** Requirement: Derived index is rebuildable and never authoritative
+检索索引 SHALL 只保存可重建派生数据；group 的权威记录仍是 ~swarm.json~ 的 ~board.messages~，subagent 的权威记录仍是 Codex 原生线程。删除、损坏或重建索引 SHALL NOT 修改权威来源；重建后相同查询 SHALL 产生相同的可见消息集合、稳定定位和排序。查询 SHALL 在来源版本不可验证或原始记录缺失时报告 ~unavailable~、~unresolved~ 或 ~not_found~，不得返回陈旧摘要作为原始结果。
+
+*** Scenario: Index deletion does not delete authoritative history
+- *WHEN* 派生索引被删除后重新查询同一授权消息
+- *THEN* 服务端从权威来源重建索引并返回相同消息定位与摘要，原始 group 文件和 Codex 线程未被修改
+
+*** Scenario: Corrupt or stale index is not trusted
+- *WHEN* 索引损坏或 ~swarm.json~/Codex ~itemsRevision~ 来源版本在索引建立后改变
+- *THEN* 查询返回明确的可重建或不可用状态；若原始来源仍可读则重建，若原始来源缺失则报告缺失，不返回陈旧正文
+
+** Requirement: Compaction cannot change searchable original records
+压缩、上下文淘汰或摘要重写 SHALL 与检索解耦。只要 Codex 原生线程仍可验证并读取同一原始 item，压缩前后对同一 item 的检索 SHALL 返回相同的 ~threadId~、~turnId~、~itemId~、来源、角色、摘要和排序。Codex ~thread/compacted~ 或 ~contextCompaction~ item 只作为事件，不作为可检索消息结果。若压缩使原始 item 不可用，查询 SHALL 明确报告 ~missing~ 或 ~unavailable~。压缩摘要、~fallback_summary~ 与裁剪后的 run 记录均不得作为原始消息的检索结果。
+
+*** Scenario: Search results are identical before and after compaction
+- *WHEN* 同一 Codex 线程在压缩前后分别检索同一条原始 item
+- *THEN* 两次结果的线程引用、~turnId~、~itemId~、角色、匹配片段和排序一致，压缩摘要不成为额外权威结果
+
+*** Scenario: Missing original after provider compaction fails closed
+- *WHEN* Codex 在压缩后不再提供某条原始 item，但派生索引仍有旧条目
+- *THEN* 查询报告该原始记录不可用或缺失，不返回索引中的旧副本
+
+** Requirement: Missing, corrupt, incomplete, and concurrent sources are explicit
+检索 SHALL 区分并报告缺失、损坏、未完成 provider 会话、不可用索引和不支持 provider。读取 provider 或群来源时 SHALL 使用一致的来源快照或可验证版本，不能返回半写消息；检索与写入、压缩并行时不得改变权威来源或把未提交内容当成历史。
+
+*** Scenario: Unfinished provider session is not presented as complete history
+- *WHEN* 一个 Codex 会话尚未完成启动或绑定握手，或其持久化记录仅有不完整尾部
+- *THEN* 查询返回 ~incomplete~ 或 ~unavailable~，不返回半条消息、猜测补全内容或根据终端屏幕重建消息
+
+*** Scenario: Concurrent append or compaction yields a consistent snapshot
+- *WHEN* group 追加消息或 Codex 会话写入、压缩与一次检索并行发生
+- *THEN* 单次响应对应一个可验证版本，不混合两个版本的消息；下一次查询可以观察到新的完整版本
+
+*** Scenario: Codex item reads reject an unverifiable source snapshot
+- *WHEN* 只读检索从可分页来源读取 turn 头、item 或 occurrences，并在结束前复核同一来源
+- *THEN* 来源返回非空 ~itemsRevision~ 时前后值必须相等；任一缺失、不同、线程在期间压缩或无法证明快照一致时，查询返回 ~incomplete~、~unavailable~、~unsupported~ 或 ~stale_cursor~，不返回拼接结果，也不调用 ~thread/resume~
+
+*** Scenario: Complete Codex context follows the same scope and permission boundary
+- *WHEN* ~show~ 请求一个 Codex item 的前后上下文，窗口跨越 turn 边界
+- *THEN* 只读取同一线程、同一 scope 内调用者可见且已经完成的原始 item；被窗口截断的上下文带定位和截断说明，不从不相关线程或摘要补齐
+
+** Requirement: Search permissions never exceed existing readers
+搜索 SHALL 先按现有 run、agent、group 与历史阅读权限过滤，再生成摘要、匹配片段和计数。无权目标 SHALL NOT 返回正文、元数据、匹配数量或存在性。脱敏 SHALL 沿用当前记录边界，不因新增索引或 provider 适配器扩大可见范围。
+
+*** Scenario: Unauthorized target returns no content or metadata
+- *WHEN* 调用方检索一个自己无权读取的 group 或 subagent 目标
+- *THEN* 响应与现有读取接口的拒绝形状一致，不包含正文、作者、时间、消息数、匹配数或目标存在性
+
+*** Scenario: Permission filtering happens before pagination
+- *WHEN* 同一目标同时包含调用者可读和不可读消息，且可读消息跨多个分页
+- *THEN* 分页只计算可读消息，返回结果不因无权消息占用页容量而被截断，也不泄露其数量
+
+*** Scenario: Captured page state does not preserve revoked access
+- *WHEN* 调用者在成员水位、历史读取授权、run/agent 所有权或 Group/Board 可见关系变化前读取了第一页，变化后提交旧游标请求后续页
+- *THEN* 服务端按当前权限重新计算目标可能性和页容量，拒绝或失效旧游标，不返回任何已被撤销范围的内容或计数，也不把上一页的授权结果缓存为后续页的通行依据
+
+** Requirement: No discussion lifecycle or index lifecycle is added
+本能力 SHALL NOT 增加 Pre-Change Discussion 实体、讨论状态机、Plan Mode 状态机、压缩状态机、索引生命周期状态机或讨论摘要表。讨论与计划继续由 provider 原生会话承担；Torcho 只读取其可验证的原始记录并提供检索边界。
+
+*** Scenario: Requirement discussion remains in the provider session
+- *WHEN* 一个 Codex 会话包含需求讨论、计划片段和最终实现消息
+- *THEN* 检索按 provider 原生消息记录定位它们，不创建 Torcho 讨论对象、讨论状态或第二份讨论摘要

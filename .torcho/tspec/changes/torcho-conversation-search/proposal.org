@@ -1,0 +1,72 @@
+#+TITLE: Torcho 历史消息与 subagent 对话检索（torcho-conversation-search）
+#+LANGUAGE: zh-CN
+
+* Why
+
+Torcho 已经保存 group 的追加式消息历史，也保存了部分 agent 的原生会话引用，但模型和协调者目前没有统一的只读方式按关键词、时间、角色和成员检索历史。~torcho read~ 读取的是终端尾部输出，~torcho group monitor~ 检查的是群状态和未读提醒，~handoff~ 的 compact 路径可能发送 ~/compact~ 或生成有界 ~fallback_summary~。这些能力都不能替代完整历史记录。
+
+主人引用的 MiniMax 原则把压缩与检索分开：压缩摘要只服务上下文窗口，不能成为检索的唯一来源，也不能因为压缩、上下文淘汰或摘要重写而丢失可检索历史。设计因此把 group 的权威消息记录与 provider 原生会话作为两个独立来源，建立一个只读、可分页、权限不高于现有读取者的检索入口。
+
+* What Changes
+
+** 增加统一只读检索入口
+- 增加 ~orchestration.conversation.search~ 与 ~orchestration.conversation.show~ 两个只读 RPC，以及对应的 ~torcho conversation search~ 与 ~torcho conversation show~ 命令。调用者必须显式选择 ~scope=group~ 或 ~scope=subagent~，并提供目标句柄或稳定 UUID。
+- ~search~ 支持关键词、时间范围、角色、作者或成员、消息种类、来源和页大小等过滤；不适用于当前来源的过滤字段返回类型化参数错误，不静默忽略。结果按时间与稳定定位排序，并带回来源、稳定消息定位和可供 ~show~ 使用的定位句柄。
+- 默认最多返回 20 条，每条摘要最多 240 个 Unicode 字符，只含匹配片段和定位信息。完整正文和可选的上下文窗口由 ~orchestration.conversation.show~ / ~torcho conversation show~ 按稳定定位读取；~show~ 默认只返回目标正文及 0 条相邻上下文，~--before~、~--after~ 和 ~--full~ 控制展开范围，沿用 ~torcho read~ 等查看命令的精简输出原则。
+- 响应提供不透明游标。游标绑定本次查询的作用域、目标、过滤条件、排序、页大小、来源版本、已认证调用者和当前授权状态；每次翻页都按当前身份、有效权限、归属和撤销状态重新校验，不能跨身份、跨参数或跨来源版本复用。授权被撤销、收窄、过期或绑定改变后返回类型化拒绝或 ~stale_cursor~，不返回被撤销范围的条目或计数；调用方逐页读取直到 ~has_more=false~，不能把某一页误当作完整结果。
+
+** group 检索使用现有权威记录
+- ~scope=group~ 只读取 ~orchestration/swarm.json~ 的 ~board.messages~。消息的稳定身份是既有板标识与单调序号组成的定位 ~(board_id, seq)~，不把显示名称当作永久 UUID。
+- 检索必须复用现有 group 读取权限与 ~joined_seq~ 水位语义。显式请求加入前消息且缺少独立有效、经审计的历史读取授权时返回 ~historical_read_denied~；未授权目标不能通过搜索绕过等待或阅读限制。
+- 检索不追加消息、不唤醒成员、不改变 ~group_state~、~joined_seq~ 或消息序号。
+- 当前 ~GroupRow.group_uuid~、~BoardRecord.board_id~ 与 ~history_ref~ 还没有在所有创建路径上建立一一映射：~GroupRow~ 没有 ~board_id~，~BoardRecord~ 没有 ~group_uuid~，~group.create~ 只建 Group，而 ~swarm.join~ 与 ~swarm.post~ 会对未知 board 隐式插入 ~BoardRecord~。本变更明确 Board 是 Group 一一对应的从属看板，而不是可独立创建、跨组迁移或重新绑定的关系对象。首版数据模型是在 ~GroupRow~ 中显式持久化不可变 ~board_id~ 作为唯一关联来源，用可为空的 serde 表示兼容旧文件，缺失值按未解析处理；新 Group 的 ~board_id~ 由 core 在 ~group.create~ 的已认证协调者流程中生成并校验合法且未被任何 Group 或 Board 占用，同时创建唯一对应 ~BoardRecord~。孤立 Board 与缺失关联的旧 Group 采用同一条规则：读取、检索与写入一律返回 ~unresolved~ 或 ~invalid_binding~，不从标题、名称、~history_ref~ 或现有 Board 猜测，也不提供可查内容的诊断例外。首版不提供独立绑定、改绑或解绑操作；~group.create~ 是唯一建板入口，所有对 ~BoardRecord~ 的读写路径（含 ~swarm.join~、~swarm.state~、~swarm.post~、~swarm.post_group_message~、~swarm.wait~、~swarm.monitor~，以及 ~update_group_metadata~、~group_wait~、~group_wake~、~group_abandon_wait~、~group_archive~、~remove_member~）先经 ~GroupRow.board_id~ 校验，未知或跨组 Board 被拒绝且不产生新 ~BoardRecord~、不改写状态。普通成员可以读取所属看板，但不能创建、替换、改绑或删除看板。若仅一侧持久化完成，按 ~unresolved~ 处理，重试只沿用同一个 Group/Board 对应。无 ~board_id~ 旧记录的迁移方式与是否移除 ~swarm.join~ / ~swarm.post~ 隐式建板列为待主人裁定的决策，见 design 的 Owner decisions 一节。
+
+** subagent 检索只读 provider 原生会话
+- ~scope=subagent~ 通过 provider 适配器读取原生持久化会话。Torcho 不复制完整对话作为第二个权威源，不使用终端屏幕、compaction 输出、~fallback_summary~ 或裁剪后的 run 历史作为消息来源。
+- 首版只开放有原生检索证据的 Codex。agy 明确为 ~unsupported~；Claude、Pi、OpenCode/ACP 同样为 ~unsupported~。统一限制响应包含 provider 与缺失的原生检索能力，不伪装成空结果或 ~not_found~，也不跨 provider 回退。
+- 普通 dispatch 与恢复路径是当前关键缺口：~AgentRow.session~ 在普通派发时仍为 ~None~，仅部分 fork 路径复制了 ~SessionRef~。实现必须让 Codex 启动或恢复都经过一个受管本地 app-server 线程：先通过 ~thread/start~ 或 ~thread/resume~ 取得并验证 ~Thread.id~、~historyMode~、~modelProvider~、~model~ 与 ~CODEX_HOME~，再让终端通过受支持的 ~--remote~ 入口连接同一线程，成功关联后才写入 ~SessionRef~。连接失败、握手失败或身份不匹配时不写入引用，继续使用已确认的线程引用恢复。
+- 旧的 ~SessionRef~ 只携带可验证定位，不增加全文副本。记录只有缺失、错误或 provider 身份不匹配时检索返回 ~unresolved~；不能从屏幕、cwd、最近修改时间或 rollout 文件名猜测会话。
+- 已有历史记录若没有可验证引用，明确不可检索。未来的发现机制只能通过 provider 官方列出或验证接口建立引用。
+
+** 派生索引与一致性
+- 检索可以使用可重建的派生索引保存词法定位、来源版本和消息元数据；索引不保存可作为权威读取的全文副本。权威记录仍是 group 的 ~board.messages~ 与 Codex 原生线程。索引删除或损坏不影响权威记录，索引只是可重建数据。
+- 索引重建后必须得到与直接读取权威记录相同的可见消息集合、稳定定位和排序。压缩或摘要生成前后，同一原始消息的检索结果保持一致；如果 Codex 不再能提供某条原始 item，查询必须报告缺失或不可用，不能以压缩摘要替代。
+- 压缩逻辑、~session_ops~、run 历史裁剪和 handoff 行为保持独立，本变更不改变它们。
+
+** 不新增讨论状态机
+- Torcho 不实现需求讨论、Plan Mode、讨论状态机或另一份讨论摘要。需求讨论由 agy、Codex 等 provider 的原生会话承担；本变更只读取其可验证的原始对话记录。
+- 不增加 Pre-Change Discussion 实体、索引生命周期状态机、压缩状态机或讨论摘要表。缺失、损坏、未完成和重建行为都是对既有存储事实的只读响应。
+
+* Provider 支持矩阵
+
+| Provider | 原生存储与稳定身份 | 原生读取与检索证据 | 首版状态 |
+|---|---|---|---|
+| Codex | ~codex app-server~ v2 的 ~Thread.id~ 是稳定线程 UUID；~Turn.id~ 与 ~ThreadItem.id~ 是稳定 turn/item 定位。默认持久化目录观察到 ~$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl~，但不作为消息读取契约 | ~thread/read~ 读取线程元数据；~thread/turns/list~ 与 ~thread/items/list~ 支持游标和方向；~thread/items/read~ 按 ~threadId + turnId + itemIds~ 读取完整 item；~thread/searchOccurrences~ 在线程内搜索可见 user 与 assistant 消息，返回 ~itemId~、~turnId~、~snippet~ 和游标；~thread/turns/list~ 在部分分页返回可空的 ~itemsRevision~ 供来源一致性校验 | 首版支持；只通过 app-server v2 只读协议读取，不解析私有 rollout 内容作为消息契约 |
+| agy | 原生存储为 ~$HOME/.gemini/antigravity-cli/conversations/<UUID>.db~，内部 ~steps~ 使用私有编号与二进制 payload，不能作为稳定消息 ID 契约 | ACP 的 ~session/list~、~session/load~ 与 ~session/resume~ 可用；~session/load~ 通过 ~session/update~ 重放历史，未观察到稳定 item ID、线程内搜索、过滤分页或压缩后原始记录保留契约 | 首版 ~unsupported~；不解析私有 SQLite payload 或把重放流伪装成检索 |
+| Claude | 既有 ~SessionRef~ 可携带 ~--resume~ 会话 ID，fork 支持 ~--resume <id> --fork-session~ 与可选 cut point | 本仓库没有经过验证的原生历史读取、稳定 item 定位和搜索适配器；~--resume~ 不能作为检索 | 首版 ~unsupported~ |
+| Pi | ~SessionRef.native_session_id~ 实际是会话文件路径；fork 使用 ~--fork <session file>~ | 本仓库没有原生消息读取器；文件路径和私有格式不能代替稳定 provider 契约 | 首版 ~unsupported~ |
+| OpenCode / ACP | 当前仅有协议型 fork/session 元数据，未确认统一持久化格式 | 未验证统一的消息读取、稳定消息 ID、过滤与分页协议 | 首版 ~unsupported~ |
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/conversation-search~：统一只读检索与上下文读取、scope 与目标解析、过滤分页、稳定定位、Codex 原生适配器、派生索引一致性、权限与精简输出契约。
+
+** Modified Capabilities
+
+- ~orchestration/host-bridge~：新增只读 ~orchestration.conversation.search~、~orchestration.conversation.show~ 与对应的 ~torcho conversation search~、~torcho conversation show~ 命令面，不改变既有发送、等待、监控和读取命令的语义。
+- ~orchestration/swarm~：为检索提供只读查询入口与既有 ~joined_seq~、~historical_read_denied~ 的复用；消息格式与唤醒协议不变，但所有对 ~BoardRecord~ 的写入与读取先经 ~GroupRow.board_id~ 归属校验，不再对未知 Board 隐式建板。
+- ~orchestration/session~：为普通 dispatch 与恢复补齐 provider 原生会话绑定，使 ~AgentRow.session~ 能在成功握手后记录可验证的 Codex 线程引用。
+- ~orchestration/core~：保持 ~GroupRow~ 与 ~BoardRecord~ 分开存储，同时在创建和读取边界强制 Group 与其唯一从属 Board 的对应关系，不猜测身份。
+
+* Impact
+
+规划阶段只新增本 change 的 proposal、design、spec 和 tasks 文档，不修改 Rust 源码、CLI、schema、压缩逻辑、测试或已安装 skill，也不运行 Cargo。实现批准后会涉及 ~crates/herdr-core/src/orchestration/~ 的只读检索与 Codex 适配器、~crates/herdr-core/src/api/orchestration/~ 的权限门禁与 dispatch 绑定、~crates/herdr-core/src/api/types/~ 的请求与响应类型、~crates/herdr-core/src/cli/~ 的精简命令输出，以及相应的隔离端到端测试。现有 ~torcho read~、~swarm.json~ 写入路径、run trim 与 compact 逻辑继续作为独立能力保留。
+
+* Validation Requirements
+
+- 用真实 Codex app-server 会话 fixture 和真实压缩事件验证：压缩后仍可读取的原始 ~ThreadItem~ 保持相同 ~threadId~、~turnId~、~itemId~、角色和正文；消失时返回缺失或不可用，不能以压缩摘要替代。
+- 用隔离 core 验证普通 dispatch、恢复和终端绑定只在成功握手后写入 ~SessionRef~，失败不写入；历史无引用或 provider 不匹配返回 ~unresolved~，不能按路径或屏幕猜测。
+- 用真实 group 板验证 Group 的唯一从属 Board、加入前水位、历史读取授权、分页与并发追加；对应缺失或冲突返回类型化错误。
+- 用隔离 core 验证索引重建、来源版本变化、权限拒绝、精简输出、~show~ 完整读取、压缩并行和 unsupported provider 不泄露存在性。

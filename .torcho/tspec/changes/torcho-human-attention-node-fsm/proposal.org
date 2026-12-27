@@ -1,0 +1,56 @@
+#+TITLE: 子 Change — Node 等待原因、暂停事件与返回状态的最小 FSM 差量
+#+LANGUAGE: zh-CN
+
+* Why
+
+父 Change ~torcho-human-attention~ 规定执行中变更需求时暂停相关任务并保留进度与证据，新范围确认后只重做失效部分，也规定决策、信息缺口、授权与签核四类唤醒原因。核对当前 ~Node~ 状态机与既有等待协议，可见以下缺口：
+
+- 等待原因有两种不一致的表示：~crates/herdr-core/src/orchestration/types.rs:122~ 的 ~WaitReason~ 只有 ~NeedsAuthority~ 一个取值，而 ~crates/herdr-core/src/orchestration/core_sm/mod.rs:131~ 的 ~NodeWaitInfo.wait_reason~ 是自由字符串，既有写入值包含 ~needs_authority~、~decision_pending~、~orphaned_observed~ 三种前缀（~run/parking.rs:95~、~core_store/decision_tree.rs:126~、~run/hooks.rs:69~）。
+- ~NodeWaitInfo.wait_owner~ 是必填字符串（~core_sm/mod.rs:132~），而 ~authority.rs:458~ 的 ~GateDecision::Ask.wait_owner~ 与 ~run/authority_gate.rs:22~ 的 ~AuthorityWaitState.wait_owner~ 为 ~Option<Principal>~；缺少具名裁决人时语义没有统一规定。
+- ~return_point~ 是自由字符串（~core_sm/mod.rs:134~），被 ~decision_tree~、~authority_gate~、~parking~、~recover~、~hooks~ 用作阶段返回标签；~Node~ 没有强类型字段表达释放后应回到哪个状态，~Waiting~ 只能固定回到 ~Active~（~core_sm/mod.rs:246~）。
+- 只有 ~Active~ 能经 ~Block~ 进入 ~Waiting~（~core_sm/mod.rs:217~），~Pending~、~Ready~ 与 ~Verifying~ 的节点无法被暂停或进入等待。
+- 没有人主动暂停或需求变更的事件；~Pending~ 与 ~Waiting~ 上的暂停语义（幂等、取消优先级、持久化边界）没有定义。
+
+上述差量涉及 ~Node~ 一个实体的等待属性与转移表，因此作为独立子 Change 承载，不并入父 Change 的契约层，也不修改全局基线 FSM。
+
+* 实施基线与依赖核实
+
+- 本设计基线是提交 ~61fc1df~ 的代码：~core_store~ 的 ~format_version~ 为 3（~core_store/mod.rs:1~），~executions~ 为独立镜像表（~:125~），~NodeEvent~ 仍含 ~VerificationFailed~（~core_sm/mod.rs:97~、~:270~），~AgentState~ 仍有 8 个状态（~core_sm/mod.rs:366~）。
+- ~unify-run-node-agent-state~ 的 ~tasks.org~ 全部任务状态为 ~TODO~，该 Change 的 4 状态 ~Agent~、~runs~ 表与死状态清理都不在当前代码中；当前代码仍保留 ~VerificationFailed~、~Verifying --> Ready~ 与 ~Waiting --> Fail~。
+- 本子 Change 不以当前代码为最终目标机，而以 ~unify-run-node-agent-state~ 清理后的机器为基线，并声明强制实施顺序：该清理先实施，或与本子 Change 在同一实施波次中先应用。本子 Change 的 spec、FSM 与任务不引入被该清理删除的 ~VerificationFailed~、~Verifying --> Ready~ 与 ~Waiting --> Fail~，并要求它们以 ~invalid_transition~ 拒绝；若该清理尚未落地，本子 Change 的实施任务必须先包含该清理或等待其落地。两者都不改写 ~.torcho/tspec/fsms/global-fsm.mmd~。
+- 既有 FSM 文件使用与 ~NodeEvent~ 变体一致的 PascalCase 事件名（~global-fsm.mmd~ 中有 ~DependenciesSatisfied~、~SignalReady~、~Block~、~Cancel~、~Fail~、~VerificationPassed~ 等），~release_event~ 与 ~NodeEvent::name()~ 使用 snake_case 线格式（~"signal_ready"~、~"cancel"~）。本子 Change 的新事件沿用 PascalCase：~HumanPause~、~RequirementsChanged~。
+
+* What Changes
+
+- 把 ~WaitReason~ 扩展为单一强类型闭合域并作为 ~NodeWaitInfo~ 的等待原因字段类型，取代自由字符串 ~wait_reason~：取值为 ~needs_authority~、~decision_pending~、~needs_info~、~needs_signoff~、~paused_by_human~、~orphaned_observed~，自由文本另存 ~wait_detail~。
+- 把 ~wait_owner~ 建为闭合类型 ~WaitOwner~（~Human(id)~、~Agent(uuid)~、~RecoveryOwner(parent|authority)~），按原因取值规定允许变体与缺省裁决人；边界解析后传入类型化 owner，只在序列化层使用 ~human:<id>~、~agent:<uuid>~、~parent~、~authority~ 线格式，内部不再解析字符串。未知形式、空白或与原因不匹配的字段在写入时拒绝、在载入时 fail closed。
+- 新增强类型 ~ResumeState~（~Pending~、~Ready~、~Active~、~Verifying~）记录进入等待前的 ~Node~ 状态；既有 ~return_point~ 字符串仍按原协议由停放调用方写入和解释，不被约束为状态值，也不被 Node 机器解析。
+- 新增人主动暂停事件 ~HumanPause~ 与需求变更事件 ~RequirementsChanged~：从 ~Pending~、~Ready~、~Active~、~Verifying~ 进入 ~Waiting(paused_by_human)~ 并记录 ~resume_state~；在 ~Waiting~ 上幂等不变；终态拒绝。
+- 扩展 ~Block~ 入口到 ~Ready~ 与 ~Verifying~；~SignalReady~ 按 ~resume_state~ 回到 ~Pending~、~Ready~、~Active~ 或 ~Verifying~。
+- 明确暂停任务的取消优先级与持久化边界；~Waiting~ 上的 ~Fail~ 与已删除的 ~VerificationFailed~ 显式拒绝；~InfoSupplied~ 与 ~SignoffGranted~ / ~SignoffRejected~ 作为 ~Node.wait~ 拥有的只追加记录使能 ~SignalReady~ 重验；不新增状态、不新增持久实体。
+
+* Non-Goals
+
+不修改权限表、授权撤销或决策树语义；不改变 ~return_point~ 既有字符串协议与阶段标签含义；不改变 ~Pending~、~Ready~、~Active~、~Verifying~ 之外的 Node 状态语义；不实现运行时代码、RPC 或 CLI；不编辑 ~.torcho/tspec/fsms/global-fsm.mmd~；不做旧格式兼容；不处理 ~unify-run-node-agent-state~ 负责的死状态清理。
+
+* Parent Change
+
+- 父 Change：~torcho-human-attention~（契约与验收归属）。本子 Change 只承载 ~Node~ 等待属性、转移差量与 FSM。
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/human-attention-node-fsm~：强类型等待原因与 ~WaitOwner~ 所有者域、~ResumeState~ 与既有 ~return_point~ 协议复用、~HumanPause~ 与 ~RequirementsChanged~ 事件、~Block~ 入口域扩展、~SignalReady~ 返回状态释放与释放记录重验、暂停幂等与取消优先级、与 ~unify-run-node-agent-state~ 清理组合后的闭合拒绝结果。
+
+** Modified Capabilities
+
+无已发布主规格的 delta；~Node~ 状态机的其余部分归父 Change 引用，本子 Change 不重复定义。
+
+* Impact
+
+本阶段只落盘规划文档与 FSM，不修改生产代码、OpenRPC 快照、技能手册或运行态数据。后续实施影响 ~crates/herdr-core/src/orchestration/types.rs~、~core_sm/mod.rs~、~run/transition.rs~、~run/parking.rs~、~run/recover.rs~、~run/hooks.rs~、~run/authority_gate.rs~、~core_store/decision_tree.rs~ 及其测试，以及触发新事件的 API/CLI 接线。
+
+* 原开放项的冻结处置
+
+无属于本子 Change 的未决项；归档粒度已由父 Change 定稿，过期确认与唤醒载荷持久化归父 Change 的冻结处置，均不改变本子 Change 的等待类型、暂停事件或 FSM 差量，本子 Change 不以父 Change 的待决项阻塞实施。

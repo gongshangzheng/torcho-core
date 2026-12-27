@@ -1,0 +1,72 @@
+%% tspec-fsm: mode=full slug=human-attention-node-fsm lifecycle=terminating
+%% Target Node state machine for the human-attention delta, composed on the cleaned machine owned by unify-run-node-agent-state.
+%% Mandatory order: unify cleanup (delete VerificationFailed, Verifying->Ready, Waiting->Fail) lands first or in the same implementation wave.
+%% Event names follow the existing PascalCase NodeEvent naming; release_event wire tokens stay snake_case.
+%% HumanPause and RequirementsChanged park non-terminal nodes; Waiting repeats are idempotent.
+%% return_point stays the existing opaque stage protocol; resume_state is the only typed source of Node state restoration.
+%% wait_owner is the typed WaitOwner domain; wire strings human:<id>, agent:<uuid>, parent, authority exist only at serialization.
+stateDiagram-v2
+    direction TB
+
+    state "Node: Pending" as N_Pending
+    state "Node: Ready" as N_Ready
+    state "Node: Active" as N_Active
+    state "Node: Waiting" as N_Waiting
+    state "Node: Verifying" as N_Verifying
+    state "Node: Completed" as N_Completed
+    state "Node: Failed" as N_Failed
+    state "Node: Cancelled" as N_Cancelled
+
+    [*] --> N_Pending : CreateNode [valid creation parameters] / persist Pending NodeRow
+
+    N_Pending --> N_Ready : DependenciesSatisfied / Ready
+    N_Pending --> N_Cancelled : Cancel / Cancelled
+    N_Pending --> N_Waiting : HumanPause | RequirementsChanged [pause_request_valid] / Waiting paused_by_human resume_state=pending
+
+    N_Ready --> N_Active : Activate [queue_head_matches and queue_entry_token_matches and agent_ready_or_idle and queue_membership_count==1] / attempt+1
+    N_Ready --> N_Ready : ClaimBoardClaim [Group Active claim_board and acceptance_gate and member and permission/affinity match and leaf has no queue_reservation and CAS expected_node_revision expected_agent_revision match] / set queue_reservation enqueue Agent bind worktree revision+1
+    N_Ready --> N_Cancelled : Cancel [queue_membership_count<=1] / Cancelled
+    N_Ready --> N_Waiting : Block | HumanPause | RequirementsChanged [wait_entry_valid] / Waiting typed wait_cause resume_state=ready
+
+    N_Active --> N_Waiting : Block | HumanPause | RequirementsChanged [wait_entry_valid] / Waiting typed wait_cause resume_state=active
+    N_Active --> N_Verifying : NormalTurnEnd | DeterministicCompleted [turn_end_evidence_valid] / Verifying and record receipt for DeterministicCompleted
+    N_Active --> N_Failed : Fail / Failed
+    N_Active --> N_Cancelled : Cancel / Cancelled
+    N_Active --> N_Ready : ExecutorLost | HandoffRelease [intent_token_matches for ExecutorLost or active_state for HandoffRelease] / Ready; ExecutorLost increments attempt and HandoffRelease keeps attempt
+
+    N_Waiting --> N_Pending : SignalReady [release_condition_revalidated and resume_state==pending] / clear wait Pending
+    N_Waiting --> N_Ready : SignalReady [release_condition_revalidated and resume_state==ready] / clear wait Ready
+    N_Waiting --> N_Active : SignalReady [release_condition_revalidated and resume_state==active] / clear wait Active
+    N_Waiting --> N_Verifying : SignalReady [release_condition_revalidated and resume_state==verifying] / clear wait Verifying
+    N_Waiting --> N_Cancelled : Cancel / clear wait Cancelled
+    N_Waiting --> N_Waiting : HumanPause | RequirementsChanged [already_waiting] / idempotent unchanged
+
+    N_Verifying --> N_Completed : VerificationPassed [actor_present and actor_not_writer and verifier_independent] / Completed
+    N_Verifying --> N_Failed : Fail / Failed
+    N_Verifying --> N_Cancelled : Cancel / Cancelled
+    N_Verifying --> N_Waiting : Block | HumanPause | RequirementsChanged [wait_entry_valid] / Waiting typed wait_cause resume_state=verifying
+
+    N_Completed --> [*] : Terminal / evidence preserved
+    N_Failed --> [*] : Terminal / evidence preserved
+    N_Cancelled --> [*] : Terminal / evidence preserved
+
+    note right of N_Waiting
+        wait_cause is one of needs_authority, decision_pending, needs_info, needs_signoff, paused_by_human, orphaned_observed.
+        wait_owner is the closed WaitOwner domain: Human(id), Agent(uuid), or RecoveryOwner(parent|authority); wire strings appear only in serialization.
+        release_event, return_point and resume_state are required fields; missing or invalid waits are rejected on write and fail closed on load.
+        SignalReady releases to the recorded resume_state after release_condition_revalidated and a matching append-only release record.
+        Fail is rejected from Waiting; Cancel is the only failure-style exit from a waiting node.
+        HumanPause and RequirementsChanged are owned by Node and set paused_by_human with resume_state equal to the origin state.
+    end note
+
+    note right of N_Active
+        wait_entry_valid means: for Block, all wait fields are valid and wait_owner follows the cause rules; for HumanPause and RequirementsChanged, a human initiator principal is present and the cause is paused_by_human.
+        turn_end_evidence_valid means NormalTurnEnd always holds and DeterministicCompleted requires a nonempty deterministic_receipt.
+        Cancel and Fail are never blocked by pause events; Cancel outranks SignalReady in the same single-writer transaction.
+    end note
+
+    note right of N_Verifying
+        VerificationPassed keeps the no-self-verification check against code_writers.
+        VerificationFailed and Verifying->Ready are deleted by unify-run-node-agent-state and are rejected here.
+        SignoffGranted enables SignalReady to Verifying and then VerificationPassed; SignoffRejected enables SignalReady to Verifying and then Fail or Cancel.
+    end note
