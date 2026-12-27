@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* DOING Implementation
+* DONE Implementation
 :PROPERTIES:
 :ID: 563ab973-0a2f-4ee2-aa6f-9b51c4836f5e
 :HANDLE: implementation
@@ -254,7 +254,7 @@ Recorder: batch6-verifier. Verified 3ccc8b35 is merged into origin/master@6fbf52
 :END:
 Accepted by batch6-verifier after independent verification.
 
-** VERIFY Independent verifier review
+** DONE Independent verifier review
 :PROPERTIES:
 :ID: e9e27bfe-dc76-4405-b067-8abe51261349
 :HANDLE: independent-verifier-review
@@ -275,3 +275,22 @@ Accepted by batch6-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T07:00:27.185Z
 :END:
 Independent read-only audit on origin/master@814fdf62 (no Cargo re-run). Verified all 6 required scenarios: (1) One transaction covers all three tables: core_store/mod.rs:44 (FORMAT_VERSION=5), :162 (pub runs), :594-609 (refuses legacy_executions and version mismatch), core_store/tests.rs:558-590, orchestration_unified_state.rs:64-68; (2) Admitted dispatch is visible and controllable: orchestration_unified_state.rs:26-80 asserts distinct run_uuid/node_uuid/agent_uuid, get projection, and not_found on node_uuid alias; (3) Dispatch with acceptance commands verifies: batch_finish.rs:250-335 runs run.acceptance, records evidence/VerifyRecord on Run, appends VerificationPassed or Fail, core_store/mod.rs:349-354 enforces immutability, batch_read.rs:494,507 projects from Run, orchestration_unified_state.rs:26-80 and :157-197 cover both pass and fail edges; (4) Get shows the pending question: orchestration_unified_state.rs:83-155 covers run.get and run.wait decision_pending projection, matching schema/hc.openrpc.json:5580,5806,16676, supervision.md:28-30, and boundaries.org:61; (5) Removed Node transitions are rejected: core_sm/mod.rs removes VerificationFailed/ClaimBoardClaim/Quarantined/Retiring/Created (0 hits) and rejects Waiting+Fail with invalid_transition, verified by core_sm_engine.rs:86-135 (full NodeState x NodeEvent matrix, 15 allowed); (6) Removed Group commands are rejected as unknown methods: api.rs:362-365, cli/core_sm.rs:114-131, schema/hc.openrpc.json:17128,17262, and orchestration_unified_state.rs:199-220 (group.wake RPC -32601 and CLI refusal). Non-blocking notes for follow-up: batch_finish.rs:321 passes static actor verifier for command nodes; orchestration_unified_state.rs:219 asserts non-empty CLI stderr without matching unknown/unrecognized; pre-existing core_sm_engine.rs:293-342 failure from ac96b5f5 retire_proven_idle remains tracked outside this change. Submitted to VERIFY without self-accepting.
+**** [PASS] 2026-12-27T07:01:20.992Z Independent final verifier PASS on d7a2b74f (6-scenario review in a34b7536, 25/25 batch-6 tests, ab58dd2d core_sm_engine fix)
+:PROPERTIES:
+:ID: 856b891e-2680-4112-890a-cc342ae1fe0a
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: efd85c6d7112db899ddd4e3eeaaf5fcbf4bc927aba8b74926de1cb7dea9b54ae
+:RECORDED_AT: 2026-12-27T07:01:20.992Z
+:END:
+Recorder: unify-state-final-verifier. Verified a34b7536 is merged into origin/master@d7a2b74f. Confirmed all 6 named spec scenarios from the a34b7536 audit and 3ccc8b35 batch-6 serial tests (25/25 total: tests/m0 13/13, tests/cli_docs 3/3, tests/orchestration_unified_state 4/4, tests/orchestration_planner_dispatch 5/5). Also confirmed ab58dd2d already updated crates/herdr-core/tests/core_sm_engine.rs (aligning the retire test, 7/7 pass reported), so core_sm_engine.rs:293-342 is resolved and no longer failing. Non-blocking notes retained: batch_finish.rs:321 static verifier actor on command nodes and orchestration_unified_state.rs:219 non-empty stderr check. Cargo not re-run in this audit.
+**** [PASS] 2026-12-27T07:01:21.136Z Accepted by unify-state-final-verifier
+:PROPERTIES:
+:ID: e912a112-2b55-4974-a33e-efe8f1d1ed9e
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: efd85c6d7112db899ddd4e3eeaaf5fcbf4bc927aba8b74926de1cb7dea9b54ae
+:RECORDED_AT: 2026-12-27T07:01:21.136Z
+:RECORDER: unify-state-final-verifier
+:END:
+Accepted by unify-state-final-verifier after independent verification.
