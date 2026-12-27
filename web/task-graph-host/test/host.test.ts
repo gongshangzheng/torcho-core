@@ -13,6 +13,7 @@ const FIXTURE = fileURLToPath(new URL('./fixture', import.meta.url));
 const CHANGE = 'demo';
 const LEAF_A = '22222222-2222-4222-8222-222222222222';
 const LEAF_B = '33333333-3333-4333-8333-333333333333';
+const WAVE = '11111111-1111-4111-8111-111111111111';
 
 async function withHost(options: Partial<HostOptions>, run: (host: Host) => Promise<void>): Promise<void> {
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'task-graph-host-'));
@@ -188,13 +189,29 @@ test('the host serves the tspec snapshot, SSE refreshes, static dist, and loopba
     assert.equal(snapshot.change.id, CHANGE);
     assert.match(snapshot.revision, /^[0-9a-f]{64}$/);
     assert.deepEqual(snapshot.nodes.map((node) => node.kind), ['parent', 'leaf', 'leaf']);
-    assert.deepEqual(snapshot.edges, [{
-      id: `dep-0:${LEAF_B}>${LEAF_A}`,
-      from: LEAF_B,
-      to: LEAF_A,
-      kind: 'depends_on',
-      data: { resolved: true, fromRole: 'leaf', toRole: 'leaf' },
-    }]);
+    assert.deepEqual(snapshot.edges, [
+      {
+        id: `dep-0:${LEAF_B}>${LEAF_A}`,
+        from: LEAF_B,
+        to: LEAF_A,
+        kind: 'depends_on',
+        data: { resolved: true, declaration: LEAF_A, fromRole: 'leaf', toRole: 'leaf' },
+      },
+      {
+        id: `dep-1:${LEAF_A}>${WAVE}`,
+        from: LEAF_A,
+        to: WAVE,
+        kind: 'parent',
+        data: { resolved: true, fromRole: 'leaf', toRole: 'parent' },
+      },
+      {
+        id: `dep-2:${LEAF_B}>${WAVE}`,
+        from: LEAF_B,
+        to: WAVE,
+        kind: 'parent',
+        data: { resolved: true, fromRole: 'leaf', toRole: 'parent' },
+      },
+    ]);
     assert.equal(snapshotResponse.headers.get('etag'), `"${snapshot.revision}"`);
 
     const events = await fetch(`${host.url}${API_PREFIX}/changes/${CHANGE}/events`);

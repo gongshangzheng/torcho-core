@@ -2,7 +2,7 @@
 
 Read-only host bridge for the task graph. It is a consumer of two things it does not own:
 
-- the **snapshot**, produced only by `tspec` (`tspec task graph --change <id> --json`), and
+- the **snapshot**, produced only by `torcho-spec`'s `./org-task-graph` export (`loadProjectedOrgTaskGraph` in readonly mode, replacing the retired `tspec task graph --change <id> --json` CLI), and
 - the **viewer**, the prebuilt `dist/` of the optional `spec-viz` subpackage in the `torcho-spec` repository.
 
 The host adds one optional document of its own: a runtime **overlay**. It derives no graph model and renders nothing.
@@ -22,7 +22,7 @@ All endpoints are GET/HEAD only and bind to `127.0.0.1`. CORS is granted to loop
 
 ## Snapshot
 
-`src/snapshotSource.ts` runs `tspec` once per snapshot and rewraps its JSON in the envelope `spec-viz` validates: `schemaVersion: 1`, `change { id, title }`, `revision` (tspec's `sourceSha256`), `nodes` and `edges`. Each node keeps `id`, `parentId`, `kind` (tspec `role`), `title`, `status` (tspec `state`) and passes every other tspec field through in `data`. Each edge keeps `id`, `from`, `to`, `kind` and passes `resolved`, `fromRole`, `toRole` through in `data`. Nothing is recomputed. Layout and view state are never in the snapshot.
+`src/snapshotSource.ts` loads `loadProjectedOrgTaskGraph` from `torcho-spec/org-task-graph` (or resolves `dist/core/org-task-graph.js` relative to `TSPEC_BIN` / `tspec` on `PATH` when `torcho-spec` is not installed in `node_modules`) and rewraps its graph in the envelope `spec-viz` validates: `schemaVersion: 1`, `change { id, title }`, `revision` (tspec's `sourceSha256`), `nodes` and `edges`. Each node keeps `id`, `parentId`, `kind` (tspec `role`), `title`, `status` (tspec `state`) and passes every other tspec field through in `data`. Each edge keeps `id`, `from`, `to`, `kind` and passes `resolved`, `declaration`, `fromRole`, `toRole` through in `data`. Nothing is recomputed. Layout and view state are never in the snapshot.
 
 ## Overlay
 

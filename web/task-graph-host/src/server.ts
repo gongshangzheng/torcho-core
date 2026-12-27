@@ -61,6 +61,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
   const states = new Map<string, ChangeState>();
   const watchers: FSWatcher[] = [];
   const cancels: Array<() => void> = [];
+  for (const changeId of options.changeIds) states.set(changeId, { snapshot: await loadSnapshot({ cwd: options.cwd, changeId }), listeners: new Set() });
   const server = createServer((request, response) => {
     void handle(request, response, options, states).catch((error: unknown) => {
       sendError(response, error instanceof SnapshotReadError ? error.status : 500, error instanceof Error ? error.message : String(error));
@@ -71,7 +72,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
     server.once('listening', resolve);
     server.once('error', reject);
   });
-  for (const changeId of options.changeIds) states.set(changeId, { snapshot: await loadSnapshot({ cwd: options.cwd, changeId }), listeners: new Set() });
   const snapshotRefresh = debounce(async () => {
     await Promise.allSettled([...states.keys()].map((changeId) => refreshSnapshot(states, options, changeId)));
   });

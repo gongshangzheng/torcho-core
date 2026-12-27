@@ -229,7 +229,7 @@ For agents, use `hc --skill`.
 
 ## Task graph host
 
-[`web/task-graph-host`](web/task-graph-host/README.md) is the read-only host bridge for the task graph. It currently invokes the retired `tspec task graph --json` command (pending migration in `web/task-graph-host/src/snapshotSource.ts` to current `torcho-spec@9eb02b71` commands such as `tspec graph` / `tspec task tree --json`), serves that snapshot and an optional runtime overlay over loopback HTTP and SSE, and hosts the prebuilt `spec-viz` `dist/` from a pinned `torcho-spec` tag. The frontend source lives in `torcho-spec` (`packages/spec-viz`); this repository keeps no copy of it.
+[`web/task-graph-host`](web/task-graph-host/README.md) is the read-only host bridge for the task graph. It loads snapshots via `torcho-spec`'s `./org-task-graph` module export (`loadProjectedOrgTaskGraph`), serves that snapshot and an optional runtime overlay over loopback HTTP and SSE, and hosts the prebuilt `spec-viz` `dist/` from a pinned `torcho-spec` tag. The frontend source lives in `torcho-spec` (`packages/spec-viz`); this repository keeps no copy of it.
 
 ## Build from source
 

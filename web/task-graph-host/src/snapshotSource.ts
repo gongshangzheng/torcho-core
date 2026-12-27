@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import { accessSync, constants, realpathSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export const SNAPSHOT_SCHEMA_VERSION = 1 as const;
 export const TSPEC_BIN = 'tspec';
+export const ORG_TASK_GRAPH_SPECIFIER = 'torcho-spec/org-task-graph';
 export const DEFAULT_PLANNING_DIR = '.torcho/tspec';
 
 export type SnapshotSourceOptions = {
@@ -65,13 +65,13 @@ type TspecTaskGraph = {
 };
 
 /**
- * Rewraps `tspec task graph --json` into the spec-viz snapshot envelope. Every node and edge
+ * Rewraps `loadProjectedOrgTaskGraph` output into the spec-viz snapshot envelope. Every node and edge
  * field tspec produced is passed through unchanged inside `data`; the host derives no graph facts.
  */
 export function wrapSnapshot(taskGraphJson: unknown, changeId: string): Snapshot {
   const graph = (taskGraphJson as { graph?: TspecTaskGraph } | null)?.graph;
   if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
-    throw new SnapshotReadError(502, 'tspec task graph output has no nodes or edges');
+    throw new SnapshotReadError(502, 'tspec org-task-graph output has no nodes or edges');
   }
   const root = graph.nodes.find((node) => node.parentId === undefined);
   return {
@@ -96,21 +96,91 @@ export function wrapSnapshot(taskGraphJson: unknown, changeId: string): Snapshot
   };
 }
 
-/** Runs tspec once and returns the wrapped snapshot. Stdout is parsed; stderr is surfaced on failure. */
+type OrgTaskGraphModule = {
+  loadProjectedOrgTaskGraph(options: {
+    changeDir: string;
+    sourcePath: string;
+    mode?: 'readonly' | 'refresh';
+  }): Promise<{ missing: true } | { missing: false; graph: TspecTaskGraph }>;
+};
+
+function findExecutable(command: string, env: NodeJS.ProcessEnv): string | undefined {
+  if (command.includes(path.sep) || path.isAbsolute(command)) {
+    const resolved = path.resolve(command);
+    try {
+      accessSync(resolved, constants.X_OK);
+      return resolved;
+    } catch {
+      return undefined;
+    }
+  }
+  const pathValue = env.PATH ?? '';
+  const suffixes = process.platform === 'win32' ? ['', '.cmd', '.exe', '.bat'] : [''];
+  for (const dir of pathValue.split(path.delimiter)) {
+    if (!dir) continue;
+    for (const suffix of suffixes) {
+      const candidate = path.join(dir, `${command}${suffix}`);
+      try {
+        accessSync(candidate, constants.X_OK);
+        return candidate;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return undefined;
+}
+
+function resolveModuleFromBin(bin: string, env: NodeJS.ProcessEnv): string {
+  const executable = findExecutable(bin, env);
+  if (!executable) {
+    throw new SnapshotReadError(502, `cannot locate tspec executable '${bin}' to load ${ORG_TASK_GRAPH_SPECIFIER}`);
+  }
+  const packageRoot = path.resolve(path.dirname(realpathSync(executable)), '..');
+  return pathToFileURL(path.join(packageRoot, 'dist', 'core', 'org-task-graph.js')).href;
+}
+
+async function loadOrgTaskGraphModule(options: SnapshotSourceOptions): Promise<OrgTaskGraphModule> {
+  const env = options.env ?? process.env;
+  const explicitBin = options.tspecBin ?? env.TSPEC_BIN;
+  let loaded: unknown;
+  if (explicitBin) {
+    loaded = await import(resolveModuleFromBin(explicitBin, env));
+  } else {
+    try {
+      const specifier = ORG_TASK_GRAPH_SPECIFIER;
+      loaded = await import(specifier);
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'ERR_MODULE_NOT_FOUND') throw error;
+      loaded = await import(resolveModuleFromBin(TSPEC_BIN, env));
+    }
+  }
+  if (typeof (loaded as Partial<OrgTaskGraphModule> | null)?.loadProjectedOrgTaskGraph !== 'function') {
+    throw new SnapshotReadError(502, `${ORG_TASK_GRAPH_SPECIFIER} does not export loadProjectedOrgTaskGraph`);
+  }
+  return loaded as OrgTaskGraphModule;
+}
+
+/** Loads one change graph via torcho-spec's org-task-graph module in readonly mode and wraps it. */
 export async function loadSnapshot(options: SnapshotSourceOptions): Promise<Snapshot> {
   if (!isChangeId(options.changeId)) throw new SnapshotReadError(400, `invalid change id: ${options.changeId}`);
   const env = options.env ?? process.env;
-  const bin = options.tspecBin ?? env.TSPEC_BIN ?? TSPEC_BIN;
+  const planningRoot = path.resolve(options.cwd, options.planningDir ?? env.TSPEC_DIR ?? DEFAULT_PLANNING_DIR);
+  const changeDir = path.join(planningRoot, 'changes', options.changeId);
   try {
-    const { stdout } = await execFileAsync(
-      bin,
-      ['task', 'graph', '--change', options.changeId, '--json'],
-      { cwd: options.cwd, env: { ...env, TSPEC_DIR: options.planningDir ?? env.TSPEC_DIR ?? DEFAULT_PLANNING_DIR }, maxBuffer: 32 * 1024 * 1024 },
-    );
-    return wrapSnapshot(JSON.parse(stdout), options.changeId);
+    const mod = await loadOrgTaskGraphModule(options);
+    const result = await mod.loadProjectedOrgTaskGraph({
+      changeDir,
+      sourcePath: 'tasks.org',
+      mode: 'readonly',
+    });
+    if (result.missing) {
+      throw new SnapshotReadError(404, `change not found: ${options.changeId}`);
+    }
+    return wrapSnapshot({ graph: result.graph }, options.changeId);
   } catch (error) {
-    const failure = error as { stderr?: string; stdout?: string; code?: string | number };
-    const message = (failure.stderr || failure.stdout || '').trim() || failure.code?.toString() || 'tspec task graph failed';
+    if (error instanceof SnapshotReadError) throw error;
+    const message = error instanceof Error ? error.message : String(error);
     throw new SnapshotReadError(/not found/i.test(message) ? 404 : 502, message);
   }
 }
