@@ -140,7 +140,7 @@ Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@
 :END:
 Accepted by batch2-final-verifier after independent verification.
 
-* VERIFY Verify core-engine conformance matrices, atomicity, and crash recovery
+* DONE Verify core-engine conformance matrices, atomicity, and crash recovery
 :PROPERTIES:
 :ID: d23da01f-505b-4eee-aa9c-0386c17dfb95
 :HANDLE: verify-core-engine-conformance-matrices-atomicity-and-crash-recovery
@@ -163,6 +163,25 @@ Wave 2（~core-engine~ 独立可合入检查点）：补齐引擎级一致性、
 :RECORDED_AT: 2026-12-27T07:06:07.423Z
 :END:
 Verified every acceptance clause of d23da01f against crates/herdr-core/tests/core_sm_engine.rs at 4b2636f9 (zero production edits in this commit; ab58dd2d previously aligned core_sm_engine.rs:335-347 to the retire_proven_idle contract): full_node_agent_group_conformance_matrices, concurrent_admission_and_dispatch_start_cas_rollback, agent_exit_retention_dedup_and_executor_lost_delivery, stale_intent_rejection_and_deliver_message_idempotency, dangling_and_cyclic_parent_pointers_and_legacy_formats_fail_closed, revocation_epoch_and_sandbox_state_cas_commits_persist, and crash_restart_recovery_replay_and_collab_contract all passed (7/7 in 0.02s). Serial lib unit suites also passed: orchestration::core_sm (11/11), orchestration::core_store (37/37), and orchestration::collab (4/4). Note for verifier: later mainline waves are already integrated onto 4b2636f9, while this submission touches only tasks.org with zero CLI/RPC/Schema/legacy-layer edits.
+*** [PASS] 2026-12-27T07:06:52.939Z Independent verifier PASS on 9e584c18 (7157dbed, ab58dd2d core_sm_engine.rs:335-347, 59/59 serial tests)
+:PROPERTIES:
+:ID: 1265238b-360f-4b23-8e0a-b2a1910850db
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 933fa0b01efe8564b029f98088c038035e458f62ed3700d5b9be7e2203357384
+:RECORDED_AT: 2026-12-27T07:06:52.939Z
+:END:
+Recorder: batch8-verifier. Verified 7157dbed is merged into origin/master@9e584c18 via d9b58466 (tasks.org only, zero CLI/RPC/Schema/legacy edits). Independently inspected crates/herdr-core/tests/core_sm_engine.rs:335-347 confirming second_exit (AgentEvent::Retire on Failed agent) asserts KIND_INVALID_TRANSITION and deduped WorktreeRetain/ExecutorLost outbox intents (1 each), matching the retire_proven_idle alignment from ab58dd2d. Reviewed recorded serial PASS evidence on 4b2636f9 (59/59 total: core_sm_engine 7/7, orchestration::core_sm 11/11, orchestration::core_store 37/37, orchestration::collab 4/4). Cargo not re-run in this audit.
+*** [PASS] 2026-12-27T07:06:53.088Z Accepted by batch8-verifier
+:PROPERTIES:
+:ID: 73cd4109-9e24-4175-8a9b-f51d66d98c08
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 933fa0b01efe8564b029f98088c038035e458f62ed3700d5b9be7e2203357384
+:RECORDED_AT: 2026-12-27T07:06:53.088Z
+:RECORDER: batch8-verifier
+:END:
+Accepted by batch8-verifier after independent verification.
 
 * TODO Wire backend API onto core-engine and retire legacy state and lease layers
 :PROPERTIES:
