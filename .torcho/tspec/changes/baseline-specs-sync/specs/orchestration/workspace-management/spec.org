@@ -43,7 +43,7 @@
 - *THEN* workspace list, handover, and removal operations use the recorded path unchanged, and no existing worktree is moved or deleted
 
 ** Requirement: Corrupted workspace table fails closed
-当守护进程的工作区表不能读取或解析时，守护进程 SHALL 保留损坏数据在磁盘上不重命名，不创建备份别名，且 ~workspace.create~ 与派发 SHALL 以 ~unavailable~ fail-closed 拒绝并命名不可读的工作区表，~torcho doctor~ 报告该表不可读。只有缺失工作区表 SHALL 以空表启动。基线不再指定旧 ~workspaces.json~ 表文件名作为契约。
+当守护进程的工作区表不能读取或解析时，守护进程 SHALL 保留损坏数据在磁盘上不重命名，不创建备份别名，且 ~workspace.create~ 与派发 SHALL 以 ~unavailable~ fail-closed 拒绝并命名不可读的工作区表，~torcho doctor~ 报告该表不可读。只有缺失工作区表 SHALL 以空表启动。基线不再把旧 ~workspaces.json~ 表文件名写成长期契约（当前 ~workspace/mod.rs~ 过渡实现仍保留 ~pub const FILE: &str = "workspaces.json"~，未纳入 ~CoreStore::LEGACY_FILES~）。
 
 *** Scenario: Malformed workspace table stays on disk and blocks mutations
 - *WHEN* the daemon starts with an unreadable or malformed workspace table
@@ -52,7 +52,6 @@
 *** Scenario: Missing workspace table starts empty
 - *WHEN* the daemon starts with no persisted workspace table
 - *THEN* the workspace table starts empty and ready for repository registration
-
 
 *** Scenario: Malformed workspaces file stays on disk and blocks mutations
 - *WHEN* the daemon starts with a malformed workspace table

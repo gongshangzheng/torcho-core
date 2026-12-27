@@ -20,6 +20,25 @@ Group 看板 SHALL 由唯一的 ~torcho~ 核心守护进程持久化，与核心
 
 * MODIFIED Requirements
 
+** Requirement: Member and board name constraints
+Member names SHALL be 1 to 24 lowercase ASCII characters matching ~^[a-z0-9][a-z0-9_-]{0,23}$~, excluding reserved ~all~; board ids SHALL match ~[A-Za-z0-9][A-Za-z0-9._-]*~ without ~..~. The only member driver SHALL be ~torcho~, the core's own terminal transport.
+
+*** Scenario: Invalid names and drivers are refused
+- *WHEN* a caller uses a reserved or malformed member name, a malformed board id, or an unsupported driver
+- *THEN* the call fails with typed ~invalid_board~, ~invalid_member_name~, or ~invalid_member~ and no record is written
+
+*** Scenario: Join, rejoin, and validation
+- *WHEN* a coordinator registers a valid member, re-registers it, or submits an invalid name, board, driver, or join state
+- *THEN* valid joins persist with a stable ~registered_ms~ and preserved optional fields, and invalid requests fail with typed ~invalid_board~, ~invalid_member_name~, or ~invalid_member~ without writing a member
+
+*** Scenario: Roster survives restart
+- *WHEN* the core stops and starts again after joins and state transitions
+- *THEN* ~swarm.roster~ returns the same persisted members and board state remains valid JSON
+
+*** Scenario: Concurrent processes serialize through the core
+- *WHEN* several CLI processes join the same board or post messages at the same time
+- *THEN* every join lands once, every post receives a unique contiguous ~seq~, and no lost update appears in the single-writer board storage
+
 ** Requirement: Message append and mention extraction
 ~torcho group send~（底层看板消息追加方法）SHALL 校验 author、非空 body、kind、worktree 与成员提及规则，追加一条带下一个 ~seq~ 的消息，并确定性计算提及：~@name~ 与 ~@all~ 只在合法边界识别，忽略邮件局部粘连、大写、过长 token 与重复项，保持首次出现顺序。已登记未 ~killed~ 的 author SHALL 记录 ~last_post_seq~。
 

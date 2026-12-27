@@ -18,7 +18,7 @@
 - *THEN* 行为与引入句柄前一致，返回值中的 UUID 字段名与取值不变
 
 ** Requirement: Agents and Nodes receive a core-scoped semantic handle at creation
-~AgentRow~ 与 ~NodeRow~ SHALL 各携带一个句柄属性。~Agent~ 句柄格式为 ~<role>-<seq>~，其中 ~<role>~ 为创建时生效的工作角色词，~<seq>~ 为正十进制整数；~Node~ 句柄格式为 ~node-<seq>~。序号 SHALL 由持久化且单调递增的按类别计数器分配，已删除或已终止实体占用的序号 SHALL NOT 被回收；句柄在一台核心的持久化状态内唯一，代理与节点类别互不影响。
+~AgentRow~ 与 ~NodeRow~ SHALL 各携带一个句柄属性；等待项 SHALL 分配可寻址句柄 ~needs-you-<seq>~（~<seq>~ 为无前导零的正十进制整数，由 ~CoreStore::validate_needs_you_links~ 校验不大于持久化计数器 ~handle_seq["needs_you"]~）。~Agent~ 句柄格式为 ~<role>-<seq>~，其中 ~<role>~ 为创建时生效的工作角色词，~<seq>~ 为正十进制整数；~Node~ 句柄格式为 ~node-<seq>~。序号 SHALL 由持久化且单调递增的按类别计数器（~agent:<role>~、~node~、~needs_you~）分配，已删除或已终止实体占用的序号 SHALL NOT 被回收；句柄在一台核心的持久化状态内唯一，代理、节点与等待项类别互不影响。
 
 *** Scenario: Two workers created in sequence receive distinct handles
 - *WHEN* 同一核心内先后创建两个工作角色为 ~executor~ 的 ~Agent~ 与两个 ~Node~

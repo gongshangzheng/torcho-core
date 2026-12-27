@@ -1,19 +1,30 @@
 #+TITLE: Tasks — baseline-specs-sync
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Write proposal, design and delta specs for baseline alignment
+* VERIFY Write proposal, design and delta specs for baseline alignment
 :PROPERTIES:
 :ID: ca94314b-d892-4ab8-9818-346c7f19ce71
 :HANDLE: write-proposal-design-and-delta-specs-for-baseline-alignment
 :FILES: .torcho/tspec/changes/baseline-specs-sync/**
 :RESOURCES: docs-only
+:DRIVER: orca
 :ACCEPTANCE: proposal.org, design.org and every delta spec exist under .torcho/tspec/changes/baseline-specs-sync, state the retired-to-current alignment and the missing Group, role, DecisionTree, handle, VERIFY and Torcho Core.app capabilities, and tspec change validate baseline-specs-sync --strict exits zero.
 :END:
-在 ~.torcho/tspec/changes/baseline-specs-sync/~ 写出 ~.openspec.yaml~、~proposal.org~、~design.org~ 与 15 个 delta specs，精确声明退役表述的 MODIFIED/REMOVED 条目与新增能力的 ADDED 条目；不改动 ~.torcho/tspec/specs/~ 基线、业务源码或 schema，不运行 Cargo。
+在 ~.torcho/tspec/changes/baseline-specs-sync/~ 写出 ~.tspec.yaml~、~proposal.org~、~design.org~ 与 15 个 delta specs，精确声明退役表述的 MODIFIED/REMOVED 条目与新增能力的 ADDED 条目；不改动 ~.torcho/tspec/specs/~ 基线、业务源码或 schema，不运行 Cargo。
 ** Criteria
 =PATH="/opt/homebrew/bin:$PATH" TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict~ 通过；每个 MODIFIED/REMOVED 需求的标题与基线逐字一致；新增能力各有独立 delta 目录与完整场景；文件只包含文档内容。
+** Evidences
+*** [PASS] 2026-12-27T01:59:44.093Z Audited and aligned proposal, design, and 15 delta specs to origin/master@4d0a7d42; strict validate clean
+:PROPERTIES:
+:ID: 52a747a6-adf8-4287-995b-809f08c59568
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: a57a9715ff2a2b2d7c70d0a750dd199d10ae6502d234cccbc6472933edcecf0c
+:RECORDED_AT: 2026-12-27T01:59:44.093Z
+:END:
+Audited proposal.org, design.org, .tspec.yaml, and all 15 delta specs under .torcho/tspec/changes/baseline-specs-sync/ against baseline .torcho/tspec/specs/ and landed origin/master@4d0a7d42. Updated .openspec.yaml -> .tspec.yaml, core-state.json format_version 3 -> 4 (runs replacing executions), WorkRole convergence status (landed in 59273163), converged CLI surface (without report/graph/top-level skill/group wake), GroupRow vs BoardRecord, joined_seq preservation, HintSurface::{Report, Decide}, CompactAgentSummary vs CompactNodeReport, needs-you-<seq>, and 4 previously untouched baseline requirements (Successor delegation reuses an existing workspace, Local packaging/installation/rollback, The record carries the master field list, Member and board name constraints). Ran =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache --report findings~ (exit 0, 0 errors, 0 warnings). Docs-only change; no Rust source files, baseline specs, or Cargo commands touched.
 
 * TODO Record retired wording and coordinate-role cleanup in delta specs
 :PROPERTIES:
@@ -22,11 +33,22 @@
 :DEPENDS_ON: ca94314b-d892-4ab8-9818-346c7f19ce71
 :FILES: .torcho/tspec/changes/baseline-specs-sync/specs/orchestration/roles-and-reports/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/role-profiles/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/swarm/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/host-bridge/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/direct-delegate/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/run-lifecycle/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/admission-scheduling/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/workspace-management/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/write-leases/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/distribution/release-channel/spec.org
 :RESOURCES: docs-only
+:DRIVER: orca
 :ACCEPTANCE: Delta specs retire coordinator as a permission tier or role word, swarm naming, runs.json/leases.json/workspaces.json, HC_ORCH_* contract names, Herdr Core.app, torcho delegate and mandatory :FILES:, and each removal names its replacement behavior.
 :END:
 在相关 delta specs 中精确列出退役表述的移除与替换：~coordinator~ 只保留 ~coordinator.token~ 凭证能力，~swarm~ 命名改为 ~Group~ 看板与 ~torcho group~，旧表文件由 ~core-state.json~ 取代，~HC_ORCH_*~ 只做防御性清除，~Herdr Core.app~ 改为 ~Torcho Core.app~，~torcho delegate~ 改为 ~torcho dispatch~，~:FILES:~ 不再强制且直传必须显式声明写域。
 ** Criteria
 ~roles-and-reports~、~role-profiles~、~swarm~、~host-bridge~、~direct-delegate~、~run-lifecycle~、~admission-scheduling~、~workspace-management~、~write-leases~ 与 ~release-channel~ delta 覆盖全部退役项；MODIFIED 标题与基线匹配；不再有把 ~coordinator~ 写成第四档或角色词、把 ~Herdr Core.app~ 写成安装目标或把 ~torcho delegate~ 写成现役命令的规范性要求。
+** Evidences
+*** [PASS] 2026-12-27T02:00:18.253Z Retired wording aligned across 10 modified delta specs (including 4 previously untouched baseline reqs); strict validate clean
+:PROPERTIES:
+:ID: f735bfbd-4120-457c-baf1-3a467146d5b2
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 5daf194833f7befefcdbdf53808f161714c762c51d66ff58c2139b2701cc602e
+:RECORDED_AT: 2026-12-27T02:00:18.253Z
+:END:
+Audited all 10 modified capability delta specs against .torcho/tspec/specs/ and origin/master@4d0a7d42. Covered 4 previously untouched baseline requirements carrying retired terms: host-bridge "Successor delegation reuses an existing workspace" (replaced via REMOVED+ADDED without torcho delegate/lease tables), host-bridge "Local packaging, installation, and one-command rollback" (replaced via REMOVED+ADDED for Torcho Core.app), run-lifecycle "The record carries the master field list" (MODIFIED to core-state.json runs map), and swarm "Member and board name constraints" (MODIFIED to single-writer board storage). Fixed torcho skill check --global -> torcho config skill check --global in release-channel/spec.org. Aligned host-bridge CLI surface to cli/orch.rs and cli/core_sm.rs (retired report/graph/top-level skill/group wake; added barrier/role/agent/automation/config skill). Left task TODO pending DEPENDS_ON ca94314b acceptance by independent verifier.
 
 * TODO Record Group modes, DecisionTree, handles, VERIFY guard and single daemon additions
 :PROPERTIES:
@@ -35,11 +57,22 @@
 :DEPENDS_ON: ca94314b-d892-4ab8-9818-346c7f19ce71
 :FILES: .torcho/tspec/changes/baseline-specs-sync/specs/orchestration/group-collaboration/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/decision-tree/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/semantic-handles/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/verify-guard/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/single-core-daemon/spec.org
 :RESOURCES: docs-only
-:ACCEPTANCE: New capability deltas cover Group hierarchical/claim_board/best_of_n modes, objective acceptance gate before creation, newlyReady/affinity atomic CAS claim, parallel isolated best_of_n worktrees, joined_seq watermark, Waiting non-auto-wake, <=120-char state pointers, DecisionTree rules and atomic claims, semantic handles, VERIFY clean-worktree and verifier!=driver guards, and single-daemon core-state.json model.
+:DRIVER: orca
+:ACCEPTANCE: New capability deltas cover Group hierarchical/claim_board/best_of_n modes, objective acceptance gate before creation, newlyReady/affinity atomic CAS claim, parallel isolated best_of_n worktrees, joined_seq watermark, Waiting non-auto-wake, <=120-char state pointers, DecisionTree rules and atomic claims, semantic handles (including needs-you-<seq>), VERIFY clean-worktree and verifier!=driver guards, and single-daemon core-state.json (format_version = 4) model.
 :END:
-为五个缺失能力编写独立 delta specs，逐条对齐当前源码的坑位与错误类型：~group-collaboration~、~decision-tree~、~semantic-handles~、~verify-guard~ 与 ~single-core-daemon~；全部场景包含 WHEN/THEN 且引用源码真实错误码与字段名。
+为五个缺失能力编写独立 delta specs，逐条对齐当前源码（~origin/master@4d0a7d42~）的坑位与错误类型：~group-collaboration~、~decision-tree~、~semantic-handles~、~verify-guard~ 与 ~single-core-daemon~；全部场景包含 WHEN/THEN 且引用源码真实错误码与字段名。
 ** Criteria
-五个新能力 delta 均被 ~tspec change validate baseline-specs-sync --strict~ 接受；每个需求至少一个场景；~claim_board~ 认领写明 ~AdmissionTx~ 行级 revision CAS、亲和度 ~affinity_mismatch~ 与预留冲突；~best_of_n~ 写明至少两个互异 Worktree；~Waiting~ 与 ~joined_seq~ 行为明确；~VERIFY~ 守卫写明 ~worktree_dirty~、~self_verification_denied~ 与固定标题行；单一守护进程写明 ~core-state.json~ ~format_version = 3~ 与旧文件失败关闭。
+五个新能力 delta 均被 ~tspec change validate baseline-specs-sync --strict~ 接受；每个需求至少一个场景；~claim_board~ 认领写明 ~AdmissionTx~ 行级 revision CAS、亲和度 ~affinity_mismatch~ 与预留冲突；~best_of_n~ 写明至少两个互异 Worktree；~Waiting~ 与 ~joined_seq~ 行为明确；~VERIFY~ 守卫写明 ~worktree_dirty~、~self_verification_denied~ 与固定标题行；单一守护进程写明 ~core-state.json~ ~format_version = 4~ 与旧文件失败关闭。
+** Evidences
+*** [PASS] 2026-12-27T02:00:19.802Z 5 new capability deltas aligned to origin/master@4d0a7d42 (format_version=4, runs, needs-you-<seq>, Group/BoardRecord); strict validate clean
+:PROPERTIES:
+:ID: 9ca824a6-57c9-4176-b572-920bbce57324
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 5ef92d9d7b434854a668903743156d82c13f69533994646301256be76420e4e1
+:RECORDED_AT: 2026-12-27T02:00:19.802Z
+:END:
+Audited all 5 new capability delta specs against landed source at origin/master@4d0a7d42. single-core-daemon & decision-tree: updated core-state.json format_version 3 -> 4, runs replacing removed executions mirror, LEGACY_FILES=["runs.json","leases.json"], noted workspaces.json remains a transition constant in workspace/mod.rs. semantic-handles: added needs-you-<seq> handle and CoreStore::validate_needs_you_links(). group-collaboration: documented core_sm::GroupRow (Active only) vs swarm::BoardRecord (Active/Waiting/Archived, title/description, group_wake/group_archived), preserved joined_seq on re-join (swarm.rs:272, collab/mod.rs:92), CompactAgentSummary vs CompactNodeReport fields, and HintSurface::{Report, Decide}. verify-guard verified against verify_state.rs (worktree_dirty, self_verification_denied, [VERIFY] header). Tightened >500-char requirements to clear both strict warnings. Left task TODO pending DEPENDS_ON ca94314b acceptance by independent verifier.
 
 * TODO Record WorkRole alignment items without touching source code
 :PROPERTIES:
@@ -48,11 +81,22 @@
 :DEPENDS_ON: 8a738715-e002-42b6-8fde-44218d3a0a75
 :FILES: .torcho/tspec/changes/baseline-specs-sync/proposal.org,.torcho/tspec/changes/baseline-specs-sync/design.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/roles-and-reports/spec.org,.torcho/tspec/changes/baseline-specs-sync/specs/orchestration/role-profiles/spec.org
 :RESOURCES: docs-only
-:ACCEPTANCE: Proposal, design, tasks and role delta specs state the target eight WorkRoles (architect/planner/executor/reviewer/explorer/verifier/writer/researcher), record removal of code WorkRole::Worker and rename of code WorkRole::Tester to verifier as follow-up code alignment items, and keep verifier on the existing tester permission tier without editing source or running Cargo.
+:DRIVER: orca
+:ACCEPTANCE: Proposal, design, tasks and role delta specs state the target eight WorkRoles (architect/planner/executor/reviewer/explorer/verifier/writer/researcher), accurately record that code convergence already landed in commit 59273163 (zero WorkRole::Worker/WorkRole::Tester remain in crates/herdr-core/src/), and keep verifier on the worker permission tier without editing source or running Cargo.
 :END:
-在 change 文档中明确标注源码对齐项：从当前代码的九个工作角色移除 ~WorkRole::Worker~，并把 ~WorkRole::Tester~ 统一改名为 ~WorkRole::Verifier~（含 ~roles.rs~ 合法角色列表、~role_defaults.rs~ 内置契约、~role_config/templates.rs~、拒绝文案、测试与技能手册）；~verifier~ 沿用原 ~tester~ 的 ~worker~ 权限档位。本 change 仅记录对齐项，不修改任何源码或运行 Cargo。
+在 change 文档中按 ~origin/master@4d0a7d42~ 核对并记录 ~WorkRole~ 收敛状态：提交 ~59273163~ 已将 ~roles.rs~、~role_defaults.rs~ 与 ~role_config/templates.rs~ 收敛为八个工作角色（去掉 ~WorkRole::Worker~，~WorkRole::Tester~ 改名为 ~WorkRole::Verifier~，沿用 ~Role::Worker~ 档位）。本 change 不修改任何源码或运行 Cargo。
 ** Criteria
-~proposal.org~、~design.org~ 与角色相关 delta specs 写出最终八个工作角色、移除 ~worker~ 与 ~tester~→~verifier~ 的代码对齐项、~verifier~ 档位映射与"本 change 不改源码"的边界；仓库工作区除本 change 文档目录外无改动。
+~proposal.org~、~design.org~ 与角色相关 delta specs 写出最终八个工作角色、提交 ~59273163~ 已完成代码收敛的事实、~verifier~ 档位映射与"本 change 不改源码"的边界；仓库工作区除本 change 文档目录外无改动。
+** Evidences
+*** [PASS] 2026-12-27T02:00:20.624Z Verified WorkRole convergence already landed in commit 59273163 (8 WorkRoles with Verifier on Worker tier, zero legacy Worker/Tester)
+:PROPERTIES:
+:ID: 7dc0c3db-57e6-4c30-beb7-b24671be33ad
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 28389929adeded5d6cb3d103b6be170ae306f2666a2d3013e3b619d0d97aaf95
+:RECORDED_AT: 2026-12-27T02:00:20.624Z
+:END:
+Audited crates/herdr-core/src/orchestration/roles.rs, role_defaults.rs, and role_config/templates.rs at origin/master@4d0a7d42. git grep for WorkRole::Tester, WorkRole::Worker, and "tester" in crates/herdr-core/src/ returned zero matches; commit 59273163 already converged LEGAL_ROLES to 8 (architect, planner, executor, reviewer, explorer, verifier, writer, researcher) with WorkRole::Verifier mapped to Role::Worker tier (confirmed by role_config/tests.rs:129). Updated proposal.org, design.org, and tasks.org to record this factual state instead of a stale follow-up code item. No Rust source files or Cargo commands touched. Left task TODO pending DEPENDS_ON 8a738715 acceptance by independent verifier.
 
 * TODO Sync delta specs into baseline after approval
 :PROPERTIES:
