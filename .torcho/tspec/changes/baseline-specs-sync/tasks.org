@@ -149,7 +149,7 @@ Recorder: baseline-sync-wave2-verifier. Independently verified commit ae1ccc88 (
 :END:
 Accepted by baseline-sync-wave2-verifier after independent verification.
 
-* TODO Record WorkRole alignment items without touching source code
+* VERIFY Record WorkRole alignment items without touching source code
 :PROPERTIES:
 :ID: 565587ec-b92a-499e-8e43-5833b330f64a
 :HANDLE: record-work-role-alignment-items-without-touching-source-code
@@ -172,6 +172,15 @@ Accepted by baseline-sync-wave2-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T02:00:20.624Z
 :END:
 Audited crates/herdr-core/src/orchestration/roles.rs, role_defaults.rs, and role_config/templates.rs at origin/master@4d0a7d42. git grep for WorkRole::Tester, WorkRole::Worker, and "tester" in crates/herdr-core/src/ returned zero matches; commit 59273163 already converged LEGAL_ROLES to 8 (architect, planner, executor, reviewer, explorer, verifier, writer, researcher) with WorkRole::Verifier mapped to Role::Worker tier (confirmed by role_config/tests.rs:129). Updated proposal.org, design.org, and tasks.org to record this factual state instead of a stale follow-up code item. No Rust source files or Cargo commands touched. Left task TODO pending DEPENDS_ON 8a738715 acceptance by independent verifier.
+*** [PASS] 2026-12-27T02:07:20.608Z Re-verified WorkRole 8-role convergence and doc alignment on 05b1d59c; ready for VERIFY
+:PROPERTIES:
+:ID: 2ab2d48a-ab21-4dff-84d5-06860c7529ff
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 28389929adeded5d6cb3d103b6be170ae306f2666a2d3013e3b619d0d97aaf95
+:RECORDED_AT: 2026-12-27T02:07:20.608Z
+:END:
+Base commit: 05b1d59c (origin/master). Confirmed zero matches for WorkRole::Worker, WorkRole::Tester, and "tester" across crates/herdr-core/src/. Confirmed roles.rs:34-36 defines LEGAL_ROLES with 8 roles (architect, planner, executor, reviewer, explorer, verifier, writer, researcher), roles.rs:126 maps WorkRole::Executor|Verifier|Writer to Role::Worker, role_defaults.rs:88 maps WorkRole::Verifier to VERIFIER, and role_config/tests.rs:129,270-271 exercises WorkRole::Verifier on Role::Worker tier. Confirmed proposal.org:16,36, design.org:38,42, and tasks.org record commit 59273163, the 8 roles, Verifier on Role::Worker tier, and the no-source-edit boundary; roles-and-reports/spec.org and role-profiles/spec.org carry the matching 8-role behavioral contracts. Verified =TSPEC_DIR=.torcho/tspec= ~tspec change validate baseline-specs-sync --strict --no-cache~ passes (exit 0). No Rust files edited and no Cargo commands run.
 
 * TODO Sync delta specs into baseline after approval
 :PROPERTIES:
@@ -185,6 +194,14 @@ Audited crates/herdr-core/src/orchestration/roles.rs, role_defaults.rs, and role
 审阅通过后由后续 apply 步骤把 delta specs 写回 ~.torcho/tspec/specs/~，处理 ~orchestration/write-leases~ 能力退役后的目录归属并重跑基线校验；本阶段不执行该步骤，不改基线文件。
 ** Criteria
 apply 后基线列出八个工作角色、三档权限、Group 三模式、DecisionTree、语义句柄、VERIFY 守卫、单一守护进程与 ~Torcho Core.app~，不再包含退役表述；基线校验通过。
+** Evidences
+*** Pre-apply audit on 05b1d59c: FORMAT_VERSION=5 drift and write-leases scope
+:PROPERTIES:
+:ID: 9087ea35-9121-4756-9479-b481b943e980
+:SLUG: pre-apply-audit-on-05b1d59c-format-version-5-drift-and-write-lea
+:END:
+Audit only (task stays TODO pending 565587ec acceptance and post-approval apply; .torcho/tspec/specs/** untouched). (1) core_store/mod.rs:35 is now FORMAT_VERSION=5 (bumped from 4 in bf3b24a5 / 076d8a4a, adding sessions and write_scope_requests at lines 128-130); apply must update format_version=4 references in run-lifecycle/spec.org:6,51, decision-tree/spec.org:65,68, single-core-daemon/spec.org:5,10,31,36, proposal.org:18,31, and design.org:8,17,44,54 to 5 and include sessions and write_scope_requests in the persisted core-state.json field list. (2) write-leases has zero external references under .torcho/tspec/specs/ outside its own spec.org; baseline-specs-sync/specs/orchestration/write-leases/spec.org removes all 14 legacy requirements and adds 1 replacement requirement.
+
 
 * TODO Independent verifier review of the docs-only change
 :PROPERTIES:
