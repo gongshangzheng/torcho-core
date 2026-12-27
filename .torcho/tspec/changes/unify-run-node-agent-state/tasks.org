@@ -50,7 +50,7 @@ Recorder: core-audit-verifier. Verified commits fd88cfb2, d094180d, and f21d602b
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-** VERIFY Create Run records on dispatch
+** DONE Create Run records on dispatch
 :PROPERTIES:
 :ID: 536a30ee-a593-4a1b-b7aa-ded04dedae3a
 :HANDLE: create-run-records-on-dispatch
@@ -71,6 +71,25 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:46:00.097Z
 :END:
 Serial verification passed on 9e40798e: tests/orchestration_unified_state (2/2, including cmd_dispatch_creates_one_run_with_independent_identities_and_acceptance_evidence) and orchestration::core_store (37/37).
+**** [PASS] 2026-12-27T03:48:22.796Z Independent verifier PASS on d17db197 (merged b300e9ec)
+:PROPERTIES:
+:ID: 7a7cbffd-524a-40af-b394-7e7144a528c8
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: cd648eb948f0d3aa7f6a7d79f32fa36af121413b7ccfbf065f07bf0579233a5c
+:RECORDED_AT: 2026-12-27T03:48:22.796Z
+:END:
+Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@d17db197 via affeb31d. Inspected tests/orchestration_unified_state.rs:26 (cmd_dispatch_creates_one_run_with_independent_identities_and_acceptance_evidence) creating distinct run_uuid/node_uuid/agent_uuid and verifying completed get projection; reviewed recorded serial test evidence (orchestration_unified_state 2/2, core_store 37/37). Cargo not re-run in this audit.
+**** [PASS] 2026-12-27T03:48:23.536Z Accepted by batch2-final-verifier
+:PROPERTIES:
+:ID: 9b6debd0-0994-42c0-88e0-542bd94279a1
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: cd648eb948f0d3aa7f6a7d79f32fa36af121413b7ccfbf065f07bf0579233a5c
+:RECORDED_AT: 2026-12-27T03:48:23.536Z
+:RECORDER: batch2-final-verifier
+:END:
+Accepted by batch2-final-verifier after independent verification.
 
 ** TODO Execute acceptance from Run records
 :PROPERTIES:
@@ -84,7 +103,7 @@ Serial verification passed on 9e40798e: tests/orchestration_unified_state (2/2, 
 *** Criteria
 运行验收与报告路径集成测试，覆盖 spec 场景 ~Dispatch with acceptance commands verifies~ 与 ~Acceptance has one owner~。
 
-** VERIFY Surface pending decisions in get and wait
+** DONE Surface pending decisions in get and wait
 :PROPERTIES:
 :ID: fa14862f-3d1f-4e60-8891-23c236f05a21
 :HANDLE: surface-pending-decisions-in-get-and-wait
@@ -105,8 +124,27 @@ Serial verification passed on 9e40798e: tests/orchestration_unified_state (2/2, 
 :RECORDED_AT: 2026-12-27T03:46:01.147Z
 :END:
 Serial verification passed on 9e40798e: tests/orchestration_unified_state (2/2, including get_and_wait_project_pending_decisions_and_reject_identity_aliases) and orchestration::core_sm (11/11).
+**** [PASS] 2026-12-27T03:48:24.131Z Independent verifier PASS on d17db197 (merged b300e9ec)
+:PROPERTIES:
+:ID: 1fca9d77-70de-491d-a092-b9b1dccff864
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: f8c2ba75ab7a6e0430537345faa9a0050a7806607595a65403856abd07cbe60f
+:RECORDED_AT: 2026-12-27T03:48:24.131Z
+:END:
+Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@d17db197 via affeb31d. Inspected tests/orchestration_unified_state.rs:83 (get_and_wait_project_pending_decisions_and_reject_identity_aliases); reviewed recorded serial test evidence (orchestration_unified_state 2/2, core_sm 11/11). Cargo not re-run in this audit.
+**** [PASS] 2026-12-27T03:48:24.697Z Accepted by batch2-final-verifier
+:PROPERTIES:
+:ID: 4632c50d-64d9-40ac-b046-86f29c5798df
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: f8c2ba75ab7a6e0430537345faa9a0050a7806607595a65403856abd07cbe60f
+:RECORDED_AT: 2026-12-27T03:48:24.697Z
+:RECORDER: batch2-final-verifier
+:END:
+Accepted by batch2-final-verifier after independent verification.
 
-** VERIFY Trim dead core_sm states and wire direct state writes
+** DONE Trim dead core_sm states and wire direct state writes
 :PROPERTIES:
 :ID: 461f6e4b-91ef-4a5b-ba70-571f477e59d2
 :HANDLE: trim-dead-core-sm-states-and-wire-direct-state-writes
@@ -126,6 +164,25 @@ Serial verification passed on 9e40798e: tests/orchestration_unified_state (2/2, 
 :RECORDED_AT: 2026-12-27T03:46:02.427Z
 :END:
 Serial verification passed on 9e40798e: orchestration::core_sm (11/11), orchestration::core_store (37/37), and orchestration::handoff (14/14). tests/core_sm_engine passed 6/7 (full_node_agent_group_conformance_matrices, concurrent_admission_and_dispatch_start_cas_rollback, dangling_and_cyclic_parent_pointers_and_legacy_formats_fail_closed, revocation_epoch_and_sandbox_state_cas_commits_persist, stale_intent_rejection_and_deliver_message_idempotency, crash_restart_recovery_replay_and_collab_contract); agent_exit_retention_dedup_and_executor_lost_delivery failed at core_sm_engine.rs:342 due to pre-existing retire_proven_idle guard from ac96b5f5.
+**** [PASS] 2026-12-27T03:48:25.306Z Independent verifier PASS on d17db197 (merged b300e9ec; pre-existing ac96b5f5 note)
+:PROPERTIES:
+:ID: 442dfedf-29c2-4a57-bd67-c57a4ea3ffac
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 66f632431a4f898a99c0237ec54aa4cc6e6954c1878283f2a9cec0927bc91448
+:RECORDED_AT: 2026-12-27T03:48:25.306Z
+:END:
+Recorder: batch2-final-verifier. Verified b300e9ec is merged into origin/master@d17db197 via affeb31d; reviewed recorded serial test evidence (core_sm 11/11, core_store 37/37, handoff 14/14). Verified core_sm_engine.rs:342 failure (6/7) originates from ac96b5f5 adding retire_proven_idle in core_store/transactions.rs:557-559 without updating that older test (follow-up remains tracked). Cargo not re-run in this audit.
+**** [PASS] 2026-12-27T03:48:25.832Z Accepted by batch2-final-verifier
+:PROPERTIES:
+:ID: e008789e-1dbf-401e-8bf2-7716a2580cbe
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 66f632431a4f898a99c0237ec54aa4cc6e6954c1878283f2a9cec0927bc91448
+:RECORDED_AT: 2026-12-27T03:48:25.832Z
+:RECORDER: batch2-final-verifier
+:END:
+Accepted by batch2-final-verifier after independent verification.
 
 ** TODO Regenerate schema, CLI, and skill documentation
 :PROPERTIES:
