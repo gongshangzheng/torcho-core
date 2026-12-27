@@ -82,7 +82,7 @@ Recorder: dho-debrand-verifier. Independently verified leaf dho00001 against ori
 :RECORDER: dho-debrand-verifier
 :END:
 Accepted by dho-debrand-verifier after independent verification.
-* TODO Integrate CLI flags refusals and missing-program hint
+* VERIFY Integrate CLI flags refusals and missing-program hint
 :PROPERTIES:
 :ID: dho00002-0000-4000-8000-000000000002
 :HANDLE: integrate-cli-flags-refusals-and-missing-program-hint

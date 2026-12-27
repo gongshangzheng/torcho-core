@@ -216,7 +216,7 @@ Recorder: dho-debrand-verifier. Independently verified leaf 5e6f7a8b against ori
 :END:
 Accepted by dho-debrand-verifier after independent verification.
 
-* TODO Regenerate schema and command docs; add brand surface and invariant regression gate
+* VERIFY Regenerate schema and command docs; add brand surface and invariant regression gate
 :PROPERTIES:
 :ID: 6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8a9b0c
 :HANDLE: regenerate-schema-and-command-docs-add-brand-surface-and-invariant-regression-gate
