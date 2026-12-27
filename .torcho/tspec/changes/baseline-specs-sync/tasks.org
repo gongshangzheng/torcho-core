@@ -251,7 +251,7 @@ Recorder: baseline-sync-apply-verifier. Independently verified commit 33a4c4bf (
 Accepted by baseline-sync-apply-verifier after independent verification.
 
 
-* TODO Independent verifier review of the docs-only change
+* VERIFY Independent verifier review of the docs-only change
 :PROPERTIES:
 :ID: a3ea4bcc-e571-4321-9977-7b1e1ea8f851
 :HANDLE: independent-verifier-review-of-the-docs-only-change
@@ -259,7 +259,18 @@ Accepted by baseline-sync-apply-verifier after independent verification.
 :FILES: .torcho/tspec/changes/baseline-specs-sync/**
 :RESOURCES: docs-only
 :ACCEPTANCE: Independent verifier checks delta specs against crates/herdr-core/src/orchestration/roles.rs, collab/mod.rs, core_sm/mod.rs, core_store/mod.rs, swarm.rs, decision_tree.rs, handles.rs, verify_state.rs, role_config.rs, role_defaults.rs, api/orchestration/core_sm_api.rs, cli/orch.rs, machines.rs and platform/macos_bundle.rs, confirms strict tspec validation and no source/Cargo/merge side effects.
+:DRIVER: orca
 :END:
 等待独立 verifier 对本分支的 delta specs 与源码事实逐项复核；如发现与源码不符或遗漏的退役表述，再提交后续修订。
 ** Criteria
 独立 verifier 复核通过并记录结论；没有遗留阻塞问题，或修订后再次通过严格校验。
+** Evidences
+*** [PASS] 2026-12-27T02:14:01.591Z Final docs-only review PASS on 170b379a: 5/6 prior DONE, 15/15 specs, 61/61 changes, format_version=5
+:PROPERTIES:
+:ID: eebe8ab9-4fcd-4d9a-a658-e2e89acaa92c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 73cb50f712a48192f846e99a7c8c22e1c5b6218142cd6f44e581f86e4bc62390
+:RECORDED_AT: 2026-12-27T02:14:01.591Z
+:END:
+Audited final review leaf a3ea4bcc on origin/master 170b379a (includes 23fb5e18 accepting a11deac9, 5/6 DONE) without running Cargo or editing Rust files. Confirmed: (1) all 5 prior leaves are DONE (ca94314b, 8a738715, e24a9ea6, 565587ec, a11deac9); (2) ~tspec spec validate --all --strict~ passed 15/15 (0 failed); (3) ~tspec change validate --all --strict --no-cache~ passed 61/61 (0 errors, 0 warnings, 6 pre-existing INFO); (4) format_version=5 is consistent across baseline-specs-sync (proposal.org, design.org, run-lifecycle, decision-tree, single-core-daemon), .torcho/tspec/specs/, and core_store/mod.rs:37 (with sessions at line 130 and write_scope_requests at line 132); (5) spot-checked source facts match deltas (LEGAL_ROLES 8 roles in roles.rs, HintSurface/KIND_AFFINITY_MISMATCH/validate_best_of_n_launch in collab/mod.rs, LEGACY_FILES=[runs.json, leases.json] in core_store/mod.rs:38, NEEDS_YOU_PREFIX in handles.rs:8, KIND_DIRTY_WORKTREE in verify_state.rs:27, BUNDLE_NAME=Torcho Core.app in macos_bundle.rs:9). Note: core_store/mod.rs:134 now also carries pub worktrees added by session-worktree-execution-root Slice 3 (62af47ff/4aaaae37), owned by that change for follow-up sync.
