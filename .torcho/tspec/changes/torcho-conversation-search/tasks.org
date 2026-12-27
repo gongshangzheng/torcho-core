@@ -7,6 +7,7 @@
 * TODO Wave 1: 统一 API、group 权威查询与 Codex 原生读取
 :PROPERTIES:
 :ID: 0d7d6a8c-3f7f-4e61-9f8b-49b7e29e0d01
+:HANDLE: wave-1-api-group-codex
 :END:
 先固定只读 API、稳定定位、权限边界、Group 从属看板关系和 Codex 支持矩阵；未获得描述性证据的 provider 保持 ~unsupported~。
 
@@ -15,6 +16,7 @@
 :ID: 12a0b4bb-2d4d-4d86-8d9a-0db6a95a4b11
 :FILES: crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/cli/orchestration,crates/herdr-core/src/cli/orch.rs
 :RESOURCES: shared-cargo
+:HANDLE: conversation-search-show-rpc-cli
 :END:
 新增 ~orchestration.conversation.search~ 与 ~orchestration.conversation.show~ 请求和响应类型，以及 ~torcho conversation search~、~torcho conversation show~ 子命令。显式定义 ~scope~、目标解析、关键词、时间、角色、作者或成员、kind、source、limit（默认 20，范围 1..100）、cursor 和稳定定位。为 group、Codex 和 unsupported provider 定义来源、定位句柄、来源版本、240 字符摘要上限、错误形状与展示字段；~show~ 只接受稳定定位，~before~ 与 ~after~ 默认 0、上限 50，~full=true~ 只取消本地摘要截断。默认人类文本与管道 JSON 都不返回完整正文。
 *** Criteria
@@ -25,6 +27,7 @@
 :ID: 3f56a8a0-9ef2-4b6d-8a8c-4d2a74fd7b22
 :FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/collab/mod.rs
 :RESOURCES: shared-cargo
+:HANDLE: group
 :END:
 从 ~swarm.json~ 的 ~board.messages~ 构建只读查询，稳定定位使用 ~(board_id, seq)~；复用 swarm 成员的 ~joined_seq~、~historical_read_denied~、~Waiting~ 只读与 ~Archived~ 可读语义。把 Board 作为 Group 的一一从属看板并给出可执行数据模型：在 ~GroupRow~（~core_sm/mod.rs:661-675~）持久化 ~board_id~，用可为空的 serde 表示兼容旧文件、缺失按未解析处理；由 core 在已认证的 ~group.create~ 事务（~api/orchestration/core_sm_api.rs:166-183~）中按 ~validate_board_id~ 生成唯一且未被占用的 board ID 并创建对应 ~BoardRecord~，读取时要求两者相等；~CoreStore::update_group~（~core_store/mod.rs:447-453~）必须拒绝改写 ~board_id~ 或 ~group_uuid~。移除或拒绝以下全部 ~BoardRecord~ 写入路径对未知或孤立 Board 的写入——~swarm.join~（~swarm.rs:245-249~）、~swarm.post~（~swarm.rs:342-346~）、~swarm.post_group_message~（~swarm.rs:616-627~）、~swarm_monitor~ wake（~api/orchestration/swarm.rs:507~）、~set_state~ / ~begin_wait~ / ~finish_wait~ / ~mark_working~（~swarm.rs:299-420~）、~update_group_metadata~（~swarm.rs:460-484~）、~group_wait~（~swarm.rs:486-511~）、~group_wake~（~swarm.rs:513-538~）、~group_abandon_wait~（~swarm.rs:540-568~）、~group_archive~（~swarm.rs:570-595~）、~remove_member~（~swarm.rs:597-614~）——所有读写统一先经 ~GroupRow.board_id~ 归属校验，未知、孤立或跨组 Board 返回 ~unresolved~、~invalid_binding~、~not_found~ 或 ~invalid_board~ 且不改写状态、不持久化。旧 Group 缺少 ~board_id~、孤立 Board、重复关联或成员/水位不一致返回 ~unresolved~ 或 ~invalid_binding~，不从标题、名称、~history_ref~ 或成员集合猜测；不提供独立绑定、改绑或解绑操作，也不提供可查孤立 Board 内容的诊断例外。~core-state.json~ 与 ~swarm.json~ 不存在跨文件事务，单侧中断返回 ~unresolved~，重试只确认同一个 Group/Board 对应。不向板写入、唤醒或改写消息。~board_id~ 旧记录的迁移方案与是否移除隐式建板属待主人裁定的决策，实现前必须回到 design 的 Owner decisions 一节确认。
 *** Criteria
@@ -35,6 +38,7 @@
 :ID: 8e1f5b1a-6c2d-4f3a-9e8b-0d7a6c5e4b33
 :FILES: .torcho/tspec/changes/torcho-conversation-search/design.org
 :RESOURCES: docs
+:HANDLE: 8e1f5b1a-6c2d-4f3a-9e8b-0d7a6c5e4b33
 :END:
 按 design 的 Owner decisions 一节回报两个决策：(D1) 无 ~board_id~ 旧 ~GroupRow~ 与孤立旧 ~BoardRecord~ 采用拒绝、兼容读取或离线迁移中的哪一种，是否保留只读兼容；(D2) 是否移除 ~swarm.join~ 与 ~swarm.post~ 的隐式建板，以及是否接受同步更新 ~crates/herdr-core/src/skill/swarm.md~ 与 ~crates/herdr-core/tests/cli_docs.rs~ 等调用者文档。裁定前实现只按方案 A 的拒绝路径推进，不自动迁移、不保留猜测性兼容读取。
 *** Criteria
@@ -45,6 +49,7 @@
 :ID: 5bcf18f6-29ec-4af5-a20a-43219f88c333
 :FILES: crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters,crates/herdr-core/src/orchestration/conversation,crates/herdr-core/src/api/orchestration/conversation.rs
 :RESOURCES: shared-cargo
+:HANDLE: codex-app-server-v2
 :END:
 实现仅依赖受管 ~codex app-server~ v2 的只读 adapter，不调用 ~thread/resume~。连接时协商 ~experimentalApi~ 与 server capabilities，校验 ~thread/read~、~thread/turns/list~、~thread/items/list~、~thread/items/read~、~thread/searchOccurrences~、~historyMode=paginated~ 与可空来源修订可用。用 turn 状态和 item 类型过滤 ~userMessage~ 与已完成 ~agentMessage~，拒绝把 ~inProgress~、partial answer、~commentary~、phase unknown 的不可判定项、~contextCompaction~ 摘要或缺 ID item 当作完整历史；~MessagePhase~ 缺省按 phase unknown 处理，turn 的 ~completed~ 状态不替代原始身份校验；来源返回非空 ~itemsRevision~ 时比较读取前后值。不解析 rollout JSONL，不抓取终端屏幕，不把压缩摘要或 fallback 历史当成原始 item；连接失败、协议不兼容、线程缺失或损坏返回显式错误。
 *** Criteria
@@ -55,6 +60,7 @@
 :ID: 6c17f0dc-2c04-4c46-8b5c-3c8c2a0fa444
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/src/api/orchestration/handles.rs,crates/herdr-core/src/orchestration/role_adapters.rs
 :RESOURCES: shared-cargo
+:HANDLE: dispatch-codex-app-server
 :END:
 为普通 dispatch、batch 与恢复路径接入受管本地 ~codex app-server --listen unix://<private-socket>~ 的线程创建或恢复握手。新建调用 ~thread/start~，恢复只以 ~SessionRef.native_session_id~ 调用 ~thread/resume~，禁止用 ~path~、~history~、~--last~ 或 cwd 扫描。校验 ~Thread.id~、~historyMode~、~modelProvider~、~model~、cwd、精确 ~CODEX_HOME~ 与协议能力；成功后通过受支持的 ~codex --remote~ / ~codex resume <id> --remote~ 入口把终端关联到同一线程，只有线程握手、身份校验和终端关联全部成功后才写入 ~AgentRow.session~ 与 ~SessionRef~。失败、超时、线程占用或身份不匹配时不写引用；旧记录无引用或 provider 不匹配时返回 ~unresolved~。
 *** Criteria
@@ -63,6 +69,7 @@
 * TODO Wave 2: 索引、过滤分页、权限与完整读取
 :PROPERTIES:
 :ID: 7e29c9d4-4e9e-4d5e-9b0c-5f8f4c1e6a55
+:HANDLE: wave-2
 :END:
 索引、读取层和权限门禁可并行实现，但必须通过权威来源校验；压缩与 run 历史裁剪不在本 wave 修改。
 
@@ -71,6 +78,7 @@
 :ID: 8a61d5e2-9082-4aab-bb66-6ee1b2f9c666
 :FILES: crates/herdr-core/src/orchestration/conversation
 :RESOURCES: shared-cargo
+:HANDLE: 8a61d5e2-9082-4aab-bb66-6ee1b2f9c666
 :END:
 以本地词法和现有依赖实现可重建派生索引，保存来源快照、稳定定位、时间、角色、来源版本和摘要材料；group 校验 ~swarm.json~ 快照或有序 writer 版本，Codex 校验 ~Thread.id~、协议能力、~historyMode~ 与可用 ~itemsRevision~。索引可删除、重建、校验和替换；索引损坏、旧 schema 或来源版本变化时从权威来源重建或返回明确错误，绝不把摘要作为原文；重建不改写 ~swarm.json~ 或 Codex 线程。
 *** Criteria
@@ -81,6 +89,7 @@
 :ID: 9bf3e7a4-768c-44cc-a7db-7f34f1f8d777
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/orchestration/roles.rs
 :RESOURCES: shared-cargo
+:HANDLE: 9bf3e7a4-768c-44cc-a7db-7f34f1f8d777
 :END:
 在结果构造、计数、摘要和分页前执行现有 group 成员与历史水位授权、run/agent 所有权与能力凭证判定，并在每次翻页时按当前身份、授权和撤销状态重新执行；不得用 ~run.read~ 的终端权限替代对话权限。对无权目标按现有读取接口一致的 ~permission_denied~、~role_denied~、~not_found~ 或空结果拒绝，不返回存在性、正文、作者、时间或匹配数。沿用现有脱敏边界，不开放 reasoning、内部工具输出或隐藏审批数据；无法确定可见性时 fail closed。
 *** Criteria
@@ -91,6 +100,7 @@
 :ID: a0b4f8c6-b8e1-4f6d-b6c1-4d1f2a9e0e88
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/orchestration
 :RESOURCES: shared-cargo
+:HANDLE: show
 :END:
 实现关键词、时间、角色、作者或成员、kind、source 的 scope 适用性校验；按来源时间降序与稳定定位排序；游标绑定 scope、目标、过滤条件、排序、页大小、来源版本、已认证调用者身份和有效授权状态。每次翻页都重新认证并校验当前成员水位、历史读授权、run/agent 所有权、grant 撤销/过期/收窄和 Group/Board 对应版本，再读取来源和计算页容量；跨身份、跨参数、跨目标、跨版本或授权变化后拒绝旧游标，返回类型化拒绝或 ~stale_cursor~，不得泄露已撤销范围的条目或计数。通过 ~orchestration.conversation.show~ 或既有读取路径按定位获取完整正文和 ~before~ / ~after~ / ~full~ 上下文，上下文跨 turn/消息时遵循同一 scope 和权限，明确截断。
 *** Criteria
@@ -99,6 +109,7 @@
 * TODO Wave 3: 真实样例、并发、压缩与精简输出验收
 :PROPERTIES:
 :ID: b2d6a1e0-30f8-4b7a-9a0d-6d5e8c4f1f99
+:HANDLE: wave-3
 :END:
 在共享 Cargo 目标目录和隔离数据目录中执行真实 group、Codex 与 unsupported provider 样例及压缩并行 fixture；不触碰生产 core、不修改压缩逻辑。
 
@@ -107,6 +118,7 @@
 :ID: c3e7b2f1-4a09-4c8b-a1e2-7e6f9d5a2aaa
 :FILES: crates/herdr-core/tests
 :RESOURCES: shared-cargo
+:HANDLE: group-codex-provider
 :END:
 使用真实 group 追加消息样例、真实 Codex app-server 会话样例、provider 能力 fixture 和压缩前后 fixture 验证支持矩阵；记录原生协议版本、线程 ID、turn/item ID、~historyMode~、可空 ~itemsRevision~ 与压缩事件。对 agy、Claude、Pi 与 OpenCode/ACP 断言返回 ~unsupported~，不解析 agy 私有 SQLite payload，不读取终端屏幕、compact 或 ~fallback_summary~。对缺失、损坏、未完成和 legacy Codex 会话记录返回明确错误。
 *** Criteria
@@ -117,6 +129,7 @@
 :ID: d4f8c3a2-5b1a-4d9c-b2f3-8f7a0e6b3bbb
 :FILES: crates/herdr-core/tests
 :RESOURCES: shared-cargo
+:HANDLE: d4f8c3a2-5b1a-4d9c-b2f3-8f7a0e6b3bbb
 :END:
 在隔离 core 与临时 XDG/state 目录中覆盖 group append 与搜索并行、Group/Board 对应版本变化、Codex 写入或压缩与搜索并行、~itemsRevision~ 变化、索引删除/损坏/过期重建、跨重启游标、另一身份提交游标、授权/成员/历史读权限在页间撤销或收窄，以及压缩后原始 item 消失时失败关闭。检查单次查询快照一致性、每页重新鉴权和压缩逻辑未被调用；不在测试中修改 compact 或 run trim 实现。
 *** Criteria
@@ -127,6 +140,7 @@
 :ID: e5a9d4b3-6c2b-4ead-c304-9a8b1f7c4ccc
 :FILES: crates/herdr-core/src/cli/tests.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/src/skill
 :RESOURCES: shared-cargo
+:HANDLE: e5a9d4b3-6c2b-4ead-c304-9a8b1f7c4ccc
 :END:
 补充默认人类输出与管道 JSON 不泄露全文、20 条/240 字符摘要上限、~before~ / ~after~ / ~full~ 语义、帮助和手册描述 ~torcho conversation search~ / ~torcho conversation show~、权限拒绝、provider unsupported、分页游标与完整读取的契约测试；在隔离真实 core 上运行端到端搜索并记录观察结果。帮助不承诺 agy 或其他 unsupported provider，不出现 Pre-Change Discussion 实体或新状态机。
 *** Criteria
@@ -135,6 +149,7 @@
 * TODO Wave 4: strict 校验与主人审阅
 :PROPERTIES:
 :ID: f6bad5c4-7d3c-4fbe-d415-ab9c2a8d5ddd
+:HANDLE: wave-4-strict
 :END:
 本阶段只做规划文档审阅，不实现运行时代码。
 
@@ -143,6 +158,7 @@
 :ID: f7cbe6d5-8e4d-40cf-e526-bcad3b9e6eee
 :FILES: .torcho/tspec/changes/torcho-conversation-search
 :RESOURCES: docs
+:HANDLE: proposal-design-spec-tasks-strict
 :END:
 运行 =TSPEC_DIR=.torcho/tspec= ~tspec change validate torcho-conversation-search --strict --full --json~ 与状态检查，修复 Org 语法、场景引用和 change 元数据问题。不得修改其他活跃 change 或生产代码。
 *** Criteria
