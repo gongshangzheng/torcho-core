@@ -93,6 +93,7 @@ Accepted by core-audit-verifier after independent verification.
 :HANDLE: implement-atomic-handoff-store-transactions
 :DEPENDS_ON: 1ff9fe38-3fd6-4178-8219-ccb809b17683, db2d0942-1548-41d3-9116-d1ae5974d605
 :FILES: crates/herdr-core/src/orchestration/core_store/**
+:DRIVER: orca
 :END:
 Implement CAS release and admission, durable intent and recovery.
 *** Criteria

@@ -52,6 +52,7 @@ Accepted by core-audit-verifier after independent verification.
 :DEPENDS_ON: 8a76a37f-d7b2-4fd0-9b75-47581a7f6707
 :FILES: crates/herdr-core/src/orchestration/core_store/**
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :ACCEPTANCE: Implements core-state.json (format_version=1), row-level revision CAS, the four named backend transactions (Admission, DispatchStart, QueueRemoval/HeadEnded, AgentExit), durable at-least-once idempotent outbox/intents with stale_intent rejection, hard refusal of legacy runs.json/leases.json formats, and startup reconciliation checking non-dangling acyclic parent_agent_uuid pointers and holder liveness.
 :END:
 Wave 1（与 ~e460c982~ 文件完全互斥并行）：实现单写者 CAS 存储、四个命名后端事务、outbox 幂等意图与启动对账器。
@@ -65,6 +66,7 @@ Wave 1（与 ~e460c982~ 文件完全互斥并行）：实现单写者 CAS 存储
 :DEPENDS_ON: 8a76a37f-d7b2-4fd0-9b75-47581a7f6707
 :FILES: crates/herdr-core/src/orchestration/collab/**
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :ACCEPTANCE: Implements hierarchical/claim_board/best_of_n mode invariants, mandatory objective acceptance gate check before creating claim_board/best_of_n Groups, owner-only Wake check, non-sender DeliverMessage planning with joined_seq watermark, compact default query/report projection, and single-line (<=120 chars) contextual CLI selection prompt formatter.
 :END:
 Wave 1（与 ~db38dc25~ 文件完全互斥并行）：实现 ~Group~ 三模式约束、~claim_board~ 原子认领与验收前置门禁、精简默认载荷投影及 CLI 单句短提示词渲染器。

@@ -47,6 +47,7 @@ Accepted by core-audit-verifier after independent verification.
 :ID: a69a5cef-5ff7-4eab-a11e-d92967895a61
 :HANDLE: extend-dispatch-item-model-fingerprint-and-admission-for-targets-and-optional-task
 :DEPENDS_ON: 03405296-d1aa-4e72-8417-758c663bf24d
+:DRIVER: orca
 :END:
 在 ~crates/herdr-core/src/api/types/orchestration.rs~、~crates/herdr-core/src/orchestration/batch.rs~ 与 ~crates/herdr-core/src/api/orchestration/batch_dispatch.rs~ 中使派发项的 ~task~ 身份可选，并增加严格互斥的 ~to~ / ~fork~ / ~cmd~ 目标表示。创建运行期 ~Node~ 不必然需要 ~Task~，仅传 ~prompt~ 或 ~cmd~ 的项可被接受，缺少所有身份的项在提交前拒绝。把目标变体与参数、可选任务身份、提示词、命令及输入顺序纳入规范化 ~content_fingerprint~ 与单快照审计，保持既有幂等作用域与 ~0/12/13/14~ 退出码分类；为 ~cmd~ 节点定义并在运行与批次视图类型中暴露 ~ended~、~outcome~、~exit_code~、~duration_ms~、~output_summary~ 与 ~failure_reason~。
 ** Criteria

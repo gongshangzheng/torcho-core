@@ -46,6 +46,7 @@ Accepted by core-audit-verifier after independent verification.
 :ID: b3fe8861-ea60-4296-b02f-b0bb0be5ef91
 :HANDLE: wire-delegate-to-retarget-path-with-new-node-and-verification-binding
 :DEPENDS_ON: caf41b7e-0ca5-4d75-87ad-d80729e04128
+:DRIVER: orca
 :END:
 在 ~DelegateParams~ 新增 ~--to~ 与 ~--prompt~ 校验，~run.delegate~ 携带 ~--to~ 时进入再指派路径：解析 Agent 句柄、调用纯决策校验准入、拒绝与 ~--fork~ 组合、复用既有 worktree 与终端、递增写租约代次并创建新 Node 与独立验收命令集合。
 ** Criteria
@@ -55,6 +56,7 @@ Accepted by core-audit-verifier after independent verification.
 :ID: 031c0bbe-90a2-44e0-bbfd-46d797a50edd
 :HANDLE: expose-git-observed-hot-info-in-run-list-and-compact-torcho-ls
 :DEPENDS_ON: caf41b7e-0ca5-4d75-87ad-d80729e04128
+:DRIVER: orca
 :END:
 在 ~run.list~ 与 ~RunView~ 增加读取时派生的 ~latest_commit~、~hot_dirs~ 与观察失败原因字段，由状态锁外调用 git 观察 worktree 得到；在 ~cli/orch.rs~ 保持紧凑的 ~torcho ls~ 输出，每行显示身份、状态、最新提交短 hash 与 subject、热目录，完整结构走 ~--json~ 或 ~--full~。
 ** Criteria
