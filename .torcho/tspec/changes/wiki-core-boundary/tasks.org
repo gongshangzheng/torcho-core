@@ -43,7 +43,7 @@ Recorder: core-audit-verifier. Verified commit fde0a71c is an ancestor of b45061
 :RECORDER: core-audit-verifier
 :END:
 Accepted by core-audit-verifier after independent verification.
-* VERIFY Verify installed output and package surfaces
+* DONE Verify installed output and package surfaces
 :PROPERTIES:
 :ID: wcb00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-output-and-package-surfaces
@@ -75,3 +75,22 @@ Audited origin/master@812c1c17 without running Cargo or editing Rust files. crat
 :RECORDED_AT: 2026-12-27T07:06:02.648Z
 :END:
 Tested freshly installed ~/.local/bin/hc (sha256 bb82ea67532c4f7b554bdf8d7d75cf9323d0687567fd913008bf6e58ab1cffeb, Torcho Core.app from 6fbf52a2). hc design-principles --json exited 0 offline with schemaVersion=1, coreVersion=0.1.23, and contentSha256=ec0627149b17e8b3b83891a70001dbba74826e04b6184ac0f449a1cf3feffc95 matching 6fbf52a2:docs/design-principles.org (17,201 bytes) byte-for-byte; plain hc design-principles also exited 0 with identical JSON in non-TTY pipe. Verified zero design-principles sidecar files exist inside ~$HOME/.local/share/torcho-core/active/Torcho Core.app~. Recorded cli_docs acceptance already passed 3/3 on 6fbf52a2 (3ccc8b35); ~tspec change validate wiki-core-boundary --strict --no-cache~ passed. Note: Windows update branch was not re-run on macOS, and page/App delivery remains owned by torcho-spec/App. Submitted to VERIFY without self-accepting.
+*** [PASS] 2026-12-27T07:09:05.418Z Independent verification PASS on 2ac8a652 (installed 0.1.23 from 6fbf52a2): hc offline JSON, SHA/bytes, zero sidecars, and build/check guards verified
+:PROPERTIES:
+:ID: 07268ced-4d3c-4174-8ae2-23db36e8d82c
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: bed7a41d8dde5722c491e68be0ee9bdaaaa8c2e66b03c15fc7f635990077253b
+:RECORDED_AT: 2026-12-27T07:09:05.418Z
+:END:
+Recorder: installed-0123-verifier. Independently verified leaf wcb00002 against 0f7195e3 and installed 0.1.23 on 2ac8a652 without running Cargo or modifying Rust files. Re-hashed ~/.local/bin/hc (bb82ea67532c4f7b554bdf8d7d75cf9323d0687567fd913008bf6e58ab1cffeb, hc 0.1.23, current -> active/Torcho Core.app), confirmed zero drift since 6fbf52a2 in build.rs, cli/design_principles.rs, and docs/design-principles.org, and verified zero *design-principles* files inside ~/.local/share/torcho-core/active/Torcho Core.app. Re-ran offline hc design-principles --json (exit 0, schemaVersion=1 int, coreVersion=0.1.23, contentSha256=ec0627149b17e8b3b83891a70001dbba74826e04b6184ac0f449a1cf3feffc95, content byte-for-byte equal to docs/design-principles.org 17,201 bytes at 6fbf52a2 and HEAD) and confirmed plain hc design-principles outputs identical JSON in non-TTY pipe. Verified build.rs:30-43 rejects missing/non-UTF-8 source and embeds SHA-256, and cli/design_principles.rs:19-36,50-69 rejects unsupported version or altered content with unit tests; cli_docs 3/3 recorded in 3ccc8b35 (866efc25, merged in 6fbf52a2). Windows update branch was not re-run on macOS, and page/App delivery remains owned by torcho-spec/App authors per Criteria.
+*** [PASS] 2026-12-27T07:09:05.556Z Accepted by installed-0123-verifier
+:PROPERTIES:
+:ID: 422d35ee-a887-4581-b03c-7c8f49640e9b
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: bed7a41d8dde5722c491e68be0ee9bdaaaa8c2e66b03c15fc7f635990077253b
+:RECORDED_AT: 2026-12-27T07:09:05.556Z
+:RECORDER: installed-0123-verifier
+:END:
+Accepted by installed-0123-verifier after independent verification.

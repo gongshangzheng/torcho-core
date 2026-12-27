@@ -123,7 +123,7 @@ Recorder: dho-debrand-final-verifier. Independently verified leaf dho00002 again
 :RECORDER: dho-debrand-final-verifier
 :END:
 Accepted by dho-debrand-final-verifier after independent verification.
-* VERIFY Verify installed dispatch harness behavior
+* DONE Verify installed dispatch harness behavior
 :PROPERTIES:
 :ID: dho00003-0000-4000-8000-000000000003
 :HANDLE: verify-installed-dispatch-harness-behavior
@@ -147,3 +147,22 @@ Accepted by dho-debrand-final-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T07:06:02.192Z
 :END:
 Tested freshly installed ~/.local/bin/torcho (sha256 d2d943d433ca3a3f1e098bdfef679bcb2f75dd4b1facfe2d7805a3f79f8b7fae) and ~/.local/bin/hc (sha256 bb82ea67532c4f7b554bdf8d7d75cf9323d0687567fd913008bf6e58ab1cffeb) built from 6fbf52a2 in isolated /var/tmp/torcho-accept-* HOME/XDG/HC_SESSION with argv-capture shims (zero paid models, scratch cleaned, exists=False). Verified dispatch --help and torcho --skill list --harness/--model/--effort. Refusals (empty stdout, single-line stderr JSON): --harness bogus rc=2 (unknown_harness, field=harness); --harness pi --effort persistent rc=12 (invalid_params, supported-levels hint); --harness codex --model "" rc=12 (--model must not be blank); --harness codex --cmd true rc=12 (invalid_params); missing program direct:t5 rc=12 (one-line hint naming --harness codex, --harness pi, -- <command...>, --default-program, overrides.program). Positive shim launches: --harness codex --model gpt-5.5 --effort high rc=0 captured codex: [--model] [gpt-5.5] [-c] [model_reasoning_effort="high"]; --harness pi --effort low rc=0 captured pi: [--thinking] [low]. Recorded cli_docs acceptance already passed 3/3 on 6fbf52a2 (3ccc8b35); ~tspec change validate dispatch-harness-options --strict --no-cache~ passed (--full retired in tspec). Submitted to VERIFY without self-accepting.
+*** [PASS] 2026-12-27T07:09:05.144Z Independent verification PASS on 2ac8a652 (installed 0.1.23 from 6fbf52a2): SHAs, help/skill, 4 offline refusals, and zero drift verified
+:PROPERTIES:
+:ID: 8d81f9f4-d535-437c-ba6f-969f4172d58f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 472c0e9e19e34af9086548914684781787aa4ded40279e339f8de19f8ec6ca05
+:RECORDED_AT: 2026-12-27T07:09:05.144Z
+:END:
+Recorder: installed-0123-verifier. Independently verified leaf dho00003 against 0f7195e3 and installed 0.1.23 binaries on 2ac8a652 without running Cargo or modifying Rust files. Re-hashed ~/.local/bin/torcho (d2d943d433ca3a3f1e098bdfef679bcb2f75dd4b1facfe2d7805a3f79f8b7fae) and ~/.local/bin/hc (bb82ea67532c4f7b554bdf8d7d75cf9323d0687567fd913008bf6e58ab1cffeb), confirmed 6fbf52a2 is an ancestor of 2ac8a652, and confirmed zero drift since 6fbf52a2 in crates/herdr-core/src/skill/, skills/torcho/, dispatch.rs, role_adapters.rs, and tests/cli_docs.rs. Re-ran offline checks: torcho dispatch --help and torcho --skill list --harness/--model/--effort (matching supervision.md:35-43 and skills/torcho/SKILL.md:12); 4 pre-RPC refusals returned empty stdout and single-line stderr JSON (--harness bogus rc=2 unknown_harness field=harness; --harness pi --effort persistent rc=12; --harness codex --model "" rc=12; --harness codex --cmd true rc=12). Combined with narwhal isolated /var/tmp/torcho-accept-* shim launches (codex [--model] [gpt-5.5] [-c] [model_reasoning_effort="high"], pi [--thinking] [low], missing-program direct:t5 hint, scratch cleaned) and cli_docs 3/3 recorded in 3ccc8b35 (866efc25, merged in 6fbf52a2), all Criteria are satisfied (--full retired in tspec, replaced by --strict --no-cache).
+*** [PASS] 2026-12-27T07:09:05.283Z Accepted by installed-0123-verifier
+:PROPERTIES:
+:ID: 8f2036be-5538-4faa-879e-26bf8faccab9
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 472c0e9e19e34af9086548914684781787aa4ded40279e339f8de19f8ec6ca05
+:RECORDED_AT: 2026-12-27T07:09:05.283Z
+:RECORDER: installed-0123-verifier
+:END:
+Accepted by installed-0123-verifier after independent verification.
