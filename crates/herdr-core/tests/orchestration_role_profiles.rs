@@ -116,7 +116,7 @@ fn kill_and_settle(conn: &mut Conn, run_id: &str) {
 }
 
 fn write_profile(s: &Session, role_word: &str, text: &str) {
-    let path = s.root.join("config/torcho/roles").join(format!("{role_word}.md"));
+    let path = s.root.join("config/torcho-core/roles").join(format!("{role_word}.md"));
     std::fs::create_dir_all(path.parent().expect("parent")).expect("role dir");
     std::fs::write(path, text).expect("role profile");
 }

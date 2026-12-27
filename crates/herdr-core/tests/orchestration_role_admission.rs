@@ -113,7 +113,7 @@ fn stored_run(s: &Session, run_id: &str) -> Value {
 }
 
 fn write_profile(root: &Path, role_word: &str, text: &str) -> PathBuf {
-    let path = root.join("config/torcho/roles").join(format!("{role_word}.md"));
+    let path = root.join("config/torcho-core/roles").join(format!("{role_word}.md"));
     std::fs::create_dir_all(path.parent().expect("parent")).expect("role dir");
     std::fs::write(&path, text).expect("role profile");
     path

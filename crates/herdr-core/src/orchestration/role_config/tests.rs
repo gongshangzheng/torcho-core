@@ -16,7 +16,7 @@ fn roots(root: &Path, home: Option<&str>, xdg: Option<&str>) -> Roots {
 }
 
 fn write_role(root: &Path, base: &str, role: WorkRole, text: &str) -> PathBuf {
-    let path = root.join(base).join("torcho/roles").join(format!("{}.md", role.name()));
+    let path = root.join(base).join("torcho-core/roles").join(format!("{}.md", role.name()));
     std::fs::create_dir_all(path.parent().expect("parent")).expect("role dir");
     std::fs::write(&path, text).expect("role file");
     path
@@ -276,4 +276,47 @@ fn role_description_rendering_includes_header_skills_and_body() {
     };
     let rendered = render_description(&empty, "T", "r");
     assert!(rendered.contains("skills: \n\n"), "{rendered:?}");
+}
+
+#[test]
+fn materialize_default_config_creates_torcho_core_dirs_planner_profile_and_preserves_user_edits() {
+    let root = scratch();
+    std::fs::create_dir_all(root.join("checkout")).expect("checkout");
+    let r = roots(&root, Some("home"), Some("xdg"));
+    let profile = resolve(WorkRole::Planner, &r).expect("planner resolves");
+    assert_eq!(profile.permission, Role::Planner);
+    assert_eq!(profile.skill_entries, vec!["verification-rules".to_string()]);
+    assert_eq!(profile.skills, vec![root.join("home/.agents/skills/verification-rules")]);
+    assert!(root.join("xdg/torcho-core/templates").is_dir());
+    assert!(root.join("xdg/torcho-core/roles/planner.md").is_file());
+    assert_eq!(
+        std::fs::read_to_string(root.join("xdg/torcho-core/roles/planner.md")).unwrap(),
+        BUILTIN_PLANNER_PROFILE
+    );
+    assert_eq!(
+        profile.source.as_deref(),
+        Some(root.join("xdg/torcho-core/roles/planner.md").as_path())
+    );
+
+    let custom = "---\npermission: reviewer\n---\ncustom user planner\n";
+    let planner_file = root.join("xdg/torcho-core/roles/planner.md");
+    std::fs::write(&planner_file, custom).expect("custom user profile");
+    let custom_skill = root.join("home/.agents/skills/verification-rules/SKILL.md");
+    std::fs::write(&custom_skill, "---\nname: verification-rules\n---\ncustom skill\n").expect("custom skill");
+    let reloaded = resolve(WorkRole::Planner, &r).expect("custom planner resolves");
+    assert_eq!(reloaded.permission, Role::Reviewer);
+    assert_eq!(std::fs::read_to_string(&planner_file).unwrap(), custom);
+    assert!(std::fs::read_to_string(&custom_skill).unwrap().contains("custom skill"));
+
+    std::fs::write(&planner_file, "---\nunknown: 1\n---\n").expect("bad frontmatter");
+    let err = resolve(WorkRole::Planner, &r).expect_err("invalid frontmatter fails closed");
+    assert_eq!(err.kind, KIND_INVALID_ROLE_PROFILE);
+
+    let no_home_root = scratch();
+    std::fs::create_dir_all(no_home_root.join("checkout")).expect("checkout");
+    let err = resolve(WorkRole::Planner, &roots(&no_home_root, None, Some("xdg")))
+        .expect_err("missing verification-rules skill fails closed without HOME");
+    assert_eq!(err.kind, KIND_ROLE_SKILL_NOT_FOUND);
+    std::fs::remove_dir_all(root).expect("clean up");
+    std::fs::remove_dir_all(no_home_root).expect("clean up");
 }

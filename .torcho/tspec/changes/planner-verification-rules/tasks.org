@@ -1,7 +1,7 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
 * DONE Land verification-rules skill and planner global role template managed sources
 :PROPERTIES:
@@ -15,7 +15,7 @@ Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec 
 *** Criteria
 ~skills/verification-rules/SKILL.md~ 仅含 frontmatter、核心原则与到三个 ~references/~ 文件的路由且不展开完整细节；~references/~ 覆盖不流于形式的验证设计、真机或端到端探针条件、引用 spec 场景而不复述正文与高风险变更独立复核；~skills/verification-rules/~ 与 ~roles/planner.md~ 不包含任何机器硬门禁条目；~roles/planner.md~ 与本机 ~$HOME/.config/torcho-core/roles/planner.md~ 一致；本机 ~$HOME/.agents/skills/verification-rules/~ 与仓库受管来源一致；~torcho config skill check --global~ 退出 0；~tspec change validate planner-verification-rules --strict --full~ 退出 0。
 
-* TODO Materialize default torcho-core config root and embed built-in planner profile
+* VERIFY Materialize default torcho-core config root and embed built-in planner profile
 :PROPERTIES:
 :ID: 45fe3521-38e5-4f62-aa08-387d3b85c3bf
 :HANDLE: materialize-default-torcho-core-config-root-and-embed-built-in-planner-profile
@@ -25,6 +25,16 @@ Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec 
 
 *** Criteria
 隔离 ~HOME~ 与 ~XDG_CONFIG_HOME~ 下首次读取或启动物化出 ~torcho-core/{templates,roles}/~ 目录与 ~planner.md~；已存在的用户文件保持原样；~planner~ 默认 profile 解析出 ~verification-rules~ 技能且权限档位为 ~planner~；非法 frontmatter 与缺失技能仍按既有类型化错误拒绝。
+** Evidences
+*** [PASS] 2026-12-27T04:03:50.802Z Migrated role/template root to torcho-core/{templates,roles}/ with embedded planner.md auto-materialization; verified 97/97
+:PROPERTIES:
+:ID: 0503c0a9-443e-4e36-8306-68f939187c9e
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 93151f853b070ec54b11b51c3408c93186e4f41446f4fae0dcfb7a927a6bc08b
+:RECORDED_AT: 2026-12-27T04:03:50.802Z
+:END:
+Added user_torcho_core_root and materialize_default_config in crates/herdr-core/src/orchestration/role_config.rs (migrating user_profile_path to torcho-core/roles/<role>.md, embedding roles/planner.md and skills/verification-rules files, creating missing torcho-core/{templates,roles}/ and writing missing files only without overwriting user edits, zero dual-read/migration shim). Updated user_roles_json_path in role_config/templates.rs, user_roles_path in orchestration/config.rs, and skill/roles-and-profiles.md to torcho-core/templates/roles.json (leaving torcho/config.toml and torcho/coordinator.token unchanged). Updated affected test suites (role_config/tests.rs, role_cli.rs, config_cli.rs, role_badge_authority.rs, orchestration_planner_dispatch.rs, orchestration_role_admission.rs, orchestration_role_profiles.rs) and added materialize_default_config_creates_torcho_core_dirs_planner_profile_and_preserves_user_edits. Serial verification passed 97/97 (orchestration::role_config 20/20, orchestration::config 4/4, skill 25/25, role_cli 7/7, config_cli 18/18, role_badge_authority 9/9, orchestration_role_admission 8/8, orchestration_role_profiles 6/6).
 
 * TODO Verify planner skill mounting and default config materialization end to end
 :PROPERTIES:

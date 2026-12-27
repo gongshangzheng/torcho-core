@@ -86,13 +86,7 @@ fn canonical_digest(entry: &RoleTemplateJson) -> String {
 }
 
 pub fn user_roles_json_path(roots: &Roots) -> Option<PathBuf> {
-    let base = roots
-        .xdg_config_home
-        .as_ref()
-        .filter(|path| !path.as_os_str().is_empty())
-        .cloned()
-        .or_else(|| roots.home.as_ref().map(|home| home.join(".config")))?;
-    Some(base.join("torcho").join("roles.json"))
+    Some(crate::orchestration::role_config::user_torcho_core_root(roots)?.join("templates").join("roles.json"))
 }
 
 pub fn repo_roles_json_path(roots: &Roots) -> PathBuf {

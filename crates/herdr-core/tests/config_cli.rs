@@ -523,13 +523,15 @@ fn config_digest_normalizes_policy_and_excludes_paths_and_token() {
     fs::write(cfg_b.join("coordinator.token"), "token-machine-b\n").unwrap();
     fs::write(cfg_a.join("config.toml"), "peers = [\"rohan\"]\n").unwrap();
     fs::write(cfg_b.join("config.toml"), "peers = [\"gondor\"]\n").unwrap();
+    fs::create_dir_all(scratch_a.xdg_config().join("torcho-core/templates")).unwrap();
+    fs::create_dir_all(scratch_b.xdg_config().join("torcho-core/templates")).unwrap();
     fs::write(
-        cfg_a.join("roles.json"),
+        scratch_a.xdg_config().join("torcho-core/templates/roles.json"),
         r#"[{"name":"Zed","permissions":{"rules":{"repo:read":"allow"}}},{"name":"Alpha","permissions":{"extends":["Verifier","Executor"],"rules":{"test:run":"allow"}}}]"#,
     )
     .unwrap();
     fs::write(
-        cfg_b.join("roles.json"),
+        scratch_b.xdg_config().join("torcho-core/templates/roles.json"),
         "[\n  {\"name\":\"Alpha\",\"permissions\":{\"extends\":[\"Executor\",\"Verifier\"],\"rules\":{\"test:run\":\"allow\"}}},\n  {\"name\":\"Zed\",\"permissions\":{\"rules\":{\"repo:read\":\"allow\"}}}\n]\n",
     )
     .unwrap();
@@ -583,13 +585,15 @@ fn config_sync_check_fails_closed_on_drift_and_sync_converges_without_leaking_to
     fs::write(local_cfg.join("coordinator.token"), "local-secret-token\n").unwrap();
     fs::write(peer_cfg.join("coordinator.token"), "peer-secret-token\n").unwrap();
 
+    fs::create_dir_all(local.xdg_config().join("torcho-core/templates")).unwrap();
+    fs::create_dir_all(peer.xdg_config().join("torcho-core/templates")).unwrap();
     fs::write(
-        local_cfg.join("roles.json"),
+        local.xdg_config().join("torcho-core/templates/roles.json"),
         r#"[{"name":"DocReviewer","permissions":{"base":"Verifier","rules":{"openspec:edit":"ask"}}}]"#,
     )
     .unwrap();
     fs::write(
-        peer_cfg.join("roles.json"),
+        peer.xdg_config().join("torcho-core/templates/roles.json"),
         r#"[{"name":"DocReviewer","permissions":{"base":"Verifier","rules":{"openspec:edit":"deny"}}}]"#,
     )
     .unwrap();
@@ -707,8 +711,9 @@ fn config_sync_removes_extra_remote_user_roles_after_backup_and_rejects_bad_bund
     fs::create_dir_all(local.xdg_config().join("torcho")).unwrap();
     fs::create_dir_all(peer.xdg_config().join("torcho")).unwrap();
     fs::write(local.xdg_config().join("torcho/config.toml"), "peers = [\"rohan\"]\n").unwrap();
+    fs::create_dir_all(peer.xdg_config().join("torcho-core/templates")).unwrap();
     fs::write(
-        peer.xdg_config().join("torcho/roles.json"),
+        peer.xdg_config().join("torcho-core/templates/roles.json"),
         r#"[{"name":"Extra","permissions":{"rules":{"repo:read":"allow"}}}]"#,
     )
     .unwrap();
@@ -722,7 +727,10 @@ fn config_sync_removes_extra_remote_user_roles_after_backup_and_rejects_bad_bund
             .unwrap(),
     );
     assert_eq!(synced["results"][0]["state"], "synced", "{synced}");
-    assert!(!peer.xdg_config().join("torcho/roles.json").exists(), "extra remote slot removed to match local digest");
+    assert!(
+        !peer.xdg_config().join("torcho-core/templates/roles.json").exists(),
+        "extra remote slot removed to match local digest"
+    );
     assert!(!peer.backup_dirs().is_empty(), "removed file was backed up first");
 
     let bad_token_bundle = json!({
