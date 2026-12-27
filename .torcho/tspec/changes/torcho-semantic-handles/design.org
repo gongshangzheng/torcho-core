@@ -127,3 +127,7 @@
 * 验证证据
 
 各 Rust 叶子在 ~*** Acceptance Criteria~ 指定精确测试命令；隔离端到端测试使用 ~HC_SESSION~ 与 ~/var/tmp~ scratch XDG 目录并在结束时清理。所有 Cargo 构建与测试遵守共享 target 目录串行规则，不设置 ~CARGO_TARGET_DIR~，不在工作树创建 ~target~。
+
+* Alignment Note (2026-12-27)
+
+上文 ~FORMAT_VERSION = 1 -> 2~ 为 2026-12-21 基线锚点（句柄实现已于 ~02e72d82~ 落地）。截至 ~origin/master@38c6c5b7~，~crates/herdr-core/src/orchestration/core_store/mod.rs:44-45~ 现为 ~FORMAT_VERSION = 5~ 且 ~LEGACY_FILES = ["runs.json", "leases.json", "workspaces.json"]~；待办测试与文档叶子按当前 ~v5~ 契约执行，已接受的 ~DONE~ 叶子 ~d2a409cf~ 证据保持历史快照不变。

@@ -118,3 +118,7 @@
 3. *与冻结分支 ~gongshangzheng/torcho-state-machine-integrated@2d3a35f~（含原型提交 ~473f126~）如何衔接？* 是以本 Change 作为唯一现行实施入口并在最新 ~master~ 上按需吸收 ~2d3a35f~ 的三轮评审规格与测试矩阵（舍弃过时的 ~473f126~ 骨架），还是直接变基复用 ~473f126~？
 4. *~herdr-core~ 与 ~torcho~ 是否需要物理拆分 crate？* 保持当前单 crate 双二进制（通过内部模块边界隔离 HC 底层与 Torcho 上层），还是借 ~core-wiring~ 之机把编排上层拆分为独立 crate 以减少编译与耦合？
 5. *~authority.json~ 与 ~sandbox-states.json~ 是否并入统一单写者事务日志？* 保留 ~authority.json~ 的独立追加审计文件并仅把撤销代际/沙箱强制状态并入 ~Agent~ 行 CAS 提交，还是全部并入同一持久化存储以消除双文件崩溃窗口？
+
+* Alignment Note (2026-12-27)
+
+上文表格与 Open Question 1 保留 ~b6c22b9~ 规划快照。截至 ~origin/master@38c6c5b7~，~core_store/mod.rs:44-45~ 已将 ~FORMAT_VERSION~ 升至 ~5~ 并将 ~workspaces.json~ 连同 ~runs.json~、~leases.json~ 一并纳入 ~LEGACY_FILES~ 拒绝清单（~session-worktree-execution-root~ Slice 2–4：~bf3b24a5~、~62af47ff~、~99667d66~）。

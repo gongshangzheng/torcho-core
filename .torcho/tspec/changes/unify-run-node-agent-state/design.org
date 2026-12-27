@@ -72,3 +72,7 @@
 - ~Agent~ 创建直接持久化 ~Ready~ 后，~delegate~ 路径中先写 ~Created~ 再直接改 ~Ready~ 的写法必须去掉，否则会在事务中留下非法状态值。
 - ~swarm.rs~ 的看板 ~GroupState~ 是独立持久化表，与 ~core_sm::GroupState~ 无共享类型；本次只清理 ~core_sm~，不改变看板行为。
 - 规划阶段不运行 Cargo、不修改 Rust 源码；实现验收需覆盖 ~tspec change validate --strict --full~、~tspec task graph~ 与隔离会话下的集成测试。
+
+* Alignment Note (2026-12-27)
+
+上文 ~format_version = 4~ 为本变更初始目标版本（已在 ~b45061a2~ 快照落地）。截至 ~origin/master@38c6c5b7~，~session-worktree-execution-root~ Slice 2–4（~bf3b24a5~、~62af47ff~、~99667d66~）已将 ~crates/herdr-core/src/orchestration/core_store/mod.rs:44~ 的 ~FORMAT_VERSION~ 升至 ~5~（保留 ~runs~ 表，新增 ~sessions~、~write_scope_requests~、~worktrees~），并将 ~workspaces.json~ 纳入第 45 行 ~LEGACY_FILES~；已接受的 ~DONE~ 叶子 ~aaa45440~ 证据保持历史快照不变。
