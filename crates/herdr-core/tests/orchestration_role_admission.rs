@@ -398,7 +398,7 @@ fn delegated_nodes_record_code_writers_and_refuse_self_signoff() {
         ("executor", true),
         ("reviewer", false),
         ("explorer", false),
-        ("verifier", true),
+        ("verifier", false),
         ("writer", true),
         ("researcher", false),
     ];

@@ -13,6 +13,7 @@ use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::path::Path;
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -97,6 +98,117 @@ fn covers_path(grant: &WorktreeFileGrant, target_norm: &str) -> bool {
 }
 
 impl CoreStore {
+    fn worktree_path_for_verify_run(
+        &self,
+        assignment: &crate::orchestration::verifier_assignment::VerifierAssignment,
+    ) -> Option<String> {
+        let run = self.state.runs.get(&assignment.verify_run_id)?;
+        let worktree_uuid = run.workspace_id.as_deref()?;
+        self.state.worktrees.get(worktree_uuid).map(|worktree| worktree.path.clone())
+    }
+
+    /// A verifier may write only its own `<change>/workspace/<agent-handle>/`
+    /// directory; every delivery, Git, state, evidence, or secret path is
+    /// refused even when the caller otherwise holds a worktree write grant.
+    pub fn authorize_verifier_file_write(
+        &self,
+        agent_uuid: &str,
+        worktree_uuid: &str,
+        raw_path: &str,
+    ) -> Result<(), RpcError> {
+        let assignments: Vec<_> = self
+            .state
+            .verifier_assignments
+            .values()
+            .filter(|assignment| assignment.is_active() && assignment.verifier_agent_uuid == agent_uuid)
+            .collect();
+        if assignments.is_empty() {
+            return Ok(());
+        }
+        let handle = self.state.agents.get(agent_uuid).map(|agent| agent.handle.as_str()).unwrap_or_default();
+        for assignment in assignments {
+            let bound_worktree =
+                self.state.runs.get(&assignment.verify_run_id).and_then(|run| run.workspace_id.as_deref());
+            if bound_worktree != Some(worktree_uuid) {
+                continue;
+            }
+            let change = crate::orchestration::verifier_assignment::bound_change(&assignment.task_key);
+            if crate::orchestration::session_root::validate_personal_access(change, handle, raw_path).is_ok() {
+                return Ok(());
+            }
+        }
+        Err(RpcError::new(
+            KIND_FORCE_UNAUTHORIZED,
+            format!(
+                "verifier {handle:?} may write only its own change workspace directory, not {raw_path:?}"
+            ),
+            "keep delivery, test, documentation, evidence, and task-state paths read-only; write notes under <change>/workspace/<agent-handle>/",
+        ))
+    }
+
+    /// Raw file APIs carry no caller identity, so any absolute path inside a
+    /// worktree bound to an active verifier assignment is refused unless it is
+    /// inside that verifier's personal directory.
+    pub fn guard_raw_write_inside_verifier_worktree(&self, absolute_path: &Path) -> Result<(), RpcError> {
+        let target = crate::orchestration::workspace::canonicalize_with_ancestor(absolute_path).map_err(|error| {
+            RpcError::new(
+                KIND_FORCE_UNAUTHORIZED,
+                format!(
+                    "cannot prove raw write {} stays outside an active verifier worktree: {}",
+                    absolute_path.display(),
+                    error.message
+                ),
+                "use a normalized absolute path inside the target worktree or the verifier's personal directory",
+            )
+        })?;
+        let mut inside_verifier_worktree = false;
+        for assignment in self.state.verifier_assignments.values().filter(|assignment| assignment.is_active()) {
+            let Some(worktree_path) = self.worktree_path_for_verify_run(assignment) else {
+                continue;
+            };
+            let root = Path::new(&worktree_path).canonicalize().map_err(|error| {
+                RpcError::new(
+                    KIND_FORCE_UNAUTHORIZED,
+                    format!(
+                        "cannot resolve active verifier worktree {worktree_path} before raw write: {error}"
+                    ),
+                    "run `torcho doctor` and restore the verifier worktree before retrying",
+                )
+            })?;
+            let Ok(relative) = target.strip_prefix(&root) else {
+                continue;
+            };
+            inside_verifier_worktree = true;
+            let handle = self
+                .state
+                .agents
+                .get(&assignment.verifier_agent_uuid)
+                .map(|agent| agent.handle.as_str())
+                .unwrap_or_default();
+            let change = crate::orchestration::verifier_assignment::bound_change(&assignment.task_key);
+            if crate::orchestration::session_root::validate_personal_access(
+                change,
+                handle,
+                &relative.to_string_lossy(),
+            )
+            .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        if inside_verifier_worktree {
+            return Err(RpcError::new(
+                KIND_FORCE_UNAUTHORIZED,
+                format!(
+                    "path {} is inside an active verifier worktree and is not the verifier's personal directory",
+                    absolute_path.display()
+                ),
+                "raw file writes refuse read-only verifier material; use the verifier's <change>/workspace/<agent-handle>/ directory",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn worktree_file_grants(&self) -> &[WorktreeFileGrant] {
         &self.state.worktree_file_grants
     }
@@ -265,6 +377,7 @@ impl CoreStore {
         }
 
         if op == FileAccessOp::Write {
+            self.authorize_verifier_file_write(caller_agent_uuid, worktree_uuid, &norm_path)?;
             let guard = WorktreeIdentity {
                 worktree_uuid: wt.worktree_uuid.clone(),
                 generation: wt.generation,

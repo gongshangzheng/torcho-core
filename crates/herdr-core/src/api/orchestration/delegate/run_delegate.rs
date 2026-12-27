@@ -1,5 +1,36 @@
 use super::*;
 
+struct VerifierBindingGuard<'a> {
+    core: &'a Core,
+    run_id: String,
+    attempt: u32,
+    armed: bool,
+}
+
+impl Drop for VerifierBindingGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut st = self.core.lock();
+        let now = now_ms();
+        let observed = crate::orchestration::run::transition::Observed::cancel(
+            now,
+            crate::orchestration::run::Outcome::Aborted,
+            "dispatch failed after verifier assignment binding",
+        );
+        let _ = crate::orchestration::run::transition::apply(
+            &mut st.orchestration.core,
+            &self.run_id,
+            self.attempt,
+            crate::orchestration::core_sm::NodeEvent::Cancel,
+            &observed,
+        );
+        let _ = st.orchestration.core.close_verifier_assignment_for_run(&self.run_id, now, "dispatch_failed");
+        let _ = st.orchestration.save_core_state();
+    }
+}
+
 pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<DelegateResult, RpcError> {
     use crate::orchestration::run::{ReclaimPolicy, Survival, TaskRef};
     let caller_role = gate(
@@ -52,6 +83,15 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         resolve_delegate_mode(core, &common, &checkout, parsed, explicit_role).await?;
 
     let work_role = crate::orchestration::roles::resolve_work_role(requested_role, suggestion);
+    if p.verifier_binding.is_some() && work_role != crate::orchestration::roles::WorkRole::Verifier {
+        return Err(RpcError::invalid_params("verifier_binding requires the verifier work role"));
+    }
+    if p.verifier_binding.is_some() && !crate::platform::sandbox::is_supported() {
+        return Err(crate::orchestration::sandbox::sandbox_unsupported_platform(format!(
+            "{} does not support an enforced verifier sandbox",
+            crate::platform::sandbox::backend_name()
+        )));
+    }
     let roots = crate::orchestration::role_config::Roots::from_env(&checkout);
     if p.role_file.is_some() && p.role_json.is_some() {
         return Err(RpcError::invalid_params("pass either --role-file or --role-json, not both"));
@@ -616,6 +656,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         if let (Some(fork), Some(grant)) = (&fork, &fork_grant) {
             persist_fork_grant(&orch_dir(core), &fork.source_agent_uuid, grant, now)?;
         }
+        let verifier_core_before = (work_role == crate::orchestration::roles::WorkRole::Verifier
+            && p.verifier_binding.is_some())
+        .then(|| st.orchestration.core.clone());
         if !st.orchestration.core.state().agents.contains_key(&agent_uuid) {
             let role = crate::orchestration::handles::role_token(work_role.name())?;
             let handle = st.orchestration.core.allocate_agent_handle(&role)?;
@@ -705,19 +748,58 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             &node_uuid,
             &format!("delegate:{node_uuid}"),
         )?;
-        if let Some(Some(target_node_uuid)) = verify_target {
+        if let Some(Some(target_node_uuid)) = &verify_target {
             st.orchestration.core.append_typed_edge(
                 crate::orchestration::core_sm::RuntimeEdgeKind::Verifies,
                 &node_uuid,
-                &target_node_uuid,
+                target_node_uuid,
                 &format!("delegate:{node_uuid}:verifies"),
             )?;
+        }
+        if let Some(binding) = p.verifier_binding.as_ref() {
+            let bound = (|| -> Result<(), RpcError> {
+                let verifier_handle = st
+                    .orchestration
+                    .core
+                    .state()
+                    .agents
+                    .get(&agent_uuid)
+                    .map(|agent| agent.handle.clone())
+                    .ok_or_else(|| RpcError::internal("verifier agent vanished before assignment binding"))?;
+                let staged = crate::orchestration::verifier_assignment::stage_for_runs(
+                    &st.orchestration.core,
+                    binding,
+                    &run_id,
+                    &node_uuid,
+                    &agent_uuid,
+                    &verifier_handle,
+                )?;
+                let assignment = staged.into_assignment(now)?;
+                if let Some(prior) = binding.replace_verify_run_id.as_deref() {
+                    st.orchestration.core.replace_verifier_assignment(assignment, prior, now)?;
+                } else {
+                    st.orchestration.core.bind_verifier_assignment(assignment)?;
+                }
+                Ok(())
+            })();
+            if let Err(error) = bound {
+                if let Some(before) = verifier_core_before {
+                    st.orchestration.core = before;
+                }
+                return Err(error);
+            }
         }
         st.orchestration.sync_workspaces_to_core();
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);
         (reused_ws, guard)
     };
+    let mut verifier_binding_guard = p.verifier_binding.as_ref().map(|_| VerifierBindingGuard {
+        core: core.core.as_ref(),
+        run_id: run_id.clone(),
+        attempt,
+        armed: true,
+    });
 
     // Durable barrier: Pending must be flushed to core-state.json before any worktree or terminal is created.
     core.flush_saved().await?;
@@ -826,26 +908,89 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     env.insert("TORCHO_LEASE_TOKEN".into(), token_hex);
     env.insert("TORCHO_LEASE_GENERATION".into(), next_generation.to_string());
     role_mount.insert_env(&mut env, work_role, profile.permission, &run_id, &profile);
-    let sandbox_options = crate::orchestration::sandbox::SandboxOptions {
-        mode: match parse_sandbox_mode(p.sandbox.as_deref()) {
-            Ok(mode) => mode,
+    let verifier_handle = {
+        let st = core.lock();
+        st.orchestration.core.state().agents.get(&agent_uuid).map(|agent| agent.handle.clone())
+    };
+    let is_assigned_verifier =
+        work_role == crate::orchestration::roles::WorkRole::Verifier && p.verifier_binding.is_some();
+    let sandbox_options = if is_assigned_verifier {
+        crate::orchestration::sandbox::SandboxOptions {
+            mode: crate::orchestration::sandbox::SandboxMode::ReadOnly,
+            git_commit: false,
+            allow_cargo_window_lock_proxy: false,
+            allow_outbound_network: false,
+        }
+    } else {
+        crate::orchestration::sandbox::SandboxOptions {
+            mode: match parse_sandbox_mode(p.sandbox.as_deref()) {
+                Ok(mode) => mode,
+                Err(err) => {
+                    record_sandbox_state(
+                        core,
+                        &agent_uuid,
+                        attempt,
+                        crate::orchestration::sandbox::EnforcementState::FailedClosed { reason: err.message.clone() },
+                    );
+                    park_step(core, &run_id, attempt, "sandbox options", &err).await;
+                    return Err(err);
+                }
+            },
+            git_commit: p.sandbox_git_commit,
+            allow_cargo_window_lock_proxy: p.sandbox_proxy_lock,
+            allow_outbound_network: p.sandbox_network,
+        }
+    };
+    let verifier_personal_dir = if is_assigned_verifier {
+        let change = match &mode {
+            DelegateMode::OpenSpec { change, .. } => Some(change.as_str()),
+            DelegateMode::Direct { .. } => None,
+            DelegateMode::Chain { steps, .. } => (!steps.is_empty()).then(|| steps[0].task.change.as_str()),
+        };
+        match change {
+            Some(change) => {
+                let handle = verifier_handle.as_deref().ok_or_else(|| {
+                    RpcError::internal("verifier agent vanished before personal directory preparation")
+                })?;
+                match crate::orchestration::session_root::personal_work_dir(Some(change), handle) {
+                    Ok(relative) => Some(PathBuf::from(&workspace.path).join(relative)),
+                    Err(error) => {
+                        park_step(core, &run_id, attempt, "verifier personal directory", &error).await;
+                        return Err(error);
+                    }
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    let (sandbox_plan, sandbox_tmpdir) = if is_assigned_verifier {
+        let verifier_agent_uuid = agent_uuid.clone();
+        match prepare_verifier_sandbox_plan(
+            core,
+            &run_id,
+            &verifier_agent_uuid,
+            verifier_personal_dir.as_deref(),
+            &workspace.path,
+            &workspace.common_dir,
+            role_mount.role_file.as_deref(),
+        )
+        .await
+        {
+            Ok((plan, tmpdir)) => (Some(plan), Some(tmpdir)),
             Err(err) => {
                 record_sandbox_state(
                     core,
-                    &run_id,
+                    &agent_uuid,
                     attempt,
                     crate::orchestration::sandbox::EnforcementState::FailedClosed { reason: err.message.clone() },
                 );
-                park_step(core, &run_id, attempt, "sandbox options", &err).await;
+                park_step(core, &run_id, attempt, "sandbox prepare", &err).await;
                 return Err(err);
             }
-        },
-        git_commit: p.sandbox_git_commit,
-        allow_cargo_window_lock_proxy: p.sandbox_proxy_lock,
-        allow_outbound_network: p.sandbox_network,
-    };
-    let (sandbox_plan, sandbox_tmpdir) = if sandbox_options.mode == crate::orchestration::sandbox::SandboxMode::Disabled
-    {
+        }
+    } else if sandbox_options.mode == crate::orchestration::sandbox::SandboxMode::Disabled {
         (None, None)
     } else {
         match prepare_sandbox_plan(
@@ -863,7 +1008,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             Err(err) => {
                 record_sandbox_state(
                     core,
-                    &run_id,
+                    &agent_uuid,
                     attempt,
                     crate::orchestration::sandbox::EnforcementState::FailedClosed { reason: err.message.clone() },
                 );
@@ -974,7 +1119,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             if sandbox_plan.is_some() {
                 record_sandbox_state(
                     core,
-                    &run_id,
+                    &agent_uuid,
                     attempt,
                     crate::orchestration::sandbox::EnforcementState::FailedClosed { reason: err.message.clone() },
                 );
@@ -998,7 +1143,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     if let Some(plan) = &sandbox_plan {
         record_sandbox_state(
             core,
-            &run_id,
+            &agent_uuid,
             attempt,
             crate::orchestration::sandbox::EnforcementState::Enforced {
                 backend: crate::platform::sandbox::backend_name().into(),
@@ -1149,6 +1294,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             }
         }
     };
+    if let Some(guard) = verifier_binding_guard.as_mut() {
+        guard.armed = false;
+    }
     save(core).await?;
     if executed.chain.is_some() {
         core.changed.notify_waiters();

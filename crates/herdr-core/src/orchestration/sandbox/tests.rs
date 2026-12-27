@@ -338,3 +338,33 @@ fn reproject_computes_plan_from_baseless_snapshot_rules_and_fails_without_inputs
     legacy.paths = None;
     assert_eq!(legacy.reproject(&snapshot(vec!["g-bare"], 5, vec![])).unwrap_err().kind, KIND_SANDBOX_POLICY_INVALID);
 }
+
+#[test]
+fn verifier_readonly_forces_readonly_with_only_its_personal_work_dir_writable() {
+    let paths = runtime_paths();
+    let allow_all = snapshot(
+        vec!["write"],
+        1,
+        vec![
+            PermissionRule::new(ACTION_CODE_WRITE, "*", PermissionTier::Allow),
+            PermissionRule::new(ACTION_GIT_COMMIT, "*", PermissionTier::Allow),
+            PermissionRule::new("net:outbound", "*", PermissionTier::Allow),
+        ],
+    );
+    let personal = paths.workspace_dir.join("change-a/workspace/verifier-1");
+    let plan = SandboxPlan::verifier_readonly(&allow_all, &paths, Some(&personal)).unwrap();
+    assert_eq!(plan.effective_mode, SandboxMode::ReadOnly);
+    assert!(!plan.git_commit_enabled);
+    assert!(!plan.allow_outbound_network);
+    assert!(!plan.options.as_ref().unwrap().allow_cargo_window_lock_proxy);
+    assert!(plan.allow_write.contains(&personal));
+    assert!(!plan.allow_write.contains(&paths.workspace_dir));
+
+    let escape = paths.workspace_dir.parent().unwrap().join("outside");
+    let error = SandboxPlan::verifier_readonly(&allow_all, &paths, Some(&escape)).unwrap_err();
+    assert_eq!(error.kind, KIND_SANDBOX_POLICY_INVALID);
+
+    let bare = SandboxPlan::verifier_readonly(&allow_all, &paths, None).unwrap();
+    assert_eq!(bare.effective_mode, SandboxMode::ReadOnly);
+    assert!(!bare.allow_write.contains(&paths.workspace_dir));
+}

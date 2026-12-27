@@ -371,6 +371,18 @@ pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) 
             );
             return;
         }
+        if node.node_kind == crate::orchestration::core_sm::NodeKind::Verify
+            || state
+                .runs
+                .values()
+                .any(|run| run.node_uuid == job.node_uuid && st.orchestration.core.is_verifier_assignment_run(&run.run_id, &run.node_uuid))
+        {
+            eprintln!(
+                "core: cannot verify node {}: verifier assignments use the trusted submit service",
+                job.node_uuid
+            );
+            return;
+        }
         let run = state
             .runs
             .values()

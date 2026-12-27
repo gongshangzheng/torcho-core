@@ -117,7 +117,7 @@ impl WorkRole {
     /// Roles whose contract permits writing repository source, tests, or docs
     /// into the worktree; the remaining roles write nothing there.
     pub fn writes_code(&self) -> bool {
-        matches!(self, WorkRole::Executor | WorkRole::Verifier | WorkRole::Writer)
+        matches!(self, WorkRole::Executor | WorkRole::Writer)
     }
 
     pub fn default_permission(&self) -> Role {

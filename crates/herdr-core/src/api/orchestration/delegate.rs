@@ -91,8 +91,9 @@ pub(super) async fn plan_target(
 async fn park_step(core: &Core, run_id: &str, attempt: u32, step: &str, err: &RpcError) {
     {
         let mut st = core.lock();
+        let now = now_ms();
         let observed = crate::orchestration::run::transition::Observed::cancel(
-            now_ms(),
+            now,
             crate::orchestration::run::Outcome::Aborted,
             format!("{step}: {}", err.message),
         );
@@ -103,6 +104,7 @@ async fn park_step(core: &Core, run_id: &str, attempt: u32, step: &str, err: &Rp
             crate::orchestration::core_sm::NodeEvent::Cancel,
             &observed,
         );
+        let _ = st.orchestration.core.close_verifier_assignment_for_run(run_id, now, "dispatch_failed");
     }
     let _ = save(core).await;
 }
@@ -117,6 +119,7 @@ mod validation;
 pub(in crate::api) use fork::{derive_fork_grant, persist_fork_grant, resolve_fork};
 use mode::resolve_delegate_mode;
 pub(in crate::api) use run_delegate::run_delegate;
+pub(in crate::api) use sandbox::prepare_verifier_sandbox_plan;
 use sandbox::*;
 use validation::{ValidatedDelegateRequest, validate_delegate_request};
 #[cfg(test)]

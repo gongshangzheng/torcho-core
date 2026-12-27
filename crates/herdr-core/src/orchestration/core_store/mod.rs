@@ -163,6 +163,8 @@ pub struct CoreStateFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(skip)]
     pub runs: BTreeMap<String, crate::orchestration::run::Run>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub verifier_assignments: crate::orchestration::verifier_assignment::VerifierAssignments,
     #[serde(default, rename = "executions", skip_serializing)]
     #[schemars(skip)]
     pub legacy_executions: Option<serde_json::Value>,
@@ -195,6 +197,7 @@ impl Default for CoreStateFile {
             batches: crate::orchestration::batch::BatchTable::default(),
             deterministic_results: BTreeMap::new(),
             runs: BTreeMap::new(),
+            verifier_assignments: BTreeMap::new(),
             legacy_executions: None,
         }
     }
@@ -543,6 +546,414 @@ impl CoreStore {
         self.state.deterministic_results.insert(node_uuid.to_string(), result);
     }
 
+    pub fn verifier_assignment(&self, assignment_key: &str) -> Option<&crate::orchestration::verifier_assignment::VerifierAssignment> {
+        self.state.verifier_assignments.get(assignment_key)
+    }
+
+    pub fn verifier_assignments(&self) -> &crate::orchestration::verifier_assignment::VerifierAssignments {
+        &self.state.verifier_assignments
+    }
+
+    pub fn verifier_assignment_for_verify_run(
+        &self,
+        verify_run_id: &str,
+    ) -> Option<&crate::orchestration::verifier_assignment::VerifierAssignment> {
+        self.state
+            .verifier_assignments
+            .values()
+            .find(|assignment| assignment.verify_run_id == verify_run_id)
+    }
+
+    pub fn active_verifier_assignment_for_task(
+        &self,
+        task_key: &str,
+    ) -> Option<&crate::orchestration::verifier_assignment::VerifierAssignment> {
+        self.state
+            .verifier_assignments
+            .values()
+            .filter(|assignment| assignment.is_active() && assignment.task_key == task_key)
+            .max_by_key(|assignment| assignment.created_ms)
+    }
+
+    pub fn active_verifier_assignment_for_agent(
+        &self,
+        agent_uuid: &str,
+    ) -> Option<&crate::orchestration::verifier_assignment::VerifierAssignment> {
+        self.state
+            .verifier_assignments
+            .values()
+            .filter(|assignment| assignment.is_active() && assignment.verifier_agent_uuid == agent_uuid)
+            .max_by_key(|assignment| assignment.created_ms)
+    }
+
+    /// Builds the signoff binding for a verify Node bound to a verifier
+    /// assignment. Accept and reject share it; closed or replaced assignments
+    /// fail with `stale_run` instead of falling back to the legacy guard.
+    pub fn verifier_signoff_binding(
+        &self,
+        node_uuid: &str,
+    ) -> Result<Option<crate::orchestration::verify_state::VerifierSignoffBinding>, RpcError> {
+        let Some(assignment) = self
+            .state
+            .verifier_assignments
+            .values()
+            .filter(|assignment| assignment.verifier_node_uuid == node_uuid)
+            .max_by_key(|assignment| (assignment.is_active(), assignment.created_ms))
+        else {
+            return Ok(None);
+        };
+        assignment.require_current_run(&assignment.verify_run_id)?;
+        let verify = self.state.runs.get(&assignment.verify_run_id).ok_or_else(|| {
+            RpcError::new(
+                KIND_RECOVERY_REQUIRED,
+                format!(
+                    "verifier assignment {} references missing verify Run {}",
+                    assignment.assignment_key, assignment.verify_run_id
+                ),
+                "stop startup in recovery barrier and inspect core-state.json",
+            )
+        })?;
+        let verify_node = self.state.nodes.get(&assignment.verifier_node_uuid).ok_or_else(|| {
+            RpcError::new(
+                KIND_RECOVERY_REQUIRED,
+                format!(
+                    "verifier assignment {} references missing verify Node {}",
+                    assignment.assignment_key, assignment.verifier_node_uuid
+                ),
+                "stop startup in recovery barrier and inspect core-state.json",
+            )
+        })?;
+        if verify.agent_uuid != assignment.verifier_agent_uuid
+            || verify.node_uuid != assignment.verifier_node_uuid
+            || verify_node.node_kind != crate::orchestration::core_sm::NodeKind::Verify
+            || verify_node.attempt != verify.attempt
+        {
+            return Err(RpcError::new(
+                KIND_RECOVERY_REQUIRED,
+                format!(
+                    "verifier assignment {} does not match the current verify Run and Node",
+                    assignment.assignment_key
+                ),
+                "stop startup in recovery barrier and inspect core-state.json",
+            ));
+        }
+        let execution = self.state.runs.get(&assignment.execution_run_id).ok_or_else(|| {
+            RpcError::new(
+                KIND_RECOVERY_REQUIRED,
+                format!(
+                    "verifier assignment {} references missing execution Run {}",
+                    assignment.assignment_key, assignment.execution_run_id
+                ),
+                "stop startup in recovery barrier and inspect core-state.json",
+            )
+        })?;
+        let mut writers =
+            self.state.nodes.get(node_uuid).map(|node| node.code_writers.clone()).unwrap_or_default();
+        if let Some(execution_node) = self.state.nodes.get(&execution.node_uuid) {
+            writers.extend(execution_node.code_writers.iter().cloned());
+        }
+        Ok(Some(crate::orchestration::verify_state::VerifierSignoffBinding {
+            verify_run_id: assignment.verify_run_id.clone(),
+            verify_agent_uuid: assignment.verifier_agent_uuid.clone(),
+            execution_run_id: assignment.execution_run_id.clone(),
+            driver_agent_uuid: execution.agent_uuid.clone(),
+            writer_agent_uuids: writers,
+            snapshot_sha256: assignment.snapshot_sha256.clone(),
+        }))
+    }
+
+    pub fn is_verifier_assignment_run(&self, run_id: &str, node_uuid: &str) -> bool {
+        self.state
+            .verifier_assignments
+            .values()
+            .any(|assignment| {
+                assignment.execution_run_id == run_id
+                    || assignment.verify_run_id == run_id
+                    || assignment.verifier_node_uuid == node_uuid
+            })
+    }
+
+    pub fn is_verifier_verify_run(&self, run_id: &str) -> bool {
+        self.state.verifier_assignments.values().any(|assignment| assignment.verify_run_id == run_id)
+    }
+
+    pub fn verifier_assignment_for_execution_run(
+        &self,
+        execution_run_id: &str,
+    ) -> Option<&crate::orchestration::verifier_assignment::VerifierAssignment> {
+        self.state
+            .verifier_assignments
+            .values()
+            .filter(|assignment| assignment.execution_run_id == execution_run_id)
+            .max_by_key(|assignment| assignment.created_ms)
+    }
+
+    pub fn is_verifier_agent(&self, agent_uuid: &str) -> bool {
+        self.state
+            .verifier_assignments
+            .values()
+            .any(|assignment| assignment.verifier_agent_uuid == agent_uuid)
+            || self.state.runs.values().any(|run| {
+                run.agent_uuid == agent_uuid
+                    && crate::orchestration::roles::WorkRole::parse(run.work_role.as_deref().unwrap_or_default())
+                        .ok()
+                        == Some(crate::orchestration::roles::WorkRole::Verifier)
+            })
+    }
+
+    pub fn bind_verifier_assignment(
+        &mut self,
+        assignment: crate::orchestration::verifier_assignment::VerifierAssignment,
+    ) -> Result<crate::orchestration::verifier_assignment::VerifierAssignment, RpcError> {
+        assignment.validate()?;
+        if let Some(existing) = self.state.verifier_assignments.get(&assignment.assignment_key) {
+            if existing.execution_run_id == assignment.execution_run_id
+                && existing.verify_run_id == assignment.verify_run_id
+                && existing.verifier_agent_uuid == assignment.verifier_agent_uuid
+                && existing.verifier_node_uuid == assignment.verifier_node_uuid
+                && existing.snapshot_sha256 == assignment.snapshot_sha256
+                && existing.criterion_ids == assignment.criterion_ids
+            {
+                return Ok(existing.clone());
+            }
+            return Err(RpcError::new(
+                crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT,
+                format!(
+                    "verifier assignment {} already binds execution Run {} to verify Run {}",
+                    assignment.assignment_key, existing.execution_run_id, existing.verify_run_id
+                ),
+                "reload the current assignment; reassignment requires a distinct snapshot identity and verify Run",
+            ));
+        }
+        if let Some(active) = self.state.verifier_assignments.values().find(|existing| {
+            existing.is_active()
+                && (existing.execution_run_id == assignment.execution_run_id
+                    || existing.verify_run_id == assignment.verify_run_id
+                    || existing.verifier_node_uuid == assignment.verifier_node_uuid)
+        }) {
+            return Err(RpcError::new(
+                crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT,
+                format!(
+                    "verifier assignment {} conflicts with active assignment {}",
+                    assignment.assignment_key, active.assignment_key
+                ),
+                "use the active binding or close it before creating a replacement verify Run",
+            ));
+        }
+        self.state.verifier_assignments.insert(assignment.assignment_key.clone(), assignment.clone());
+        Ok(assignment)
+    }
+
+    pub fn replace_verifier_assignment(
+        &mut self,
+        assignment: crate::orchestration::verifier_assignment::VerifierAssignment,
+        replaced_verify_run_id: &str,
+        now_ms: u64,
+    ) -> Result<crate::orchestration::verifier_assignment::VerifierAssignment, RpcError> {
+        assignment.validate()?;
+        let Some(previous) = self
+            .state
+            .verifier_assignments
+            .values()
+            .find(|existing| existing.is_active() && existing.verify_run_id == replaced_verify_run_id)
+            .cloned()
+        else {
+            return Err(RpcError::new(
+                crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT,
+                format!("no active verify Run {replaced_verify_run_id} to replace"),
+                "reassignment requires the current active verify Run as its condition",
+            ));
+        };
+        if assignment.verify_run_id == replaced_verify_run_id {
+            return Err(RpcError::new(
+                crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT,
+                "replacement must create a distinct verify Run",
+                "create a new Run UUID for the new verifier assignment",
+            ));
+        }
+        if previous.task_key != assignment.task_key {
+            return Err(RpcError::new(
+                crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT,
+                format!(
+                    "replacement assignment {} does not bind the replaced task {}",
+                    assignment.assignment_key, previous.task_key
+                ),
+                "replace only the verifier Run for the same task",
+            ));
+        }
+        let before = self.clone();
+        let replacement = assignment.clone();
+        if let Some(existing) = self
+            .state
+            .verifier_assignments
+            .values_mut()
+            .find(|existing| existing.assignment_key == previous.assignment_key)
+        {
+            existing.replaced_by_verify_run_id = Some(assignment.verify_run_id.clone());
+            existing.closed_ms = Some(now_ms);
+            existing.close_reason = Some("reassigned".into());
+        }
+        if let Err(error) = self.invalidate_verifier_run(replaced_verify_run_id, now_ms) {
+            *self = before;
+            return Err(error);
+        }
+        if let Err(error) = self.bind_verifier_assignment(replacement) {
+            *self = before;
+            return Err(error);
+        }
+        Ok(assignment)
+    }
+
+    pub fn close_verifier_assignment_for_run(
+        &mut self,
+        verify_run_id: &str,
+        now_ms: u64,
+        reason: &str,
+    ) -> Result<Option<crate::orchestration::verifier_assignment::VerifierAssignment>, RpcError> {
+        let Some(existing) = self
+            .state
+            .verifier_assignments
+            .values_mut()
+            .find(|existing| existing.is_active() && existing.verify_run_id == verify_run_id)
+        else {
+            return Ok(None);
+        };
+        existing.closed_ms = Some(now_ms);
+        existing.close_reason = Some(if reason.trim().is_empty() { "assignment_closed" } else { reason }.into());
+        Ok(Some(existing.clone()))
+    }
+
+    /// Replacement invalidates the superseded verify Run's signoff and queue
+    /// eligibility while retaining the Run and its evidence for attribution.
+    pub fn invalidate_verifier_run(&mut self, verify_run_id: &str, now_ms: u64) -> Result<(), RpcError> {
+        let Some(run) = self.state.runs.get(verify_run_id).cloned() else { return Ok(()) };
+        if self.run_state(&run).is_terminal() {
+            return Ok(());
+        }
+        let cancelled = crate::orchestration::run::transition::Observed::cancel(
+            now_ms,
+            crate::orchestration::run::Outcome::Aborted,
+            "verifier assignment replaced",
+        );
+        let _ = crate::orchestration::run::transition::apply(
+            self,
+            verify_run_id,
+            run.attempt,
+            NodeEvent::Cancel,
+            &cancelled,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn validate_verifier_assignments(&self) -> Result<(), RpcError> {
+        crate::orchestration::verifier_assignment::validate_assignments(&self.state.verifier_assignments)?;
+        for assignment in self.state.verifier_assignments.values() {
+            let execution = self.state.runs.get(&assignment.execution_run_id).ok_or_else(|| {
+                RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "verifier assignment {} references missing execution Run {}",
+                        assignment.assignment_key, assignment.execution_run_id
+                    ),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                )
+            })?;
+            let verify = self.state.runs.get(&assignment.verify_run_id).ok_or_else(|| {
+                RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "verifier assignment {} references missing verify Run {}",
+                        assignment.assignment_key, assignment.verify_run_id
+                    ),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                )
+            })?;
+            let task_key = |run: &crate::orchestration::run::Run| match run.task.key() {
+                crate::orchestration::run::TaskKey::OpenSpec(change, org_id) => {
+                    format!("openspec:{change}:id:{org_id}")
+                }
+                crate::orchestration::run::TaskKey::Direct(task_key) => format!("direct:{task_key}"),
+            };
+            if task_key(execution) != assignment.task_key || task_key(verify) != assignment.task_key {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("verifier assignment {} does not match its bound run task keys", assignment.assignment_key),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            if verify.agent_uuid != assignment.verifier_agent_uuid
+                || verify.node_uuid != assignment.verifier_node_uuid
+            {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("verifier assignment {} does not match its verify Run identity", assignment.assignment_key),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            let verify_role = crate::orchestration::roles::WorkRole::parse(
+                verify.work_role.as_deref().unwrap_or_default(),
+            );
+            if verify_role.ok() != Some(crate::orchestration::roles::WorkRole::Verifier) {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "verifier assignment {} binds verify Run {} whose work role is not verifier",
+                        assignment.assignment_key, assignment.verify_run_id
+                    ),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            let verify_node = self.state.nodes.get(&assignment.verifier_node_uuid).ok_or_else(|| {
+                RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "verifier assignment {} references missing verify Node {}",
+                        assignment.assignment_key, assignment.verifier_node_uuid
+                    ),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                )
+            })?;
+            let execution_node = self.state.nodes.get(&execution.node_uuid).ok_or_else(|| {
+                RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "verifier assignment {} references missing execution Node {}",
+                        assignment.assignment_key, execution.node_uuid
+                    ),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                )
+            })?;
+            if verify_node.node_kind != crate::orchestration::core_sm::NodeKind::Verify
+                || verify_node.attempt != verify.attempt
+                || execution_node.node_kind == crate::orchestration::core_sm::NodeKind::Verify
+                || execution_node.attempt != execution.attempt
+            {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "verifier assignment {} does not bind current execution and verify Nodes",
+                        assignment.assignment_key
+                    ),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            if execution.work_role.as_deref().is_some_and(|role| {
+                crate::orchestration::roles::WorkRole::parse(role).ok()
+                    == Some(crate::orchestration::roles::WorkRole::Verifier)
+            }) {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "verifier assignment {} binds execution Run {} whose work role is verifier",
+                        assignment.assignment_key, assignment.execution_run_id
+                    ),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn tx_node_event(
         &mut self,
         node_uuid: &str,
@@ -550,6 +961,21 @@ impl CoreStore {
         ctx: &NodeTransitionContext,
     ) -> Result<NodeRow, RpcError> {
         let mut node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
+        if matches!(event, NodeEvent::VerificationPassed | NodeEvent::Fail)
+            && node.state == NodeState::Verifying
+            && self.state.verifier_assignments.values().any(|assignment| {
+                assignment.verifier_node_uuid == node.node_uuid
+            })
+        {
+            return Err(RpcError::new(
+                crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED,
+                format!(
+                    "verify node {} signoff requires the assignment-bound transition",
+                    node.node_uuid
+                ),
+                "record accept or reject through the trusted verifier signoff path",
+            ));
+        }
         let old_attempt = node.attempt;
         let transition = transition_node(node.state, event, ctx)?;
         node.state = transition.next_state;
@@ -636,6 +1062,7 @@ impl CoreStore {
         store.validate_decision_cursors()?;
         store.validate_needs_you_links()?;
         store.validate_runs()?;
+        store.validate_verifier_assignments()?;
         store.validate_sessions()?;
         store.validate_write_scope_requests()?;
         store.validate_shared_scope()?;
@@ -648,6 +1075,7 @@ impl CoreStore {
     pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
         self.state.batches.check_integrity()?;
         self.validate_node_graph()?;
+        self.validate_verifier_assignments()?;
         self.validate_sessions()?;
         self.validate_write_scope_requests()?;
         self.validate_shared_scope()?;

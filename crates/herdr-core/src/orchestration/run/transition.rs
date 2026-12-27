@@ -23,6 +23,11 @@ pub struct Observed {
     pub outcome: Option<Outcome>,
     pub dirty_paths: Vec<String>,
     pub code_writers: BTreeSet<String>,
+    pub signer_run_id: Option<String>,
+    pub signer_work_role: Option<String>,
+    pub snapshot_sha256: Option<String>,
+    pub upstream_authorized: bool,
+    pub verifier_signoff: Option<crate::orchestration::verify_state::VerifierSignoffBinding>,
 }
 
 impl Observed {
@@ -59,10 +64,23 @@ pub fn not_found(run_id: &str, attempt: u32) -> RpcError {
 /// Evaluate one `NodeEvent` against the Node state using the canonical
 /// `core_sm::transition_node` matrix.
 pub fn step(record: &Run, node: &NodeRow, event: NodeEvent, observed: &Observed) -> Result<EdgeDraft, RpcError> {
-    if node.state == NodeState::Verifying && event == NodeEvent::VerificationPassed {
+    if node.state == NodeState::Verifying
+        && matches!(event, NodeEvent::VerificationPassed | NodeEvent::Fail)
+    {
         let actor = observed.ctx.actor_agent_uuid.as_deref().unwrap_or_default();
-        crate::orchestration::verify_state::guard_signoff(&record.agent_uuid, actor, &observed.dirty_paths)?;
-        crate::orchestration::verify_state::check_not_code_writer(actor, &observed.code_writers)?;
+        if let Some(binding) = observed.verifier_signoff.as_ref() {
+            binding.verify(
+                actor,
+                observed.signer_run_id.as_deref().unwrap_or_default(),
+                observed.signer_work_role.as_deref(),
+                observed.snapshot_sha256.as_deref(),
+                &observed.dirty_paths,
+                observed.upstream_authorized,
+            )?;
+        } else if event == NodeEvent::VerificationPassed {
+            crate::orchestration::verify_state::guard_signoff(&record.agent_uuid, actor, &observed.dirty_paths)?;
+            crate::orchestration::verify_state::check_not_code_writer(actor, &observed.code_writers)?;
+        }
     }
     let tr = transition_node(node.state, event, &observed.ctx)?;
     Ok(EdgeDraft {
@@ -89,7 +107,13 @@ pub fn apply(
             "inspect the current execution rather than mutating an old attempt",
         ));
     }
-    let draft = step(&current, &node, event, observed)?;
+    let mut observed = observed.clone();
+    if node.state == NodeState::Verifying
+        && matches!(event, NodeEvent::VerificationPassed | NodeEvent::Fail)
+    {
+        observed.verifier_signoff = store.verifier_signoff_binding(&node.node_uuid)?;
+    }
+    let draft = step(&current, &node, event, &observed)?;
     if event == NodeEvent::Block
         && let Some(id) = observed.ctx.wait_info.as_ref().and_then(|w| w.needs_you_id.as_deref())
     {
@@ -97,7 +121,7 @@ pub fn apply(
     }
     let from = node.state;
     let mut next = current.clone();
-    apply_edge_to(&mut next, from, event, &draft, observed);
+    apply_edge_to(&mut next, from, event, &draft, &observed);
     store.put_run(next.clone())?;
     let mut next_node = node;
     next_node.state = draft.to;

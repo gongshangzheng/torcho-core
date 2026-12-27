@@ -529,6 +529,7 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
         caller_terminal: p.caller,
         claims,
         forks: Default::default(),
+        verifier_bindings: p.verifier_bindings,
     };
     let outcome = orchestration::batch_dispatch::dispatch_batch(core, request, batch_scope.as_ref()).await?;
     let (outcome, record) = match outcome {

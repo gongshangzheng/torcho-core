@@ -7554,6 +7554,43 @@
         ],
         "type": "object"
       },
+      "VerifierDispatchBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_key": {
+            "type": "string"
+          },
+          "criterion_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "execution_run_id": {
+            "type": "string"
+          },
+          "replace_verify_run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "snapshot_sha256": {
+            "type": "string"
+          },
+          "task_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignment_key",
+          "snapshot_sha256",
+          "task_key",
+          "execution_run_id",
+          "criterion_ids"
+        ],
+        "type": "object"
+      },
       "WaitResult": {
         "properties": {
           "children": {
@@ -13410,6 +13447,22 @@
           }
         },
         {
+          "description": "RPC-only trusted-submit verifier binding; never exposed as a CLI verb.",
+          "name": "verifier_binding",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifierDispatchBinding"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RPC-only trusted-submit verifier binding; never exposed as a CLI verb."
+          }
+        },
+        {
           "description": "Claim the whole repository for a direct run.",
           "name": "whole_repo",
           "required": false,
@@ -13640,6 +13693,19 @@
               "string",
               "null"
             ]
+          }
+        },
+        {
+          "description": "RPC-only trusted-submit verifier bindings keyed by task key.",
+          "name": "verifier_bindings",
+          "required": false,
+          "schema": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/VerifierDispatchBinding"
+            },
+            "default": {},
+            "description": "RPC-only trusted-submit verifier bindings keyed by task key.",
+            "type": "object"
           }
         }
       ],

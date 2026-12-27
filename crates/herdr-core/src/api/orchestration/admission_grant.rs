@@ -46,9 +46,14 @@ pub(in crate::api) fn build_admission_grant(
     let mut rules_map: BTreeMap<String, PermissionTier> =
         builtins.get(role_name).map(|tpl| tpl.rules.clone()).unwrap_or_default();
     rules_map.entry("repo:read".into()).or_insert(PermissionTier::Allow);
-    rules_map
-        .entry(crate::orchestration::authority::ACTION_CODE_WRITE.into())
-        .or_insert(if permission == Role::Reviewer { PermissionTier::Deny } else { PermissionTier::Allow });
+    rules_map.insert(
+        crate::orchestration::authority::ACTION_CODE_WRITE.into(),
+        if permission == Role::Reviewer || work_role == WorkRole::Verifier {
+            PermissionTier::Deny
+        } else {
+            PermissionTier::Allow
+        },
+    );
     for operation in Operation::ALL {
         let tier = if holds(permission, operation) { PermissionTier::Allow } else { PermissionTier::Deny };
         rules_map.insert(operation.grant_action().into(), tier);

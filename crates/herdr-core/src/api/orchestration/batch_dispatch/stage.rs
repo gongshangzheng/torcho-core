@@ -324,12 +324,20 @@ pub(super) fn stage_entities(
     claims: &BTreeMap<TaskKey, ClaimSnapshot>,
     forks: &BTreeMap<usize, ForkPrepared>,
     caller_terminal: Option<&str>,
+    verifier_bindings: &BTreeMap<String, crate::orchestration::verifier_assignment::VerifierDispatchBinding>,
 ) -> Result<(Vec<admission::BatchItem>, Vec<AdmissionTx>), RpcError> {
+    if !verifier_bindings.is_empty() && !crate::platform::sandbox::is_supported() {
+        return Err(crate::orchestration::sandbox::sandbox_unsupported_platform(format!(
+            "{} does not support an enforced verifier sandbox",
+            crate::platform::sandbox::backend_name()
+        )));
+    }
     let normalized = batch::compute_content_fingerprint(&prepared.input.fingerprint_input())?;
     let graphs = &prepared.graphs;
     let repo_id = prepared.input.repo_id.clone();
     let mut items = Vec::with_capacity(prepared.input.items.len());
     let mut transactions = Vec::with_capacity(prepared.input.items.len());
+    let mut bound_verifier_tasks = BTreeSet::new();
     for (index, binding) in prepared.input.items.iter_mut().enumerate() {
         let normalized_item = normalized
             .items
@@ -767,6 +775,42 @@ pub(super) fn stage_entities(
             .nodes
             .get(node_uuid)
             .is_some_and(|n| n.node_kind == crate::orchestration::core_sm::NodeKind::Verify);
+        let item_task_key = normalized_item.task.as_ref().map(BatchTaskIdentity::display_key);
+        if is_verify
+            && let Some(task_key) = item_task_key.as_deref()
+            && let Some(binding) = verifier_bindings.get(task_key)
+        {
+            bound_verifier_tasks.insert(task_key.to_string());
+            let verify_run = snapshot
+                .core
+                .runs()
+                .values()
+                .filter(|run| run.node_uuid == node_uuid && run.attempt == 0)
+                .max_by_key(|run| run.attempt)
+                .cloned()
+                .ok_or_else(|| RpcError::internal("staged verify Node has no Run to bind"))?;
+            let verifier_handle = snapshot
+                .core
+                .state()
+                .agents
+                .get(&verify_run.agent_uuid)
+                .map(|agent| agent.handle.clone())
+                .ok_or_else(|| RpcError::internal("staged verify Run has no agent handle"))?;
+            let staged = crate::orchestration::verifier_assignment::stage_for_runs(
+                &snapshot.core,
+                binding,
+                &verify_run.run_id,
+                node_uuid,
+                &verify_run.agent_uuid,
+                &verifier_handle,
+            )?;
+            let assignment = staged.into_assignment(crate::runtime::now_ms())?;
+            if let Some(prior) = binding.replace_verify_run_id.as_deref() {
+                snapshot.core.replace_verifier_assignment(assignment, prior, crate::runtime::now_ms())?;
+            } else {
+                snapshot.core.bind_verifier_assignment(assignment)?;
+            }
+        }
         if is_verify && let Some(task) = &normalized_item.task {
             let target_key = match task {
                 BatchTaskIdentity::OpenSpec { change, org_id } => TaskKey::OpenSpec(change.clone(), org_id.clone()),
@@ -797,6 +841,11 @@ pub(super) fn stage_entities(
                 )?;
             }
         }
+    }
+    if let Some(unbound) = verifier_bindings.keys().find(|key| !bound_verifier_tasks.contains(key.as_str())) {
+        return Err(RpcError::invalid_params(format!(
+            "verifier binding {unbound:?} does not match a staged verifier item"
+        )));
     }
     Ok((items, transactions))
 }
@@ -888,7 +937,7 @@ pub(super) fn validate_reused_worktree(
     Ok(())
 }
 
-pub(super) fn launch_for_item(
+pub(super) async fn launch_for_item(
     core: Ctx<'_>,
     prepared: &PreparedBatch,
     item: &BatchItem,
@@ -897,7 +946,7 @@ pub(super) fn launch_for_item(
     let effective = &item.effective;
     let work_role = WorkRole::parse(&effective.role)?;
     let agent_uuid = item.agent_uuid.clone().ok_or_else(|| RpcError::internal("batch item has no agent binding"))?;
-    let (workspace_path, worktree_uuid) = {
+    let (workspace_path, worktree_uuid, common_dir) = {
         let st = core.lock();
         let worktree_uuid = effective
             .worktree_uuid
@@ -913,7 +962,14 @@ pub(super) fn launch_for_item(
             .get(&worktree_uuid)
             .map(|workspace| workspace.path.clone())
             .ok_or_else(|| RpcError::invalid_params(format!("unknown worktree {worktree_uuid}")))?;
-        (workspace_path, worktree_uuid)
+        let common_dir = st
+            .orchestration
+            .workspaces
+            .workspaces
+            .get(&worktree_uuid)
+            .map(|workspace| workspace.common_dir.clone())
+            .unwrap_or_default();
+        (workspace_path, worktree_uuid, common_dir)
     };
     let _ = &worktree_uuid;
     let roots = Roots::from_env(&request.checkout);
@@ -961,7 +1017,7 @@ pub(super) fn launch_for_item(
             .is_some_and(|first| matches!(first, "claude" | "pi" | "codex" | "opencode" | "acp"));
     let (argv, line, prompt, _auto_result) =
         result_launch(effective.program.as_deref(), effective.prompt.as_deref(), fork_agent_program);
-    let run_params = RunParams {
+    let mut run_params = RunParams {
         argv,
         line,
         prompt,
@@ -983,6 +1039,51 @@ pub(super) fn launch_for_item(
         timeout: None,
         caller: parent,
     };
+    if work_role == WorkRole::Verifier
+        && item
+            .task
+            .as_ref()
+            .map(BatchTaskIdentity::display_key)
+            .is_some_and(|key| request.verifier_bindings.contains_key(&key))
+    {
+        let binding = item
+            .task
+            .as_ref()
+            .map(BatchTaskIdentity::display_key)
+            .and_then(|key| request.verifier_bindings.get(&key))
+            .ok_or_else(|| RpcError::internal("verifier binding lookup vanished after presence check"))?;
+        let change = crate::orchestration::verifier_assignment::bound_change(&binding.task_key);
+        let handle = {
+            let st = core.lock();
+            st.orchestration.core.state().agents.get(&agent_uuid).map(|agent| agent.handle.clone())
+        };
+        let personal = match change.zip(handle.as_deref()) {
+            Some((change, handle)) => Some(
+                PathBuf::from(&workspace_path)
+                    .join(crate::orchestration::session_root::personal_work_dir(Some(change), handle)?),
+            ),
+            None => None,
+        };
+        let (plan, tmpdir) = super::super::delegate::prepare_verifier_sandbox_plan(
+            core.core,
+            &agent_uuid,
+            &agent_uuid,
+            personal.as_deref(),
+            &workspace_path,
+            &common_dir,
+            mount.role_file.as_deref(),
+        )
+        .await?;
+        run_params.env.insert("TMPDIR".into(), tmpdir.display().to_string());
+        let role = RoleCarrier {
+            body: profile.body.clone(),
+            skills: profile.skills.clone(),
+            role_file: mount.role_file.clone(),
+            sandbox_plan: Some(plan),
+            fork,
+        };
+        return Ok((run_params, role, guard));
+    }
     let role = RoleCarrier {
         body: profile.body.clone(),
         skills: profile.skills.clone(),

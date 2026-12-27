@@ -36,13 +36,13 @@ impl Drop for SandboxTmpdirGuard {
 
 pub(super) fn record_sandbox_state(
     core: &Core,
-    run_id: &str,
+    agent_uuid: &str,
     _attempt: u32,
     state: crate::orchestration::sandbox::EnforcementState,
 ) {
     let mut st = core.lock();
-    if let Some(rev) = st.orchestration.core.state().agents.get(run_id).map(|a| a.revision) {
-        let _ = st.orchestration.core.update_agent_sandbox_state(run_id, rev, state);
+    if let Some(rev) = st.orchestration.core.state().agents.get(agent_uuid).map(|a| a.revision) {
+        let _ = st.orchestration.core.update_agent_sandbox_state(agent_uuid, rev, state);
         let _ = st.orchestration.save_core_state();
     }
 }
@@ -84,6 +84,61 @@ pub(super) async fn prepare_sandbox_plan(
     use crate::orchestration::authority::{AuthorityStore, Principal};
     use crate::orchestration::sandbox::{SandboxPlan, SandboxRuntimePaths, sandbox_policy_invalid};
     use crate::orchestration::types::ReadOnlyPermissionSnapshot;
+
+    prepare_sandbox_plan_inner(core, run_id, caller, workspace_path, common_dir, role_file, options, None).await
+}
+
+pub(in crate::api) async fn prepare_verifier_sandbox_plan(
+    core: &Core,
+    run_id: &str,
+    verifier_agent_uuid: &str,
+    personal_work_dir: Option<&Path>,
+    workspace_path: &str,
+    common_dir: &str,
+    role_file: Option<&Path>,
+) -> Result<(crate::orchestration::sandbox::SandboxPlan, PathBuf), RpcError> {
+    let options = crate::orchestration::sandbox::SandboxOptions {
+        mode: crate::orchestration::sandbox::SandboxMode::ReadOnly,
+        git_commit: false,
+        allow_cargo_window_lock_proxy: false,
+        allow_outbound_network: false,
+    };
+    prepare_sandbox_plan_inner(
+        core,
+        run_id,
+        Some(verifier_agent_uuid),
+        workspace_path,
+        common_dir,
+        role_file,
+        &options,
+        personal_work_dir,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prepare_sandbox_plan_inner(
+    core: &Core,
+    run_id: &str,
+    caller: Option<&str>,
+    workspace_path: &str,
+    common_dir: &str,
+    role_file: Option<&Path>,
+    options: &crate::orchestration::sandbox::SandboxOptions,
+    verifier_personal_dir: Option<&Path>,
+) -> Result<(crate::orchestration::sandbox::SandboxPlan, PathBuf), RpcError> {
+    use crate::orchestration::authority::{AuthorityStore, Principal};
+    use crate::orchestration::sandbox::{
+        SandboxMode, SandboxPlan, SandboxRuntimePaths, sandbox_policy_invalid, sandbox_unsupported_platform,
+    };
+    use crate::orchestration::types::ReadOnlyPermissionSnapshot;
+
+    if options.mode != SandboxMode::Disabled && !crate::platform::sandbox::is_supported() {
+        return Err(sandbox_unsupported_platform(format!(
+            "{} does not support an enforced sandbox",
+            crate::platform::sandbox::backend_name()
+        )));
+    }
 
     let tmpdir = orch_dir(core).join("sandbox-tmp").join(run_id);
     crate::platform::private_dir(&tmpdir)
@@ -140,6 +195,10 @@ pub(super) async fn prepare_sandbox_plan(
     }
     let principal = Principal::Agent(caller.unwrap_or(run_id).to_string());
     let ro_snapshot = ReadOnlyPermissionSnapshot::new(store.snapshot_for(&principal, now_ms()));
-    let plan = SandboxPlan::project(&ro_snapshot, options, &canonical)?;
+    let plan = if verifier_personal_dir.is_some() {
+        SandboxPlan::verifier_readonly(&ro_snapshot, &canonical, verifier_personal_dir)?
+    } else {
+        SandboxPlan::project(&ro_snapshot, options, &canonical)?
+    };
     Ok((plan, tmpdir))
 }
