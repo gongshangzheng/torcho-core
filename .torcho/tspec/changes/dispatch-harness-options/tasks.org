@@ -41,7 +41,7 @@ Recorder: dho-contract-verifier. Reviewed commit abca7c8a (in origin/master 5461
 :RECORDER: dho-contract-verifier
 :END:
 Accepted by dho-contract-verifier after independent verification.
-* VERIFY Integrate pure harness argv construction
+* DONE Integrate pure harness argv construction
 :PROPERTIES:
 :ID: dho00001-0000-4000-8000-000000000001
 :HANDLE: integrate-pure-harness-argv-construction
@@ -63,6 +63,25 @@ Accepted by dho-contract-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:16:25.588Z
 :END:
 Audited crates/herdr-core/src/orchestration/role_adapters.rs:76-111 (launch_argv, landed in 2055cee9/a1bad13f and present at 56db91e9): pure IO-free argv construction with zero hardcoded model catalog. Codex maps optional model to --model <id> and effort (closed set none|minimal|low|medium|high|xhigh|max|ultra|persistent) to -c model_reasoning_effort="<level>"; Pi maps optional model to --model <id> and effort (closed set off|minimal|low|medium|high|xhigh|max) to --thinking <level>; unknown harness returns unknown_harness with hint; blank/whitespace model returns invalid_params naming --model; cross-harness or invalid effort returns invalid_params with supported-level hint. Strengthened crates/herdr-core/src/orchestration/role_adapters/tests.rs:282-315 to also assert codex effort-only, codex custom-model passthrough, and empty/whitespace model errors naming --model. Covers Scenario: Codex model and effort produce native argv, Scenario: Model identifier passes through without a hardcoded catalog, and Scenario: Pi effort without model emits only thinking flag. Serial verification passed: cargo check --locked -p herdr-core --tests (exit 0) and cargo test --locked -p herdr-core --lib orchestration::role_adapters -- --test-threads=1 (15/15 passed, 0 failed).
+*** [PASS] 2026-12-27T03:25:17.160Z Independent verification PASS on 97a062dc (ce000f94): launch_argv and 15/15 tests verified
+:PROPERTIES:
+:ID: 2ae09b58-07ac-4cea-9b8f-5ccc595c3174
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 23bae78c97955d489eac58365379cb66f0100316b8c8aca2dbdbe7918ddeea02
+:RECORDED_AT: 2026-12-27T03:25:17.160Z
+:END:
+Recorder: dho-debrand-verifier. Independently verified leaf dho00001 against origin/master 97a062dc (ancestors 2055cee9, a1bad13f, ce000f94 verified) without running Cargo or modifying Rust files. crates/herdr-core/src/orchestration/role_adapters.rs:76-111 implements pure IO-free launch_argv with no hardcoded model catalog: codex maps --model and closed 9-level -c model_reasoning_effort, pi maps --model and closed 7-level --thinking, unknown harness returns unknown_harness with hint, blank/whitespace model returns invalid_params naming --model, and invalid/cross-harness effort returns invalid_params with supported-level hint. crates/herdr-core/src/orchestration/role_adapters/tests.rs:275-315 covers all three Criteria scenarios plus codex effort-only, custom model passthrough, and blank model assertions, matching the 15/15 serial test result recorded in ce000f94.
+*** [PASS] 2026-12-27T03:25:18.469Z Accepted by dho-debrand-verifier
+:PROPERTIES:
+:ID: 9c8214d1-0da3-47cb-b426-29cf18865579
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 23bae78c97955d489eac58365379cb66f0100316b8c8aca2dbdbe7918ddeea02
+:RECORDED_AT: 2026-12-27T03:25:18.469Z
+:RECORDER: dho-debrand-verifier
+:END:
+Accepted by dho-debrand-verifier after independent verification.
 * TODO Integrate CLI flags refusals and missing-program hint
 :PROPERTIES:
 :ID: dho00002-0000-4000-8000-000000000002
