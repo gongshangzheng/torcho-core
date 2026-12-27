@@ -22,10 +22,15 @@ pub mod handoff;
 pub mod handoff_portable;
 pub mod role_switch;
 pub mod session_scope;
+pub mod shared_scope;
 pub mod worktree;
 
 pub use role_switch::{RoleSwitchIntent, RoleSwitchIntentStatus};
 pub use session_scope::{SessionRecord, WriteScopeRequestRecord};
+pub use shared_scope::{
+    ApproveWriteScopeRequestReceipt, ApproveWriteScopeRequestTx, ApprovedOverlapRecord, QueueWriteScopeRequestReceipt,
+    QueueWriteScopeRequestTx, SharedAdmissionItem, SharedAdmissionReceipt, SharedAdmissionTx, TaskWriteClaim,
+};
 pub use worktree::{WorkspaceCutoverReport, WorktreeRecord};
 
 pub use handoff::{
@@ -131,6 +136,12 @@ pub struct CoreStateFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub write_scope_requests: BTreeMap<String, session_scope::WriteScopeRequestRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub task_write_claims: BTreeMap<String, shared_scope::TaskWriteClaim>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_overlaps: Vec<shared_scope::ApprovedOverlapRecord>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub overlap_notifications_sent: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub worktrees: BTreeMap<String, worktree::WorktreeRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(skip)]
@@ -166,6 +177,9 @@ impl Default for CoreStateFile {
             queued_notifications: BTreeMap::new(),
             sessions: BTreeMap::new(),
             write_scope_requests: BTreeMap::new(),
+            task_write_claims: BTreeMap::new(),
+            approved_overlaps: Vec::new(),
+            overlap_notifications_sent: BTreeSet::new(),
             worktrees: BTreeMap::new(),
             repos: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
@@ -600,6 +614,7 @@ impl CoreStore {
         store.validate_runs()?;
         store.validate_sessions()?;
         store.validate_write_scope_requests()?;
+        store.validate_shared_scope()?;
         store.validate_repos()?;
         store.validate_worktrees()?;
         Ok(store)
@@ -609,6 +624,7 @@ impl CoreStore {
         self.state.batches.check_integrity()?;
         self.validate_sessions()?;
         self.validate_write_scope_requests()?;
+        self.validate_shared_scope()?;
         self.validate_repos()?;
         self.validate_worktrees()?;
         std::fs::create_dir_all(dir)
@@ -822,3 +838,5 @@ mod transactions;
 mod tests;
 #[cfg(test)]
 mod tests_decision_tree;
+#[cfg(test)]
+mod tests_shared_scope;
