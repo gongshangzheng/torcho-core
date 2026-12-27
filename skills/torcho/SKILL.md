@@ -5,7 +5,7 @@ description: "Use torcho for supervised multi-agent state-machine actions: dispa
 
 # torcho: model-facing state-machine actions
 
-Supervised state-machine command surface over herdr-core. Run `torcho --skill` before acting. For ordinary terminals, use `hc` (`hc --skill`).
+Supervised state-machine command surface over herdr-core. Run `torcho --skill` before acting. For ordinary terminals, see `hc --skill` (herdr-core terminal runtime CLI).
 
 Core actions:
 
