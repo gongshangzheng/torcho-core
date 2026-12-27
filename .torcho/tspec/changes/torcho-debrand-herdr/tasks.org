@@ -173,7 +173,7 @@ Recorder: core-audit-verifier. Verified commit 6e4ba452 is an ancestor of b45061
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* VERIFY Align user-facing prompt test assertions with Torcho copy
+* DONE Align user-facing prompt test assertions with Torcho copy
 :PROPERTIES:
 :ID: 5e6f7a8b-9c0d-4e1f-8a3b-4c5d6e7f8a9b
 :HANDLE: align-user-facing-prompt-test-assertions-with-torcho-copy
@@ -196,6 +196,25 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-27T03:23:26.759Z
 :END:
 Confirmed 8000a728 is an ancestor of HEAD 7767770d. Verified crates/herdr-core/tests/environment.rs:181 expects 'from a terminal outside Torcho' and crates/herdr-core/tests/windows.rs:598 expects 'open Torcho on that Windows machine' while keeping HC_TERMINAL_ID, SSH_CLIENT, herdr-core, and protocol assertions intact. Serial verification: cargo test --locked -p herdr-core --test environment fresh_restart_warns_inside_a_herdr_terminal -- --test-threads=1 passed (1/1), cargo check --locked -p herdr-core --all-targets passed (exit 0), and tests/windows.rs compiled cleanly (0 tests executed on macOS due to Windows gating).
+*** [PASS] 2026-12-27T03:25:19.181Z Independent verification PASS on 97a062dc (dd0258e1): prompt assertions and brand_surface verified
+:PROPERTIES:
+:ID: 0da49479-610c-47e6-8c48-c86362506f71
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c8b9356f357e8d4909dace14061d32664ee618f5d4f01a5d42fd392d3e7c890a
+:RECORDED_AT: 2026-12-27T03:25:19.181Z
+:END:
+Recorder: dho-debrand-verifier. Independently verified leaf 5e6f7a8b against origin/master 97a062dc (ancestors 8000a728, dd0258e1 verified) without running Cargo or modifying Rust files. crates/herdr-core/tests/environment.rs:176-182 asserts from a terminal outside Torcho while preserving HC_TERMINAL_ID, crates/herdr-core/tests/windows.rs:590-601 asserts open Torcho on that Windows machine while preserving SSH_CLIENT and desktop session checks, and crates/herdr-core/tests/brand_surface.rs verifies window.rs SPACE_LABEL and terminals.rs herdr.space constant extraction alongside all 6 brand-surface invariants. Matches the fresh 87/87 serial test output recorded in 97a062dc (31/31 dho00002 + 56/56 6f7a8b9c including brand_surface 6/6 and environment 1/1; windows.rs compiles cleanly and is Windows-gated on macOS).
+*** [PASS] 2026-12-27T03:25:19.919Z Accepted by dho-debrand-verifier
+:PROPERTIES:
+:ID: 648491de-a17c-4ced-9f7d-dab82566abb4
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c8b9356f357e8d4909dace14061d32664ee618f5d4f01a5d42fd392d3e7c890a
+:RECORDED_AT: 2026-12-27T03:25:19.919Z
+:RECORDER: dho-debrand-verifier
+:END:
+Accepted by dho-debrand-verifier after independent verification.
 
 * TODO Regenerate schema and command docs; add brand surface and invariant regression gate
 :PROPERTIES:
