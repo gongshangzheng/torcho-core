@@ -85,3 +85,12 @@ Tested freshly installed ~/.local/bin/torcho (sha256 d2d943d433ca3a3f1e098bdfef6
 :RECORDED_AT: 2026-12-27T12:03:45.000Z
 :END:
 Code-only fix in progress: workspace_preflight_batch_from_core now runs the machine space guard, awaits the async builder, evaluates the six mandatory gates for registered workspaces, and returns six blocked gates for referenced-only workspaces without a registered record. Added unmocked coverage in provisioning_engine for clean, empty/partial, barrier, unreadable status, unknown occupancy/git-lock facts, ignored blockers, and foreign caller/run credentials, plus batch remote rejection and CLI batch assertions. Kept TODO because no Cargo build/check/test was run in this phase and installed-binary verification of the fixed preflight_batch path remains pending.
+*** [PARTIAL] 2026-12-28T10:41:35.000Z Six batch preflight gates verified; installed-binary acceptance remains unrecorded
+:PROPERTIES:
+:ID: cdc8e239-2718-45f8-9ba4-2b43dab638c0
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 305893e90997b6a869f656bb64440cf03883fd254ef4562b81b1eff5b85faa82
+:RECORDED_AT: 2026-12-28T10:41:35.000Z
+:END:
+Audited 9eb5847e and be74d12d on origin/master@d0673179. provisioning_engine 14/14 and orchestration_workspace_cli 6/6 cover all six batch preflight gates, empty/partial/barrier/unreadable/unknown/ignored blockers, foreign-machine rejection, recovery_required mapping, and CLI batch output; strict validation of this change also passes. Installed-binary acceptance of the fixed preflight_batch path, including the recorded command, machine, six items, and refusals, remains unrecorded.

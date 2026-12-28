@@ -24,6 +24,16 @@ NOTE (code-only 2026-12-28): 已实现 ~orchestration.conversation.search/show~�
 *** Criteria
 缺少或未知 ~scope~、目标歧义、跨查询复用游标、跨来源版本游标、无效定位和未知 provider 均返回类型化错误；关键词、时间、角色与作者过滤只选择原始匹配消息；group 专用过滤在 subagent scope 被拒绝，反之亦然；默认输出只含少量摘要和定位，~show~ 的上下文窗口及 ~full~ 不绕过权限；覆盖 ~Unified read-only conversation API has explicit scope and target~ 的 ~Search requires an explicit scope~ 与 ~Search resolves a stable target without name ambiguity~、~Search filters are local, documented, and deterministic~ 的 ~Keyword, time, role, and author filters select only matching original messages~ 与 ~Scope-specific filters are rejected outside their domain~、~Search results are compact and carry stable locators~ 及 ~Pagination has stable ordering and bound cursors~ 的全部场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:05.000Z Conversation RPC, CLI, and locator types verified with permission and show-context gaps
+:PROPERTIES:
+:ID: dff07b33-0645-4078-b8a2-94102332429c
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 9d436148105000aa8f7ff7cb6df625ffeaf690985cb08ed74f662da82e51a2de
+:RECORDED_AT: 2026-12-28T10:41:05.000Z
+:END:
+Audited origin/master@d0673179 with commits 3a7edde9, 4b801ec0, and d0673179. conversation 10/10, m0 13/13, cli_docs 3/3, and skill 25/25 cover scope and query validation, compact summaries, stable locators, cursor binding, and CLI verb wiring. The serial 183/183 run contains no isolated Core/PTY test of conversation.search or conversation.show for target ambiguity, before/after/full bounds, or permission enforcement, so those acceptance criteria remain open.
 ** TODO 实现 group 权威搜索、从属看板一致性与既有权限水位
 :PROPERTIES:
 :ID: 3f56a8a0-9ef2-4b6d-8a8c-4d2a74fd7b22
@@ -37,6 +47,16 @@ NOTE (code-only 2026-12-28): 已实现 ~GroupRow.board_id~（~Option<BoardId>~�
 *** Criteria
 真实追加消息可按作者、时间、关键词与 kind 检索并返回 ~(board_id, seq)~；未授权加入前查询返回 ~historical_read_denied~ 且不泄露计数或序号；授权查询与现有读取边界一致；Group 创建流程写入唯一 ~GroupRow.board_id~ 并生成对应 Board，普通 join/成员无法创建或改绑看板，跨组或重复对应返回 ~invalid_binding~，~swarm.join~、~swarm.post~、~swarm.monitor~ 对未知 Board 拒绝且不产生 ~BoardRecord~，~update_group_metadata~、~group_wait~、~group_wake~、~group_abandon_wait~、~group_archive~、~remove_member~ 等每个直接写入路径都对孤立或错配 Board 拒绝且不改写状态，孤立 Board 的读取与写入规则一致，缺失、孤立或冲突返回类型化错误；~Waiting~ 检索不唤醒，~Archived~ 检索不写入；覆盖 ~Group search uses swarm.json as the sole authority~、~Group target identity is resolved explicitly~、~Group creation establishes its one subordinate Board~、~Posting to or monitoring an unknown Board cannot create a BoardRecord~、~Joining an unknown Board cannot create a BoardRecord~、~Every BoardRecord write path requires the persisted Group board link~、~Orphan Board is rejected for reads and writes alike~、~Legacy Group without a persisted Board link is not guessed~、~Board correspondence is immutable once created~、~Missing or conflicting Group/Board correspondence is not guessed~、~Ordinary join or group member cannot create or change a Board~、~Cross-group Board correspondence and rebinding are rejected~ 与 ~Group search preserves joined_seq and historical-read denial~ 的 ~Pre-join search is denied without a historical-read grant~ 和 ~Authorized historical search matches the existing read grant boundary~ 场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:06.000Z Group/Board ownership and write guards verified; real group search acceptance remains open
+:PROPERTIES:
+:ID: 831ad7de-c99a-49eb-89fa-d65c733b11e2
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: b695beb97ce826397a356d1ee318332a6800f394a02b28dde23690b4e23f57af
+:RECORDED_AT: 2026-12-28T10:41:06.000Z
+:END:
+Audited 3a7edde9, 4b801ec0, and d0673179. orchestration_swarm 10/10, swarm::tests 17/17, core_store::tests 50/50, and conversation 10/10 cover group.create as the sole Board entry point, immutable unique GroupRow.board_id, orphan/legacy/duplicate/mismatched rejection, rebinding refusal, and pre-join watermark denial. Real appended-message conversation search coverage and Waiting/Archived search non-write semantics are absent from the recorded suite.
 ** TODO 由主人裁定旧记录迁移与隐式建板行为
 :PROPERTIES:
 :ID: 8e1f5b1a-6c2d-4f3a-9e8b-0d7a6c5e4b33
@@ -50,6 +70,16 @@ NOTE (code-only 2026-12-28): 调度裁定为 D1 方案 A（旧 Group 缺失 ~boa
 *** Criteria
 主人对 D1 与 D2 给出明确选择并记录在 design 中；实现任务按裁定更新，未裁定的分支不进入实现。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:07.000Z design.org still records D1 and D2 as pending owner decisions
+:PROPERTIES:
+:ID: c3ef4152-a230-4214-a472-67ce1c59abbe
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 8cc8f63f3cf58f37cf7bbb2111ae05fc2c7b16a90633c87fccaebebbd83c7857
+:RECORDED_AT: 2026-12-28T10:41:07.000Z
+:END:
+Audited 3a7edde9 and design.org on origin/master@d0673179. design.org:167-186 still marks D1 and D2 as pending owner decisions despite the code-only task note claiming a scheduler decision. The Criteria requires both choices recorded in design.org, and that change is not present.
 ** TODO 实现 Codex app-server v2 只读适配器
 :PROPERTIES:
 :ID: 5bcf18f6-29ec-4af5-a20a-43219f88c333
@@ -63,6 +93,16 @@ NOTE (code-only 2026-12-28): 已实现 ~conversation/codex.rs~ 的只读 app-ser
 *** Criteria
 真实 Codex 会话样例返回 ~Thread.id~、~turnId~、~itemId~、角色、时间与片段；默认结果不返回完整正文；~show~ 读取的正文来自同一 item；缺 ID、legacy history mode、协议能力不兼容、进行中 turn、损坏或缺失记录明确失败；覆盖 ~Codex is the only supported subagent provider in v1~ 的 ~Codex message admission requires a complete original message~、~Codex returns native message locators~、~Unsupported providers fail without fallback~ 与 ~Codex capability mismatch fails closed~、~In-progress Codex turn is not complete history~、~Real Codex sample remains distinct from compressed output~、~Codex item reads reject an unverifiable source snapshot~ 与 ~Complete Codex context follows the same scope and permission boundary~ 场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:08.000Z Codex adapter helpers verified; real session, snapshot, and show acceptance absent
+:PROPERTIES:
+:ID: a5387621-187d-470c-ae7d-9d0fbe7b5c31
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 3061d511a8fdfb787e79f2eee8404099a4bd120bf8b2df4fd8265f6718a1f7fc
+:RECORDED_AT: 2026-12-28T10:41:08.000Z
+:END:
+Audited 3a7edde9 on origin/master@d0673179. conversation 10/10 covers Codex session and thread fail-closed checks plus item admission filtering, and conversation/codex.rs implements the paginated read-only adapter. No real Codex session or compaction fixture, thread/itemsRevision end-to-end test, show-same-item check, or capability-mismatch acceptance is recorded.
 ** TODO 将普通 dispatch 与恢复接入 Codex app-server 线程绑定
 :PROPERTIES:
 :ID: 6c17f0dc-2c04-4c46-8b5c-3c8c2a0fa444
@@ -76,6 +116,16 @@ NOTE (code-only 2026-12-28): 已在普通非 fork、非 sandbox 的 ~run_delegat
 *** Criteria
 普通 dispatch 创建 Codex subagent 后可检索到该线程；恢复路径通过保存的 ~native_session_id~ 校验并复用同一线程；失败启动或身份不匹配不写引用；无引用历史记录返回 ~unresolved~ 且不读取同目录其他会话或 rollout；线程通过 ~--remote~ 关联的证据与 ~AgentRow.session~ 一致；覆盖 ~Search requires a verifiable native session reference~、~Newly dispatched Codex subagent gets a searchable reference~、~Failed or mismatched thread binding does not save a reference~、~Restored reference must verify the same native thread~ 与 ~Legacy record without session reference is not guessed~ 场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:09.000Z Ordinary delegate binding exists; restore, TUI association, and failure acceptance remain open
+:PROPERTIES:
+:ID: d76ea863-5959-4a4e-a000-f20bab61a9ff
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 53541693f5b1af19ba58b7d3111af3e1ce339dacfc986c7201cedfdb89e76713
+:RECORDED_AT: 2026-12-28T10:41:09.000Z
+:END:
+Audited 3a7edde9 on origin/master@d0673179. The code-only tasks note records app-server thread identity checks on the ordinary non-fork/non-sandbox delegate path, and conversation 10/10 covers session reference helpers. TUI --remote association, retarget restore through thread/resume, failure/mismatch no-reference behavior, and legacy unresolved handling have no recorded acceptance test.
 * TODO Wave 2: 索引、过滤分页、权限与完整读取
 :PROPERTIES:
 :ID: 7e29c9d4-4e9e-4d5e-9b0c-5f8f4c1e6a55
@@ -96,6 +146,16 @@ NOTE (code-only 2026-12-28): 本 wave 未实现持久派生索引；查询直接
 *** Criteria
 删除索引后重建得到同一可见集合、定位与排序；损坏、旧 schema 或过期索引不返回陈旧正文；Codex ~itemsRevision~ 变化或原始 item 缺失时报告不可用；索引不作为 ~show~ 正文副本；group 与 Codex 权威来源保持不变；覆盖 ~Derived index is rebuildable and never authoritative~、~Index deletion does not delete authoritative history~ 与 ~Corrupt or stale index is not trusted~ 场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:10.000Z Derived index and rebuild behavior remain unimplemented
+:PROPERTIES:
+:ID: 254dfb41-9b2c-433e-8722-e5c8dccde7c3
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: ed89d05e87e475b64ca0db13dd60721246b9c2e3ee0deb25c920823444bce870
+:RECORDED_AT: 2026-12-28T10:41:10.000Z
+:END:
+Audited 3a7edde9 and the task note on origin/master@d0673179. The implementation queries authoritative swarm.json or Codex thread sources directly. No derived index, deletion/rebuild/corruption path, or index-related test exists in the landed commits, so the index criteria remain unimplemented.
 ** TODO 接入现有读取权限并实现无权目标不泄露
 :PROPERTIES:
 :ID: 9bf3e7a4-768c-44cc-a7db-7f34f1f8d777
@@ -109,6 +169,16 @@ NOTE (code-only 2026-12-28): 已实现调用者解析（协调者或绑定 run�
 *** Criteria
 无权目标无正文、元数据、匹配数或存在性泄露；可读与不可读消息混合时分页容量只计算可读消息；历史读取授权只扩大授权目标与范围；无效或缺失凭证不泄露目标存在差异；覆盖 ~Search permissions never exceed existing readers~ 的 ~Unauthorized target returns no content or metadata~、~Permission filtering happens before pagination~ 与 ~Captured page state does not preserve revoked access~，以及 ~Pagination has stable ordering and bound cursors~ 的 ~Revocation invalidates a cursor before the next page~ 场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:11.000Z Watermark and reader binding verified; API permission and revocation acceptance open
+:PROPERTIES:
+:ID: e02eea2e-691d-44d7-a07f-5d95f7071605
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: b2f0b04eeeb4da6ce4c65bce7dcf62d0ad3001caf885e9995a20ed9e37c7b3b2
+:RECORDED_AT: 2026-12-28T10:41:11.000Z
+:END:
+Audited 3a7edde9, 4b801ec0, and d0673179. conversation 10/10 covers pre-join watermark denial and cursor binding, while swarm::tests 17/17 and orchestration_swarm 10/10 cover group read/write binding. No recorded API-level test verifies unreadable-target metadata suppression, readable-only pagination capacity, invalid or missing credential indistinguishability, or revocation invalidating a cursor.
 ** TODO 实现过滤、稳定排序、游标与 show 上下文读取衔接
 :PROPERTIES:
 :ID: a0b4f8c6-b8e1-4f6d-b6c1-4d1f2a9e0e88
@@ -122,6 +192,16 @@ NOTE (code-only 2026-12-28): 已实现关键词合取、时间/角色/作者/成
 *** Criteria
 连续分页无重复无遗漏且跨过滤条件、跨身份、跨版本或撤权后复用游标被拒绝；默认输出只含少量摘要和定位；~show~ 按结果句柄读取的正文与权威记录一致，~before~ / ~after~ / ~full~ 遵守上限与截断说明；覆盖 ~Search filters are local, documented, and deterministic~、~Stable pagination traverses all matching messages once~、~Cursor cannot be reused across a different query~、~Cursor from an older source version is rejected~、~Cursor cannot be continued by another authenticated identity~、~Revocation invalidates a cursor before the next page~、~Full content is obtained through a follow-up show read~ 与 ~Default output stays compact~ 场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:12.000Z Filter, order, and cursor helpers verified; show context and authorization changes open
+:PROPERTIES:
+:ID: 7c357f29-f2df-4b26-8e25-2daf3bdcec6b
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 2602297ff241355683f903fe4ea064b533fbe57b390117d0f219c98be85c97a7
+:RECORDED_AT: 2026-12-28T10:41:12.000Z
+:END:
+Audited 3a7edde9 and d0673179. conversation 10/10 covers conjunctive keyword matching, group filtering and stable ordering, scope-specific filter validation, bound cursors, and malformed locator rejection. The recorded tests do not exercise conversation.show before/after/full bounds, cross-turn context permissions, or stale-cursor rejection after identity or authorization changes.
 * TODO Wave 3: 真实样例、并发、压缩与精简输出验收
 :PROPERTIES:
 :ID: b2d6a1e0-30f8-4b7a-9a0d-6d5e8c4f1f99
@@ -141,6 +221,16 @@ NOTE (code-only 2026-12-28): 已实现关键词合取、时间/角色/作者/成
 *** Criteria
 真实 group 样例可搜索且板不变；真实 Codex 样例可定位消息并验证压缩前后同一 item 一致；agy 等 provider 返回 ~unsupported~；缺失、legacy 或未完成的 Codex 记录不被呈现为完整历史；覆盖 ~Real group messages are searchable without changing the board~、~Unsupported providers fail without fallback~、~Unfinished provider session is not presented as complete history~、~Codex capability mismatch fails closed~、~Real Codex sample remains distinct from compressed output~ 与 ~Missing original after provider compaction fails closed~ 场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:13.000Z Real group, Codex sample, and provider matrix acceptance absent
+:PROPERTIES:
+:ID: 3fdd6538-0992-482f-9689-e7e16f8e51b6
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 935efca59b48ebc22fe4365272568474fc4d2ad05889b89a6cc0e5f6a89ff100
+:RECORDED_AT: 2026-12-28T10:41:13.000Z
+:END:
+Audited 3a7edde9 on origin/master@d0673179. conversation 10/10 provides unit-level Codex admission checks only. No real group sample, real Codex app-server session, provider capability fixture, or agy/Claude/Pi/OpenCode unsupported-provider acceptance exists in the recorded suite.
 ** TODO 验证压缩、写入并行与索引重建的一致性
 :PROPERTIES:
 :ID: d4f8c3a2-5b1a-4d9c-b2f3-8f7a0e6b3bbb
@@ -153,6 +243,16 @@ NOTE (code-only 2026-12-28): 已实现关键词合取、时间/角色/作者/成
 *** Criteria
 单次响应不混合版本或半条消息；Codex 来源修订为空、变化或无法证明一致时拒绝结果；重启后来源版本不变且当前授权仍有效的游标可继续，版本、身份或授权变化时返回类型化拒绝或 ~stale_cursor~；撤权后的分页不包含被撤销范围的条目或计数；索引删除后可重建；压缩后原始 item 缺失时报告缺失且不回退摘要；覆盖 ~Missing, corrupt, incomplete, and concurrent sources are explicit~ 的 ~Concurrent append or compaction yields a consistent snapshot~ 与 ~Codex item reads reject an unverifiable source snapshot~、~Compaction cannot change searchable original records~ 的 ~Search results are identical before and after compaction~ 与 ~Missing original after provider compaction fails closed~、~Pagination has stable ordering and bound cursors~ 的 ~Cursor cannot be continued by another authenticated identity~ 与 ~Revocation invalidates a cursor before the next page~、~Search permissions never exceed existing readers~ 的 ~Captured page state does not preserve revoked access~ 场景。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:14.000Z Concurrency, compaction, restart pagination, and index rebuild tests absent
+:PROPERTIES:
+:ID: 14eff8f8-f08b-4639-a912-ab2818e9642d
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 2d0902717b1d793efefbad7fa24f41b01cc16e179c1d4accb72eedf11cf1581f
+:RECORDED_AT: 2026-12-28T10:41:14.000Z
+:END:
+Audited 3a7edde9 and the supplied 183/183 suite. No concurrent append or compaction test, cross-restart pagination test, between-page authorization revocation test, or index rebuild test exists. The derived index itself is also unimplemented, so this leaf's consistency criteria remain open.
 ** TODO 完成精简输出、帮助和隔离端到端契约
 :PROPERTIES:
 :ID: e5a9d4b3-6c2b-4ead-c304-9a8b1f7c4ccc
@@ -166,6 +266,16 @@ NOTE (code-only 2026-12-28): 已更新 ~src/skill/swarm.md~ 与 ~src/skill/super
 *** Criteria
 默认命令输出只有少量摘要与定位，完整正文必须使用 ~conversation show~ 或显式参数；帮助与技能说明只记录 Codex 为 v1 支持 provider；未使用终端屏幕、compact 或 ~fallback_summary~；不出现 Pre-Change Discussion 实体或新状态机；覆盖 ~No discussion lifecycle or index lifecycle is added~ 的 ~Requirement discussion remains in the provider session~ 及 conversation spec 的集成入口。
 
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:15.000Z Compact output and docs verified; isolated real-core E2E remains open
+:PROPERTIES:
+:ID: 86ddabad-79fa-4be1-9712-483408ea043d
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 270a5cd6a4671c726f15a8826b0c9a858536625ac9ebd08cbb2defa0c4e93778
+:RECORDED_AT: 2026-12-28T10:41:15.000Z
+:END:
+Audited 3a7edde9 on origin/master@d0673179. Compact summaries and piped JSON are implemented; skill/swarm.md and skill/supervision.md were updated; conversation 10/10, cli_docs 3/3, and skill 25/25 cover summary limits and documentation assertions. No isolated real-core end-to-end conversation search/show run is recorded, so the acceptance criterion for isolated E2E evidence remains open.
 * TODO Wave 4: strict 校验与主人审阅
 :PROPERTIES:
 :ID: f6bad5c4-7d3c-4fbe-d415-ab9c2a8d5ddd
@@ -184,3 +294,13 @@ NOTE (code-only 2026-12-28): 已更新 ~src/skill/swarm.md~ 与 ~src/skill/super
 运行 =TSPEC_DIR=.torcho/tspec= ~tspec change validate torcho-conversation-search --strict --full --json~ 与状态检查，修复 Org 语法、场景引用和 change 元数据问题。不得修改其他活跃 change 或生产代码。
 *** Criteria
 strict/full 校验通过；状态输出列出 proposal、design、specs、tasks；工作树中只有本 change 允许的登记文件。
+*** Evidences
+**** [PARTIAL] 2026-12-28T10:41:16.000Z Strict validation and artifact status pass; worktree also contains other changes' registration files
+:PROPERTIES:
+:ID: f286f70b-b7df-4d45-8ca7-efd07f3d2f7f
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 16549a71773409573b3e372f24beed69322d077ac32f038877e3ed64329a82c9
+:RECORDED_AT: 2026-12-28T10:41:16.000Z
+:END:
+Ran ~tspec change validate --all --strict --no-cache~ from .torcho on origin/master@d0673179: all 65 active changes passed with 0 failed, including torcho-conversation-search. ~tspec change show torcho-conversation-search --artifacts~ lists proposal, specs, design, and tasks. The worktree also contains the registered tasks.org files of five other changes because this audit reconciles all six changes, so the criterion that the worktree contain only this change's allowed registration files is not satisfied. Strict validation and artifact status pass; kept TODO.

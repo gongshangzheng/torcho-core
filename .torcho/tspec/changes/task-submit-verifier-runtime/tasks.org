@@ -22,6 +22,16 @@ Code-only implementation note (2026-12-28): verifier dispatch now carries truste
 对应 Scenario: Execution handoff and verification settle independently
 对应 Scenario: Machine failure or missing prerequisites creates no verifier resources、Script verdicts retain their three distinct meanings、Invalid script output is not a verdict、All-machine success completes without dispatch、Mixed criteria reuse dispatch with only pending agent judgments、Pending criterion IDs resolve the matching run material by authorization、Busy agent queues once across replay and restart、Stale reservation cannot start or remove newer work、Declined dispatch never reroutes itself
 
+** Evidences
+*** [PARTIAL] 2026-12-28T10:41:17.000Z Verifier assignment binding verified; verdict, queue, replay, and reservation scenarios remain open
+:PROPERTIES:
+:ID: 118a66ab-e18f-458c-a7cd-9f26397365b9
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 55ed07c45982e378c471ef4e91195da84148c7630dc64af93c803d4ce0294756
+:RECORDED_AT: 2026-12-28T10:41:17.000Z
+:END:
+Audited 6fd5bd01 and d0673179 on origin/master@d0673179. verifier 13/13, core_store::tests 50/50, orchestration_role_admission 8/8, and m0 13/13 cover verifier assignment immutability, execution and verify Run binding, stale-run refusal, active/replaced persistence, and schema updates. The recorded suite lacks coverage for script verdict meanings, invalid script output, all-machine success, mixed criteria reuse, busy-agent queue-once replay and restart, stale reservation, and declined dispatch.
 * TODO Verify signoff and runtime isolation
 :PROPERTIES:
 :ID: c0f8ab03-0ef3-4b73-b1f7-3e32e0bcb7bf
@@ -41,3 +51,13 @@ Code-only implementation note (2026-12-28): assigned verifier launches reuse the
 逐项比较裁决、认证主体、沙箱实际权限、持久化证据和旧验收入口副作用。
 对应 Scenario: Submission and signoff do not require direct task file access
 对应 Scenario: Assigned verifier and authorized upstream sign only the current snapshot、Role changes and direct file writes cannot sign off、Changed submission invalidates old judgments and reuses only valid results、Actual delivery writers cannot evade independence through a role switch、Read-only verification is enforced through all entry points、Replay and late observations cannot affect a replacement Run、Existing report stream and receipts stay attributable、Verifier exit leaves unsigned criteria pending、Reporting cannot verify a settled run
+** Evidences
+*** [PARTIAL] 2026-12-28T10:41:18.000Z Read-only verifier sandbox verified; installed acceptance and replay/late-observation scenarios remain open
+:PROPERTIES:
+:ID: 8bf0aada-617e-40ea-9d5a-1fd2c9603566
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 360698e5e7769b332caa70aed0d880580bc8b87d278fa6168815bbf885962ed1
+:RECORDED_AT: 2026-12-28T10:41:18.000Z
+:END:
+Audited 6fd5bd01 and d0673179 on origin/master@d0673179. verifier 13/13, core_store::tests 50/50, orchestration_role_admission 8/8, and m0 13/13 support read-only verifier sandbox enforcement, fail-closed unsupported-platform behavior, bound personal work directory writes, signoff guards, and code-writer self-verification refusal. No installed-binary acceptance run is recorded, and replay/late-observation replacement, old acceptance entry side effects, verifier exit unsigned-criteria handling, and reporting-versus-settled-run rules lack recorded tests.

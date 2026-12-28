@@ -15,6 +15,16 @@
 在 crates/herdr-core/src/orchestration/types.rs 与 core_sm/mod.rs 中把 WaitReason 扩展为 needs_authority、decision_pending、needs_info、needs_signoff、paused_by_human、orphaned_observed 的闭合域并作为 NodeWaitInfo 的 wait_cause 字段类型，增加 wait_detail、必填 release_event、return_point 与强类型 resume_state；把 wait_owner 建为闭合 WaitOwner 域（Human(id)、Agent(uuid)、RecoveryOwner(parent|authority)），只在 serde 序列化/反序列化边界处理 human:<id>、agent:<uuid>、parent、authority 线格式。补齐写入拒绝与载入 fail closed 的字段校验，不保留字符串前缀解析。
 ** Criteria
 运行 types 与 core_sm 相关测试，断言未知 wait_cause、缺失或与原因不匹配的 WaitOwner、RecoveryOwner 用于唤醒原因、非法 release_event、缺失 resume_state 均被拒绝，线格式只在边界解析一次，载入畸形等待记录报 recovery_required；对应 orchestration/human-attention-node-fsm 的 Unknown wait cause or missing owner is rejected、Malformed persisted wait fails closed on load、Wire owner parsed once at the boundary、Unknown wire owner is rejected at deserialization 与 Recovery owner is not accepted for a wake cause 场景。
+** Evidences
+*** [PARTIAL] 2026-12-28T10:41:27.000Z Typed wait fields and fail-closed load verified; missing wait_owner assertion remains open
+:PROPERTIES:
+:ID: 20f3c112-45bc-46ab-a759-f11b1b2e1e15
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 69d731031e71cf7537cc5089b80e89ad4803f25054d6f42f16f3e6900d8ec8e1
+:RECORDED_AT: 2026-12-28T10:41:27.000Z
+:END:
+Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12 includes typed_wait_fields_reject_invalid_shapes_and_parse_wire_owners_at_the_boundary and malformed_persisted_waits_fail_closed_on_load, covering unknown wait_cause, invalid and id-less wire owners, RecoveryOwner rejection for wake causes, invalid release_event, missing resume_state, and recovery_required on malformed load; core_store::tests 50/50 and core_sm_engine 7/7 support the typed wait model. The persisted-wait test replaces wait_owner with an invalid string but never removes it, so the required missing wait_owner assertion is absent; kept TODO.
 * TODO Convert existing wait writers and gate adjudicator resolution to typed wait records
 :PROPERTIES:
 :ID: a2e893b7-b51b-4afe-9b98-e7201f7303bd
@@ -27,6 +37,16 @@
 把 run/parking.rs、run/recover.rs、run/hooks.rs、run/authority_gate.rs、run/transition.rs 与 core_store/decision_tree.rs 的全部等待写入点改为强类型 wait_cause 与 wait_detail、按原因规则写出 WaitOwner 类型化 owner、显式设置 resume_state=active，并保持既有 return_point 阶段标签不变；门禁边界把 Ask 的 Option<Principal> 解析为具名主体并转换为 WaitOwner，解析不到时拒绝而不写等待；run/transition.rs 的 apply_edge 在 Block、HumanPause、RequirementsChanged 时写入等待记录。内部不重新解析 owner 字符串。
 ** Criteria
 运行等待写入与门禁相关测试，断言既有阶段 return_point 值不变、resume_state 显式为 active、WaitOwner 由 Principal 在边界转换且后续读取不再解析字符串、无裁决人时不产生 Waiting 记录且返回 permission_denied、旧格式畸形等待记录载入报 recovery_required；对应 orchestration/human-attention-node-fsm 的 Ask without a named adjudicator is denied instead of parked、Existing Active waits resume to Active with unchanged return point 与 Paused wait records a typed human owner 场景。
+** Evidences
+*** [PARTIAL] 2026-12-28T10:41:28.000Z Typed wait writers verified; unchanged return points and no-adjudicator denial lack recorded tests
+:PROPERTIES:
+:ID: c43fd3cb-5c1a-4725-8931-f04f4928a8af
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: ce964d1867c7b19e1ef0ed92c41f24a669804ed5c6c6f8c4e4487c68822f6069
+:RECORDED_AT: 2026-12-28T10:41:28.000Z
+:END:
+Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. Wait writers in parking.rs, recover.rs, hooks.rs, authority_gate.rs, transition.rs, and decision_tree.rs now construct typed NodeWaitInfo records, and human_attention 12/12 plus core_store::tests 50/50 and core_sm_engine 7/7 cover typed wait persistence and transitions. No recorded test asserts unchanged return_point values across all writers, explicit resume_state=active on every writer, or the Ask-without-adjudicator path producing permission_denied with no Waiting record.
 * TODO Add HumanPause and RequirementsChanged transitions with idempotency and cancellation priority
 :PROPERTIES:
 :ID: 5ba8bd2a-ed58-44d2-9652-5aa6bb407897
@@ -39,6 +59,16 @@
 在 core_sm/mod.rs 的 transition_node 中新增 HumanPause 与 RequirementsChanged 事件，使 Pending、Ready、Active、Verifying 进入 Waiting(paused_by_human) 并记录 resume_state；Waiting 上重复暂停事件幂等不变；扩展 Block 入口到 Ready 与 Verifying；SignalReady 按 resume_state 释放回 Pending、Ready、Active 或 Verifying，释放条件重验失败时保持 Waiting 与原有记录；保留 unify 目标机未删除的 ClaimBoardClaim 与 HandoffRelease 边，Cancel 在所有非终态可用，Waiting 上的 Fail 与已删除的 VerificationFailed 显式拒绝，同一写者事务中 Cancel 优先于 SignalReady。未列出的组合保持显式拒绝。
 ** Criteria
 运行 core_sm 测试覆盖 Pending/Ready/Active/Verifying 暂停、Waiting 幂等、终态拒绝、Ready 与 Verifying 的 Block、SignalReady 四条 resume_state 分支、SignalReady 重验失败后保持 Waiting、Waiting 上 Fail 被拒、VerificationFailed 被拒、Cancel 释放暂停节点、ClaimBoardClaim 与 HandoffRelease 组合边、决策游标与禁自审不变量；对应 orchestration/human-attention-node-fsm 的 Pending node pauses before dependencies are satisfied、Repeated pause on a waiting node is idempotent、Pause on a terminal node is rejected、Ready node parks on authorization loss、Verifying node parks on sign-off requirement、Failed revalidation keeps the node waiting、Paused Ready node returns to Ready、Paused Verifying node resumes to Verifying、Cancel releases a paused node、Fail on a waiting node is rejected、VerificationFailed stays rejected under composition、Waiting Fail stays rejected under composition、ClaimBoardClaim and HandoffRelease survive composition、Unlisted combination is rejected 与 Decision cursor invariant remains in force 场景。
+** Evidences
+*** [PARTIAL] 2026-12-28T10:41:29.000Z Pause/resume transitions and records verified; cancel priority and revalidation tests remain open
+:PROPERTIES:
+:ID: 91979ee6-4975-4c31-898b-87fd793a778a
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 180fef1f245287e90085d3473dcd1a5d20e973e3ecd82f396724aa5a068eaaa3
+:RECORDED_AT: 2026-12-28T10:41:29.000Z
+:END:
+Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12 covers HumanPause idempotency, RequirementsChanged record append, Ready/Active/Verifying Block and resume, Pending resume, terminal pause rejection, signoff-rejection return to Verifying, and the 32-record cap; core_store::tests 50/50 and core_sm_engine 7/7 cover supporting transitions. The source matrix covers 14 events across 8 states with 29 allowed pairs, but cancel_outranks_resume has no test, revalidation failure with a matching release record is untested, and SignoffGranted through VerificationPassed is unproven.
 * TODO Wire HumanPause and RequirementsChanged through API and CLI with typed owners
 :PROPERTIES:
 :ID: 979d7d88-5bcd-4e06-9fb9-90874fb5d3ff
@@ -51,3 +81,13 @@
 在 api/orchestration/core_sm_api.rs 与 cli/core_sm.rs 中接入 HumanPause 与 RequirementsChanged 入口，把 human:<id> 线格式在入口解析为 WaitOwner::Human 后传入核心，记录暂停原因与 resume_state，并写入只追加的暂停与需求变更记录；等待记录与暂停记录跨重启保留，重启后保持 Waiting 且不自动恢复执行，畸形等待记录 fail closed 报 recovery_required，而非等待状态的重启路径保持不变。
 ** Criteria
 运行 API、CLI 与重启恢复相关测试，断言暂停命令只在入口解析一次 owner 线格式、Node 进入 Waiting(paused_by_human) 且 resume_state 等于原状态、只追加记录可读、重启后保持暂停不自动恢复、畸形等待记录报 recovery_required；对应 orchestration/human-attention-node-fsm 的 Wire owner parsed once at the boundary、Paused wait records a typed human owner、Restart keeps a paused node paused 与 Cancelled node keeps its evidence 场景。
+** Evidences
+*** [PARTIAL] 2026-12-28T10:41:30.000Z API and CLI entry points exist; integration and real-restart acceptance remain open
+:PROPERTIES:
+:ID: 8b899b1d-91c3-462d-a572-4215d605bbbf
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 11537e725103046ad8b25ff53710847e8f36ca28f2336d508ac0a53422106455
+:RECORDED_AT: 2026-12-28T10:41:30.000Z
+:END:
+Audited 53e2f59b on origin/master@d0673179. api/orchestration/core_sm_api.rs exposes node.pause, node.requirements_changed, node.confirm_scope, node.record_release, and node.resume; cli/core_sm.rs maps matching CLI verbs, and human_attention 12/12 covers paused-node restart and malformed-load recovery at the core-store layer. No recorded API or CLI integration test asserts one-time wire-owner parsing, Waiting(paused_by_human) resume_state, append-only record visibility through RPC, restart through a real Core, or Cancelled node evidence retention.
