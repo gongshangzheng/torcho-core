@@ -3810,8 +3810,24 @@
               "null"
             ]
           },
+          "last_revive_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
+          },
+          "nudged_wake_seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "registered_ms": {
             "format": "uint64",
@@ -4048,6 +4064,41 @@
           "work_role",
           "permission"
         ],
+        "type": "object"
+      },
+      "MonitorCadence": {
+        "properties": {
+          "alert_count": {
+            "default": 0,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_alert_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_failure_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quiet_since_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "MonitorMember": {
@@ -7445,6 +7496,16 @@
           "board_id": {
             "type": "string"
           },
+          "cadence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonitorCadence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "head_seq": {
             "format": "uint64",
             "minimum": 0,
@@ -7482,6 +7543,12 @@
           "reason": {
             "$ref": "#/components/schemas/StallReason"
           },
+          "revives": {
+            "items": {
+              "$ref": "#/components/schemas/SwarmMonitorRevive"
+            },
+            "type": "array"
+          },
           "stalled": {
             "type": "boolean"
           },
@@ -7496,6 +7563,12 @@
               "string",
               "null"
             ]
+          },
+          "turn_nudges": {
+            "items": {
+              "$ref": "#/components/schemas/SwarmMonitorTurnNudge"
+            },
+            "type": "array"
           },
           "waiting_members": {
             "items": {
@@ -7514,6 +7587,67 @@
           "stopped_members",
           "stalled",
           "reason"
+        ],
+        "type": "object"
+      },
+      "SwarmMonitorRevive": {
+        "properties": {
+          "deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/SwarmDelivery"
+            },
+            "type": "array"
+          },
+          "member": {
+            "type": "string"
+          },
+          "state_after": {
+            "$ref": "#/components/schemas/MemberState"
+          },
+          "unread_seqs": {
+            "items": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "wake_seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "member",
+          "unread_seqs",
+          "wake_seq",
+          "state_after",
+          "deliveries"
+        ],
+        "type": "object"
+      },
+      "SwarmMonitorTurnNudge": {
+        "properties": {
+          "deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/SwarmDelivery"
+            },
+            "type": "array"
+          },
+          "member": {
+            "type": "string"
+          },
+          "wake_seq": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "member",
+          "wake_seq",
+          "deliveries"
         ],
         "type": "object"
       },
@@ -16753,6 +16887,16 @@
           }
         },
         {
+          "description": "Opt in to persistent stall-monitor cadence updates.",
+          "name": "cadence",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Opt in to persistent stall-monitor cadence updates.",
+            "type": "boolean"
+          }
+        },
+        {
           "name": "caller",
           "required": false,
           "schema": {
@@ -16786,12 +16930,74 @@
           }
         },
         {
+          "description": "Maximum cadence alerts before suppression (default 3).",
+          "name": "max_alerts",
+          "required": false,
+          "schema": {
+            "description": "Maximum cadence alerts before suppression (default 3).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Opt in to coordinator-gated turn-end nudges.",
+          "name": "nudge",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Opt in to coordinator-gated turn-end nudges.",
+            "type": "boolean"
+          }
+        },
+        {
           "description": "Correct declared liveness with the core's terminal registry (read-only).",
           "name": "probe",
           "required": false,
           "schema": {
             "default": false,
             "description": "Correct declared liveness with the core's terminal registry (read-only).",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Quiet interval in milliseconds for cadence alerts (default 180000).",
+          "name": "quiet_ms",
+          "required": false,
+          "schema": {
+            "description": "Quiet interval in milliseconds for cadence alerts (default 180000).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Repeat interval in milliseconds for cadence alerts (default 600000).",
+          "name": "repeat_ms",
+          "required": false,
+          "schema": {
+            "description": "Repeat interval in milliseconds for cadence alerts (default 600000).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Opt in to coordinator-gated pending-post revive for stopped workers.",
+          "name": "revive",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Opt in to coordinator-gated pending-post revive for stopped workers.",
             "type": "boolean"
           }
         },

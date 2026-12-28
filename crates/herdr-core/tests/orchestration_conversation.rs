@@ -860,7 +860,7 @@ fn subagent_scope_enforces_owner_tree_and_provider_matrix() {
 
 #[test]
 fn codex_subagent_search_and_show_fail_closed_on_protocol_gaps() {
-    let s = session();
+    let mut s = session();
     seed(&s, "executing", &[]);
     let fake_dir = s.root.join("fake-codex");
     let home = fake_dir.join("home");

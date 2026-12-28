@@ -640,20 +640,18 @@ pub(in crate::api) async fn swarm_monitor(
                 }
                 let deliveries = deliver_targets(core, &message, &[WakeTarget { name: target.clone(), explicit: true }]).await?;
                 let (needs_authority, authority_domain) = needs_authority(&deliveries);
-                if deliveries.iter().all(|delivery| delivery.status == SwarmDeliveryStatus::Delivered) {
+                let cadence_version = {
                     let mut st = core.lock();
-                    result.cadence = Some(st.orchestration.swarm.record_monitor_alert(&p.board_id, now)?);
-                    st.orchestration.save_swarm();
-                    if let Some(writer) = writer.as_ref() {
-                        commit(writer, writer.submitted_version()).await?;
+                    if deliveries.iter().all(|delivery| delivery.status == SwarmDeliveryStatus::Delivered) {
+                        result.cadence = Some(st.orchestration.swarm.record_monitor_alert(&p.board_id, now)?);
+                    } else {
+                        st.orchestration.swarm.record_monitor_failure(&p.board_id, now)?;
                     }
-                } else {
-                    let mut st = core.lock();
-                    st.orchestration.swarm.record_monitor_failure(&p.board_id, now)?;
                     st.orchestration.save_swarm();
-                    if let Some(writer) = writer.as_ref() {
-                        commit(writer, writer.submitted_version()).await?;
-                    }
+                    writer.as_ref().map(|writer| writer.submitted_version())
+                };
+                if let (Some(writer), Some(version)) = (writer.as_ref(), cadence_version) {
+                    commit(writer, version).await?;
                 }
                 result.nudge = Some(SwarmMonitorNudge {
                     message,

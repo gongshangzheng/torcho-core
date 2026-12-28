@@ -78,7 +78,7 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
         return Err(err.clone());
     }
     let bound_run = super::invoking_run(&st, p.run_capability.as_deref(), p.run_generation)
-        .map(|run| (run.run_id.clone(), roles::recorded_role(run)))
+        .map(|run| roles::recorded_role(run).map(|role| (run.run_id.clone(), role)))
         .transpose()?;
     let suppressed = bound_run.is_none()
         && p.caller

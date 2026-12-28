@@ -2181,12 +2181,13 @@ fn graph_read_and_run_log_read_enforce_separate_permissions_for_a_bound_run() {
     let dir = state_dir.join("orchestration");
     std::fs::create_dir_all(&dir).unwrap();
 
+    let now = herdr_core::runtime::now_ms();
     let mut registry = Registry::default();
     let terminal_id = registry
-        .create(NewTerminal { argv: vec!["sh".into()], cwd: s.root.display().to_string(), ..Default::default() }, 1000)
+        .create(NewTerminal { argv: vec!["sh".into()], cwd: s.root.display().to_string(), ..Default::default() }, now)
         .unwrap();
     assert_eq!(terminal_id, 1);
-    registry.finish(terminal_id, Some(0), None, "exited", 2000);
+    registry.finish(terminal_id, Some(0), None, "exited", now);
     std::fs::write(state_dir.join("terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
 
     let mut store = CoreStore::empty();
@@ -2216,7 +2217,7 @@ fn graph_read_and_run_log_read_enforce_separate_permissions_for_a_bound_run() {
             capability_digest: Some(herdr_core::orchestration::identity::digest(TOKEN).unwrap()),
             capability_generation: Some(1),
             bound_pid: Some(std::process::id()),
-            bound_started_ms: Some(1000),
+            bound_started_ms: Some(now),
             parent_terminal: None,
             parent_exited_ms: None,
             handover: None,
