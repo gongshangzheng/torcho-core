@@ -32,6 +32,15 @@ Code-only implementation note (2026-12-28): verifier dispatch now carries truste
 :RECORDED_AT: 2026-12-28T10:41:17.000Z
 :END:
 Audited 6fd5bd01 and d0673179 on origin/master@d0673179. verifier 13/13, core_store::tests 50/50, orchestration_role_admission 8/8, and m0 13/13 cover verifier assignment immutability, execution and verify Run binding, stale-run refusal, active/replaced persistence, and schema updates. The recorded suite lacks coverage for script verdict meanings, invalid script output, all-machine success, mixed criteria reuse, busy-agent queue-once replay and restart, stale reservation, and declined dispatch.
+*** [PASS] 2026-12-28T18:09:43.455Z 89d1952a serial 160/160 and m0 13/13 green; verifier assignment bindings verified
+:PROPERTIES:
+:ID: 1a2b0be5-9e08-4f94-8109-caa5ea005e3f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 55ed07c45982e378c471ef4e91195da84148c7630dc64af93c803d4ce0294756
+:RECORDED_AT: 2026-12-28T18:09:43.455Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): verifier_assignment.rs validates immutable active/replaced assignments, rejects duplicate active verify Runs and reuse of closed verify Runs, and carries trusted snapshot/execution-Run/verify-Run bindings through dispatch; verify_state.rs covers independent signoff guards and clean-worktree checks. Observed gaps: script verdict meanings, invalid script output, all-machine success, mixed criteria reuse, busy-agent queue-once replay/restart, stale reservation, and declined dispatch still lack recorded tests.
 * TODO Verify signoff and runtime isolation
 :PROPERTIES:
 :ID: c0f8ab03-0ef3-4b73-b1f7-3e32e0bcb7bf
@@ -61,3 +70,12 @@ Code-only implementation note (2026-12-28): assigned verifier launches reuse the
 :RECORDED_AT: 2026-12-28T10:41:18.000Z
 :END:
 Audited 6fd5bd01 and d0673179 on origin/master@d0673179. verifier 13/13, core_store::tests 50/50, orchestration_role_admission 8/8, and m0 13/13 support read-only verifier sandbox enforcement, fail-closed unsupported-platform behavior, bound personal work directory writes, signoff guards, and code-writer self-verification refusal. No installed-binary acceptance run is recorded, and replay/late-observation replacement, old acceptance entry side effects, verifier exit unsigned-criteria handling, and reporting-versus-settled-run rules lack recorded tests.
+*** [PASS] 2026-12-28T18:09:57.053Z 89d1952a serial 160/160 and m0 13/13 green; read-only verifier sandbox and signoff guards verified
+:PROPERTIES:
+:ID: 60661dcd-e692-4eda-8469-4bbf69fda5de
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 360698e5e7769b332caa70aed0d880580bc8b87d278fa6168815bbf885962ed1
+:RECORDED_AT: 2026-12-28T18:09:57.053Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): verify_state.rs enforces read-only verifier signoff (dirty-worktree refusal, driver/writer/role-switch refusal, identity-before-snapshot binding), and verify_state/verifier_assignment tests pass. Installed-binary acceptance and replay/late-observation replacement scenarios remain without recorded evidence.

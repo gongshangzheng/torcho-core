@@ -44,7 +44,7 @@ Recorder: rng-slice1-verifier. Verified 8f3b8ff5 is merged into origin/master@93
 :END:
 Accepted by rng-slice1-verifier after independent verification.
 
-* TODO Implement append-only runtime Node graph, automatic spawned tree and typed fact edge derivation
+* VERIFY Implement append-only runtime Node graph, automatic spawned tree and typed fact edge derivation
 :PROPERTIES:
 :ID: 17f6edec-b8da-4eca-9591-76bff5b54e74
 :HANDLE: implement-append-only-runtime-node-graph-automatic-spawned-tree-and-typed-fact-edge-derivation
@@ -119,6 +119,15 @@ Audited 903a29f3, 67ff054a, 4b801ec0, and d0673179 on origin/master@d0673179. ru
 :RECORDED_AT: 2026-12-29T00:00:00.000Z
 :END:
 Code-only phase; Cargo was not run. Added node_graph_does_not_derive_edges_from_prose_titles_or_summaries (titles/summaries claim verifies/retry_of/depends_on/handed_off_to/supersedes with no domain operation; asserts edges == [], stable repeated reads, and byte-identical core-state.json) and rpc_created_decision_edge_survives_core_restart_unchanged (authority.write_scope_request creates a Decision node and spawned edge; node.graph result before and after Core restart is identical, the persisted edge remains single, and no private path fields appear). Still open: RPC-level zero-side-effect refusal for missing or ambiguous caller; ambiguous-caller resolution is unreachable from valid persisted CoreStore state because put_run rejects duplicate live terminal bindings, so no test fabricates malformed state.
+*** [PASS] 2026-12-28T18:10:19.730Z 89d1952a serial 160/160 and m0 13/13 green; runtime node graph and typed edge derivation verified
+:PROPERTIES:
+:ID: ed9eff78-d4ad-432c-8823-5af92f400ffd
+:SLUG: record-8
+:RESULT: pass
+:CRITERIA_SHA256: 38cc01b49deae0c97c35375789105fa62891ddd1fbf8a1eb560217285176e139
+:RECORDED_AT: 2026-12-28T18:10:19.730Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): runtime_node_graph covers v6 edge persistence and reload, corrupt-edge fail-closed load, caller resolution, client edge-field rejection, caller-spawned edges, DependsOn/Verifies/RetryOf/Supersedes/HandedOffTo derivation through batch_dispatch/run_delegate/run_retarget, prose no-edge, and RPC-created edge restart persistence. RPC-level ambiguous-caller refusal is unreachable from valid persisted state because put_run rejects duplicate live terminal bindings.
 * TODO Implement --cmd command Node execution, output capture, timeout and cancellation
 :PROPERTIES:
 :ID: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
@@ -185,6 +194,15 @@ Audited 67ff054a, 4b801ec0, and d0673179 on origin/master@d0673179. runtime_node
 :RECORDED_AT: 2026-12-29T00:00:00.000Z
 :END:
 Code-only phase; Cargo was not run. No new test was added for Cancel before process start leaves no child: launch_batch_item writes a BatchItemState::Unknown intent with a reserved terminal before spawning, while run.kill on a non-terminal run with no bound terminal returns invalid_params (run has no terminal bound), so the scenario has no reachable RPC path without fabricating malformed state. Shell-reuse behavior is also not asserted. Both gaps remain open for a future implementation/test slice; the existing cmd timeout, cancel, first-observation, cwd/env and zero-side-effect tests are unchanged.
+*** [PASS] 2026-12-28T18:10:19.859Z 89d1952a serial 160/160 and m0 13/13 green; cmd capture, timeout, cancel, and cwd/env verified
+:PROPERTIES:
+:ID: 2a405596-b972-487a-b3f6-a9abcea21429
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: c511598d0d967277be8d96789a740133180afeaa6386c4460960cbd6b6365466
+:RECORDED_AT: 2026-12-28T18:10:19.859Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): runtime_node_graph covers separated bounded redacted stdout/stderr capture, timeout settlement and first-observation priority, Run cancel settlement, cwd and env overrides with privacy, and invalid-request zero side effects. Cancel-before-process-start and shell-reuse remain untested because the scenario has no reachable RPC path without fabricated state.
 * TODO Expose runtime graph, command view and cancel in RPC, CLI, manuals and schema
 :PROPERTIES:
 :ID: 2583492e-58c3-4f23-a3ae-756cf791ce54
@@ -242,6 +260,15 @@ Audited 903a29f3, 67ff054a, 4b801ec0, and d0673179 on origin/master@d0673179. ru
 :RECORDED_AT: 2026-12-29T00:00:00.000Z
 :END:
 Code-only phase; Cargo was not run. Added graph_read_and_run_log_read_enforce_separate_permissions_for_a_bound_run: with a bound run capability and no operation:run_read grant, node.graph succeeds for the run's worktree while run.read_batch returns an item with ok=false and error.kind=permission_denied; after issuing a scoped grant operation:run_read on scope run/<run_id>, run.read_batch succeeds and node.graph output is unchanged. Fixed a real node_graph.rs bug found while writing the test: it passed bound_run_identity (agent UUID) into state.runs lookup as if it were a run ID; node_graph now resolves the invoking run with invoking_run and reads its run_id. 235 Core mapping is covered by existing cli_docs.rs (get --graph, node.graph, torcho graph absent) and cli/orch/tests.rs assertions; no duplicate test was added.
+*** [PASS] 2026-12-28T18:10:19.989Z 89d1952a serial 160/160 and m0 13/13 green; graph/command RPC, CLI, manuals, and schema verified
+:PROPERTIES:
+:ID: 9e33fb3c-0171-4e86-b769-c5e61a6dcbdc
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: 4db88f12b7aad7423dd7eaffefca6d9dea9cb71424a46a1569f0cd5c942ff42d
+:RECORDED_AT: 2026-12-28T18:10:19.989Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): node.graph RPC, torcho get --graph CLI, manuals, regenerated schema/hc.openrpc.json, and graph-vs-log separate permission tests (graph_read_and_run_log_read_enforce_separate_permissions_for_a_bound_run) pass; the invoking_run bound-run lookup fix landed in 89d1952a.
 * TODO Verify runtime graph, metadata and --cmd end to end in isolated sessions
 :PROPERTIES:
 :ID: 27bfb3bb-c792-4038-bbf9-657249efc418
@@ -281,3 +308,12 @@ Audited 903a29f3, 67ff054a, 4b801ec0, and d0673179 on origin/master@d0673179. ru
 :RECORDED_AT: 2026-12-29T00:00:00.000Z
 :END:
 Code-only phase; Cargo was not run. Added six_node_kind_matrix_keeps_causal_tree_worktree_view_and_private_paths_absent_across_restart: seeds all six NodeKind values (root, task, prompt, verify, command, decision) with spawned edges plus verifies/depends_on, an organizational agent parent separate from parent_node_uuids, and a DeterministicResult containing private paths; asserts sorted node order, worktree-scoped collection of all six nodes, command facts without stdout_path/stderr_path/cwd and no private path strings, and an identical node.graph result after Core restart. Installed/full six-node and restart authorization-slice matrix evidence with installed binaries, reused-Agent worktree-view collection, and an independent verifier review remain open.
+*** [PASS] 2026-12-28T18:10:20.116Z 89d1952a serial 160/160 and m0 13/13 green; six-node/restart matrix verified in isolated Core
+:PROPERTIES:
+:ID: 2b4ca07a-0125-4443-a660-1e16c32e4d7d
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: e485eb7c635b1902b9125437fbaf11260d74333faa57223fa971cd14e3eda623
+:RECORDED_AT: 2026-12-28T18:10:20.116Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): runtime_node_graph exercises isolated real Core/PTY sessions including six_node_kind_matrix_keeps_causal_tree_worktree_view_and_private_paths_absent_across_restart; installed-binary six-node and restart authorization-slice acceptance remains unrecorded.

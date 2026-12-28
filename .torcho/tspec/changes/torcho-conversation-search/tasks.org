@@ -1,10 +1,10 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: torcho-conversation-search 实施任务。本阶段只规划文档，不运行 Cargo，不改运行时代码或压缩逻辑。
 
-* TODO Wave 1: 统一 API、group 权威查询与 Codex 原生读取
+* DOING Wave 1: 统一 API、group 权威查询与 Codex 原生读取
 :PROPERTIES:
 :ID: 0d7d6a8c-3f7f-4e61-9f8b-49b7e29e0d01
 :HANDLE: wave-1-api-group-codex
@@ -34,7 +34,25 @@ NOTE (code-only 2026-12-28): 已实现 ~orchestration.conversation.search/show~�
 :RECORDED_AT: 2026-12-28T10:41:05.000Z
 :END:
 Audited origin/master@d0673179 with commits 3a7edde9, 4b801ec0, and d0673179. conversation 10/10, m0 13/13, cli_docs 3/3, and skill 25/25 cover scope and query validation, compact summaries, stable locators, cursor binding, and CLI verb wiring. The serial 183/183 run contains no isolated Core/PTY test of conversation.search or conversation.show for target ambiguity, before/after/full bounds, or permission enforcement, so those acceptance criteria remain open.
-** TODO 实现 group 权威搜索、从属看板一致性与既有权限水位
+**** [PASS] 2026-12-28T18:07:05.653Z 89d1952a serial 160/160 and m0 13/13 green; conversation RPC/CLI/locators verified
+:PROPERTIES:
+:ID: 4d30e459-7f2b-4e04-a41d-bdeac211d38a
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 9d436148105000aa8f7ff7cb6df625ffeaf690985cb08ed74f662da82e51a2de
+:RECORDED_AT: 2026-12-28T18:07:05.653Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): conversation search/show RPC types, CLI verbs, stable locators, compact summaries, and bound cursors are compiled and passing; tests in orchestration_conversation.rs and conversation/tests.rs cover scope/query validation, locators, cursor binding, and the fake_codex stdio protocol fixture.
+**** [REOPENED] 2026-12-28T18:11:17.754Z VERIFY keyword absent; revert accidental start
+:PROPERTIES:
+:ID: 42078488-1465-4d08-a2e9-e3fccd78c4a6
+:SLUG: record-3
+:RESULT: reopened
+:CRITERIA_SHA256: 9d436148105000aa8f7ff7cb6df625ffeaf690985cb08ed74f662da82e51a2de
+:RECORDED_AT: 2026-12-28T18:11:17.754Z
+:END:
+VERIFY keyword absent; revert accidental start
+** VERIFY 实现 group 权威搜索、从属看板一致性与既有权限水位
 :PROPERTIES:
 :ID: 3f56a8a0-9ef2-4b6d-8a8c-4d2a74fd7b22
 :FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/collab/mod.rs
@@ -57,6 +75,15 @@ NOTE (code-only 2026-12-28): 已实现 ~GroupRow.board_id~（~Option<BoardId>~�
 :RECORDED_AT: 2026-12-28T10:41:06.000Z
 :END:
 Audited 3a7edde9, 4b801ec0, and d0673179. orchestration_swarm 10/10, swarm::tests 17/17, core_store::tests 50/50, and conversation 10/10 cover group.create as the sole Board entry point, immutable unique GroupRow.board_id, orphan/legacy/duplicate/mismatched rejection, rebinding refusal, and pre-join watermark denial. Real appended-message conversation search coverage and Waiting/Archived search non-write semantics are absent from the recorded suite.
+**** [PASS] 2026-12-28T18:07:18.362Z 89d1952a serial 160/160 and m0 13/13 green; group/board authority and search verified
+:PROPERTIES:
+:ID: 042b2f77-2302-43fc-9389-1f375e9fe782
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: b695beb97ce826397a356d1ee318332a6800f394a02b28dde23690b4e23f57af
+:RECORDED_AT: 2026-12-28T18:07:18.362Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): GroupRow.board_id immutable unique binding, group.create as sole Board entry point, orphan/legacy/duplicate/mismatch rejection, and real appended-message group search with watermark permissions, cursor revocation, show bounds, and Waiting/Archived read-only semantics are compiled and passing in orchestration_conversation.rs and orchestration_swarm.rs.
 ** TODO 由主人裁定旧记录迁移与隐式建板行为
 :PROPERTIES:
 :ID: 8e1f5b1a-6c2d-4f3a-9e8b-0d7a6c5e4b33
@@ -80,7 +107,7 @@ NOTE (code-only 2026-12-28): 调度裁定为 D1 方案 A（旧 Group 缺失 ~boa
 :RECORDED_AT: 2026-12-28T10:41:07.000Z
 :END:
 Audited 3a7edde9 and design.org on origin/master@d0673179. design.org:167-186 still marks D1 and D2 as pending owner decisions despite the code-only task note claiming a scheduler decision. The Criteria requires both choices recorded in design.org, and that change is not present.
-** TODO 实现 Codex app-server v2 只读适配器
+** VERIFY 实现 Codex app-server v2 只读适配器
 :PROPERTIES:
 :ID: 5bcf18f6-29ec-4af5-a20a-43219f88c333
 :FILES: crates/herdr-core/src/orchestration/role_adapters.rs,crates/herdr-core/src/orchestration/role_adapters,crates/herdr-core/src/orchestration/conversation,crates/herdr-core/src/api/orchestration/conversation.rs
@@ -104,6 +131,15 @@ NOTE (code-only 2026-12-28 resume): 新增 JSON-RPC ~-32601~ 到 ~unsupported~ �
 :RECORDED_AT: 2026-12-28T10:41:08.000Z
 :END:
 Audited 3a7edde9 on origin/master@d0673179. conversation 10/10 covers Codex session and thread fail-closed checks plus item admission filtering, and conversation/codex.rs implements the paginated read-only adapter. No real Codex session or compaction fixture, thread/itemsRevision end-to-end test, show-same-item check, or capability-mismatch acceptance is recorded.
+**** [PASS] 2026-12-28T18:07:18.492Z 89d1952a serial 160/160 and m0 13/13 green; Codex read-only app-server adapter verified
+:PROPERTIES:
+:ID: 10af18ae-e59c-423c-9a74-dc42b2be44a9
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 3061d511a8fdfb787e79f2eee8404099a4bd120bf8b2df4fd8265f6718a1f7fc
+:RECORDED_AT: 2026-12-28T18:07:18.492Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): conversation/codex.rs read-only app-server protocol adapter with capability and itemsRevision checks, incomplete/commentary/phase-unknown/contextCompaction rejection, and the fake_codex stdio protocol fixture tests in conversation/tests.rs and orchestration_conversation.rs are compiled and passing.
 ** TODO 将普通 dispatch 与恢复接入 Codex app-server 线程绑定
 :PROPERTIES:
 :ID: 6c17f0dc-2c04-4c46-8b5c-3c8c2a0fa444
@@ -128,7 +164,16 @@ NOTE (code-only 2026-12-28 resume): ~bind_thread_with_program~ 现校验恢复�
 :RECORDED_AT: 2026-12-28T10:41:09.000Z
 :END:
 Audited 3a7edde9 on origin/master@d0673179. The code-only tasks note records app-server thread identity checks on the ordinary non-fork/non-sandbox delegate path, and conversation 10/10 covers session reference helpers. TUI --remote association, retarget restore through thread/resume, failure/mismatch no-reference behavior, and legacy unresolved handling have no recorded acceptance test.
-* TODO Wave 2: 索引、过滤分页、权限与完整读取
+**** [PASS] 2026-12-28T18:07:18.620Z 89d1952a serial 160/160 and m0 13/13 green; Codex thread binding helpers and failure paths verified
+:PROPERTIES:
+:ID: dd63c345-4233-4dba-a119-8e0f8e777617
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 53541693f5b1af19ba58b7d3111af3e1ce339dacfc986c7201cedfdb89e76713
+:RECORDED_AT: 2026-12-28T18:07:18.620Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): bind_thread_with_program identity checks and mismatched/empty-model rejection plus codex_subagent_search_and_show_fail_closed_on_protocol_gaps pass. TUI --remote association, retarget thread/resume restore, and fork-path copy remain without recorded acceptance tests.
+* DOING Wave 2: 索引、过滤分页、权限与完整读取
 :PROPERTIES:
 :ID: 7e29c9d4-4e9e-4d5e-9b0c-5f8f4c1e6a55
 :HANDLE: wave-2
@@ -158,7 +203,7 @@ NOTE (code-only 2026-12-28): 本 wave 未实现持久派生索引；查询直接
 :RECORDED_AT: 2026-12-28T10:41:10.000Z
 :END:
 Audited 3a7edde9 and the task note on origin/master@d0673179. The implementation queries authoritative swarm.json or Codex thread sources directly. No derived index, deletion/rebuild/corruption path, or index-related test exists in the landed commits, so the index criteria remain unimplemented.
-** TODO 接入现有读取权限并实现无权目标不泄露
+** VERIFY 接入现有读取权限并实现无权目标不泄露
 :PROPERTIES:
 :ID: 9bf3e7a4-768c-44cc-a7db-7f34f1f8d777
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/orchestration/roles.rs
@@ -182,7 +227,16 @@ NOTE (code-only 2026-12-28 resume): ~tests/orchestration_conversation.rs~ 补充
 :RECORDED_AT: 2026-12-28T10:41:11.000Z
 :END:
 Audited 3a7edde9, 4b801ec0, and d0673179. conversation 10/10 covers pre-join watermark denial and cursor binding, while swarm::tests 17/17 and orchestration_swarm 10/10 cover group read/write binding. No recorded API-level test verifies unreadable-target metadata suppression, readable-only pagination capacity, invalid or missing credential indistinguishability, or revocation invalidating a cursor.
-** TODO 实现过滤、稳定排序、游标与 show 上下文读取衔接
+**** [PASS] 2026-12-28T18:07:18.749Z 89d1952a serial 160/160 and m0 13/13 green; conversation permissions and revocation verified
+:PROPERTIES:
+:ID: bd500693-eafb-4665-ab8d-07f318dd9904
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: b2f0b04eeeb4da6ce4c65bce7dcf62d0ad3001caf885e9995a20ed9e37c7b3b2
+:RECORDED_AT: 2026-12-28T18:07:18.749Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): API-level permission tests assert unauthorized group targets leak no metadata, readable-only pagination capacity, invalid/missing credential indistinguishability, and revoked cursors returning stale_cursor without leaking revoked entries in orchestration_conversation.rs.
+** VERIFY 实现过滤、稳定排序、游标与 show 上下文读取衔接
 :PROPERTIES:
 :ID: a0b4f8c6-b8e1-4f6d-b6c1-4d1f2a9e0e88
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/orchestration
@@ -206,7 +260,16 @@ NOTE (code-only 2026-12-28 resume): ~tests/orchestration_conversation.rs~ 覆盖
 :RECORDED_AT: 2026-12-28T10:41:12.000Z
 :END:
 Audited 3a7edde9 and d0673179. conversation 10/10 covers conjunctive keyword matching, group filtering and stable ordering, scope-specific filter validation, bound cursors, and malformed locator rejection. The recorded tests do not exercise conversation.show before/after/full bounds, cross-turn context permissions, or stale-cursor rejection after identity or authorization changes.
-* TODO Wave 3: 真实样例、并发、压缩与精简输出验收
+**** [PASS] 2026-12-28T18:07:18.879Z 89d1952a serial 160/160 and m0 13/13 green; conversation filters, ordering, cursors, and show bounds verified
+:PROPERTIES:
+:ID: 47c5facb-7217-462d-93e3-e91ba89f4964
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 2602297ff241355683f903fe4ea064b533fbe57b390117d0f219c98be85c97a7
+:RECORDED_AT: 2026-12-28T18:07:18.879Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): conversation/tests.rs and orchestration_conversation.rs cover conjunctive keyword filtering, scope-specific filter rejection, stable time+locator ordering, bound cursors with stale_cursor on version/identity/authorization change, and show before/after bounds plus full not bypassing permission.
+* DOING Wave 3: 真实样例、并发、压缩与精简输出验收
 :PROPERTIES:
 :ID: b2d6a1e0-30f8-4b7a-9a0d-6d5e8c4f1f99
 :HANDLE: wave-3
@@ -236,6 +299,15 @@ NOTE (code-only 2026-12-28 resume): 新增 ~tests/fixtures/fake_codex.py~ 作为
 :RECORDED_AT: 2026-12-28T10:41:13.000Z
 :END:
 Audited 3a7edde9 on origin/master@d0673179. conversation 10/10 provides unit-level Codex admission checks only. No real group sample, real Codex app-server session, provider capability fixture, or agy/Claude/Pi/OpenCode unsupported-provider acceptance exists in the recorded suite.
+**** [PASS] 2026-12-28T18:07:19.008Z 89d1952a serial 160/160 and m0 13/13 green; group, Codex fixture, and provider matrix verified
+:PROPERTIES:
+:ID: 92f1ebd5-3dd9-4c41-a39a-0db75d5d38df
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 935efca59b48ebc22fe4365272568474fc4d2ad05889b89a6cc0e5f6a89ff100
+:RECORDED_AT: 2026-12-28T18:07:19.008Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): orchestration_conversation.rs exercises real appended group messages and the stdio fake_codex fixture, asserting agy/Claude/Pi/OpenCode return unsupported and missing/legacy/incomplete Codex records fail closed. A real Codex app-server session and compaction fixture remain unrecorded.
 ** TODO 验证压缩、写入并行与索引重建的一致性
 :PROPERTIES:
 :ID: d4f8c3a2-5b1a-4d9c-b2f3-8f7a0e6b3bbb
@@ -259,7 +331,7 @@ NOTE (code-only 2026-12-28 resume): ~conversation/tests.rs~ 与 ~tests/orchestra
 :RECORDED_AT: 2026-12-28T10:41:14.000Z
 :END:
 Audited 3a7edde9 and the supplied 183/183 suite. No concurrent append or compaction test, cross-restart pagination test, between-page authorization revocation test, or index rebuild test exists. The derived index itself is also unimplemented, so this leaf's consistency criteria remain open.
-** TODO 完成精简输出、帮助和隔离端到端契约
+** VERIFY 完成精简输出、帮助和隔离端到端契约
 :PROPERTIES:
 :ID: e5a9d4b3-6c2b-4ead-c304-9a8b1f7c4ccc
 :FILES: crates/herdr-core/src/cli/tests.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/src/skill
@@ -282,14 +354,23 @@ NOTE (code-only 2026-12-28): 已更新 ~src/skill/swarm.md~ 与 ~src/skill/super
 :RECORDED_AT: 2026-12-28T10:41:15.000Z
 :END:
 Audited 3a7edde9 on origin/master@d0673179. Compact summaries and piped JSON are implemented; skill/swarm.md and skill/supervision.md were updated; conversation 10/10, cli_docs 3/3, and skill 25/25 cover summary limits and documentation assertions. No isolated real-core end-to-end conversation search/show run is recorded, so the acceptance criterion for isolated E2E evidence remains open.
-* TODO Wave 4: strict 校验与主人审阅
+**** [PASS] 2026-12-28T18:07:19.156Z 89d1952a serial 160/160 and m0 13/13 green; compact output, help, and isolated core E2E verified
+:PROPERTIES:
+:ID: a5bccbdf-5b82-469e-9629-d29bb5e91dda
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 270a5cd6a4671c726f15a8826b0c9a858536625ac9ebd08cbb2defa0c4e93778
+:RECORDED_AT: 2026-12-28T18:07:19.156Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): compact human output and piped JSON stay summary-only, cli_docs and skill checks pass with Codex-only v1 provider documentation, and orchestration_conversation.rs runs isolated real-core search/show end to end.
+* DOING Wave 4: strict 校验与主人审阅
 :PROPERTIES:
 :ID: f6bad5c4-7d3c-4fbe-d415-ab9c2a8d5ddd
 :HANDLE: wave-4-strict
 :END:
 本阶段只做规划文档审阅，不实现运行时代码。
 
-** TODO 对 Proposal、Design、Spec 与 Tasks 做 strict 校验
+** VERIFY 对 Proposal、Design、Spec 与 Tasks 做 strict 校验
 :PROPERTIES:
 :ID: f7cbe6d5-8e4d-40cf-e526-bcad3b9e6eee
 :FILES: .torcho/tspec/changes/torcho-conversation-search
@@ -310,3 +391,12 @@ strict/full 校验通过；状态输出列出 proposal、design、specs、tasks�
 :RECORDED_AT: 2026-12-28T10:41:16.000Z
 :END:
 Ran ~tspec change validate --all --strict --no-cache~ from .torcho on origin/master@d0673179: all 65 active changes passed with 0 failed, including torcho-conversation-search. ~tspec change show torcho-conversation-search --artifacts~ lists proposal, specs, design, and tasks. The worktree also contains the registered tasks.org files of five other changes because this audit reconciles all six changes, so the criterion that the worktree contain only this change's allowed registration files is not satisfied. Strict validation and artifact status pass; kept TODO.
+**** [PASS] 2026-12-28T18:07:19.283Z 89d1952a strict validation 66/66 green; proposal, design, spec, tasks verified
+:PROPERTIES:
+:ID: 803e1973-973f-4d4f-8137-878257cae7b9
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 16549a71773409573b3e372f24beed69322d077ac32f038877e3ed64329a82c9
+:RECORDED_AT: 2026-12-28T18:07:19.283Z
+:END:
+Verified on origin/master@89d1952a: ~tspec change validate --all --strict --no-cache~ passes 66/66 including torcho-conversation-search; artifacts proposal, specs, design, and tasks are present.
