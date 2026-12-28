@@ -89,11 +89,7 @@ pub fn guard_verifier_signoff(
 ) -> Result<(), RpcError> {
     let signer = signer_agent_uuid.trim();
     if signer.is_empty() || signer_run_id.trim().is_empty() {
-        return Err(RpcError::new(
-            crate::orchestration::session_root::KIND_IDENTITY_UNVERIFIED,
-            "verification signoff requires a proven authenticated identity",
-            "sign from an authenticated verifier or authorized upstream session",
-        ));
+        return Err(RpcError::invalid_params("verification signoff requires a nonempty signer principal and Run"));
     }
     check_clean(dirty)?;
     if signer == bound.driver_agent_uuid.trim() || bound.writer_agent_uuids.contains(signer) {
@@ -147,6 +143,9 @@ impl VerifierSignoffBinding {
         dirty: &[String],
         upstream_authorized: bool,
     ) -> Result<(), RpcError> {
+        if signer_agent_uuid.trim().is_empty() || signer_run_id.trim().is_empty() {
+            return Err(RpcError::invalid_params("verification signoff requires a nonempty signer principal and Run"));
+        }
         let Some(snapshot) = snapshot_sha256.map(str::trim).filter(|value| !value.is_empty()) else {
             return Err(RpcError::new(
                 crate::orchestration::verifier_assignment::KIND_SNAPSHOT_MISMATCH,
@@ -210,7 +209,6 @@ pub async fn worktree_dirty_async(worktree: &str) -> Result<Vec<String>, RpcErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestration::session_root::KIND_IDENTITY_UNVERIFIED;
     use std::process::Command;
 
     fn scratch(tag: &str) -> std::path::PathBuf {
@@ -297,13 +295,50 @@ mod tests {
         );
         assert_eq!(
             guard_verifier_signoff("", "exec-run", Some("architect"), &[], &bound).unwrap_err().kind,
-            KIND_IDENTITY_UNVERIFIED
+            "invalid_params"
+        );
+        assert_eq!(
+            guard_verifier_signoff("   ", "exec-run", Some("architect"), &[], &bound).unwrap_err().kind,
+            "invalid_params"
+        );
+        assert_eq!(
+            guard_verifier_signoff("upstream", "  ", Some("architect"), &[], &bound).unwrap_err().kind,
+            "invalid_params"
         );
         assert_eq!(
             guard_verifier_signoff("upstream", "exec-run", Some("architect"), &[" M x".into()], &bound)
                 .unwrap_err()
                 .kind,
             KIND_DIRTY_WORKTREE
+        );
+    }
+
+    #[test]
+    fn verifier_signoff_binding_requires_identity_before_snapshot() {
+        let binding = VerifierSignoffBinding {
+            verify_run_id: "verify-run".into(),
+            verify_agent_uuid: "verify-agent".into(),
+            execution_run_id: "exec-run".into(),
+            driver_agent_uuid: "driver".into(),
+            writer_agent_uuids: BTreeSet::new(),
+            snapshot_sha256: "a".repeat(64),
+        };
+
+        assert_eq!(
+            binding.verify("", "verify-run", Some("verifier"), None, &[], false).unwrap_err().kind,
+            "invalid_params"
+        );
+        assert_eq!(
+            binding.verify("   ", "verify-run", Some("verifier"), None, &[], false).unwrap_err().kind,
+            "invalid_params"
+        );
+        assert_eq!(
+            binding.verify("verify-agent", "  ", Some("verifier"), Some(&"a".repeat(64)), &[], false).unwrap_err().kind,
+            "invalid_params"
+        );
+        assert_eq!(
+            binding.verify("verify-agent", "verify-run", Some("verifier"), None, &[], false).unwrap_err().kind,
+            crate::orchestration::verifier_assignment::KIND_SNAPSHOT_MISMATCH
         );
     }
 

@@ -415,10 +415,10 @@ pub fn validate_assignments(assignments: &VerifierAssignments) -> Result<(), Rpc
                 "stop startup in recovery barrier and inspect core-state.json",
             ));
         }
-        if assignment.is_active() && verify_runs.insert(&assignment.verify_run_id, key).is_some() {
+        if verify_runs.insert(&assignment.verify_run_id, key).is_some() {
             return Err(RpcError::new(
                 "recovery_required",
-                format!("verify Run {} is bound to multiple active assignments", assignment.verify_run_id),
+                format!("verify Run {} is bound to multiple assignments", assignment.verify_run_id),
                 "stop startup in recovery barrier and inspect core-state.json",
             ));
         }
@@ -519,6 +519,44 @@ mod tests {
         map.insert(row.assignment_key.clone(), row);
         map.insert(second.assignment_key.clone(), second);
         assert_eq!(validate_assignments(&map).unwrap_err().kind, "recovery_required");
+    }
+
+    #[test]
+    fn assignment_validation_rejects_reusing_closed_verify_runs_but_allows_replacement_identities() {
+        let mut closed = assignment();
+        closed.closed_ms = Some(20);
+        closed.close_reason = Some("reassigned".into());
+        let reuse_verify = VerifierAssignment::new(
+            "snap:change:verify",
+            &"a".repeat(64),
+            "openspec:change:task",
+            "exec-run-2",
+            "verify-run",
+            "verify-agent-2",
+            "verify-node-2",
+            vec!["criterion-a".into(), "criterion-b".into()],
+            11,
+        )
+        .unwrap();
+        let mut map = VerifierAssignments::from([(closed.assignment_key.clone(), closed.clone())]);
+        map.insert(reuse_verify.assignment_key.clone(), reuse_verify);
+        assert_eq!(validate_assignments(&map).unwrap_err().kind, "recovery_required");
+
+        let replacement = VerifierAssignment::new(
+            "snap:change:replacement",
+            &"a".repeat(64),
+            "openspec:change:task",
+            "exec-run",
+            "verify-run-2",
+            "verify-agent-2",
+            "verify-node",
+            vec!["criterion-a".into(), "criterion-b".into()],
+            11,
+        )
+        .unwrap();
+        let mut map = VerifierAssignments::from([(closed.assignment_key.clone(), closed)]);
+        map.insert(replacement.assignment_key.clone(), replacement);
+        validate_assignments(&map).expect("a replacement may reuse the execution Run and verify Node");
     }
 
     #[test]
