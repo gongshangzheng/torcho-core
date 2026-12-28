@@ -1,0 +1,62 @@
+#+TITLE: Swarm revive, turn-end nudge, and persistent stall cadence
+#+LANGUAGE: en
+
+* Why
+
+Two Alma swarm mechanisms carry most of the coordination value that
+torcho-core still lacks. A stopped worker that receives an explicit mention
+can be revived from its pending posts, and a worker whose turn ends without
+a post can be nudged once. Alma also keeps a per-swarm stall cadence with
+quiet and repeat clocks and a bounded alert count. Torcho-core already has
+typed member states, an ordered single writer, terminal delivery results,
+role-gated operations, and stateless stall classification with typed
+~StallReason~ and a suggested target. This change adopts the two mechanisms
+inside that authority model.
+
+* What Changes
+
+- Add an explicit pending-post revive for ~stopped~ workers with unread
+  mentions. The revive is a coordinator-gated action. It never targets
+  ~killed~ members or tombstoned names, and it records the delivery outcome
+  and the resulting declared member state.
+- Add a turn-end nudge for a worker whose observed turn ends without a post
+  since its wake. Each wake produces at most one nudge, and the nudge
+  result is recorded with the same typed delivery outcomes as other wakes.
+- Persist per-board stall-monitor cadence state (~quiet_since_ms~,
+  ~last_alert_ms~, ~alert_count~) in ~orchestration/swarm.json~. The default
+  policy matches Alma: 3 minutes quiet, 10 minutes between repeats, at most
+  3 alerts. The policy is configurable and validated at the boundary.
+- Keep terminal probing read-only. A probe may report an observed status,
+  and it never rewrites the declared roster state or triggers a revive.
+- Reuse the existing ~StallReason~ and ~suggested_target~ diagnostics from
+  ~orchestration/swarm/monitor.rs~ as the only stall verdict source.
+
+* Non-Goals
+
+- No automatic revive from polling or from a terminal probe.
+- No resurrection of ~killed~ members or reuse of a tombstoned name.
+- No new daemon, timer loop, or second state file.
+- No changes to mention extraction, wake-target resolution, role tables, or
+  the one-shot read-only monitor contract.
+
+* Capabilities
+
+** Modified Capabilities
+
+- ~orchestration/swarm~: pending-post revive, turn-end nudge, and persistent
+  stall-monitor cadence.
+
+* Impact
+
+Affected code: ~crates/herdr-core/src/orchestration/swarm.rs~,
+~crates/herdr-core/src/orchestration/swarm/monitor.rs~,
+~crates/herdr-core/src/api/orchestration/swarm.rs~,
+~crates/herdr-core/src/api/types/orchestration/swarm.rs~, the swarm skill
+manual, and the generated OpenRPC schema. The swarm snapshot gains optional
+monitor cadence and revive/nudge records. Existing read-only monitor output
+keeps its meaning.
+
+* Open Questions
+
+None. Default cadence values follow Alma. Operators may override them per
+call, and invalid values fail closed.
