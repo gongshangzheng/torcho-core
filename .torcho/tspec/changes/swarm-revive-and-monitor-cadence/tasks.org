@@ -1,0 +1,63 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Implement revive, turn-end nudge, and cadence types
+:PROPERTIES:
+:ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c11
+:HANDLE: implement-revive-nudge-cadence-types
+:FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm/monitor.rs
+:RESOURCES: shared-cargo
+:END:
+Add typed ~MonitorPolicy~, ~MonitorCadence~, ~ReviveRecord~, and
+~NudgeRecord~ with pure selection and cadence transition functions. Reuse
+~StallReason~ and ~suggested_target~.
+** Criteria
+Pure tests cover policy validation, revive eligibility, killed and tombstone
+exclusion, per-wake nudge deduplication, and the cadence transition table.
+
+* TODO Wire coordinator-gated revive and nudge delivery
+:PROPERTIES:
+:ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c12
+:HANDLE: wire-revive-and-nudge-delivery
+:DEPENDS_ON: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c11
+:FILES: crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/api/types/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
+:RESOURCES: shared-cargo
+:END:
+Add coordinator-gated revive and turn-end nudge actions using
+~deliver_targets~ and the ordered writer, recording delivery outcomes without
+rewriting declared state from probes.
+** Criteria
+Isolated CLI and real-terminal tests show a stopped worker revived from a
+pending mention, a killed or tombstoned member refused, a failed revive
+recorded with unchanged state, and one nudge per wake.
+
+* TODO Persist and validate monitor cadence
+:PROPERTIES:
+:ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c13
+:HANDLE: persist-and-validate-monitor-cadence
+:DEPENDS_ON: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c12
+:FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
+:RESOURCES: shared-cargo
+:END:
+Persist ~quiet_since_ms~, ~last_alert_ms~, and ~alert_count~ per board in
+~orchestration/swarm.json~ and advance them only from explicit monitor calls
+after the snapshot commits.
+** Criteria
+Tests show the 3m/10m/3-alert defaults, configurable validated policy, work
+clearing cadence, alert cap, and failed delivery or commit not advancing the
+alert count.
+
+* TODO Sync swarm contract and schema
+:PROPERTIES:
+:ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c14
+:HANDLE: sync-swarm-contract-and-schema
+:DEPENDS_ON: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c13
+:FILES: crates/herdr-core/src/skill/swarm.md,schema/hc.openrpc.json
+:RESOURCES: shared-cargo
+:END:
+Document revive, turn-end nudge, and cadence policy in the swarm skill
+manual and regenerate the OpenRPC schema after the RPC change.
+** Criteria
+Schema, skill, and strict ~tspec change validate~ checks pass.

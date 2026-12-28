@@ -1,0 +1,152 @@
+#+TITLE: Swarm revive, nudge, and cadence design
+#+LANGUAGE: en
+
+* Context
+
+Torcho-core owns swarm rosters, append-only messages, and delivery through
+~crates/herdr-core/src/orchestration/swarm.rs~ and
+~crates/herdr-core/src/api/orchestration/swarm.rs~. Member state is a closed
+enum ~MemberState::{Working, Waiting, Stopped, Killed}~ at
+~swarm.rs:97~. ~Member~ at ~swarm.rs:167~ carries the wait cursor, join
+watermark, and last post sequence. ~Table::set_state~ at ~swarm.rs:527~
+rejects any transition out of ~Killed~ with ~member_killed~ and clears wait
+fields on non-waiting states.
+
+The monitor lives in ~crates/herdr-core/src/orchestration/swarm/monitor.rs~.
+~StallReason~ at ~monitor.rs:16~ is the typed verdict, ~MonitorFacts~ at
+~monitor.rs:65~ carries the unread facts and ~suggested_target~, and
+~inspect~ at ~monitor.rs:117~ is the stateless classifier. The API layer
+probes terminals read-only in ~probe_board~ at
+~api/orchestration/swarm.rs:53~, sends through ~deliver_targets~ at
+~api/orchestration/swarm.rs:98~, and appends at most one coordinator-gated
+reminder in ~swarm_monitor~ at ~api/orchestration/swarm.rs:474~. Role gates
+are ~Operation::SwarmMonitorWake~ and the other swarm operations in
+~crates/herdr-core/src/orchestration/roles.rs:153~.
+
+Alma provides the reference mechanisms. ~core.go:383~ defines ~PendingFor~,
+the unread posts that ring a member. ~core.go:461~ sets ~StallMS~ to 3
+minutes, ~StallRepeatMS~ to 10 minutes, and ~StallMax~ to 3. ~StallTick~ at
+~core.go:483~ resets the alert count on work, clears the quiet clock on
+delivery, and caps alerts. ~NudgeText~ at ~core.go:661~ is the single
+turn-end nudge. ~service.go:510~ sweeps members: ~service.go:577~ nudges a
+worker whose turn ended silent, ~service.go:652~ revives a stopped worker
+from pending posts, and ~service.go:728~ delivers pending posts.
+
+Reference anchors:
+
+- Alma: ~/Volumes/LEGION_PSSD/code/refs/alma/server-go/internal/swarm/core.go~
+  (~PendingFor~ at 383, cadence constants at 461, ~StallTick~ at 483, ~NudgeText~ at 661)
+  and ~/Volumes/LEGION_PSSD/code/refs/alma/server-go/internal/swarm/service.go~
+  (~sweepOne~ at 510, turn-end nudge at 577, ~revive~ at 652, ~deliver~ at 728).
+- Torcho core: ~crates/herdr-core/src/orchestration/swarm.rs~ (~MemberState~
+  at 97, ~Member~ at 167, ~set_state~ at 527),
+  ~crates/herdr-core/src/orchestration/swarm/monitor.rs~ (~StallReason~ at 16,
+  ~MonitorFacts~ at 65, ~inspect~ at 117), and
+  ~crates/herdr-core/src/api/orchestration/swarm.rs~ (~probe_board~ at 53,
+  ~deliver_targets~ at 98, ~swarm_monitor~ at 474).
+
+* Approach
+
+** Pending-post revive
+
+A revive is an explicit coordinator action, exposed as an opt-in flag on
+~swarm.monitor~ and gated by the existing coordinator operation table. It
+selects only members whose declared state is ~Stopped~, whose role is
+~worker~, and whose unread mention set computed from the existing message
+records is nonempty. The selection reuses ~unread_for~ semantics: messages
+after the member's unread cursor that name the member or ~@all~, excluding
+the member's own posts.
+
+A revive attempt delivers the unread notices through ~deliver_targets~ and
+records a ~ReviveRecord~ with the board, member, first unread sequence,
+delivery status and typed reason, and timestamp. Only an acknowledged
+delivery transitions the declared state from ~Stopped~ to ~Working~ through
+~set_state~. A failed or unacknowledged delivery records the attempt and
+leaves the declared state ~Stopped~. The probe result never changes the
+declared state, so a terminal that looks alive or dead cannot rewrite the
+roster.
+
+~Killed~ members are excluded before any delivery attempt, and a name in
+~removed_members~ is tombstoned and excluded as well. The ~member_killed~
+guard in ~set_state~ remains the final barrier. Revive attempts for the
+same member are rate-limited by a recorded timestamp, with a default of 2
+minutes matching Alma ~service.go:658~; the limit is validated policy.
+
+** Turn-end nudge
+
+The nudge applies when a ~stopped~ worker with unread mentions has an
+observed turn end and has posted nothing since the sequence that woke it.
+The wake sequence is the member's recorded wake watermark,
+compared with ~last_post_seq~. One wake yields at most one nudge, tracked by
+a persisted ~nudged_wake_seq~ on the member so a restarted daemon does not
+repeat it. The nudge is sent through the same ~deliver_targets~ path and
+recorded as a ~NudgeRecord~ with the wake sequence, delivery status and
+typed reason. A failed delivery is recorded and never retried
+automatically.
+
+The nudge targets only the single worker. It does not mark the member done,
+change its declared state, or create a new board message. Coordinator
+members, ~Killed~ members, and members whose last post sequence is past the
+wake sequence are excluded.
+
+** Persistent stall cadence
+
+Each board gains an optional ~MonitorCadence~ record in the existing swarm
+snapshot. The record holds ~quiet_since_ms~, ~last_alert_ms~, and
+~alert_count~. The policy type ~MonitorPolicy~ carries ~quiet_ms~,
+~repeat_ms~, and ~max_alerts~ with defaults ~180000~, ~600000~, and ~3~.
+Policy values are validated once at the API boundary and passed typed into
+the deciding code. Invalid or negative values fail with ~invalid_params~.
+
+One cadence step consumes the existing ~inspect~ verdict:
+
+- An empty roster, a terminal board, or any ~ActiveMembers~ verdict clears
+  ~quiet_since_ms~ and resets ~alert_count~ to zero.
+- A ~UnreadMention~ or ~IdleTimeout~ verdict with a ~suggested_target~
+  starts ~quiet_since_ms~ when absent.
+- An alert is eligible when ~now - quiet_since_ms >= quiet_ms~, the repeat
+  interval has elapsed since ~last_alert_ms~, and ~alert_count < max_alerts~.
+- An eligible alert with ~--wake~ appends one reminder to the single
+  suggested target, then records ~last_alert_ms~ and increments
+  ~alert_count~ only after the snapshot commits.
+- A read-only monitor call updates the cadence facts only through an explicit
+  coordinator-gated cadence invocation; read-only inspection without that
+  opt-in writes nothing. The cadence state change is persisted through the
+  ordered writer like every other swarm mutation.
+
+The cadence state lives on the board record next to the members and
+messages. There is no second file and no background timer; callers drive
+cadence through explicit monitor invocations. The existing ~StallReason~,
+~suggested_target~, and ~MonitorFacts~ fields remain the diagnostics source.
+
+* Architecture & Module Breakdown
+
+- ~orchestration/swarm.rs~: typed ~MonitorPolicy~, ~MonitorCadence~,
+  ~ReviveRecord~, and ~NudgeRecord~; pure selection and cadence transition
+  functions with no IO.
+- ~orchestration/swarm/monitor.rs~: unchanged verdict source; cadence
+  consumes ~inspect~ output.
+- ~api/orchestration/swarm.rs~: coordinator-gated revive and nudge actions,
+  typed delivery, ordered-writer commit, and result recording.
+- ~api/types/orchestration/swarm.rs~: additive result and parameter fields;
+  schema regenerated after the RPC change.
+- ~skill/swarm.md~: command contract and examples.
+
+* Risks & Boundaries
+
+Persisted cadence can suppress a reminder after a restart until the repeat
+interval elapses; this matches the persistent alert cap and is intended.
+A failed delivery is recorded without automatic retry, so the operator sees
+the typed reason. Revive rate limiting avoids a start loop while still
+allowing an explicit retry after the interval. All new mutations remain
+serialized by the existing core lock and ordered writer, and every new
+action is coordinator-gated.
+
+* Validation
+
+Pure unit tests cover policy validation, revive eligibility, tombstone and
+~Killed~ exclusion, nudge deduplication per wake, and the cadence transition
+table. Isolated CLI and real-terminal integration tests cover a stopped
+worker revived from a pending mention, a probe that leaves the roster
+unchanged, a failed revive recorded without state change, a single turn-end
+nudge, and the 3-alert cap. ~tspec change validate~ runs from ~.torcho~.

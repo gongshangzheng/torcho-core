@@ -1,0 +1,89 @@
+#+TITLE: Swarm revive and monitor cadence delta
+#+LANGUAGE: en
+
+* ADDED Requirements
+
+** Requirement: Explicit pending-post revive
+A coordinator SHALL be able to request a revive of a ~stopped~ worker with
+unread mentions. The revive SHALL select pending posts from the existing
+message records, deliver their notices through the core terminal send path,
+and record the delivery outcome and any resulting declared state change.
+The operation SHALL be coordinator-gated and SHALL NOT run automatically from
+a terminal probe.
+
+*** Scenario: Stopped worker revives from pending mentions
+- *WHEN* a coordinator requests a revive for a ~stopped~ worker whose unread
+  mention set is nonempty and whose terminal acknowledges delivery
+- *THEN* the unread notices are delivered, a revive record is persisted with
+  the delivery outcome, and the declared state becomes ~working~
+
+*** Scenario: Probe never rewrites declared state
+- *WHEN* terminal probing observes a live or dead terminal for a member
+- *THEN* the probe result is reported read-only and the persisted roster
+  state is unchanged
+
+** Requirement: Revive preserves terminal and tombstone guards
+A revive SHALL NOT target a ~killed~ member or a tombstoned name. A failed
+or unacknowledged delivery SHALL be recorded without changing the declared
+~stopped~ state, and repeated revive attempts for one member SHALL be
+rate-limited by a validated policy.
+
+*** Scenario: Killed member is never resurrected
+- *WHEN* a revive is requested for a ~killed~ member or a name in
+  ~removed_members~
+- *THEN* the request fails with ~member_killed~ and no delivery is attempted
+
+*** Scenario: Failed revive leaves stopped state
+- *WHEN* the target terminal is unreachable or does not acknowledge delivery
+- *THEN* a revive record carries the typed undelivered reason and the
+  declared state remains ~stopped~
+
+** Requirement: Turn-end nudge is recorded once per wake
+When a ~stopped~ worker with unread mentions has a turn end without a post
+since its wake sequence, core SHALL send at most one nudge for that wake and
+record the delivery outcome. A restart SHALL NOT repeat the nudge for the
+same wake sequence. A failed delivery SHALL be recorded and SHALL NOT retry
+automatically.
+
+*** Scenario: Silent turn is nudged once
+- *WHEN* a worker is woken at sequence ~n~, its turn ends, and it has no post
+  after ~n~
+- *THEN* one nudge is delivered and a nudge record names the wake sequence
+
+*** Scenario: Duplicate turn observation does not repeat the nudge
+- *WHEN* the same turn end is observed again or the daemon restarts before
+  the next wake
+- *THEN* no second nudge is sent for that wake sequence
+
+** Requirement: Persistent stall-monitor cadence
+Each board SHALL persist monitor cadence state with ~quiet_since_ms~,
+~last_alert_ms~, and ~alert_count~ in the existing swarm snapshot. The
+policy SHALL default to 3 minutes quiet, 10 minutes between repeats, and at
+most 3 alerts, and SHALL be validated at the API boundary.
+
+*** Scenario: Quiet clock starts and alert is capped
+- *WHEN* a board remains on an actionable stall verdict across explicit
+  monitor calls
+- *THEN* ~quiet_since_ms~ is set once, an eligible alert records
+  ~last_alert_ms~ and increments ~alert_count~, and no alert is emitted past
+  the configured cap
+
+*** Scenario: Work clears the cadence
+- *WHEN* monitor observes active members, an empty roster, or no actionable
+  stall verdict
+- *THEN* ~quiet_since_ms~ is cleared and ~alert_count~ is reset to zero
+
+*** Scenario: Failed delivery does not advance alert cadence
+- *WHEN* a cadence alert's delivery or snapshot commit fails
+- *THEN* the failure is recorded and ~last_alert_ms~ and ~alert_count~ are
+  not advanced by that attempt
+
+** Requirement: Cadence consumes existing stall diagnostics and is gated
+Cadence SHALL consume the existing typed ~StallReason~ and
+~suggested_target~ from ~orchestration/swarm/monitor.rs~. Cadence SHALL
+advance only through an explicit coordinator-gated monitor invocation; a
+read-only inspection SHALL write nothing.
+
+*** Scenario: Read-only monitor leaves cadence unchanged
+- *WHEN* a caller runs ~swarm.monitor~ without the cadence opt-in
+- *THEN* the report is returned and no cadence field is written
