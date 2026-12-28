@@ -101,6 +101,15 @@ Added three unmocked live-RPC tests in crates/herdr-core/tests/runtime_node_grap
 :END:
 Inspected core_sm_api.rs and launch.rs: core_sm_api handles group.*/decision.* without NodeRow creation or edge emission, and launch_batch_item only binds/launches existing nodes. Added three unmocked live-RPC tests in crates/herdr-core/tests/runtime_node_graph.rs: core_sm_group_and_decision_rpcs_do_not_create_runtime_edges; write_scope_request_decision_node_gets_spawned_edge_and_node_graph_visibility (v6, spawned edge, node.graph, idempotent replay); and cmd_dispatch_launch_emits_spawned_edge_from_authenticated_parent (authenticated planner capability -> batch.dispatch command node). Fixed a real missing edge in crates/herdr-core/src/orchestration/core_store/shared_scope.rs: write-scope decision nodes now emit a spawned edge from the requester node after both nodes are inserted, with origin write_scope_request:{request_id}. Serial tests passed: runtime_node_graph 12/12, shared_scope unit tests 3/3; git diff --check clean. Kept partial because independent verifier review is still required, handoff successor spawned-edge semantics remain to be decided, and this worker does not self-accept DONE.
 
+*** [PARTIAL] 2026-12-28T10:41:31.000Z Graph invariants and typed edge emission verified; missing/ambiguous RPC refusal and text-claim coverage open
+:PROPERTIES:
+:ID: 8b06bb78-2df1-4161-81fd-77d2853ba19a
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: 38cc01b49deae0c97c35375789105fa62891ddd1fbf8a1eb560217285176e139
+:RECORDED_AT: 2026-12-28T10:41:31.000Z
+:END:
+Audited 903a29f3, 67ff054a, 4b801ec0, and d0673179 on origin/master@d0673179. runtime_node_graph 15/15, core_store::tests 50/50, m0 13/13, cli_docs 3/3, and skill 25/25 cover v6 edge persistence and reload, format and corrupt-edge fail-closed load, graph invariants, caller resolution, client edge-field rejection, caller-spawned edges, and DependsOn/Verifies/RetryOf/Supersedes/HandedOffTo derivation through real RPC paths. Missing RPC-level zero-side-effect refusal for an unknown or ambiguous caller, a text/title/summary no-edge assertion, and Core-restart persistence of RPC-created edges have no recorded test.
 * TODO Implement --cmd command Node execution, output capture, timeout and cancellation
 :PROPERTIES:
 :ID: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
@@ -149,6 +158,15 @@ Committed the runtime-node-graph cmd timeout/cancel/cwd/env tests and minimal re
 :END:
 Committed the runtime-node-graph cmd timeout/cancel/cwd/env tests and minimal redaction fixes as 67ff054a (parent d7934d2a). Post-commit checks: strict no-cache change validation reports valid, git diff --check is clean, and serial Cargo tests remain runtime_node_graph 15/15, m0 13/13, cli_docs 3/3, skill 25/25, brand_surface 6/6, orchestration_unified_state 4/4, lib batch::tests 8/8, batch_finish 1/1, batch_read 14/14. cargo clippy -p herdr-core --lib --test runtime_node_graph -D warnings fails on 54 pre-existing lints in unrelated files (for example platform/sandbox.rs needless_return and EnforcementState large_enum_variant) under the installed Rust 1.95 toolchain; no clippy diagnostic pointed at the files changed here. Still PARTIAL: independent verifier review and cancel-before-process-start coverage remain open; not self-accepted DONE.
 
+*** [PARTIAL] 2026-12-28T10:41:32.000Z Cmd capture, timeout, cancel, and cwd/env verified; cancel-before-start scenario remains untested
+:PROPERTIES:
+:ID: e1eb2405-5d96-40e8-872e-8729e604eae3
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: c511598d0d967277be8d96789a740133180afeaa6386c4460960cbd6b6365466
+:RECORDED_AT: 2026-12-28T10:41:32.000Z
+:END:
+Audited 67ff054a, 4b801ec0, and d0673179 on origin/master@d0673179. runtime_node_graph 15/15 covers separated bounded redacted stdout/stderr capture, timeout settlement, Run cancel with first-terminal-observation priority, repeated kill idempotency, cwd and env overrides, env privacy, and invalid-request zero side effects; m0 13/13, cli_docs 3/3, and skill 25/25 cover schema and docs. The explicit Cancel-before-process-start-leaves-no-child scenario remains untested, and shell-reuse behavior is not asserted.
 * TODO Expose runtime graph, command view and cancel in RPC, CLI, manuals and schema
 :PROPERTIES:
 :ID: 2583492e-58c3-4f23-a3ae-756cf791ce54
@@ -188,6 +206,15 @@ Recorder: rng-slice2-verifier. Inspected 8f3b8ff5 and 7a3d62c0 merged into origi
 :END:
 Updated crates/herdr-core/src/skill/supervision.md (torcho get --graph [<node>] via read-only node.graph, format_version = 6), crates/herdr-core/src/skill/admission-and-graph.md (node.graph + torcho get --graph scoping/omitted-edge counts, v6), crates/herdr-core/src/skill/swarm.md (v6), and skills/torcho/SKILL.md (torcho get --graph [<node>], node.graph). Added matching pinned assertions in crates/herdr-core/tests/skill.rs, cli_docs.rs (get --graph flag and examples), and brand_surface.rs, while keeping torcho graph absent. Serial tests passed: skill 25/25, brand_surface 6/6, cli_docs 3/3, m0 13/13. Prior installed 418c0325 smoke on ~/.local/bin/torcho 0.1.23 and hc 0.1.23 confirmed v6 core-state.json, node.graph RPC, RPC_OK cmd dispatch, and torcho get --graph CLI output. Kept partial because prerequisite 4e19e209 timeout/cancel tests, the separate graph-vs-log permission and 235 Core mapping checks, and independent verifier review remain open; this worker does not self-accept DONE.
 
+*** [PARTIAL] 2026-12-28T10:41:33.000Z node.graph, CLI, manuals, and schema verified; graph-vs-log permission and 235 mapping checks open
+:PROPERTIES:
+:ID: d76de2ae-fa60-42ad-b252-818f8cdbe0c4
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 4db88f12b7aad7423dd7eaffefca6d9dea9cb71424a46a1569f0cd5c942ff42d
+:RECORDED_AT: 2026-12-28T10:41:33.000Z
+:END:
+Audited 903a29f3, 67ff054a, 4b801ec0, and d0673179 on origin/master@d0673179. runtime_node_graph 15/15, m0 13/13, cli_docs 3/3, and skill 25/25 cover node.graph authorization and scoping, complete endpoints, stable ordering, read-only fields, CLI get --graph parity, manuals, and regenerated OpenRPC schema. A separate graph-versus-log permission acceptance test and an explicit 235 Core unique-entry mapping check remain absent from the recorded evidence.
 * TODO Verify runtime graph, metadata and --cmd end to end in isolated sessions
 :PROPERTIES:
 :ID: 27bfb3bb-c792-4038-bbf9-657249efc418
@@ -209,3 +236,12 @@ Updated crates/herdr-core/src/skill/supervision.md (torcho get --graph [<node>] 
 :RECORDED_AT: 2026-12-27T08:22:55.567Z
 :END:
 Verified installed 418c0325 binaries (~/.local/bin/torcho 0.1.23, ~/.local/bin/hc 0.1.23, torcho get --help shows --graph, source FORMAT_VERSION = 6) in isolated scratch roots: scratch core-state.json created with format_version 6 and edges [], batch --cmd dispatch completed exit 0 with stdout_summary RPC_OK, raw node.graph RPC returned the command node (node_kind command, state completed, termination_reason succeeded), and torcho get <node_uuid> --graph returned the same graph plus selected_node_uuid. Scratch directories /var/tmp/torcho-v6-smoke-XhxpID and /var/tmp/torcho-v6-rpc-smoke-njxmcxa9 were stopped and removed; live ~/.local/state/herdr-core was not mutated. In this change runtime_node_graph 9/9 passed live RPC tests covering DependsOn/Verifies/RetryOf/Supersedes through batch.dispatch/run.delegate/run_retarget. Remaining for 27bfb3bb acceptance: complete six-node matrix, full manual/schema parity, and explicit running/after/restart authorization-slice and reuse-worktree-view coverage; live legacy v4 state warning is read-only and untouched.
+*** [PARTIAL] 2026-12-28T10:41:34.000Z Runtime Core/PTY integration verified; installed six-node and restart matrix remains open
+:PROPERTIES:
+:ID: f0335dde-046b-4e4c-a152-d2f379295516
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: e485eb7c635b1902b9125437fbaf11260d74333faa57223fa971cd14e3eda623
+:RECORDED_AT: 2026-12-28T10:41:34.000Z
+:END:
+Audited 903a29f3, 67ff054a, 4b801ec0, and d0673179 on origin/master@d0673179. runtime_node_graph 15/15 exercises isolated real Core/PTY sessions for metadata, graph slices, edges, and command results; m0 13/13, cli_docs 3/3, and skill 25/25 cover schema and manual consistency. Installed-binary evidence still does not cover the complete six-node and restart authorization-slice matrix, worktree-view collection, and private-path absence across restart.
