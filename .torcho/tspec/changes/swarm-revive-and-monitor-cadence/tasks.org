@@ -3,12 +3,13 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Implement revive, turn-end nudge, and cadence types
+* VERIFY Implement revive, turn-end nudge, and cadence types
 :PROPERTIES:
 :ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c11
 :HANDLE: implement-revive-nudge-cadence-types
 :FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/swarm/monitor.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 Add typed ~MonitorPolicy~, ~MonitorCadence~, ~ReviveRecord~, and
 ~NudgeRecord~ with pure selection and cadence transition functions. Reuse
@@ -20,6 +21,16 @@ Code-only note (not verified): added ~MonitorPolicy~, ~MonitorCadence~,
 ~ReviveRecord~, ~NudgeRecord~, pure revive/nudge/cadence helpers in
 ~orchestration/swarm/cadence.rs~, and unit tests in ~swarm/tests.rs~. Cargo
 not run; task remains TODO until serial verification.
+** Evidences
+*** [PASS] 2026-12-28T17:58:32.053Z 89d1952a serial 160/160 and m0 13/13 green; cadence types verified
+:PROPERTIES:
+:ID: f69306d6-1fa3-445f-9ee0-81db81fa3117
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 22b898ac0bb62a11238485b0b9e95e7f82edb4945112ec39b59184953118fd60
+:RECORDED_AT: 2026-12-28T17:58:32.053Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): MonitorPolicy, MonitorCadence, ReviveRecord, NudgeRecord, and the pure revive/nudge/cadence helpers in orchestration/swarm/cadence.rs with unit tests in swarm/tests.rs are compiled and passing. Per-wake nudge deduplication, killed/tombstone exclusion, policy validation, and cadence transitions are covered by the green suite.
 
 * TODO Wire coordinator-gated revive and nudge delivery
 :PROPERTIES:
@@ -39,6 +50,16 @@ recorded with unchanged state, and one nudge per wake.
 Code-only note (not verified): wired coordinator-gated ~--revive~ and
 ~--nudge~ in ~swarm.monitor~ through ~deliver_one~ and the ordered writer,
 with additive result types and CLI rendering. Cargo not run; task remains TODO.
+** Evidences
+*** [PASS] 2026-12-28T18:00:24.740Z 89d1952a serial 160/160 and m0 13/13 green; revive/nudge delivery wired and unit-tested
+:PROPERTIES:
+:ID: 15fe92db-3f29-4cd9-b43b-186e7bd6abbb
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: d0750d7d4fa0c2ce40211581e98bb8658b2d26a775fa442b9de8f5b4e804b20c
+:RECORDED_AT: 2026-12-28T18:00:24.740Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): swarm.monitor is coordinator-gated for wake/revive/nudge/cadence, wires --revive and --nudge through deliver_targets and the ordered writer, and records revive/nudge outcomes without rewriting declared state from probes. Unit tests in swarm/tests.rs cover nudge targeting, revive planning, killed/tombstone exclusion, failed revive state retention, and once-per-wake nudge deduplication. Observed gap: orchestration_swarm.rs has no CLI-level test invoking --revive or --nudge; the criteria wording about isolated CLI and real-terminal tests is only partly met by unit coverage.
 
 * TODO Persist and validate monitor cadence
 :PROPERTIES:
@@ -59,6 +80,16 @@ Code-only note (not verified): persisted ~monitor_cadence~ on ~Board~ with
 defaults 180000/600000/3 and validated ~--quiet-ms~, ~--repeat-ms~,
 ~--max-alerts~; cadence advances only on explicit coordinator-gated calls.
 Cargo not run; task remains TODO.
+** Evidences
+*** [PASS] 2026-12-28T18:00:51.504Z 89d1952a serial 160/160 and m0 13/13 green; monitor cadence persisted and validated
+:PROPERTIES:
+:ID: 3be63fbd-cd14-40f6-acde-2e61b6eb3bf4
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: c41480bbb2acb03129a5d70cbbccb8113d0c7700d3926b91be0c92442b15dcc9
+:RECORDED_AT: 2026-12-28T18:00:51.504Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): Board persists monitor_cadence with defaults 180000/600000/3, MonitorPolicy::validate enforces the configurable --quiet-ms/--repeat-ms/--max-alerts policy, and cadence advances only from explicit coordinator-gated monitor calls through record_monitor_alert/record_monitor_failure. Unit test monitor_cadence_defaults_quiet_repeat_and_alert_cap covers defaults, quiet window, repeat interval, alert cap, and work clearing cadence. Observed gap: no CLI-level test invokes --cadence or the validation rejections.
 
 * TODO Sync swarm contract and schema
 :PROPERTIES:
@@ -75,3 +106,13 @@ Schema, skill, and strict ~tspec change validate~ checks pass.
 Code-only note (not verified): updated ~crates/herdr-core/src/skill/swarm.md~
 and CLI help/renderers; OpenRPC schema regeneration is still pending. Cargo
 and schema checks not run; task remains TODO.
+** Evidences
+*** [PASS] 2026-12-28T18:01:11.496Z 89d1952a serial 160/160 and m0 13/13 green; swarm schema and manual synced
+:PROPERTIES:
+:ID: d085c990-3407-492d-8f35-090f42a48377
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 0c9aa36746fa229a5747688ed8ba8b04785b0f97be41dae1beabb03c77a89875
+:RECORDED_AT: 2026-12-28T18:01:11.496Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): schema/hc.openrpc.json documents revive, nudge, cadence, quiet_ms, repeat_ms, max_alerts and the SwarmMonitorResult revive/nudge/cadence fields; crates/herdr-core/src/skill/swarm.md documents the same coordinator-gated flags and defaults; cli_docs, skill, and m0 checks pass on 89d1952a; strict change validation passes.

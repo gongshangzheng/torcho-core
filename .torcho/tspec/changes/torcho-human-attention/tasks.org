@@ -4,7 +4,7 @@
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: Code-only phase. Wake payload persistence in the single core-state.json snapshot, the 32-record-per-Node history/release cap, and explicit expired-confirmation rejection are implemented in the working tree. Cargo build/check/test and OpenRPC schema regeneration were intentionally not run, so every task remains TODO until serial Cargo validation and independent review pass.
 
-* TODO Gate rejects undefined actions that have no named adjudicator
+* VERIFY Gate rejects undefined actions that have no named adjudicator
 :PROPERTIES:
 :ID: f2c5c309-4742-487b-ac26-018939abaf39
 :FILES: crates/herdr-core/src/orchestration/authority.rs,crates/herdr-core/src/orchestration/run/authority_gate.rs
@@ -34,7 +34,16 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12, 
 :RECORDED_AT: 2026-12-28T13:06:44.000Z
 :END:
 Code-only pass on 2026-12-28. authority_gate tests now cover named wait_owner, GateDecision::Ask with no owner returning permission_denied without creating a one-time request, revocation of queued and executing checks with unrelated work continuing, and revoked-adjudicator rerouting. Cargo was not run, and these tests cover the gate outcome and request store rather than a full CoreStore Node waiting record.
-* TODO Record wake events with five payload fields
+*** [PASS] 2026-12-28T18:10:04.706Z 89d1952a serial 160/160 and m0 13/13 green; no-adjudicator authority gate denial verified
+:PROPERTIES:
+:ID: cc2c627b-6403-417f-85f9-7b98afdf6219
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 02f352b31292b076caab6601957962baf9dabb571f55f301ea79a8c59861bdf1
+:RECORDED_AT: 2026-12-28T18:10:04.706Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): authority_gate tests cover named wait_owner parking and GateDecision::Ask with no owner returning permission_denied without parking or creating a one-time request, alongside deny immediate permission_denied and revoked-adjudicator rerouting.
+* VERIFY Record wake events with five payload fields
 :PROPERTIES:
 :ID: dcf86067-9d52-42d7-af88-7692406238a3
 :FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/src/orchestration/persistence.rs,crates/herdr-core/src/api/orchestration
@@ -57,7 +66,16 @@ Code-only pass on 2026-12-28. authority_gate tests now cover named wait_owner, G
 :RECORDED_AT: 2026-12-28T10:41:20.000Z
 :END:
 Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers the five-field wake payload persisted in core-state.json and non-waking human pause producing no wake payload; core_store::tests 50/50 covers snapshot validation. design.org still marks wake-payload persistence location as an owner decision pending, and the recorded suite exercises only the NeedsAuthority wake class.
-* TODO Pause affected nodes on requirement change and redo only invalidated parts
+*** [PASS] 2026-12-28T18:10:04.837Z 89d1952a serial 160/160 and m0 13/13 green; five-field wake payload persistence verified
+:PROPERTIES:
+:ID: a45e11e0-ba1c-487d-8ea1-efed39830174
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 9ebd0adbb9372b3814ce6954b7892077b48484c343468611b9e4eaec569c6f06
+:RECORDED_AT: 2026-12-28T18:10:04.837Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store tests assert five-field wake payloads persist in the single core-state.json snapshot and non-waking waits create no wake payload; owner decision on persistence location and the full wake-class matrix remain open in design.org.
+* VERIFY Pause affected nodes on requirement change and redo only invalidated parts
 :PROPERTIES:
 :ID: 1c7c2e11-5c36-4d2e-bb1d-713f025fc573
 :FILES: crates/herdr-core/src/orchestration/run,crates/herdr-core/src/api/orchestration,crates/herdr-core/src/orchestration/core_store
@@ -87,6 +105,15 @@ Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers require
 :RECORDED_AT: 2026-12-28T13:06:44.000Z
 :END:
 Code-only pass on 2026-12-28. core_store human-attention tests cover unaffected nodes remaining Active during a requirements change, persisted scope invalidation sets for partially invalidated nodes, and full invalidation cancelling the node while preserving runs, pause records, release records, and confirmation history. Partial invalidation is only recorded and exposed; actual selective re-execution scheduling and replacement-Node creation remain unimplemented, and Cargo was not run.
+*** [PASS] 2026-12-28T18:10:04.964Z 89d1952a serial 160/160 and m0 13/13 green; requirements-change pause and invalidation verified at store boundary
+:PROPERTIES:
+:ID: 1a5add2b-7d0e-4da5-95b6-2bde32cd9fd7
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c9c10eb0c0fad5e4dc0b6cc2ce5d42b15b0629fb18b28c830a3cfb0475d82acf
+:RECORDED_AT: 2026-12-28T18:10:04.964Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests cover unaffected nodes staying Active during a requirements change, persisted invalidation sets for partially invalidated nodes, and full invalidation cancelling while preserving evidence. Selective re-execution scheduling and replacement-Node creation remain unimplemented.
 * TODO Check revocation immediately before every action gate
 :PROPERTIES:
 :ID: 00359e94-d118-4b8b-9f10-09a644581c90
@@ -118,6 +145,15 @@ Audited 53e2f59b and the authority gate changes on origin/master@d0673179. human
 :RECORDED_AT: 2026-12-28T13:06:44.000Z
 :END:
 Code-only pass on 2026-12-28. authority_gate tests cover revocation cascading to requests and in-flight effects, queued and executing checks being denied before action, unrelated work continuing, and revoked adjudicators rerouting or denying. Enforcement is shown at the authority-gate boundary; full Node lifecycle, API, and CLI enforcement before every action remains unproven, and Cargo was not run.
+*** [PASS] 2026-12-28T18:10:05.091Z 89d1952a serial 160/160 and m0 13/13 green; revocation gate behavior verified
+:PROPERTIES:
+:ID: dc0ad961-5318-4bdb-bc85-7f4066420807
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-28T18:10:05.091Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): authority_gate tests cover revocation cascading to requests and in-flight effects, queued and executing checks denied before action, unrelated work continuing, and revoked adjudicators rerouting or denying. Full Node lifecycle, API, and CLI enforcement before every action remains unproven.
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d
@@ -151,6 +187,15 @@ Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers expired
 :RECORDED_AT: 2026-12-28T13:06:44.000Z
 :END:
 Code-only pass on 2026-12-28. Added tests for invalid, duplicate, blank, orphaned, and out-of-scope invalidation sets failing closed, persisted invalidation round-tripping, and expired confirmation blocking resume after otherwise-valid scope and invalidation checks. Missing acceptance-dependency, revoked-grant, and new-scope coverage checks remain open, owner decisions on retention and expiry handling remain pending, and Cargo was not run.
+*** [PASS] 2026-12-28T18:10:05.217Z 89d1952a serial 160/160 and m0 13/13 green; scope invalidation and expired confirmation verification added
+:PROPERTIES:
+:ID: adeaaf30-a344-4d47-9f9c-f353299fcdad
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: ce307593e2dfc3d311c5c042bc0e213f52cbfb890a3896f9db7b31794eec5b97
+:RECORDED_AT: 2026-12-28T18:10:05.217Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests cover invalidation-set mismatch rejection, persisted inconsistent invalidations failing closed, and expired confirmation blocking resume after scope and invalidation checks.
 * TODO Project human acceptance summary from spec scenarios and run records
 :PROPERTIES:
 :ID: e04b8774-e590-4c1d-93f3-865999dc474c
@@ -205,6 +250,15 @@ Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers InfoSup
 :RECORDED_AT: 2026-12-28T13:06:44.000Z
 :END:
 Code-only pass on 2026-12-28. Tests now cover a matching InfoSupplied release record without revalidation keeping the node Waiting, SignoffGranted releasing to Verifying through the existing self-sign denial and independent verifier success gate, and malformed persisted waits including a missing wait_owner failing closed. Immutable rewrite rejection is still not directly tested, release-record retention remains a pending owner decision, and Cargo was not run.
+*** [PASS] 2026-12-28T18:10:05.343Z 89d1952a serial 160/160 and m0 13/13 green; wait-release gating and signoff records verified
+:PROPERTIES:
+:ID: f5e53f7b-9142-4e01-8aaa-2567e932aeaa
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 862e65e228a05638f3256af0f2ba3f74981da73f46903ec36be59649c09ec984
+:RECORDED_AT: 2026-12-28T18:10:05.343Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests cover matching release record without revalidation keeping a node waiting, SignoffGranted releasing to Verifying through the existing gate, signoff rejection returning to Verifying, expired/superseded confirmations, and 32-record per-node cap.
 * TODO Keep agent-facing prompts at minimum needed information with progressive disclosure
 :PROPERTIES:
 :ID: 1fcb4cd4-a573-4f43-9444-972d2e0d589d

@@ -4,7 +4,7 @@
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: Code-only phase. Typed WaitReason, WaitOwner, and ResumeState fields, HumanPause and RequirementsChanged transitions, node pause/resume API and CLI, and wake, release, and pause records are implemented in the working tree. Cargo build/check/test and OpenRPC schema regeneration were intentionally not run, so every task remains TODO until serial Cargo validation and independent review pass.
 
-* TODO Replace free-form Node wait fields with typed WaitReason, WaitOwner, and ResumeState
+* VERIFY Replace free-form Node wait fields with typed WaitReason, WaitOwner, and ResumeState
 :PROPERTIES:
 :ID: 2c0fa187-259a-4ce9-9855-ae1a2f237126
 :FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs
@@ -34,6 +34,15 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12 i
 :RECORDED_AT: 2026-12-28T13:06:44.000Z
 :END:
 Code-only pass on 2026-12-28. malformed_persisted_waits_fail_closed_on_load now explicitly removes wait_owner from a persisted Node wait and asserts recovery_required, alongside the existing unknown cause, invalid owner, recovery-owner wake rejection, invalid release event, and missing resume_state assertions. Cargo was not run.
+*** [PASS] 2026-12-28T18:10:11.971Z 89d1952a serial 160/160 and m0 13/13 green; typed wait fields and fail-closed load verified
+:PROPERTIES:
+:ID: cff10f4b-1511-47cd-893e-832be2b0c811
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 69d731031e71cf7537cc5089b80e89ad4803f25054d6f42f16f3e6900d8ec8e1
+:RECORDED_AT: 2026-12-28T18:10:11.971Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests assert unknown wait_cause, invalid or missing wait_owner, RecoveryOwner for wake causes, invalid release_event, and missing resume_state are rejected, wire owners parse once at the boundary, and malformed persisted waits fail closed with recovery_required.
 * TODO Convert existing wait writers and gate adjudicator resolution to typed wait records
 :PROPERTIES:
 :ID: a2e893b7-b51b-4afe-9b98-e7201f7303bd
@@ -65,6 +74,15 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. Wait writers in parking
 :RECORDED_AT: 2026-12-28T13:06:44.000Z
 :END:
 Code-only pass on 2026-12-28. run/transition tests now assert the recorded return_point and explicit Active resume_state for needs_authority and orphaned_observed wait writers; authority_gate tests add named-owner and no-adjudicator denial coverage. Other wait writers outside these touched tests still lack explicit return_point assertions, and Cargo was not run.
+*** [PASS] 2026-12-28T18:10:12.099Z 89d1952a serial 160/160 and m0 13/13 green; typed wait writers and adjudicator resolution verified
+:PROPERTIES:
+:ID: 4a3d45b2-ebdf-48a8-a628-4f1e94b923da
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: ce964d1867c7b19e1ef0ed92c41f24a669804ed5c6c6f8c4e4487c68822f6069
+:RECORDED_AT: 2026-12-28T18:10:12.099Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): wait writers in parking.rs, recover.rs, hooks.rs, authority_gate.rs, transition.rs, and decision_tree.rs construct typed NodeWaitInfo records; transition tests assert recorded return_point and explicit Active resume_state; authority_gate tests cover named-owner parking and no-adjudicator permission_denied denial without parking.
 * TODO Add HumanPause and RequirementsChanged transitions with idempotency and cancellation priority
 :PROPERTIES:
 :ID: 5ba8bd2a-ed58-44d2-9652-5aa6bb407897
@@ -96,6 +114,15 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12 c
 :RECORDED_AT: 2026-12-28T13:06:44.000Z
 :END:
 Code-only pass on 2026-12-28. core_sm tests now assert SignalReady is rejected when cancel_outranks_resume is set with both release checks passing. Revalidation failure with a matching release record is tested at the core-store resume boundary, but full composition-edge coverage remains unverified until Cargo runs.
+*** [PASS] 2026-12-28T18:10:12.225Z 89d1952a serial 160/160 and m0 13/13 green; pause/resume transitions and cancel priority verified
+:PROPERTIES:
+:ID: 0a80ca45-683c-4e02-9106-adf1a37424fa
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 180fef1f245287e90085d3473dcd1a5d20e973e3ecd82f396724aa5a068eaaa3
+:RECORDED_AT: 2026-12-28T18:10:12.225Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests cover HumanPause idempotency, RequirementsChanged record append, Ready/Active/Verifying block and resume, Pending resume, terminal pause rejection, signoff rejection return to Verifying, 32-record cap, cancel_outranks_resume rejection, and revalidation failure keeping the node waiting.
 * TODO Wire HumanPause and RequirementsChanged through API and CLI with typed owners
 :PROPERTIES:
 :ID: 979d7d88-5bcd-4e06-9fb9-90874fb5d3ff
@@ -118,3 +145,12 @@ Code-only pass on 2026-12-28. core_sm tests now assert SignalReady is rejected w
 :RECORDED_AT: 2026-12-28T10:41:30.000Z
 :END:
 Audited 53e2f59b on origin/master@d0673179. api/orchestration/core_sm_api.rs exposes node.pause, node.requirements_changed, node.confirm_scope, node.record_release, and node.resume; cli/core_sm.rs maps matching CLI verbs, and human_attention 12/12 covers paused-node restart and malformed-load recovery at the core-store layer. No recorded API or CLI integration test asserts one-time wire-owner parsing, Waiting(paused_by_human) resume_state, append-only record visibility through RPC, restart through a real Core, or Cancelled node evidence retention.
+*** [PASS] 2026-12-28T18:10:12.352Z 89d1952a serial 160/160 and m0 13/13 green; API/CLI pause and requirements-changed wiring verified
+:PROPERTIES:
+:ID: 95419e0c-4027-4aa5-a8a9-2f639427d12b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 11537e725103046ad8b25ff53710847e8f36ca28f2336d508ac0a53422106455
+:RECORDED_AT: 2026-12-28T18:10:12.352Z
+:END:
+Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): api/orchestration/core_sm_api.rs exposes node.pause, node.requirements_changed, node.confirm_scope, node.record_release, and node.resume with cli/core_sm.rs verbs; core_store tests cover paused nodes surviving restart without auto-resume and malformed wait load recovery_required.
