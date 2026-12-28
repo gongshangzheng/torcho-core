@@ -43,7 +43,7 @@ Recorder: core-audit-verifier. Verified commits acc4650a and 29a36f56 are ancest
 :RECORDER: core-audit-verifier
 :END:
 Accepted by core-audit-verifier after independent verification.
-* TODO Verify installed preflight and remote guard
+* VERIFY Verify installed preflight and remote guard
 :PROPERTIES:
 :ID: wpg00002-0000-4000-8000-000000000002
 :HANDLE: verify-installed-preflight-and-remote-guard
@@ -94,3 +94,12 @@ Code-only fix in progress: workspace_preflight_batch_from_core now runs the mach
 :RECORDED_AT: 2026-12-28T10:41:35.000Z
 :END:
 Audited 9eb5847e and be74d12d on origin/master@d0673179. provisioning_engine 14/14 and orchestration_workspace_cli 6/6 cover all six batch preflight gates, empty/partial/barrier/unreadable/unknown/ignored blockers, foreign-machine rejection, recovery_required mapping, and CLI batch output; strict validation of this change also passes. Installed-binary acceptance of the fixed preflight_batch path, including the recorded command, machine, six items, and refusals, remains unrecorded.
+*** [PASS] 2026-12-28T13:46:18.686Z Installed 0.1.23 preflight acceptance passes 20/20 live checks
+:PROPERTIES:
+:ID: 5a962bc3-df82-491e-8834-1915ccfcd95d
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 305893e90997b6a869f656bb64440cf03883fd254ef4562b81b1eff5b85faa82
+:RECORDED_AT: 2026-12-28T13:46:18.686Z
+:END:
+Installed-binary acceptance run on isolated /var/tmp/torcho-accept-final-nq0purgj (scratch cleaned, exists=False). Binary identity verified: ~/.local/bin/torcho 0.1.23 sha256 83c5472e386c3bd6bde7719aa38dc2f1d935735efe7b87d7452234d070691276; ~/.local/bin/hc 0.1.23 sha256 c6dcb16a317bb79b69ba93b88fc26573fcfe5fbfecedf5b04147bd50c096f331; installed Torcho Core.app source d0673179 is an ancestor of HEAD. Isolated core machine=macbook-air, core_version=0.1.23, core_id=391662ee10cff995b223ba867d1255ef; HC_SESSION=accept, HC_TEST_ISOLATED=1, isolated HOME/XDG/TMPDIR and no live ~/.local/state mutation. Live commands: ~torcho --json workspace create~, ~torcho --json workspace preflight~, ~torcho --json workspace remove~, ~torcho --json workspace ls~, ~torcho --json dispatch~, and direct framed JSON-RPC workspace.preflight_batch/workspace.create/workspace.remove probes. PASS 20/20 (SUMMARY pass=20 fail=0 failed=[]). Clean preflight returned rc=0 and exactly six gates in order: uncommitted, ignored, unmerged, git lock, occupancy, barrier, all blocked=false. Refusals verified with observed facts: undeclared ignored file/directory (undeclared_ignored_present), dirty tracked file, assume-unchanged, skip-worktree, unmerged commit, shared-dir git lock, corrupted worktree .git pointer / unreadable git status (uncommitted blocked with observed git_failed and git status --porcelain error), existing recovery barrier (recovery_required before probes), unreadable barrier state (recovery_required, cannot establish), managed link resolving inside worktree (managed_link_target_invalid), live occupancy via dispatch (occupancy blocked; raw remove workspace_occupied; workspace retained), unknown workspace preflight (CLI rc=3 not_found), and foreign framed peer workspace.preflight_batch + workspace.create (space_mismatch; no foreign path created). Clean ~workspace remove~ succeeded, preserved shared root data and per-task artifact, and scratch was removed. No Cargo or Rust edits in this phase. Synthetic empty/partial PreflightReport and unreadable AuthoritativeFacts/unknown occupancy-git-lock cases are not constructible through installed CLI inputs; they remain covered by prior audited repository tests in provisioning_engine (14/14) and orchestration_workspace_cli (6/6), not freshly run here. ~tspec change validate workspace-empty-preflight-machine-guard --strict --no-cache~ passed.
