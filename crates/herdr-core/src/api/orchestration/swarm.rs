@@ -1,13 +1,14 @@
 use super::*;
 use crate::api::types::{
     SwarmDelivery, SwarmDeliveryReason, SwarmDeliveryStatus, SwarmJoinParams, SwarmMemberResult, SwarmMonitorNudge,
-    SwarmMonitorParams, SwarmMonitorResult, SwarmPostParams, SwarmProbeView, SwarmRosterParams, SwarmRosterResult,
-    SwarmStateParams, SwarmWaitParams, SwarmWaitResult, SwarmWakeResult,
+    SwarmMonitorParams, SwarmMonitorResult, SwarmMonitorRevive, SwarmMonitorTurnNudge, SwarmPostParams, SwarmProbeView,
+    SwarmRosterParams, SwarmRosterResult, SwarmStateParams, SwarmWaitParams, SwarmWaitResult, SwarmWakeResult,
 };
 use crate::orchestration::roles::Operation;
 use crate::orchestration::run::authority::AuthorityDomain;
 use crate::orchestration::swarm::{
-    self, JoinInput, MemberState, Message, ObservedStatus, PostInput, StallNudgeInput, WakeTarget,
+    self, JoinInput, MemberState, Message, MonitorPolicy, ObservedStatus, PostInput, RecordedDeliveryStatus,
+    StallNudgeInput, WakeTarget,
 };
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -95,6 +96,100 @@ fn undelivered(base: DeliveryBase<'_>, reason: SwarmDeliveryReason, detail: Opti
 /// Each target is observed through the core's terminal registry and sent one
 /// notice through the ordinary send path; unreachable explicit targets surface
 /// as an undelivered delivery and never lose the message.
+async fn deliver_one(
+    core: &crate::runtime::Core,
+    board_id: &str,
+    seq: u64,
+    author: &str,
+    target: &str,
+    explicit: bool,
+    allow_stopped: bool,
+) -> Result<SwarmDelivery, RpcError> {
+    let member = {
+        let st = core.lock();
+        st.orchestration
+            .swarm
+            .board(board_id)?
+            .and_then(|board| board.members.iter().find(|member| member.name == target).cloned())
+    };
+    let Some(member) = member else {
+        return Ok(SwarmDelivery {
+            member: target.to_string(),
+            status: SwarmDeliveryStatus::Undelivered,
+            reason: SwarmDeliveryReason::MemberNotFound,
+            explicit,
+            terminal: None,
+            notice: None,
+            detail: Some(format!("member {target:?} is not registered on board {board_id:?}")),
+        });
+    };
+    let base = DeliveryBase { member: &member.name, terminal: member.terminal.clone(), explicit };
+    if member.state == MemberState::Killed {
+        return Ok(undelivered(base, SwarmDeliveryReason::MemberKilled, None));
+    }
+    if member.state == MemberState::Stopped && !allow_stopped {
+        return Ok(undelivered(base, SwarmDeliveryReason::MemberStopped, None));
+    }
+    let Some(terminal) = member.terminal.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(undelivered(base, SwarmDeliveryReason::NoTerminal, None));
+    };
+    let local = match crate::addr::local(terminal, &core.info.id, &core.info.name) {
+        Ok(local) => local,
+        Err(error) => return Ok(undelivered(base, SwarmDeliveryReason::TerminalNotFound, Some(error.message))),
+    };
+    let id = {
+        let st = core.lock();
+        match st.reg.resolve(local) {
+            Ok(id) => id,
+            Err(error) => return Ok(undelivered(base, SwarmDeliveryReason::TerminalNotFound, Some(error.message))),
+        }
+    };
+    let live = {
+        let st = core.lock();
+        st.reg.terminals.get(&id).is_some_and(|terminal| terminal.is_live())
+    };
+    if !live {
+        return Ok(undelivered(base, SwarmDeliveryReason::TerminalStopped, None));
+    }
+    let notice = swarm::wake_notice(board_id, seq, author, &member.name);
+    match core.send(id, &notice, false, None).await {
+        Ok(sent) if sent.started == Some(false) => Ok(SwarmDelivery {
+            member: member.name.clone(),
+            status: SwarmDeliveryStatus::Undelivered,
+            reason: SwarmDeliveryReason::SendUnacknowledged,
+            explicit,
+            terminal: Some(terminal.to_string()),
+            notice: Some(notice),
+            detail: Some("the send landed but the terminal did not report a new turn or working status".into()),
+        }),
+        Ok(_) => Ok(SwarmDelivery {
+            member: member.name.clone(),
+            status: SwarmDeliveryStatus::Delivered,
+            reason: SwarmDeliveryReason::Delivered,
+            explicit,
+            terminal: Some(terminal.to_string()),
+            notice: Some(notice),
+            detail: None,
+        }),
+        Err(error) => {
+            let reason = if error.kind == "finished" {
+                SwarmDeliveryReason::TerminalStopped
+            } else {
+                SwarmDeliveryReason::SendFailed
+            };
+            Ok(SwarmDelivery {
+                member: member.name.clone(),
+                status: SwarmDeliveryStatus::Undelivered,
+                reason,
+                explicit,
+                terminal: Some(terminal.to_string()),
+                notice: Some(notice),
+                detail: Some(format!("{}: {}", error.kind, error.message)),
+            })
+        }
+    }
+}
+
 async fn deliver_targets(
     core: &crate::runtime::Core,
     message: &Message,
@@ -102,106 +197,33 @@ async fn deliver_targets(
 ) -> Result<Vec<SwarmDelivery>, RpcError> {
     let mut deliveries = Vec::new();
     for target in targets {
-        let member = {
-            let st = core.lock();
-            st.orchestration
-                .swarm
-                .board(&message.board_id)?
-                .and_then(|board| board.members.iter().find(|member| member.name == target.name).cloned())
-        };
-        let Some(member) = member else {
-            deliveries.push(SwarmDelivery {
-                member: target.name.clone(),
-                status: SwarmDeliveryStatus::Undelivered,
-                reason: SwarmDeliveryReason::MemberNotFound,
-                explicit: target.explicit,
-                terminal: None,
-                notice: None,
-                detail: Some(format!("member {:?} is not registered on board {:?}", target.name, message.board_id)),
-            });
-            continue;
-        };
-        let base = DeliveryBase { member: &member.name, terminal: member.terminal.clone(), explicit: target.explicit };
-        if member.state == MemberState::Killed {
-            deliveries.push(undelivered(base, SwarmDeliveryReason::MemberKilled, None));
-            continue;
-        }
-        if member.state == MemberState::Stopped {
-            deliveries.push(undelivered(base, SwarmDeliveryReason::MemberStopped, None));
-            continue;
-        }
-        let Some(terminal) = member.terminal.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
-            deliveries.push(undelivered(base, SwarmDeliveryReason::NoTerminal, None));
-            continue;
-        };
-        let local = match crate::addr::local(terminal, &core.info.id, &core.info.name) {
-            Ok(local) => local,
-            Err(error) => {
-                deliveries.push(undelivered(base, SwarmDeliveryReason::TerminalNotFound, Some(error.message)));
-                continue;
-            }
-        };
-        let id = {
-            let st = core.lock();
-            match st.reg.resolve(local) {
-                Ok(id) => id,
-                Err(error) => {
-                    deliveries.push(undelivered(base, SwarmDeliveryReason::TerminalNotFound, Some(error.message)));
-                    continue;
-                }
-            }
-        };
-        let live = {
-            let st = core.lock();
-            st.reg.terminals.get(&id).is_some_and(|terminal| terminal.is_live())
-        };
-        if !live {
-            deliveries.push(undelivered(base, SwarmDeliveryReason::TerminalStopped, None));
-            continue;
-        }
-        let notice = swarm::wake_notice(&message.board_id, message.seq, &message.author, &member.name);
-        match core.send(id, &notice, false, None).await {
-            Ok(sent) if sent.started == Some(false) => {
-                deliveries.push(SwarmDelivery {
-                    member: member.name.clone(),
-                    status: SwarmDeliveryStatus::Undelivered,
-                    reason: SwarmDeliveryReason::SendUnacknowledged,
-                    explicit: target.explicit,
-                    terminal: Some(terminal.to_string()),
-                    notice: Some(notice),
-                    detail: Some("the send landed but the terminal did not report a new turn or working status".into()),
-                });
-            }
-            Ok(_) => {
-                deliveries.push(SwarmDelivery {
-                    member: member.name.clone(),
-                    status: SwarmDeliveryStatus::Delivered,
-                    reason: SwarmDeliveryReason::Delivered,
-                    explicit: target.explicit,
-                    terminal: Some(terminal.to_string()),
-                    notice: Some(notice),
-                    detail: None,
-                });
-            }
-            Err(error) => {
-                let reason = if error.kind == "finished" {
-                    SwarmDeliveryReason::TerminalStopped
-                } else {
-                    SwarmDeliveryReason::SendFailed
-                };
-                deliveries.push(SwarmDelivery {
-                    member: member.name.clone(),
-                    status: SwarmDeliveryStatus::Undelivered,
-                    reason,
-                    explicit: target.explicit,
-                    terminal: Some(terminal.to_string()),
-                    notice: Some(notice),
-                    detail: Some(format!("{}: {}", error.kind, error.message)),
-                });
-            }
-        }
+        deliveries.push(deliver_one(core, &message.board_id, message.seq, &message.author, &target.name, target.explicit, false).await?);
     }
     Ok(deliveries)
+}
+
+async fn deliver_notice_to_target(
+    core: &crate::runtime::Core,
+    board_id: &str,
+    seq: u64,
+    author: &str,
+    target: &str,
+) -> Result<SwarmDelivery, RpcError> {
+    deliver_one(core, board_id, seq, author, target, true, true).await
+}
+
+fn recorded_status(delivery: &SwarmDelivery) -> RecordedDeliveryStatus {
+    match delivery.status {
+        SwarmDeliveryStatus::Delivered => RecordedDeliveryStatus::Delivered,
+        SwarmDeliveryStatus::Undelivered => RecordedDeliveryStatus::Undelivered,
+    }
+}
+
+fn delivery_reason_name(delivery: &SwarmDelivery) -> String {
+    serde_json::to_value(delivery.reason)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| "undelivered".into())
 }
 
 fn needs_authority(deliveries: &[SwarmDelivery]) -> (bool, Option<AuthorityDomain>) {
@@ -475,7 +497,7 @@ pub(in crate::api) async fn swarm_monitor(
     core: Ctx<'_>,
     p: SwarmMonitorParams,
 ) -> Result<SwarmMonitorResult, RpcError> {
-    if p.wake {
+    if p.wake || p.revive || p.nudge || p.cadence {
         gate(
             core,
             p.coordinator_token.as_deref(),
@@ -489,6 +511,14 @@ pub(in crate::api) async fn swarm_monitor(
     if !idle_seconds.is_finite() || idle_seconds < 0.0 {
         return Err(RpcError::invalid_params(format!("idle_seconds must be 0 or more, got {idle_seconds}")));
     }
+    let policy = MonitorPolicy {
+        quiet_ms: p.quiet_ms.unwrap_or(swarm::cadence::DEFAULT_QUIET_MS),
+        repeat_ms: p.repeat_ms.unwrap_or(swarm::cadence::DEFAULT_REPEAT_MS),
+        max_alerts: p.max_alerts.unwrap_or(swarm::cadence::DEFAULT_MAX_ALERTS),
+    };
+    if p.cadence {
+        policy.validate()?;
+    }
     let now = now_ms();
     let (board, observed) = {
         let st = core.lock();
@@ -498,8 +528,147 @@ pub(in crate::api) async fn swarm_monitor(
     };
     let mut facts = swarm::inspect(board.as_ref(), now, idle_seconds, &observed);
     facts.board_id = p.board_id.clone();
-    let mut result = SwarmMonitorResult { report: facts, nudge: None };
+    let mut result = SwarmMonitorResult { report: facts, nudge: None, revives: Vec::new(), turn_nudges: Vec::new(), cadence: None };
+    let writer = if p.wake || p.revive || p.nudge || p.cadence { Some(swarm_writer(core)?) } else { None };
+    if p.revive {
+        let plans = {
+            let st = core.lock();
+            st.orchestration.swarm.revive_plans(&p.board_id, now, swarm::cadence::DEFAULT_REVIVE_INTERVAL_MS)?
+        };
+        for plan in plans {
+            {
+                let mut st = core.lock();
+                st.orchestration.swarm.mark_revive_attempt(&p.board_id, &plan.member, now)?;
+                st.orchestration.save_swarm();
+            }
+            let delivery = deliver_notice_to_target(core, &p.board_id, plan.wake_seq, &plan.message.author, &plan.member).await?;
+            let state_after = {
+                let mut st = core.lock();
+                let state_after = st.orchestration.swarm.record_revive(
+                    &p.board_id,
+                    &plan,
+                    recorded_status(&delivery),
+                    delivery_reason_name(&delivery),
+                    now,
+                )?;
+                st.orchestration.save_swarm();
+                state_after
+            };
+            if let Some(writer) = writer.as_ref() {
+                commit(writer, writer.submitted_version()).await?;
+            }
+            result.revives.push(SwarmMonitorRevive {
+                member: plan.member,
+                unread_seqs: plan.unread_seqs,
+                wake_seq: plan.wake_seq,
+                state_after,
+                deliveries: vec![delivery],
+            });
+        }
+    }
+    if p.nudge {
+        let plans = {
+            let st = core.lock();
+            st.orchestration.swarm.turn_end_nudge_plans(&p.board_id)?
+        };
+        for plan in plans {
+            let delivery = deliver_notice_to_target(core, &p.board_id, plan.wake_seq, &plan.message.author, &plan.member).await?;
+            {
+                let mut st = core.lock();
+                st.orchestration.swarm.record_turn_end_nudge(
+                    &p.board_id,
+                    &plan.member,
+                    plan.wake_seq,
+                    recorded_status(&delivery),
+                    delivery_reason_name(&delivery),
+                    now,
+                )?;
+                st.orchestration.save_swarm();
+            }
+            if let Some(writer) = writer.as_ref() {
+                commit(writer, writer.submitted_version()).await?;
+            }
+            result.turn_nudges.push(SwarmMonitorTurnNudge {
+                member: plan.member,
+                wake_seq: plan.wake_seq,
+                deliveries: vec![delivery],
+            });
+        }
+    }
+    if p.cadence {
+        let (cadence, alert) = {
+            let mut st = core.lock();
+            let (cadence, alert) = st.orchestration.swarm.observe_monitor_cadence(&p.board_id, &result.report, &policy, now)?;
+            st.orchestration.save_swarm();
+            (cadence, alert)
+        };
+        result.cadence = Some(cadence.clone());
+        if alert {
+            if let Some(target) = result.report.suggested_target.clone() {
+                let anchor_seq = result
+                    .report
+                    .waiting_members
+                    .iter()
+                    .find(|member| member.member.name == target)
+                    .and_then(|member| member.unread_seqs.first().copied())
+                    .unwrap_or(result.report.head_seq);
+                let body = swarm::stall_nudge_body(&StallNudgeInput {
+                    board_id: &p.board_id,
+                    target: &target,
+                    reason: result.report.reason,
+                    idle_for_seconds: result.report.idle_for_seconds,
+                    head_seq: result.report.head_seq,
+                    anchor_seq,
+                });
+                let (message, version) = {
+                    let mut st = core.lock();
+                    let message = st.orchestration.swarm.post(
+                        &p.board_id,
+                        PostInput {
+                            author: swarm::DEFAULT_MONITOR_AUTHOR.to_string(),
+                            body,
+                            kind: Some("note".into()),
+                            worktree: p.worktree.clone(),
+                        },
+                        now,
+                    )?;
+                    st.orchestration.save_swarm();
+                    (message, writer.as_ref().map(|writer| writer.submitted_version()).unwrap_or(0))
+                };
+                if let Some(writer) = writer.as_ref() {
+                    commit(writer, version).await?;
+                }
+                let deliveries = deliver_targets(core, &message, &[WakeTarget { name: target.clone(), explicit: true }]).await?;
+                let (needs_authority, authority_domain) = needs_authority(&deliveries);
+                if deliveries.iter().all(|delivery| delivery.status == SwarmDeliveryStatus::Delivered) {
+                    let mut st = core.lock();
+                    result.cadence = Some(st.orchestration.swarm.record_monitor_alert(&p.board_id, now)?);
+                    st.orchestration.save_swarm();
+                    if let Some(writer) = writer.as_ref() {
+                        commit(writer, writer.submitted_version()).await?;
+                    }
+                } else {
+                    let mut st = core.lock();
+                    st.orchestration.swarm.record_monitor_failure(&p.board_id, now)?;
+                    st.orchestration.save_swarm();
+                    if let Some(writer) = writer.as_ref() {
+                        commit(writer, writer.submitted_version()).await?;
+                    }
+                }
+                result.nudge = Some(SwarmMonitorNudge {
+                    message,
+                    target,
+                    anchor_seq,
+                    persisted: true,
+                    needs_authority,
+                    authority_domain,
+                    deliveries,
+                });
+            }
+        }
+    }
     if p.wake
+        && !p.cadence
         && result.report.stalled
         && let Some(target) = result.report.suggested_target.clone()
     {

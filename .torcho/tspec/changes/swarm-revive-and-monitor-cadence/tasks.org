@@ -16,6 +16,10 @@ Add typed ~MonitorPolicy~, ~MonitorCadence~, ~ReviveRecord~, and
 ** Criteria
 Pure tests cover policy validation, revive eligibility, killed and tombstone
 exclusion, per-wake nudge deduplication, and the cadence transition table.
+Code-only note (not verified): added ~MonitorPolicy~, ~MonitorCadence~,
+~ReviveRecord~, ~NudgeRecord~, pure revive/nudge/cadence helpers in
+~orchestration/swarm/cadence.rs~, and unit tests in ~swarm/tests.rs~. Cargo
+not run; task remains TODO until serial verification.
 
 * TODO Wire coordinator-gated revive and nudge delivery
 :PROPERTIES:
@@ -32,6 +36,9 @@ rewriting declared state from probes.
 Isolated CLI and real-terminal tests show a stopped worker revived from a
 pending mention, a killed or tombstoned member refused, a failed revive
 recorded with unchanged state, and one nudge per wake.
+Code-only note (not verified): wired coordinator-gated ~--revive~ and
+~--nudge~ in ~swarm.monitor~ through ~deliver_one~ and the ordered writer,
+with additive result types and CLI rendering. Cargo not run; task remains TODO.
 
 * TODO Persist and validate monitor cadence
 :PROPERTIES:
@@ -48,6 +55,10 @@ after the snapshot commits.
 Tests show the 3m/10m/3-alert defaults, configurable validated policy, work
 clearing cadence, alert cap, and failed delivery or commit not advancing the
 alert count.
+Code-only note (not verified): persisted ~monitor_cadence~ on ~Board~ with
+defaults 180000/600000/3 and validated ~--quiet-ms~, ~--repeat-ms~,
+~--max-alerts~; cadence advances only on explicit coordinator-gated calls.
+Cargo not run; task remains TODO.
 
 * TODO Sync swarm contract and schema
 :PROPERTIES:
@@ -61,3 +72,6 @@ Document revive, turn-end nudge, and cadence policy in the swarm skill
 manual and regenerate the OpenRPC schema after the RPC change.
 ** Criteria
 Schema, skill, and strict ~tspec change validate~ checks pass.
+Code-only note (not verified): updated ~crates/herdr-core/src/skill/swarm.md~
+and CLI help/renderers; OpenRPC schema regeneration is still pending. Cargo
+and schema checks not run; task remains TODO.

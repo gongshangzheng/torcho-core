@@ -12,7 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(test)]
 mod tests;
+pub mod cadence;
 mod monitor;
+pub use cadence::{
+    MonitorCadence, MonitorPolicy, NudgePlan, NudgeRecord, RecordedDeliveryStatus, RevivePlan, ReviveRecord,
+    monitor_cadence_alert_eligible, observe_cadence, record_cadence_alert, revive_plan, turn_end_nudge_plans,
+};
 pub use monitor::{MonitorFacts, MonitorMember, ObservedStatus, StallReason, WaitingMember, inspect};
 
 pub const FILE: &str = "swarm.json";
@@ -184,6 +189,10 @@ pub struct Member {
     pub last_post_seq: Option<u64>,
     #[serde(default)]
     pub joined_seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_revive_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nudged_wake_seq: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
@@ -225,6 +234,12 @@ pub struct Board {
     pub removed_members: Vec<String>,
     #[serde(default)]
     pub messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "MonitorCadence::is_empty")]
+    pub monitor_cadence: MonitorCadence,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revives: Vec<ReviveRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nudges: Vec<NudgeRecord>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -496,6 +511,8 @@ impl Table {
                 wait_mentions_only: if state == MemberState::Waiting { previous.wait_mentions_only } else { None },
                 last_post_seq: previous.last_post_seq,
                 joined_seq: previous.joined_seq,
+                last_revive_ms: previous.last_revive_ms,
+                nudged_wake_seq: if state == MemberState::Stopped { previous.nudged_wake_seq } else { None },
             };
             board.members[index] = updated.clone();
             updated
@@ -514,6 +531,8 @@ impl Table {
                 wait_mentions_only: None,
                 last_post_seq: None,
                 joined_seq: head_seq,
+                last_revive_ms: None,
+                nudged_wake_seq: None,
             };
             board.members.push(created.clone());
             created
@@ -548,6 +567,9 @@ impl Table {
         if next != MemberState::Waiting {
             member.wait_cursor = None;
             member.wait_mentions_only = None;
+        }
+        if next != MemberState::Stopped {
+            member.nudged_wake_seq = None;
         }
         let updated = member.clone();
         board.updated_ms = now_ms;

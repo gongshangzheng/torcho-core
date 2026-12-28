@@ -179,6 +179,25 @@ fn monitor_human(result: &Value) -> String {
             nudge["deliveries"].as_array().map_or(0, Vec::len)
         ));
     }
+    for revive in result["revives"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "  revived {} from #{} → {}",
+            revive["member"].as_str().unwrap_or("?"),
+            revive["wake_seq"],
+            revive["state_after"].as_str().unwrap_or("?")
+        ));
+    }
+    for nudge in result["turn_nudges"].as_array().into_iter().flatten() {
+        lines.push(format!("  turn-end nudge {} at #{}", nudge["member"].as_str().unwrap_or("?"), nudge["wake_seq"]));
+    }
+    if let Some(cadence) = result.get("cadence").filter(|cadence| !cadence.is_null()) {
+        lines.push(format!(
+            "  cadence quiet_since={} last_alert={} alerts={}",
+            cadence["quiet_since_ms"],
+            cadence["last_alert_ms"],
+            cadence["alert_count"]
+        ));
+    }
     lines.join("\n")
 }
 
