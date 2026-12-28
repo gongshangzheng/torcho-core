@@ -100,6 +100,11 @@ impl CodexServer {
             }
             if let Some(error) = message.get("error") {
                 let detail = error["message"].as_str().unwrap_or("unknown error");
+                if error["code"].as_i64() == Some(-32601) {
+                    return Err(unsupported(format!(
+                        "Codex app-server does not support {method} (method not found): {detail}"
+                    )));
+                }
                 return Err(unavailable(format!("codex app-server rejected {method}: {detail}")));
             }
             return message.get("result").cloned().ok_or_else(|| unavailable("codex app-server returned no result"));
@@ -325,7 +330,7 @@ pub fn open_verified(server: &mut CodexServer, session: &VerifiedSession) -> Res
     if thread["modelProvider"].as_str() != Some(session.provider.as_str()) {
         return Err(unresolved("Codex thread modelProvider does not match the session reference"));
     }
-    if !session.model.is_empty() && thread["model"].as_str().is_some_and(|model| model != session.model) {
+    if thread["model"].as_str() != Some(session.model.as_str()) {
         return Err(unresolved("Codex thread model does not match the session reference"));
     }
     let verified = verify_thread(thread)?;
@@ -819,7 +824,27 @@ pub fn bind_thread_with_program(
     let thread = response
         .get("thread")
         .ok_or_else(|| unresolved("Codex app-server returned no thread object"))?;
-    let verified = verify_thread(thread)?;
+    let mut merged = thread.clone();
+    let object = merged
+        .as_object_mut()
+        .ok_or_else(|| unresolved("Codex app-server returned a non-object thread"))?;
+    for key in ["model", "modelProvider", "cwd"] {
+        let from_thread = object.get(key).filter(|value| !value.is_null());
+        let from_response = response.get(key).filter(|value| !value.is_null());
+        match (from_thread, from_response) {
+            (Some(thread_value), Some(response_value)) if thread_value != response_value => {
+                return Err(unresolved(format!("Codex thread and response disagree about {key}")));
+            }
+            (None, Some(response_value)) => {
+                object.insert(key.to_string(), response_value.clone());
+            }
+            _ => {}
+        }
+    }
+    let verified = verify_thread(&merged)?;
+    if verified.model.is_empty() {
+        return Err(unresolved("Codex thread did not report its model"));
+    }
     let Some(thread_cwd) = verified.cwd.as_deref() else {
         return Err(unresolved("Codex thread did not report its cwd"));
     };
@@ -837,10 +862,15 @@ pub fn bind_thread_with_program(
     {
         return Err(unresolved("Codex thread model does not match the requested model"));
     }
-    if let Some(resume) = resume
-        && resume.native_session_id != verified.id
-    {
-        return Err(unresolved("Codex thread/resume returned a different thread id"));
+    if let Some(resume) = resume {
+        if resume.native_session_id != verified.id
+            || resume.provider != verified.model_provider
+            || resume.model != verified.model
+        {
+            return Err(unresolved(
+                "Codex thread/resume returned a thread that does not match the session reference",
+            ));
+        }
     }
     Ok(SessionRef {
         agent: "codex".to_string(),
