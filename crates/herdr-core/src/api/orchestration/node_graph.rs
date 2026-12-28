@@ -77,7 +77,9 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
     if let Some(err) = st.orchestration.core_error() {
         return Err(err.clone());
     }
-    let bound_run = super::bound_run_identity(&st, p.run_capability.as_deref(), p.run_generation)?;
+    let bound_run = super::invoking_run(&st, p.run_capability.as_deref(), p.run_generation)
+        .map(|run| (run.run_id.clone(), roles::recorded_role(run)))
+        .transpose()?;
     let suppressed = bound_run.is_none()
         && p.caller
             .as_deref()
@@ -96,7 +98,7 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
     let (mut visible, caller_worktree) = if coordinator {
         (state.nodes.keys().cloned().collect::<BTreeSet<_>>(), None)
     } else {
-        let (run_id, _) = bound_run.expect("checked above");
+        let (run_id, _) = bound_run.expect("bound run checked above");
         let Some(run) = state.runs.get(&run_id) else {
             return Err(RpcError::new("not_found", format!("run {run_id} not found"), "reload orchestration state"));
         };

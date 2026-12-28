@@ -1970,3 +1970,380 @@ fn cmd_dispatch_launch_emits_spawned_edge_from_authenticated_parent() {
     assert!(killed.get("result").is_some(), "planner kill failed: {killed}");
     let _ = s.hc(&["server", "stop"]);
 }
+
+fn worktree_record(root: &std::path::Path, worktree_uuid: &str) -> WorktreeRecord {
+    let wt_path = root.join("worktrees").join(worktree_uuid);
+    let common_dir = root.join("repo/.git");
+    std::fs::create_dir_all(&wt_path).unwrap();
+    std::fs::create_dir_all(&common_dir).unwrap();
+    WorktreeRecord {
+        worktree_uuid: worktree_uuid.into(),
+        generation: 1,
+        repo_id: "repo-1".into(),
+        path: wt_path.display().to_string(),
+        branch: format!("feat/{worktree_uuid}"),
+        created_ms: 1,
+        common_dir: common_dir.display().to_string(),
+        name: worktree_uuid.into(),
+        machine_id: "local".into(),
+        protected: false,
+        remote_identity: None,
+    }
+}
+
+fn queued_agent(id: &str, parent: Option<&str>, worktree: &str, node_uuid: &str) -> AgentRow {
+    let mut agent = mk_agent(id, parent, Some(worktree));
+    agent.node_queue.push(herdr_core::orchestration::core_sm::QueueEntry {
+        node_uuid: node_uuid.into(),
+        admission_id: format!("adm-{id}"),
+        expected_attempt: 0,
+    });
+    agent
+}
+
+#[test]
+fn six_node_kind_matrix_keeps_causal_tree_worktree_view_and_private_paths_absent_across_restart() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = CoreStore::empty();
+    store.insert_worktree(worktree_record(&s.root, "wt-matrix")).unwrap();
+
+    let rows = [
+        ("n-f", "h-f", NodeKind::Root, "root", NodeState::Completed, None),
+        ("n-a", "h-a", NodeKind::Task, "task", NodeState::Active, Some("n-f")),
+        ("n-b", "h-b", NodeKind::Prompt, "prompt", NodeState::Ready, Some("n-f")),
+        ("n-c", "h-c", NodeKind::Verify, "verify", NodeState::Verifying, Some("n-f")),
+        ("n-d", "h-d", NodeKind::Command, "command", NodeState::Completed, Some("n-f")),
+        ("n-e", "h-e", NodeKind::Decision, "decision", NodeState::Ready, Some("n-f")),
+    ];
+    for (node_uuid, handle, kind, label, state, _) in rows {
+        store
+            .insert_node(mk_node(
+                node_uuid,
+                handle,
+                kind,
+                &format!("{label} title"),
+                &format!("{label} summary"),
+                state,
+            ))
+            .unwrap();
+    }
+    store.insert_agent(mk_agent("agent-parent", None, Some("wt-matrix"))).unwrap();
+    for (node_uuid, _, _, label, _, _) in rows {
+        store
+            .insert_agent(queued_agent(&format!("agent-{label}"), Some("agent-parent"), "wt-matrix", node_uuid))
+            .unwrap();
+    }
+    for (from, to, origin) in [
+        ("n-f", "n-a", "dispatch:task"),
+        ("n-f", "n-b", "dispatch:prompt"),
+        ("n-f", "n-c", "dispatch:verify"),
+        ("n-f", "n-d", "dispatch:command"),
+        ("n-f", "n-e", "write_scope_request:matrix"),
+    ] {
+        store.append_edge(mk_edge(&format!("e-{from}-{to}"), RuntimeEdgeKind::Spawned, from, to, origin, 10)).unwrap();
+    }
+    store.append_edge(mk_edge("e-verify-task", RuntimeEdgeKind::Verifies, "n-c", "n-a", "verify:matrix", 20)).unwrap();
+    store
+        .append_edge(mk_edge("e-dep-task-prompt", RuntimeEdgeKind::DependsOn, "n-a", "n-b", "dep:matrix", 30))
+        .unwrap();
+    store.set_deterministic_result(
+        "n-d",
+        DeterministicResult {
+            ended: true,
+            outcome: "succeeded".into(),
+            termination_reason: Some("succeeded".into()),
+            exit_code: Some(0),
+            duration_ms: Some(12),
+            output_summary: Some("matrix ok".into()),
+            failure_reason: None,
+            stdout_path: Some("/private/stdout-matrix.log".into()),
+            stderr_path: Some("/private/stderr-matrix.log".into()),
+            stdout_summary: Some("matrix stdout".into()),
+            stderr_summary: Some("matrix stderr".into()),
+            stdout_truncated: Some(false),
+            stderr_truncated: Some(false),
+            cwd: Some("/private/cwd-matrix".into()),
+            env_keys: vec!["MATRIX_KEY".into()],
+        },
+    );
+    store.save(&dir).unwrap();
+    start(&s);
+
+    let mut conn = long_conn(&s);
+    let before = rpc(&mut conn, 1, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    assert!(before.get("result").is_some(), "node.graph failed: {before}");
+    let graph = &before["result"];
+    let node_ids: Vec<&str> =
+        graph["nodes"].as_array().unwrap().iter().map(|node| node["node_uuid"].as_str().unwrap()).collect();
+    assert_eq!(node_ids, vec!["n-a", "n-b", "n-c", "n-d", "n-e", "n-f"], "{graph}");
+    assert_eq!(graph["root_node_uuids"], json!(["n-f"]), "{graph}");
+    let kinds: Vec<&str> =
+        graph["nodes"].as_array().unwrap().iter().map(|node| node["node_kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["task", "prompt", "verify", "command", "decision", "root"], "{graph}");
+    for node_uuid in ["n-a", "n-b", "n-c", "n-d", "n-e"] {
+        assert_eq!(graph_node(graph, node_uuid)["parent_node_uuids"], json!(["n-f"]), "{graph}");
+    }
+    assert!(
+        graph_node(graph, "n-f").get("parent_node_uuids").is_none(),
+        "root node must carry no parent_node_uuids: {graph}"
+    );
+    let task = graph_node(graph, "n-a");
+    assert_eq!(task["agent_parent_uuid"], "agent-parent", "{task}");
+    assert_ne!(task["agent_parent_uuid"], task["parent_node_uuids"][0], "{task}");
+    let command = graph_node(graph, "n-d");
+    assert_eq!(command["command"]["termination_reason"], "succeeded", "{command}");
+    assert_eq!(command["command"]["exit_code"], 0, "{command}");
+    assert_eq!(command["command"]["stdout_summary"], "matrix stdout", "{command}");
+    assert!(command["command"].get("stdout_path").is_none(), "{command}");
+    assert!(command["command"].get("stderr_path").is_none(), "{command}");
+    assert!(command["command"].get("cwd").is_none(), "{command}");
+    for private in ["/private/stdout-matrix.log", "/private/stderr-matrix.log", "/private/cwd-matrix"] {
+        assert!(!before.to_string().contains(private), "graph leaked private path {private}: {before}");
+    }
+    let edges = graph_edges(graph);
+    assert_eq!(edges.len(), 7, "{graph}");
+    find_edge(&edges, "verifies", "n-c", "n-a");
+    find_edge(&edges, "depends_on", "n-a", "n-b");
+
+    let worktree_view =
+        rpc(&mut conn, 2, "node.graph", json!({"coordinator_token": COORDINATOR, "worktree_uuid": "wt-matrix"}));
+    assert!(worktree_view.get("result").is_some(), "worktree node.graph failed: {worktree_view}");
+    assert_eq!(worktree_view["result"], before["result"], "worktree view must collect all six nodes");
+
+    stop_core(&s);
+    start(&s);
+    let mut conn = long_conn(&s);
+    let after = rpc(&mut conn, 3, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    assert!(after.get("result").is_some(), "node.graph after restart failed: {after}");
+    assert_eq!(after["result"], before["result"], "restart must restore the same graph slice");
+    for private in ["/private/stdout-matrix.log", "/private/stderr-matrix.log", "/private/cwd-matrix"] {
+        assert!(!after.to_string().contains(private), "restarted graph leaked private path {private}: {after}");
+    }
+    let persisted = core_state(&s);
+    assert_eq!(persisted["edges"].as_array().unwrap().len(), 7, "{persisted}");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn node_graph_does_not_derive_edges_from_prose_titles_or_summaries() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = CoreStore::empty();
+    store.insert_worktree(worktree_record(&s.root, "wt-prose")).unwrap();
+    store
+        .insert_node(mk_node(
+            "n-prose-a",
+            "h-prose-a",
+            NodeKind::Root,
+            "verifies retry_of depends on handed_off_to",
+            "This node verifies n-prose-b, retry_of n-prose-b, depends on n-prose-b, handed_off_to n-prose-b",
+            NodeState::Completed,
+        ))
+        .unwrap();
+    store
+        .insert_node(mk_node(
+            "n-prose-b",
+            "h-prose-b",
+            NodeKind::Task,
+            "verifies n-prose-a",
+            "Claims retry_of n-prose-a and supersedes n-prose-a without any committed edge",
+            NodeState::Ready,
+        ))
+        .unwrap();
+    store.save(&dir).unwrap();
+    start(&s);
+
+    let before_bytes = std::fs::read(core_state_path(&s)).expect("core-state before reads");
+    let mut conn = long_conn(&s);
+    let first = rpc(&mut conn, 1, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    let second = rpc(&mut conn, 2, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    assert!(first.get("result").is_some(), "node.graph failed: {first}");
+    assert_eq!(first["result"], second["result"], "repeated reads must be identical");
+    assert_eq!(first["result"]["edges"], json!([]), "prose must not create edges: {first}");
+    assert_eq!(first["result"]["root_node_uuids"], json!(["n-prose-a", "n-prose-b"]), "{first}");
+    assert_eq!(first["result"]["nodes"].as_array().unwrap().len(), 2, "{first}");
+    let after_bytes = std::fs::read(core_state_path(&s)).expect("core-state after reads");
+    assert_eq!(after_bytes, before_bytes, "graph reads must not rewrite core-state");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn graph_read_and_run_log_read_enforce_separate_permissions_for_a_bound_run() {
+    use common::orchestration::TOKEN;
+    use herdr_core::orchestration::run::{ClaimSnapshot, ReclaimPolicy, Run, Survival, TaskRef};
+    use herdr_core::terminals::{NewTerminal, Registry};
+
+    let s = session_stopped();
+    let state_dir = s.root.join("state/herdr-core/test");
+    let dir = state_dir.join("orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut registry = Registry::default();
+    let terminal_id = registry
+        .create(NewTerminal { argv: vec!["sh".into()], cwd: s.root.display().to_string(), ..Default::default() }, 1000)
+        .unwrap();
+    assert_eq!(terminal_id, 1);
+    registry.finish(terminal_id, Some(0), None, "exited", 2000);
+    std::fs::write(state_dir.join("terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
+
+    let mut store = CoreStore::empty();
+    store.insert_worktree(worktree_record(&s.root, "wt-perm")).unwrap();
+    let mut perm_node = mk_node("node-perm-1", "h-perm-1", NodeKind::Task, "perm task", "perm task", NodeState::Active);
+    perm_node.attempt = 1;
+    store.insert_node(perm_node).unwrap();
+    store.insert_agent(mk_agent("agent-perm-1", None, Some("wt-perm"))).unwrap();
+    store
+        .put_run(Run {
+            run_id: "run-perm-1".into(),
+            node_uuid: "node-perm-1".into(),
+            agent_uuid: "agent-perm-1".into(),
+            attempt: 1,
+            reclaim_policy: ReclaimPolicy::WhenDone,
+            survival: Survival::EphemeralParent,
+            role: "worker".into(),
+            work_role: Some("executor".into()),
+            task: TaskRef::direct("perm-task", None),
+            acceptance: Vec::new(),
+            machine: None,
+            terminal: Some("t1".into()),
+            workspace_id: Some("wt-perm".into()),
+            repo_id: Some("repo-1".into()),
+            claim: Some(ClaimSnapshot::whole_repository(Vec::new(), Vec::new())),
+            handover_claim_change: None,
+            capability_digest: Some(herdr_core::orchestration::identity::digest(TOKEN).unwrap()),
+            capability_generation: Some(1),
+            bound_pid: Some(std::process::id()),
+            bound_started_ms: Some(1000),
+            parent_terminal: None,
+            parent_exited_ms: None,
+            handover: None,
+            evidence: Default::default(),
+            verify: None,
+            report: Default::default(),
+            last_exit: Default::default(),
+            stop_evidence: None,
+            outcome: None,
+            rounds: Vec::new(),
+            chain: None,
+            created_ms: 1,
+            updated_ms: 1,
+            history: Vec::new(),
+        })
+        .unwrap();
+    store.save(&dir).unwrap();
+    start(&s);
+
+    let mut conn = long_conn(&s);
+    let graph = rpc(&mut conn, 1, "node.graph", json!({"run_capability": TOKEN, "run_generation": 1}));
+    assert!(graph.get("result").is_some(), "bound run must read the graph: {graph}");
+    assert_eq!(graph_node(&graph["result"], "node-perm-1")["node_kind"], "task", "{graph}");
+    assert_eq!(graph["result"]["nodes"].as_array().unwrap().len(), 1, "{graph}");
+
+    let read_params = json!({
+        "requests": [{"id": "run-perm-1", "max_bytes": 64}],
+        "run_capability": TOKEN,
+        "run_generation": 1,
+    });
+    let denied = rpc(&mut conn, 2, "run.read_batch", read_params.clone());
+    assert!(denied.get("result").is_some(), "run.read_batch must report item-level refusal: {denied}");
+    let item = &denied["result"]["items"][0];
+    assert_eq!(item["ok"], false, "{denied}");
+    assert_eq!(item["error"]["kind"], "permission_denied", "{denied}");
+
+    let issued = rpc(
+        &mut conn,
+        3,
+        "authority.issue",
+        json!({
+            "child": {
+                "grant_id": "g-run-read",
+                "parent_grant_id": null,
+                "issuer": {"kind": "human", "id": "coordinator"},
+                "grantee": {"kind": "agent", "id": "agent-perm-1"},
+                "domain": "scoped_grant",
+                "rules": [{"action": "operation:run_read", "scope": "run/run-perm-1", "tier": "allow"}],
+                "expires_at_ms": null,
+                "budget_limit": null,
+                "revocation_epoch": 0,
+                "one_time": false,
+                "consumed": false,
+                "status": "active",
+                "bound_params_digest": null,
+                "preset": null,
+                "source": null,
+                "content_digest": null,
+            },
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(issued.get("result").is_some(), "authority.issue failed: {issued}");
+
+    let allowed = rpc(&mut conn, 4, "run.read_batch", read_params);
+    assert!(allowed.get("result").is_some(), "run.read_batch failed: {allowed}");
+    let item = &allowed["result"]["items"][0];
+    assert_eq!(item["ok"], true, "scoped run_read grant must allow the log read: {allowed}");
+    let graph_after = rpc(&mut conn, 5, "node.graph", json!({"run_capability": TOKEN, "run_generation": 1}));
+    assert_eq!(graph_after["result"], graph["result"], "log grant must not change graph read");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn rpc_created_decision_edge_survives_core_restart_unchanged() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut store = CoreStore::empty();
+    store.insert_worktree(worktree_record(&s.root, "wt-restart")).unwrap();
+    store.insert_agent(mk_agent("approver", None, Some("wt-restart"))).unwrap();
+    store.insert_agent(mk_agent("child", Some("approver"), Some("wt-restart"))).unwrap();
+    let mut child_node =
+        mk_node("n-child", "h-child", NodeKind::Task, "child task", "child summary", NodeState::Active);
+    child_node.attempt = 1;
+    store.insert_node(child_node).unwrap();
+    store.save(&dir).unwrap();
+    start(&s);
+
+    let mut conn = long_conn(&s);
+    let submitted = rpc(
+        &mut conn,
+        1,
+        "authority.write_scope_request",
+        json!({
+            "request_id": "wsr-restart-1",
+            "requester_agent_uuid": "child",
+            "node_uuid": "n-child",
+            "worktree_uuid": "wt-restart",
+            "worktree_generation": 1,
+            "scope_version": 1,
+            "permission_epoch": 0,
+            "delta_digest": "d1",
+            "requested_scopes": [{"kind": "file", "value": "tests/restart.rs"}],
+            "approver_agent_uuid": "approver",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(submitted.get("result").is_some(), "write_scope_request failed: {submitted}");
+    let decision_uuid = submitted["result"]["queued_decision_node"].as_str().expect("decision node");
+    assert_eq!(decision_uuid, "decision-wsr-restart-1", "{submitted}");
+
+    let before = rpc(&mut conn, 2, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    assert!(before.get("result").is_some(), "node.graph failed: {before}");
+    let edges = graph_edges(&before["result"]);
+    let spawned = find_edge(&edges, "spawned", "n-child", decision_uuid);
+    assert_eq!(spawned["origin"], "write_scope_request:wsr-restart-1", "{spawned}");
+
+    stop_core(&s);
+    start(&s);
+    let mut conn = long_conn(&s);
+    let after = rpc(&mut conn, 3, "node.graph", json!({"coordinator_token": COORDINATOR}));
+    assert!(after.get("result").is_some(), "node.graph after restart failed: {after}");
+    assert_eq!(after["result"], before["result"], "RPC-created edge must survive restart unchanged");
+    let persisted = core_state(&s);
+    assert_eq!(persisted["edges"].as_array().unwrap().len(), 1, "{persisted}");
+    assert_eq!(persisted["nodes"][decision_uuid]["node_kind"], "decision", "{persisted}");
+    assert!(!after.to_string().contains("stdout_path"), "graph must not expose private paths: {after}");
+    let _ = s.hc(&["server", "stop"]);
+}
