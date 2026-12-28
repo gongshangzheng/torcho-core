@@ -456,6 +456,29 @@ fn decision_cursor_blocks_execution_events_and_terminal_abort_clears_it() {
 }
 
 #[test]
+fn cancel_outranks_resume_when_both_release_checks_pass() {
+    let ctx = NodeTransitionContext {
+        wait_info: Some(NodeWaitInfo {
+            wait_cause: WaitReason::NeedsAuthority,
+            wait_detail: "approval".into(),
+            wait_owner: WaitOwner::Agent("owner".into()),
+            release_event: "signal_ready".into(),
+            return_point: "merge".into(),
+            resume_state: ResumeState::Active,
+            needs_you_id: None,
+        }),
+        release_condition_revalidated: true,
+        release_record_matches: true,
+        cancel_outranks_resume: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        transition_node(NodeState::Waiting, NodeEvent::SignalReady, &ctx).unwrap_err().kind,
+        KIND_INVALID_TRANSITION
+    );
+}
+
+#[test]
 fn agent_row_session_is_optional_round_trips_and_rejects_blank_agent() {
     let mut row = sample_agent("session-agent", None);
     let value = serde_json::to_value(&row).expect("serialize");

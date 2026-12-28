@@ -34,6 +34,18 @@ fn confirmation(token: &str, node_uuid: &str, version: &str, expires_at_ms: u64)
     }
 }
 
+fn run_for_node(node_uuid: &str, acceptance: &[&str]) -> crate::orchestration::run::Run {
+    let mut run = crate::orchestration::run::sample_record(NodeState::Active);
+    run.run_id = format!("run-{node_uuid}");
+    run.node_uuid = node_uuid.into();
+    run.agent_uuid = "agent-1".into();
+    run.attempt = 1;
+    run.acceptance = acceptance.iter().map(|item| (*item).to_string()).collect();
+    run.evidence =
+        crate::orchestration::run::Evidence { recorded: true, commit: Some("abc123".into()), recorded_ms: Some(500) };
+    run
+}
+
 #[test]
 fn typed_wait_fields_reject_invalid_shapes_and_parse_wire_owners_at_the_boundary() {
     let valid = wait(WaitReason::NeedsAuthority, WaitOwner::Human("alice".into()), ResumeState::Active, "approve");
@@ -92,6 +104,11 @@ fn malformed_persisted_waits_fail_closed_on_load() {
 
     let mut raw = serde_json::to_value(store.state()).unwrap();
     raw["nodes"]["n1"]["wait"].as_object_mut().unwrap().remove("resume_state");
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&raw).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
+    let mut raw = serde_json::to_value(store.state()).unwrap();
+    raw["nodes"]["n1"]["wait"].as_object_mut().unwrap().remove("wait_owner");
     std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&raw).unwrap()).unwrap();
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
 
@@ -159,6 +176,170 @@ fn requirements_change_on_a_waiting_node_appends_only_the_change_record() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].event, PauseKind::RequirementsChanged);
     assert_eq!(records[0].principal, WaitOwner::Human("alice".into()));
+}
+
+#[test]
+fn unaffected_nodes_keep_running_during_a_requirements_change() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("affected", NodeState::Active)).unwrap();
+    store.insert_node(node("unaffected", NodeState::Active)).unwrap();
+    let paused = store
+        .apply_requirements_change("affected", &WaitOwner::Human("alice".into()), "scope narrowed", 1_000)
+        .unwrap();
+    assert_eq!(paused.state, NodeState::Waiting);
+    assert_eq!(paused.wait.as_ref().unwrap().resume_state, ResumeState::Active);
+    let untouched = &store.state().nodes["unaffected"];
+    assert_eq!(untouched.state, NodeState::Active);
+    assert!(untouched.wait.is_none());
+    assert!(store.pause_records_for("unaffected").is_empty());
+    assert_eq!(store.pause_records_for("affected").len(), 1);
+}
+
+#[test]
+fn fully_valid_confirmation_resumes_without_invalidation_and_keeps_evidence() {
+    let mut store = CoreStore::empty();
+    let run = run_for_node("n1", &["cargo test a", "cargo test b"]);
+    crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    store.record_scope_confirmation(confirmation("c-empty", "n1", "v2", 9_000)).unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-empty"), 2_000).unwrap();
+    assert_eq!(resumed.state, NodeState::Active);
+    assert!(resumed.wait.is_none());
+    assert!(store.scope_invalidations_for("c-empty").is_empty());
+    assert!(store.invalidated_items_for_node("n1").is_empty());
+    assert_eq!(store.state().runs.get(&run.run_id), Some(&run));
+    assert_eq!(store.pause_records_for("n1").len(), 1);
+}
+
+#[test]
+fn partial_invalidation_resumes_with_the_invalidated_items_and_keeps_history() {
+    let dir = scratch("human-attention-partial-invalidation");
+    let mut store = CoreStore::empty();
+    let run = run_for_node("n1", &["cargo test a", "cargo test b", "cargo test c"]);
+    crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope narrowed", 1_000).unwrap();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c-partial", "n1", "v2", 9_000),
+            vec!["cargo test b".into()],
+        )
+        .unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-partial"), 2_000).unwrap();
+    assert_eq!(resumed.state, NodeState::Active);
+    assert!(resumed.wait.is_none());
+    assert_eq!(store.scope_invalidations_for("c-partial"), vec!["cargo test b".to_string()]);
+    assert_eq!(store.invalidated_items_for_node("n1"), vec!["cargo test b".to_string()]);
+    assert_eq!(store.state().runs.get(&run.run_id), Some(&run));
+    assert_eq!(store.pause_records_for("n1").len(), 1);
+    let releases = store.release_records_for("n1");
+    assert!(releases.iter().any(|record| record.event == ReleaseKind::ScopeConfirmed));
+    assert!(releases.iter().any(|record| record.event == ReleaseKind::Resumed));
+    assert_eq!(store.scope_confirmation("c-partial").unwrap().status, ConfirmationStatus::Consumed);
+    store.save(&dir).unwrap();
+    let loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.scope_invalidations_for("c-partial"), vec!["cargo test b".to_string()]);
+    assert_eq!(loaded.invalidated_items_for_node("n1"), vec!["cargo test b".to_string()]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn full_invalidation_cancels_and_preserves_evidence() {
+    let dir = scratch("human-attention-full-invalidation");
+    let mut store = CoreStore::empty();
+    let run = run_for_node("n1", &["cargo test a", "cargo test b"]);
+    crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope replaced", 1_000).unwrap();
+    let before = store.state().nodes["n1"].clone();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c-full", "n1", "v2", 9_000),
+            vec!["cargo test b".into(), "cargo test a".into()],
+        )
+        .unwrap();
+    assert_eq!(store.scope_invalidations_for("c-full"), vec!["cargo test a".to_string(), "cargo test b".to_string()]);
+    let cancelled = store.resume_paused_node("n1", Some("c-full"), 2_000).unwrap();
+    assert_eq!(cancelled.state, NodeState::Cancelled);
+    assert!(cancelled.wait.is_none());
+    assert_eq!(cancelled.title, before.title);
+    assert_eq!(cancelled.summary, before.summary);
+    assert_eq!(store.state().runs.get(&run.run_id), Some(&run));
+    assert_eq!(store.pause_records_for("n1").len(), 1);
+    assert!(store.release_records_for("n1").iter().any(|record| record.event == ReleaseKind::ScopeConfirmed));
+    assert_eq!(store.scope_confirmation("c-full").unwrap().status, ConfirmationStatus::Consumed);
+    store.save(&dir).unwrap();
+    let loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.state().nodes["n1"].state, NodeState::Cancelled);
+    assert_eq!(loaded.state().runs.get(&run.run_id), Some(&run));
+    assert_eq!(loaded.invalidated_items_for_node("n1"), vec!["cargo test a".to_string(), "cargo test b".to_string()]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn invalidation_set_must_match_the_current_acceptance_items() {
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(&mut store, run_for_node("n1", &["cargo test a"]), NodeState::Active);
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    for items in [
+        vec!["missing".to_string()],
+        vec!["cargo test a".to_string(), "cargo test a".to_string()],
+        vec![" ".to_string()],
+    ] {
+        let err = store
+            .record_scope_confirmation_with_invalidations(confirmation("c-bad", "n1", "v2", 9_000), items)
+            .unwrap_err();
+        assert_eq!(err.kind, "invalid_params");
+        assert!(store.scope_confirmation("c-bad").is_none());
+    }
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+    assert_eq!(store.resume_paused_node("n1", Some("c-bad"), 2_000).unwrap_err().kind, KIND_CONFIRMATION_NOT_FOUND);
+}
+
+#[test]
+fn persisted_scope_invalidations_fail_closed_when_inconsistent() {
+    let dir = scratch("human-attention-invalid-invalidation");
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(&mut store, run_for_node("n1", &["cargo test a"]), NodeState::Active);
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c1", "n1", "v2", 9_000),
+            vec!["cargo test a".into()],
+        )
+        .unwrap();
+    store.save(&dir).unwrap();
+
+    let mut duplicated = serde_json::to_value(store.state()).unwrap();
+    duplicated["scope_invalidations"]["c1"] = serde_json::json!(["cargo test a", "cargo test a"]);
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&duplicated).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+
+    let mut orphaned = serde_json::to_value(store.state()).unwrap();
+    orphaned["scope_invalidations"]["missing-token"] = serde_json::json!(["cargo test a"]);
+    std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&orphaned).unwrap()).unwrap();
+    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn expired_confirmation_blocks_resume_after_valid_scope_and_invalidation_checks() {
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(
+        &mut store,
+        run_for_node("n1", &["cargo test a", "cargo test b"]),
+        NodeState::Active,
+    );
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope narrowed", 1_000).unwrap();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c-expired", "n1", "v2", 2_000),
+            vec!["cargo test b".into()],
+        )
+        .unwrap();
+    assert_eq!(store.resume_paused_node("n1", Some("c-expired"), 2_000).unwrap_err().kind, KIND_CONFIRMATION_EXPIRED);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().resume_state, ResumeState::Active);
+    assert_eq!(store.scope_confirmation("c-expired").unwrap().status, ConfirmationStatus::Expired);
+    assert_eq!(store.scope_invalidations_for("c-expired"), vec!["cargo test b".to_string()]);
 }
 
 #[test]
@@ -235,6 +416,91 @@ fn block_from_pending_is_rejected_and_paused_nodes_resume_to_pending() {
     assert_eq!(resumed.state, NodeState::Pending);
     assert!(resumed.wait.is_none());
     assert_eq!(store.scope_confirmation("c-pending").unwrap().status, ConfirmationStatus::Consumed);
+}
+
+#[test]
+fn matching_release_record_without_revalidation_keeps_the_node_waiting() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store
+        .apply_block(
+            "n1",
+            WaitReason::NeedsInfo,
+            &WaitOwner::Human("alice".into()),
+            "missing info",
+            "execute",
+            None,
+            1_000,
+        )
+        .unwrap();
+    store.record_release_event("n1", ReleaseKind::InfoSupplied, &WaitOwner::Human("alice".into()), 2_000).unwrap();
+    let before = store.state().nodes["n1"].clone();
+    let err = store.tx_node_event("n1", NodeEvent::SignalReady, &NodeTransitionContext::default()).unwrap_err();
+    assert_eq!(err.kind, KIND_INVALID_TRANSITION);
+    let after = &store.state().nodes["n1"];
+    assert_eq!(after.state, NodeState::Waiting);
+    assert_eq!(after.wait, before.wait);
+    assert_eq!(after.revision, before.revision);
+    assert_eq!(store.release_records_for("n1").len(), 1);
+}
+
+#[test]
+fn signoff_granted_releases_to_verifying_and_passes_the_existing_verification_gate() {
+    let mut store = CoreStore::empty();
+    let run = run_for_node("n1", &["cargo test a"]);
+    crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Verifying);
+    store.state_mut().nodes.get_mut("n1").unwrap().code_writers.insert("writer-1".into());
+    store
+        .apply_block(
+            "n1",
+            WaitReason::NeedsSignoff,
+            &WaitOwner::Human("reviewer".into()),
+            "sign off",
+            "verify",
+            None,
+            1_000,
+        )
+        .unwrap();
+    store.record_release_event("n1", ReleaseKind::SignoffGranted, &WaitOwner::Human("reviewer".into()), 2_000).unwrap();
+    let verifying = store
+        .tx_node_event(
+            "n1",
+            NodeEvent::SignalReady,
+            &NodeTransitionContext { release_condition_revalidated: true, ..Default::default() },
+        )
+        .unwrap();
+    assert_eq!(verifying.state, NodeState::Verifying);
+    assert!(verifying.wait.is_none());
+    let self_sign = crate::orchestration::run::transition::apply(
+        &mut store,
+        &run.run_id,
+        1,
+        NodeEvent::VerificationPassed,
+        &crate::orchestration::run::transition::Observed {
+            now_ms: 3_000,
+            ctx: NodeTransitionContext { actor_agent_uuid: Some("writer-1".into()), ..Default::default() },
+            code_writers: ["writer-1".to_string()].into_iter().collect(),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(self_sign.kind, crate::orchestration::authority::KIND_SELF_VERIFICATION_DENIED);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Verifying);
+    crate::orchestration::run::transition::apply(
+        &mut store,
+        &run.run_id,
+        1,
+        NodeEvent::VerificationPassed,
+        &crate::orchestration::run::transition::Observed {
+            now_ms: 3_100,
+            ctx: NodeTransitionContext { actor_agent_uuid: Some("verifier-1".into()), ..Default::default() },
+            code_writers: ["writer-1".to_string()].into_iter().collect(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Completed);
+    assert!(store.state().nodes["n1"].wait.is_none());
 }
 
 #[test]

@@ -173,6 +173,8 @@ pub struct CoreStateFile {
     pub pause_records: Vec<PauseRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scope_confirmations: BTreeMap<String, ScopeConfirmation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scope_invalidations: BTreeMap<String, Vec<String>>,
 
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
@@ -217,6 +219,7 @@ impl Default for CoreStateFile {
             release_records: BTreeMap::new(),
             pause_records: Vec::new(),
             scope_confirmations: BTreeMap::new(),
+            scope_invalidations: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
             batches: crate::orchestration::batch::BatchTable::default(),
             deterministic_results: BTreeMap::new(),
@@ -1338,6 +1341,14 @@ impl CoreStore {
     }
 
     pub fn record_scope_confirmation(&mut self, confirmation: ScopeConfirmation) -> Result<(), RpcError> {
+        self.record_scope_confirmation_with_invalidations(confirmation, Vec::new())
+    }
+
+    pub fn record_scope_confirmation_with_invalidations(
+        &mut self,
+        confirmation: ScopeConfirmation,
+        invalidated_items: Vec<String>,
+    ) -> Result<(), RpcError> {
         if confirmation.token.trim().is_empty() || confirmation.scope_version.trim().is_empty() {
             return Err(RpcError::invalid_params("confirmation token and scope_version must not be blank"));
         }
@@ -1357,6 +1368,7 @@ impl CoreStore {
                 confirmation.token
             )));
         }
+        let invalidated_items = self.normalized_invalidated_items(&confirmation.node_uuid, invalidated_items)?;
         for existing in self.state.scope_confirmations.values_mut() {
             if existing.node_uuid == confirmation.node_uuid
                 && existing.status == ConfirmationStatus::Active
@@ -1366,6 +1378,9 @@ impl CoreStore {
                 existing.status = ConfirmationStatus::Expired;
                 existing.expired_ms.get_or_insert(confirmation.confirmed_ms);
             }
+        }
+        if !invalidated_items.is_empty() {
+            self.state.scope_invalidations.insert(confirmation.token.clone(), invalidated_items);
         }
         self.state.scope_confirmations.insert(confirmation.token.clone(), confirmation);
         Ok(())
@@ -1408,6 +1423,7 @@ impl CoreStore {
         wait.validate()
             .map_err(|err| recovery_required(format!("node {node_uuid} has invalid wait record: {}", err.message)))?;
         let mut consumed_token = None;
+        let mut full_invalidation = false;
         if wait.wait_cause == WaitReason::PausedByHuman {
             let token = confirmation_token.ok_or_else(|| {
                 RpcError::new(
@@ -1430,6 +1446,20 @@ impl CoreStore {
                     "use the confirmation issued for this node",
                 ));
             }
+            let invalidated_items = self.state.scope_invalidations.get(token).cloned().unwrap_or_default();
+            let acceptance = self.current_acceptance_items(node_uuid);
+            if invalidated_items.iter().any(|item| !acceptance.contains(item)) {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!(
+                        "scope confirmation {token:?} invalidates items outside node {node_uuid}'s current acceptance set"
+                    ),
+                    "keep the node paused and request a fresh confirmation matching the current task scope",
+                ));
+            }
+            let invalidated: BTreeSet<&str> = invalidated_items.iter().map(String::as_str).collect();
+            full_invalidation =
+                !acceptance.is_empty() && acceptance.iter().all(|item| invalidated.contains(item.as_str()));
             if confirmation.status == ConfirmationStatus::Expired || confirmation.expires_at_ms <= now_ms {
                 if let Some(entry) = self.state.scope_confirmations.get_mut(token) {
                     entry.status = ConfirmationStatus::Expired;
@@ -1450,6 +1480,17 @@ impl CoreStore {
             }
             self.record_release_event(node_uuid, ReleaseKind::ScopeConfirmed, &confirmation.confirmer, now_ms)?;
             consumed_token = Some(token.to_string());
+        }
+        if full_invalidation {
+            let cancelled =
+                self.tx_node_event_at(node_uuid, NodeEvent::Cancel, &NodeTransitionContext::default(), now_ms)?;
+            if let Some(token) = consumed_token.as_deref()
+                && let Some(entry) = self.state.scope_confirmations.get_mut(token)
+            {
+                entry.status = ConfirmationStatus::Consumed;
+                entry.consumed_ms = Some(now_ms);
+            }
+            return Ok(cancelled);
         }
         let ctx = NodeTransitionContext { release_condition_revalidated: true, ..Default::default() };
         let resumed = self.tx_node_event_at(node_uuid, NodeEvent::SignalReady, &ctx, now_ms)?;
@@ -1476,6 +1517,69 @@ impl CoreStore {
 
     pub fn scope_confirmation(&self, token: &str) -> Option<&ScopeConfirmation> {
         self.state.scope_confirmations.get(token)
+    }
+
+    pub fn scope_invalidations_for(&self, token: &str) -> Vec<String> {
+        self.state.scope_invalidations.get(token).cloned().unwrap_or_default()
+    }
+
+    pub fn invalidated_items_for_node(&self, node_uuid: &str) -> Vec<String> {
+        let latest = self
+            .state
+            .scope_confirmations
+            .values()
+            .filter(|confirmation| {
+                confirmation.node_uuid == node_uuid && confirmation.status == ConfirmationStatus::Consumed
+            })
+            .max_by_key(|confirmation| confirmation.consumed_ms.unwrap_or(0));
+        latest
+            .and_then(|confirmation| self.state.scope_invalidations.get(&confirmation.token))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn current_acceptance_items(&self, node_uuid: &str) -> BTreeSet<String> {
+        let attempt = self.state.nodes.get(node_uuid).map(|node| node.attempt);
+        self.state
+            .runs
+            .values()
+            .filter(|run| run.node_uuid == node_uuid && Some(run.attempt) == attempt)
+            .flat_map(|run| run.acceptance.iter().cloned())
+            .collect()
+    }
+
+    fn all_acceptance_items(&self, node_uuid: &str) -> BTreeSet<String> {
+        self.state
+            .runs
+            .values()
+            .filter(|run| run.node_uuid == node_uuid)
+            .flat_map(|run| run.acceptance.iter().cloned())
+            .collect()
+    }
+
+    fn normalized_invalidated_items(
+        &self,
+        node_uuid: &str,
+        invalidated_items: Vec<String>,
+    ) -> Result<Vec<String>, RpcError> {
+        let acceptance = self.current_acceptance_items(node_uuid);
+        let mut seen = BTreeSet::new();
+        for item in invalidated_items {
+            if item.trim().is_empty() {
+                return Err(RpcError::invalid_params("invalidated acceptance item must not be blank"));
+            }
+            if !acceptance.contains(&item) {
+                return Err(RpcError::invalid_params(format!(
+                    "invalidated item {item:?} is not part of node {node_uuid}'s current acceptance set"
+                )));
+            }
+            if !seen.insert(item.clone()) {
+                return Err(RpcError::invalid_params(format!(
+                    "invalidated acceptance item {item:?} is listed more than once"
+                )));
+            }
+        }
+        Ok(seen.into_iter().collect())
     }
 
     pub(crate) fn push_release_record(&mut self, node_uuid: &str, record: ReleaseRecord) {
@@ -1810,6 +1914,32 @@ impl CoreStore {
             }
             if confirmation.status == ConfirmationStatus::Consumed && confirmation.consumed_ms.is_none() {
                 return Err(recovery_required(format!("consumed scope confirmation {token} has no consumed_ms")));
+            }
+        }
+        for (token, items) in &self.state.scope_invalidations {
+            let Some(confirmation) = self.state.scope_confirmations.get(token) else {
+                return Err(recovery_required(format!(
+                    "scope invalidation set {token} has no matching scope confirmation"
+                )));
+            };
+            let acceptance = self.all_acceptance_items(&confirmation.node_uuid);
+            let mut previous: Option<&str> = None;
+            for item in items {
+                if item.trim().is_empty() {
+                    return Err(recovery_required(format!(
+                        "scope invalidation set {token} contains a blank acceptance item"
+                    )));
+                }
+                if previous.is_some_and(|prior| prior >= item.as_str()) {
+                    return Err(recovery_required(format!("scope invalidation set {token} is not sorted and unique")));
+                }
+                if !acceptance.contains(item) {
+                    return Err(recovery_required(format!(
+                        "scope invalidation set {token} references item {item:?} outside node {}'s acceptance set",
+                        confirmation.node_uuid
+                    )));
+                }
+                previous = Some(item.as_str());
             }
         }
         Ok(())

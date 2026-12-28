@@ -148,11 +148,50 @@ pub fn revoke_and_record_uncertain_effects(
 mod tests {
     use super::*;
     use crate::orchestration::authority::{
-        GrantStatus, KIND_PERMISSION_DENIED, PermissionGrant, PermissionRule, PermissionTier,
+        GrantStatus, KIND_PERMISSION_DENIED, OneTimeGrantRequest, PermissionGrant, PermissionRule, PermissionTier,
+        RequestStatus,
     };
 
     fn agent(id: &str) -> Principal {
         Principal::Agent(id.into())
+    }
+
+    fn root_allow_grant(grant_id: &str, grantee: Principal, action: &str) -> PermissionGrant {
+        PermissionGrant {
+            grant_id: grant_id.into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee,
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: vec![PermissionRule::new(action, "*", PermissionTier::Allow)],
+            expires_at_ms: Some(10_000),
+            budget_limit: Some(10),
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: None,
+            source: None,
+            content_digest: None,
+        }
+    }
+
+    fn ask_gate_input<'a>(plan: &'a Principal, request_id: &'a str) -> GateCheckInput<'a> {
+        GateCheckInput {
+            node_id: "node-ask",
+            return_point: "merge",
+            requester: plan,
+            action: "worktree:merge_remove",
+            scope: "*",
+            domain: AuthorityDomain::ProjectAuthority,
+            params_digest: "params-merge",
+            policy_revision: 1,
+            request_id,
+            request_expires_at_ms: 5_000,
+            parent_grant_id: Some("g-plan-ask"),
+            now_ms: 1_000,
+        }
     }
 
     fn setup_store() -> AuthorityStore {
@@ -237,6 +276,7 @@ mod tests {
         };
         assert_eq!(wait.wait_reason, KIND_NEEDS_AUTHORITY);
         assert_eq!(wait.wait_owner, Some(agent("arch-1")));
+        assert_eq!(wait.wait_owner.as_ref().and_then(Principal::agent_uuid), Some("arch-1"));
         assert_eq!(wait.release_event, RELEASE_EVENT_SIGNAL_READY);
         assert_eq!(wait.return_point, "merge_step");
 
@@ -312,5 +352,202 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(after, GateActionOutcome::Denied { .. }));
+    }
+
+    #[test]
+    fn ask_without_a_named_adjudicator_is_denied_without_parking_or_creating_a_request() {
+        let mut store = AuthorityStore::new();
+        store
+            .insert_root_grant(PermissionGrant {
+                grant_id: "g-ask-only".into(),
+                parent_grant_id: None,
+                issuer: Principal::Human("owner".into()),
+                grantee: agent("plan-1"),
+                domain: AuthorityDomain::ProjectAuthority,
+                rules: vec![PermissionRule::new("repo:write", "*", PermissionTier::Ask)],
+                expires_at_ms: Some(10_000),
+                budget_limit: Some(10),
+                revocation_epoch: 0,
+                one_time: false,
+                consumed: false,
+                status: GrantStatus::Active,
+                bound_params_digest: None,
+                preset: None,
+                source: None,
+                content_digest: None,
+            })
+            .unwrap();
+        let requester = agent("plan-1");
+        let input = GateCheckInput {
+            node_id: "node-ask",
+            return_point: "write_step",
+            requester: &requester,
+            action: "repo:write",
+            scope: "*",
+            domain: AuthorityDomain::ProjectAuthority,
+            params_digest: "params-write",
+            policy_revision: 1,
+            request_id: "req-unadjudicated",
+            request_expires_at_ms: 5_000,
+            parent_grant_id: Some("g-ask-only"),
+            now_ms: 1_000,
+        };
+        assert!(matches!(
+            store.evaluate(
+                input.requester,
+                input.action,
+                input.scope,
+                input.domain,
+                Some(input.params_digest),
+                input.now_ms,
+            ),
+            GateDecision::Ask { wait_owner: None, .. }
+        ));
+        match evaluate_and_park(&mut store, &input).unwrap() {
+            GateActionOutcome::Denied { error } => assert_eq!(error.kind, KIND_PERMISSION_DENIED),
+            other => panic!("expected Denied, got {other:?}"),
+        }
+        assert!(store.request("req-unadjudicated").is_none());
+    }
+
+    #[test]
+    fn revocation_blocks_queued_and_executing_actions_while_unrelated_work_continues() {
+        let mut store = setup_store();
+        store.insert_root_grant(root_allow_grant("g-other", agent("other-1"), "repo:read")).unwrap();
+        store
+            .submit_request(
+                OneTimeGrantRequest::new(
+                    "req-waiting",
+                    agent("plan-1"),
+                    "worktree:merge_remove",
+                    "*",
+                    AuthorityDomain::ProjectAuthority,
+                    "params-wait",
+                    1,
+                    5_000,
+                    Some(agent("arch-1")),
+                    Some("g-plan".into()),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        let report = revoke_and_record_uncertain_effects(&mut store, "g-arch", &["fx-queued", "fx-executing"]).unwrap();
+        assert!(report.revocation.revoked_grants.contains(&"g-plan".into()));
+        assert_eq!(report.revocation.revoked_requests, vec!["req-waiting"]);
+        assert_eq!(store.request("req-waiting").unwrap().status, RequestStatus::Revoked);
+        assert_eq!(report.uncertain_in_flight.len(), 2);
+        assert!(report.uncertain_in_flight.iter().all(|effect| effect.status == "unknown_pending_reconciliation"));
+
+        let plan = agent("plan-1");
+        let queued = evaluate_and_park(
+            &mut store,
+            &GateCheckInput {
+                node_id: "node-queued",
+                return_point: "execute",
+                requester: &plan,
+                action: "repo:read",
+                scope: "crates",
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: "p",
+                policy_revision: 1,
+                request_id: "req-queued",
+                request_expires_at_ms: 5_000,
+                parent_grant_id: Some("g-plan"),
+                now_ms: 1_500,
+            },
+        )
+        .unwrap();
+        assert!(matches!(queued, GateActionOutcome::Denied { .. }));
+        assert!(store.request("req-queued").is_none());
+
+        let safe_boundary = evaluate_and_park(
+            &mut store,
+            &GateCheckInput {
+                node_id: "node-executing",
+                return_point: "next_action",
+                requester: &plan,
+                action: "worktree:merge_remove",
+                scope: "*",
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: "p",
+                policy_revision: 1,
+                request_id: "req-boundary",
+                request_expires_at_ms: 5_000,
+                parent_grant_id: Some("g-plan"),
+                now_ms: 1_600,
+            },
+        )
+        .unwrap();
+        assert!(matches!(safe_boundary, GateActionOutcome::Denied { .. }));
+        assert!(store.request("req-boundary").is_none());
+
+        let other = agent("other-1");
+        assert_eq!(
+            evaluate_and_park(
+                &mut store,
+                &GateCheckInput {
+                    node_id: "node-unrelated",
+                    return_point: "read",
+                    requester: &other,
+                    action: "repo:read",
+                    scope: "crates",
+                    domain: AuthorityDomain::ProjectAuthority,
+                    params_digest: "p",
+                    policy_revision: 1,
+                    request_id: "req-unrelated",
+                    request_expires_at_ms: 5_000,
+                    parent_grant_id: Some("g-other"),
+                    now_ms: 1_700,
+                },
+            )
+            .unwrap(),
+            GateActionOutcome::Allowed { grant_id: "g-other".into(), one_time_consumed: false }
+        );
+    }
+
+    #[test]
+    fn revoked_adjudicator_reroutes_to_another_named_owner_or_denies_when_none_remains() {
+        let mut store = AuthorityStore::new();
+        store
+            .insert_root_grant(PermissionGrant {
+                grant_id: "g-plan-ask".into(),
+                parent_grant_id: None,
+                issuer: Principal::Human("owner".into()),
+                grantee: agent("plan-1"),
+                domain: AuthorityDomain::ProjectAuthority,
+                rules: vec![PermissionRule::new("worktree:merge_remove", "*", PermissionTier::Ask)],
+                expires_at_ms: Some(10_000),
+                budget_limit: Some(10),
+                revocation_epoch: 0,
+                one_time: false,
+                consumed: false,
+                status: GrantStatus::Active,
+                bound_params_digest: None,
+                preset: None,
+                source: None,
+                content_digest: None,
+            })
+            .unwrap();
+        store.insert_root_grant(root_allow_grant("g-arch-1", agent("arch-1"), "worktree:merge_remove")).unwrap();
+        store.insert_root_grant(root_allow_grant("g-arch-2", agent("arch-2"), "worktree:merge_remove")).unwrap();
+        let plan = agent("plan-1");
+        let first = match evaluate_and_park(&mut store, &ask_gate_input(&plan, "req-first")).unwrap() {
+            GateActionOutcome::WaitingAuthority(wait) => wait,
+            other => panic!("expected WaitingAuthority, got {other:?}"),
+        };
+        assert_eq!(first.wait_owner, Some(agent("arch-1")));
+        store.revoke_grant("g-arch-1").unwrap();
+        let second = match evaluate_and_park(&mut store, &ask_gate_input(&plan, "req-second")).unwrap() {
+            GateActionOutcome::WaitingAuthority(wait) => wait,
+            other => panic!("expected WaitingAuthority after first revoke, got {other:?}"),
+        };
+        assert_eq!(second.wait_owner, Some(agent("arch-2")));
+        store.revoke_grant("g-arch-2").unwrap();
+        match evaluate_and_park(&mut store, &ask_gate_input(&plan, "req-third")).unwrap() {
+            GateActionOutcome::Denied { error } => assert_eq!(error.kind, KIND_PERMISSION_DENIED),
+            other => panic!("expected Denied after all adjudicators were revoked, got {other:?}"),
+        }
+        assert!(store.request("req-third").is_none());
     }
 }
