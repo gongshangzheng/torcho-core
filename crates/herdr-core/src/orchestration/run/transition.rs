@@ -375,6 +375,9 @@ mod tests {
             table.run_wait(&parked).and_then(|w| w.needs_you_id),
             Some("needs-you-1".into())
         );
+        let parked_wait = table.run_wait(&parked).unwrap();
+        assert_eq!(parked_wait.return_point, "merge");
+        assert_eq!(parked_wait.resume_state, crate::orchestration::core_sm::ResumeState::Active);
 
         let mut orphan_run = sample_record(NodeState::Active);
         orphan_run.run_id = "orphan-run".into();
@@ -402,6 +405,9 @@ mod tests {
         )
         .expect("block orphaned_observed");
         assert_eq!(orphan_table.run_wait(&orphan_parked).and_then(|w| w.needs_you_id), None);
+        let parked_orphan_wait = orphan_table.run_wait(&orphan_parked).unwrap();
+        assert_eq!(parked_orphan_wait.return_point, "orphan_converge");
+        assert_eq!(parked_orphan_wait.resume_state, crate::orchestration::core_sm::ResumeState::Active);
 
         let bad_run = sample_record(NodeState::Active);
         let bad_id = bad_run.run_id.clone();

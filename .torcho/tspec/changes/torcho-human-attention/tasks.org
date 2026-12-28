@@ -25,6 +25,15 @@
 :RECORDED_AT: 2026-12-28T10:41:19.000Z
 :END:
 Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12, core_store::tests 50/50, and core_sm_engine 7/7 cover typed waits and persistence; run/authority_gate.rs now rejects GateDecision::Ask with no owner via permission_denied. No recorded test exercises the no-adjudicator branch and asserts that no Waiting record is created, and the older named-adjudicator authority_gate test lies outside the supplied 183/183 summary.
+*** [PARTIAL] 2026-12-28T13:06:44.000Z Authority gate no-adjudicator denial now has a recorded integration test
+:PROPERTIES:
+:ID: a9166c82-c808-4852-821f-429abfa63ff2
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 02f352b31292b076caab6601957962baf9dabb571f55f301ea79a8c59861bdf1
+:RECORDED_AT: 2026-12-28T13:06:44.000Z
+:END:
+Code-only pass on 2026-12-28. authority_gate tests now cover named wait_owner, GateDecision::Ask with no owner returning permission_denied without creating a one-time request, revocation of queued and executing checks with unrelated work continuing, and revoked-adjudicator rerouting. Cargo was not run, and these tests cover the gate outcome and request store rather than a full CoreStore Node waiting record.
 * TODO Record wake events with five payload fields
 :PROPERTIES:
 :ID: dcf86067-9d52-42d7-af88-7692406238a3
@@ -69,6 +78,15 @@ Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers the fiv
 :RECORDED_AT: 2026-12-28T10:41:21.000Z
 :END:
 Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers requirements-change pause records and resume_state on a Waiting node, and core_sm_engine 7/7 covers state transitions. No invalidation-set computation, selective redo of invalidated items, or full-invalidation cancellation and replacement path exists in the landed commits.
+*** [PARTIAL] 2026-12-28T13:06:44.000Z Invalidation sets and full-cancel path now covered at store boundary
+:PROPERTIES:
+:ID: c5aff4f7-61bb-4bea-89b8-2d9fe55f9361
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: c9c10eb0c0fad5e4dc0b6cc2ce5d42b15b0629fb18b28c830a3cfb0475d82acf
+:RECORDED_AT: 2026-12-28T13:06:44.000Z
+:END:
+Code-only pass on 2026-12-28. core_store human-attention tests cover unaffected nodes remaining Active during a requirements change, persisted scope invalidation sets for partially invalidated nodes, and full invalidation cancelling the node while preserving runs, pause records, release records, and confirmation history. Partial invalidation is only recorded and exposed; actual selective re-execution scheduling and replacement-Node creation remain unimplemented, and Cargo was not run.
 * TODO Check revocation immediately before every action gate
 :PROPERTIES:
 :ID: 00359e94-d118-4b8b-9f10-09a644581c90
@@ -91,6 +109,15 @@ Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers require
 :RECORDED_AT: 2026-12-28T10:41:22.000Z
 :END:
 Audited 53e2f59b and the authority gate changes on origin/master@d0673179. human_attention 12/12, core_store::tests 50/50, and core_sm_engine 7/7 cover wait and record persistence plus pause transitions. The recorded suite lacks an integration test proving a queued Node does not start after revocation, an executing Node stops at a safe boundary with unknown_pending_reconciliation, unrelated tasks continue, or waits are invalidated and routed to needs_authority or permission_denied.
+*** [PARTIAL] 2026-12-28T13:06:44.000Z Revocation gate behavior now has queued, executing, and unrelated-work tests
+:PROPERTIES:
+:ID: cc0d5987-d09d-4752-b755-c5bfcdeda4be
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-28T13:06:44.000Z
+:END:
+Code-only pass on 2026-12-28. authority_gate tests cover revocation cascading to requests and in-flight effects, queued and executing checks being denied before action, unrelated work continuing, and revoked adjudicators rerouting or denying. Enforcement is shown at the authority-gate boundary; full Node lifecycle, API, and CLI enforcement before every action remains unproven, and Cargo was not run.
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d
@@ -115,6 +142,15 @@ Audited 53e2f59b and the authority gate changes on origin/master@d0673179. human
 :RECORDED_AT: 2026-12-28T10:41:23.000Z
 :END:
 Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers expired and superseded confirmation rejection that keeps the node Waiting plus paused-node restart persistence; core_store::tests 50/50 covers confirmation validation. resume_paused_node validates wait shape and confirmation status and expiry; missing acceptance-dependency, revoked-grant, failed invalidation-set, and new-scope coverage is absent. design.org still marks retention and expiry handling as pending owner decisions.
+*** [PARTIAL] 2026-12-28T13:06:44.000Z Persisted invalidation validation and expired-confirmation ordering now have tests
+:PROPERTIES:
+:ID: a7687407-0e09-41c8-8b7b-bf7288e58aae
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: ce307593e2dfc3d311c5c042bc0e213f52cbfb890a3896f9db7b31794eec5b97
+:RECORDED_AT: 2026-12-28T13:06:44.000Z
+:END:
+Code-only pass on 2026-12-28. Added tests for invalid, duplicate, blank, orphaned, and out-of-scope invalidation sets failing closed, persisted invalidation round-tripping, and expired confirmation blocking resume after otherwise-valid scope and invalidation checks. Missing acceptance-dependency, revoked-grant, and new-scope coverage checks remain open, owner decisions on retention and expiry handling remain pending, and Cargo was not run.
 * TODO Project human acceptance summary from spec scenarios and run records
 :PROPERTIES:
 :ID: e04b8774-e590-4c1d-93f3-865999dc474c
@@ -160,6 +196,15 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. No human acceptance sum
 :RECORDED_AT: 2026-12-28T10:41:25.000Z
 :END:
 Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers InfoSupplied gating of SignalReady, signoff-rejection release to Verifying followed by Fail without VerificationFailed, self-verification denial, append-only storage, and the 32-record cap; core_store::tests 50/50 covers release-record load validation. SignoffGranted through VerificationPassed, revalidation failure with a matching release record, and immutable record rewrite rejection lack recorded tests; design.org still marks the release-record retention cap as a pending owner decision.
+*** [PARTIAL] 2026-12-28T13:06:44.000Z Missing InfoSupplied, revalidation failure, and SignoffGranted verification tests added
+:PROPERTIES:
+:ID: 0630c6d5-7751-4e7c-9cf9-cedf0a1e6710
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 862e65e228a05638f3256af0f2ba3f74981da73f46903ec36be59649c09ec984
+:RECORDED_AT: 2026-12-28T13:06:44.000Z
+:END:
+Code-only pass on 2026-12-28. Tests now cover a matching InfoSupplied release record without revalidation keeping the node Waiting, SignoffGranted releasing to Verifying through the existing self-sign denial and independent verifier success gate, and malformed persisted waits including a missing wait_owner failing closed. Immutable rewrite rejection is still not directly tested, release-record retention remains a pending owner decision, and Cargo was not run.
 * TODO Keep agent-facing prompts at minimum needed information with progressive disclosure
 :PROPERTIES:
 :ID: 1fcb4cd4-a573-4f43-9444-972d2e0d589d

@@ -25,6 +25,15 @@
 :RECORDED_AT: 2026-12-28T10:41:27.000Z
 :END:
 Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12 includes typed_wait_fields_reject_invalid_shapes_and_parse_wire_owners_at_the_boundary and malformed_persisted_waits_fail_closed_on_load, covering unknown wait_cause, invalid and id-less wire owners, RecoveryOwner rejection for wake causes, invalid release_event, missing resume_state, and recovery_required on malformed load; core_store::tests 50/50 and core_sm_engine 7/7 support the typed wait model. The persisted-wait test replaces wait_owner with an invalid string but never removes it, so the required missing wait_owner assertion is absent; kept TODO.
+*** [PARTIAL] 2026-12-28T13:06:44.000Z Missing wait_owner persistence rejection now has a direct test
+:PROPERTIES:
+:ID: 8d904d22-2e7e-4e44-902d-488e3f8119d9
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 69d731031e71cf7537cc5089b80e89ad4803f25054d6f42f16f3e6900d8ec8e1
+:RECORDED_AT: 2026-12-28T13:06:44.000Z
+:END:
+Code-only pass on 2026-12-28. malformed_persisted_waits_fail_closed_on_load now explicitly removes wait_owner from a persisted Node wait and asserts recovery_required, alongside the existing unknown cause, invalid owner, recovery-owner wake rejection, invalid release event, and missing resume_state assertions. Cargo was not run.
 * TODO Convert existing wait writers and gate adjudicator resolution to typed wait records
 :PROPERTIES:
 :ID: a2e893b7-b51b-4afe-9b98-e7201f7303bd
@@ -47,6 +56,15 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12 i
 :RECORDED_AT: 2026-12-28T10:41:28.000Z
 :END:
 Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. Wait writers in parking.rs, recover.rs, hooks.rs, authority_gate.rs, transition.rs, and decision_tree.rs now construct typed NodeWaitInfo records, and human_attention 12/12 plus core_store::tests 50/50 and core_sm_engine 7/7 cover typed wait persistence and transitions. No recorded test asserts unchanged return_point values across all writers, explicit resume_state=active on every writer, or the Ask-without-adjudicator path producing permission_denied with no Waiting record.
+*** [PARTIAL] 2026-12-28T13:06:44.000Z Transition wait-writer return_point and resume_state assertions added
+:PROPERTIES:
+:ID: 55d01e2d-272a-4c57-8db7-6b4c3f61db38
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: ce964d1867c7b19e1ef0ed92c41f24a669804ed5c6c6f8c4e4487c68822f6069
+:RECORDED_AT: 2026-12-28T13:06:44.000Z
+:END:
+Code-only pass on 2026-12-28. run/transition tests now assert the recorded return_point and explicit Active resume_state for needs_authority and orphaned_observed wait writers; authority_gate tests add named-owner and no-adjudicator denial coverage. Other wait writers outside these touched tests still lack explicit return_point assertions, and Cargo was not run.
 * TODO Add HumanPause and RequirementsChanged transitions with idempotency and cancellation priority
 :PROPERTIES:
 :ID: 5ba8bd2a-ed58-44d2-9652-5aa6bb407897
@@ -69,6 +87,15 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. Wait writers in parking
 :RECORDED_AT: 2026-12-28T10:41:29.000Z
 :END:
 Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. human_attention 12/12 covers HumanPause idempotency, RequirementsChanged record append, Ready/Active/Verifying Block and resume, Pending resume, terminal pause rejection, signoff-rejection return to Verifying, and the 32-record cap; core_store::tests 50/50 and core_sm_engine 7/7 cover supporting transitions. The source matrix covers 14 events across 8 states with 29 allowed pairs, but cancel_outranks_resume has no test, revalidation failure with a matching release record is untested, and SignoffGranted through VerificationPassed is unproven.
+*** [PARTIAL] 2026-12-28T13:06:44.000Z Cancel-priority transition now has a direct test
+:PROPERTIES:
+:ID: 6ffa1fbd-5e4a-4bdb-abaf-2f47bef2fa35
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 180fef1f245287e90085d3473dcd1a5d20e973e3ecd82f396724aa5a068eaaa3
+:RECORDED_AT: 2026-12-28T13:06:44.000Z
+:END:
+Code-only pass on 2026-12-28. core_sm tests now assert SignalReady is rejected when cancel_outranks_resume is set with both release checks passing. Revalidation failure with a matching release record is tested at the core-store resume boundary, but full composition-edge coverage remains unverified until Cargo runs.
 * TODO Wire HumanPause and RequirementsChanged through API and CLI with typed owners
 :PROPERTIES:
 :ID: 979d7d88-5bcd-4e06-9fb9-90874fb5d3ff
