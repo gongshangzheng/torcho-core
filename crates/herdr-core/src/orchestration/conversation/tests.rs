@@ -1,7 +1,11 @@
-use super::codex::{admitted_items, verify_session_ref, verify_thread};
+#[cfg(unix)]
+use super::codex::{CodexServer, bind_thread_with_program, read_thread_messages};
+use super::codex::{admitted_items, parse_codex_locator, verify_session_ref, verify_thread};
 use super::*;
 use crate::orchestration::role_adapters::SessionRef;
 use serde_json::json;
+
+const CODEX_THREAD_ID: &str = "0199b3c0-0000-7000-8000-000000000001";
 
 fn query() -> SearchQuery {
     SearchQuery {
@@ -165,6 +169,36 @@ fn cursor_is_bound_to_query_target_source_and_caller() {
         decoded.check_binding(Scope::Group, "g1", &query, "v1", "agent:a2", "watermark=0;granted=true;board=board-1").unwrap_err().kind,
         "invalid_params"
     );
+    assert_eq!(
+        decoded
+            .check_binding(Scope::Subagent, "g1", &query, "v1", "agent:a1", "watermark=0;granted=true;board=board-1")
+            .unwrap_err()
+            .kind,
+        "invalid_params"
+    );
+    let mut different_query = query.clone();
+    different_query.limit = 5;
+    assert_eq!(
+        decoded
+            .check_binding(
+                Scope::Group,
+                "g1",
+                &different_query,
+                "v1",
+                "agent:a1",
+                "watermark=0;granted=true;board=board-1"
+            )
+            .unwrap_err()
+            .kind,
+        "invalid_params"
+    );
+    assert_eq!(
+        decoded
+            .check_binding(Scope::Group, "g1", &query, "v1", "agent:a1", "watermark=1;granted=false;board=board-1")
+            .unwrap_err()
+            .kind,
+        KIND_STALE_CURSOR
+    );
     assert_eq!(CursorState::decode("not-a-cursor").unwrap_err().kind, "invalid_params");
 }
 
@@ -174,6 +208,20 @@ fn locators_round_trip_and_reject_malformed_values() {
     assert_eq!(parse_group_locator(&item.locator()).unwrap(), ("board-1".to_string(), 7));
     assert_eq!(parse_group_locator("group:bad/board:7").unwrap_err().kind, KIND_INVALID_LOCATOR);
     assert_eq!(parse_group_locator("group:board-1:x").unwrap_err().kind, KIND_INVALID_LOCATOR);
+
+    let codex = format!("codex:{}:turn-1:item-1", "0199b3c0-0000-7000-8000-000000000001");
+    assert_eq!(
+        parse_codex_locator(&codex).unwrap(),
+        ("0199b3c0-0000-7000-8000-000000000001".to_string(), "turn-1".to_string(), "item-1".to_string())
+    );
+    for bad in [
+        "group:0199b3c0-0000-7000-8000-000000000001:turn-1:item-1",
+        "codex:thread:turn",
+        "codex::turn:item",
+        "codex:thread::item",
+    ] {
+        assert_eq!(parse_codex_locator(bad).unwrap_err().kind, KIND_INVALID_LOCATOR, "{bad}");
+    }
 }
 
 #[test]
@@ -211,6 +259,31 @@ fn codex_session_and_thread_checks_fail_closed() {
         "cwd": "/tmp",
     });
     assert_eq!(verify_thread(&thread).unwrap().model_provider, "openai");
+
+    for provider in ["agy", "claude", "pi", "opencode", "acp"] {
+        let session = SessionRef {
+            agent: provider.into(),
+            native_session_id: "sess-1".into(),
+            provider: "openai".into(),
+            model: "gpt-5".into(),
+            account_home: "/tmp/provider".into(),
+        };
+        assert_eq!(verify_session_ref(&session).unwrap_err().kind, KIND_UNSUPPORTED, "{provider}");
+    }
+    let unknown = SessionRef {
+        agent: "custom".into(),
+        native_session_id: "sess-1".into(),
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        account_home: "/tmp/custom".into(),
+    };
+    assert_eq!(verify_session_ref(&unknown).unwrap_err().kind, KIND_UNRESOLVED);
+    for (provider, model, home) in
+        [("", "gpt-5", "/tmp/codex"), ("openai", "", "/tmp/codex"), ("openai", "gpt-5", "relative")]
+    {
+        let invalid = SessionRef::codex("0199b3c0-0000-7000-8000-000000000001", provider, model, home);
+        assert_eq!(verify_session_ref(&invalid).unwrap_err().kind, KIND_UNRESOLVED, "{provider}/{model}/{home}");
+    }
 }
 
 #[test]
@@ -234,4 +307,439 @@ fn codex_message_admission_excludes_incomplete_and_unknown_phase_items() {
 
     let running = json!({"id": "turn-2", "status": "inProgress", "items": []});
     assert!(admitted_items("thread-1", &running).unwrap().is_empty());
+
+    let failed = json!({"id": "turn-3", "status": "failed", "items": [
+        {"type": "agentMessage", "id": "item-6", "text": "failed", "phase": "final_answer"}
+    ]});
+    assert!(admitted_items("thread-1", &failed).unwrap().is_empty());
+
+    let edge_cases = json!({
+        "id": "turn-4",
+        "status": "completed",
+        "startedAt": 3,
+        "items": [
+            {"type": "userMessage", "content": [{"type": "text", "text": "missing id"}]},
+            {"type": "userMessage", "id": "item-7", "content": [
+                {"type": "text", "text": "first"},
+                {"type": "image", "url": "https://example.invalid/x"},
+                {"type": "text", "text": "second"}
+            ]},
+            {"type": "agentMessage", "id": "item-8", "text": "partial", "phase": "partial_answer"},
+            {"type": "agentMessage", "id": "item-9", "text": "unknown phase"},
+            {"type": "agentMessage", "id": "item-10", "text": "", "phase": "final_answer"},
+            {"type": "agentMessage", "id": "item-11", "text": "missing phase"},
+            {"type": "toolCall", "id": "item-12", "text": "tool output"}
+        ]
+    });
+    let admitted = admitted_items("thread-1", &edge_cases).unwrap();
+    assert_eq!(admitted.iter().map(|message| message.item_id.as_str()).collect::<Vec<_>>(), vec!["item-7"]);
+    assert_eq!(admitted[0].body, "first\nsecond");
+    assert_eq!(admitted[0].ts_ms, Some(3000));
+
+    let no_turn_id = json!({"status": "completed", "items": []});
+    assert_eq!(admitted_items("thread-1", &no_turn_id).unwrap_err().kind, KIND_UNRESOLVED);
+}
+
+#[test]
+fn summary_boundaries_keep_full_short_text_and_bound_long_text() {
+    let exact = "x".repeat(MAX_SUMMARY_CHARS);
+    assert_eq!(summarize(&exact), (exact.clone(), false));
+
+    let overflow = format!("{exact}y");
+    let (summary, truncated) = summarize(&overflow);
+    assert!(truncated);
+    assert_eq!(summary.chars().count(), MAX_SUMMARY_CHARS);
+    assert!(summary.ends_with('…'));
+
+    let body = format!("{}needle{}", "a".repeat(400), "z".repeat(400));
+    let terms = matched_terms(Some("needle"), &body);
+    let (snippet, truncated) = snippet_for(&body, &terms);
+    assert!(truncated);
+    assert!(snippet.contains("needle"));
+    assert!(snippet.chars().count() <= MAX_SUMMARY_CHARS);
+    assert!(snippet.starts_with('…'));
+    assert!(snippet.ends_with('…'));
+
+    let unmatched = snippet_for(&body, &[]);
+    assert!(unmatched.1);
+    assert!(unmatched.0.chars().count() <= MAX_SUMMARY_CHARS);
+}
+
+#[cfg(unix)]
+fn valid_codex_thread() -> serde_json::Value {
+    json!({
+        "id": CODEX_THREAD_ID,
+        "historyMode": "paginated",
+        "modelProvider": "openai",
+        "model": "gpt-5",
+        "cwd": "/tmp",
+    })
+}
+
+#[cfg(unix)]
+fn codex_config() -> serde_json::Value {
+    json!({
+        "thread": valid_codex_thread(),
+        "turn_pages": [{
+            "data": [{"id": "turn-1", "status": "completed", "startedAt": 10, "completedAt": 11}],
+            "itemsRevision": "rev-1",
+            "nextCursor": null,
+        }],
+        "item_pages": [{
+            "data": [{"turnId": "turn-1", "item": {"id": "item-1"}}],
+            "nextCursor": null,
+        }],
+        "item_reads": {
+            "turn-1/item-1": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "userMessage", "id": "item-1", "content": [{"type": "text", "text": "hello"}]}
+            }]}
+        },
+    })
+}
+
+#[cfg(unix)]
+fn write_codex_config(script: &std::path::Path, config: &serde_json::Value) {
+    let dir = script.parent().expect("fake codex directory");
+    std::fs::write(dir.join("config.json"), serde_json::to_vec(config).expect("config json")).expect("write config");
+}
+
+#[cfg(unix)]
+fn fake_codex(root: &std::path::Path, config: serde_json::Value) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = root.join(format!("codex-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("codex");
+    std::fs::write(&script, include_str!("../../../tests/fixtures/fake_codex.py")).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    write_codex_config(&script, &config);
+    script
+}
+
+#[cfg(unix)]
+fn verified_codex_session(codex_home: &std::path::Path) -> super::codex::VerifiedSession {
+    verify_session_ref(&SessionRef::codex(CODEX_THREAD_ID, "openai", "gpt-5", codex_home.display().to_string()))
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_app_server_reads_paginated_history_and_excludes_non_admitted_items() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-codex-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let config = json!({
+        "thread": valid_codex_thread(),
+        "turn_pages": [
+            {
+                "data": [
+                    {"id": "turn-1", "status": "completed", "startedAt": 100, "completedAt": 101},
+                    {"id": "turn-2", "status": "inProgress", "startedAt": 102},
+                ],
+                "itemsRevision": "rev-1",
+                "nextCursor": "turns-2",
+            },
+            {
+                "data": [{"id": "turn-3", "status": "completed", "startedAt": 200, "completedAt": 201}],
+                "itemsRevision": "rev-1",
+                "nextCursor": null,
+            },
+        ],
+        "item_pages": [
+            {
+                "data": [
+                    {"turnId": "turn-1", "item": {"id": "item-1"}},
+                    {"turnId": "turn-1", "item": {"id": "item-2"}},
+                    {"turnId": "turn-1", "item": {"id": "item-3"}},
+                    {"turnId": "turn-1", "item": {"id": "item-4"}},
+                ],
+                "nextCursor": "items-2",
+            },
+            {
+                "data": [
+                    {"turnId": "turn-2", "item": {"id": "item-5"}},
+                    {"turnId": "turn-3", "item": {"id": "item-6"}},
+                ],
+                "nextCursor": null,
+            },
+        ],
+        "item_reads": {
+            "turn-1/item-1": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "userMessage", "id": "item-1", "content": [{"type": "text", "text": "hello needle"}]}
+            }]},
+            "turn-1/item-2": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "agentMessage", "id": "item-2", "text": "final needle", "phase": "final_answer"}
+            }]},
+            "turn-1/item-3": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "agentMessage", "id": "item-3", "text": "commentary needle", "phase": "commentary"}
+            }]},
+            "turn-1/item-4": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "contextCompaction", "id": "item-4"}
+            }]},
+            "turn-2/item-5": {"data": [{
+                "turnId": "turn-2",
+                "item": {"type": "userMessage", "id": "item-5", "content": [{"type": "text", "text": "in progress"}]}
+            }]},
+            "turn-3/item-6": {"data": [{
+                "turnId": "turn-3",
+                "item": {"type": "agentMessage", "id": "item-6", "text": "third turn", "phase": "final_answer"}
+            }]},
+        },
+    });
+    let script = fake_codex(&root, config);
+    let home = script.parent().unwrap().join("home");
+    let home_text = home.display().to_string();
+    let session = verified_codex_session(&home);
+    let mut server = CodexServer::start_program(script.to_str().unwrap(), &home).unwrap();
+    let initialized = server.initialize().unwrap();
+    assert_eq!(initialized["codexHome"].as_str(), Some(home_text.as_str()));
+
+    let (snapshot, messages) = read_thread_messages(&mut server, &session).unwrap();
+    assert_eq!(snapshot.verified.id, CODEX_THREAD_ID);
+    assert_eq!(snapshot.items_revision, Some(json!("rev-1")));
+    assert_eq!(
+        messages.iter().map(|message| message.item_id.as_str()).collect::<Vec<_>>(),
+        vec!["item-1", "item-2", "item-6"]
+    );
+    assert_eq!(messages[0].ts_ms, Some(101_000));
+    assert_eq!(messages[0].role, "user");
+    assert_eq!(messages[0].body, "hello needle");
+    assert_eq!(messages[1].role, "assistant");
+    assert_eq!(messages[1].body, "final needle");
+    assert_eq!(messages[2].role, "assistant");
+    assert_eq!(messages[2].body, "third turn");
+    assert_eq!(messages[2].ts_ms, Some(201_000));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_app_server_reads_fail_closed_on_revision_item_and_capability_faults() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-faults-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let script = fake_codex(&root, codex_config());
+    let home = script.parent().unwrap().join("home");
+    let session = verified_codex_session(&home);
+    let cases = [
+        ("missing_revision", KIND_UNAVAILABLE),
+        ("changing_revision", KIND_STALE_CURSOR),
+        ("missing_item", KIND_UNAVAILABLE),
+        ("output_deferred", KIND_UNAVAILABLE),
+        ("duplicate_cursor", KIND_INCOMPLETE),
+        ("missing_turn", KIND_INCOMPLETE),
+        ("method_missing", KIND_UNSUPPORTED),
+        ("legacy_history", KIND_UNSUPPORTED),
+        ("model_mismatch", KIND_UNRESOLVED),
+        ("provider_mismatch", KIND_UNRESOLVED),
+        ("thread_id_mismatch", KIND_UNRESOLVED),
+    ];
+    for (name, expected) in cases {
+        let mut config = codex_config();
+        match name {
+            "missing_revision" => config["turn_pages"][0]["itemsRevision"] = serde_json::Value::Null,
+            "changing_revision" => {
+                config["turn_pages"] = json!([
+                    {
+                        "data": [{"id": "turn-1", "status": "completed", "startedAt": 10, "completedAt": 11}],
+                        "itemsRevision": "rev-1",
+                        "nextCursor": null,
+                    },
+                    {
+                        "data": [{"id": "turn-1", "status": "completed", "startedAt": 10, "completedAt": 11}],
+                        "itemsRevision": "rev-2",
+                        "nextCursor": null,
+                    },
+                ]);
+            }
+            "missing_item" => config["item_reads"]["turn-1/item-1"] = json!({"data": []}),
+            "output_deferred" => {
+                config["item_reads"]["turn-1/item-1"] = json!({"data": [{
+                    "turnId": "turn-1",
+                    "outputDeferred": true,
+                    "item": {"type": "userMessage", "id": "item-1", "content": [{"type": "text", "text": "hello"}]}
+                }]});
+            }
+            "duplicate_cursor" => {
+                config["item_pages"] = json!([
+                    {"data": [{"turnId": "turn-1", "item": {"id": "item-1"}}], "nextCursor": "same"},
+                    {"data": [{"turnId": "turn-1", "item": {"id": "item-2"}}], "nextCursor": "same"},
+                ]);
+                config["item_reads"]["turn-1/item-2"] = json!({"data": [{
+                    "turnId": "turn-1",
+                    "item": {"type": "userMessage", "id": "item-2", "content": [{"type": "text", "text": "second"}]}
+                }]});
+            }
+            "missing_turn" => {
+                config["item_pages"] = json!([
+                    {"data": [{"turnId": "turn-2", "item": {"id": "item-1"}}], "nextCursor": null},
+                ]);
+            }
+            "method_missing" => config["fail_methods"] = json!(["thread/items/read"]),
+            "legacy_history" => config["thread"]["historyMode"] = json!("legacy"),
+            "model_mismatch" => config["thread"]["model"] = json!("gpt-4"),
+            "provider_mismatch" => config["thread"]["modelProvider"] = json!("other"),
+            "thread_id_mismatch" => config["thread"]["id"] = json!("0199b3c0-0000-7000-8000-000000000002"),
+            other => panic!("unknown case {other}"),
+        }
+        write_codex_config(&script, &config);
+        let mut server = CodexServer::start_program(script.to_str().unwrap(), &home).unwrap();
+        server.initialize().unwrap();
+        let error = match read_thread_messages(&mut server, &session) {
+            Ok(_) => panic!("{name} unexpectedly succeeded"),
+            Err(error) => error,
+        };
+        assert_eq!(error.kind, expected, "{name}: {error:?}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_bind_thread_merges_response_identity_and_rejects_mismatches() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-bind-{}", crate::platform::random_hex()));
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let work_text = work.display().to_string();
+    let start_response = json!({
+        "thread": {
+            "id": CODEX_THREAD_ID,
+            "historyMode": "paginated",
+            "model": null,
+            "modelProvider": null,
+            "cwd": null,
+        },
+        "model": "gpt-5",
+        "modelProvider": "openai",
+        "cwd": work_text.clone(),
+    });
+    let script = fake_codex(&root, json!({"start_response": start_response.clone()}));
+    let home = script.parent().unwrap().join("home");
+    let home_text = home.display().to_string();
+    let session = bind_thread_with_program(script.to_str().unwrap(), &home, &work, Some("gpt-5"), Some("openai"), None)
+        .expect("bind start");
+    assert_eq!(session.agent, "codex");
+    assert_eq!(session.native_session_id, CODEX_THREAD_ID);
+    assert_eq!(session.provider, "openai");
+    assert_eq!(session.model, "gpt-5");
+    assert_eq!(session.account_home, home_text);
+
+    write_codex_config(
+        &script,
+        &json!({
+            "resume_response": {
+                "thread": {
+                    "id": "0199b3c0-0000-7000-8000-000000000002",
+                    "historyMode": "paginated",
+                    "model": "gpt-5",
+                    "modelProvider": "openai",
+                    "cwd": work_text.clone(),
+                }
+            }
+        }),
+    );
+    let mismatch =
+        bind_thread_with_program(script.to_str().unwrap(), &home, &work, Some("gpt-5"), Some("openai"), Some(&session))
+            .unwrap_err();
+    assert_eq!(mismatch.kind, KIND_UNRESOLVED);
+
+    write_codex_config(
+        &script,
+        &json!({
+            "resume_response": {
+                "thread": {
+                    "id": CODEX_THREAD_ID,
+                    "historyMode": "paginated",
+                    "model": "gpt-5",
+                    "modelProvider": "azure",
+                    "cwd": work_text.clone(),
+                }
+            }
+        }),
+    );
+    let provider_mismatch =
+        bind_thread_with_program(script.to_str().unwrap(), &home, &work, None, None, Some(&session)).unwrap_err();
+    assert_eq!(provider_mismatch.kind, KIND_UNRESOLVED);
+
+    write_codex_config(
+        &script,
+        &json!({
+            "resume_response": {
+                "thread": {
+                    "id": CODEX_THREAD_ID,
+                    "historyMode": "paginated",
+                    "model": "gpt-4",
+                    "modelProvider": "openai",
+                    "cwd": work_text.clone(),
+                }
+            }
+        }),
+    );
+    let model_mismatch =
+        bind_thread_with_program(script.to_str().unwrap(), &home, &work, None, None, Some(&session)).unwrap_err();
+    assert_eq!(model_mismatch.kind, KIND_UNRESOLVED);
+
+    write_codex_config(
+        &script,
+        &json!({
+            "start_response": {
+                "thread": {
+                    "id": CODEX_THREAD_ID,
+                    "historyMode": "paginated",
+                    "model": "gpt-5",
+                    "modelProvider": "openai",
+                    "cwd": work_text.clone(),
+                },
+                "model": "gpt-4",
+                "modelProvider": "openai",
+                "cwd": work_text.clone(),
+            }
+        }),
+    );
+    let conflicting_model =
+        bind_thread_with_program(script.to_str().unwrap(), &home, &work, None, None, None).unwrap_err();
+    assert_eq!(conflicting_model.kind, KIND_UNRESOLVED);
+
+    write_codex_config(
+        &script,
+        &json!({
+            "start_response": {
+                "thread": {
+                    "id": CODEX_THREAD_ID,
+                    "historyMode": "paginated",
+                    "model": "",
+                    "modelProvider": "openai",
+                    "cwd": work_text.clone(),
+                },
+                "model": null,
+                "modelProvider": "openai",
+                "cwd": work_text.clone(),
+            }
+        }),
+    );
+    let empty_model = bind_thread_with_program(script.to_str().unwrap(), &home, &work, None, None, None).unwrap_err();
+    assert_eq!(empty_model.kind, KIND_UNRESOLVED);
+
+    let wrong_home = root.join("other-home").display().to_string();
+    write_codex_config(
+        &script,
+        &json!({
+            "start_response": start_response.clone(),
+            "codex_home_override": wrong_home.clone(),
+        }),
+    );
+    let wrong_home =
+        bind_thread_with_program(script.to_str().unwrap(), &home, &work, Some("gpt-5"), Some("openai"), None)
+            .unwrap_err();
+    assert_eq!(wrong_home.kind, KIND_UNRESOLVED);
+
+    write_codex_config(&script, &json!({"start_response": start_response, "omit_codex_home": true}));
+    let missing_home =
+        bind_thread_with_program(script.to_str().unwrap(), &home, &work, Some("gpt-5"), Some("openai"), None)
+            .unwrap_err();
+    assert_eq!(missing_home.kind, KIND_UNRESOLVED);
+    std::fs::remove_dir_all(root).unwrap();
 }

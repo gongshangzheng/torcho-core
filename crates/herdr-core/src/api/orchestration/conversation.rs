@@ -128,28 +128,29 @@ fn resolve_group(
     } else {
         let matches: Vec<&GroupRow> =
             groups.values().filter(|group| group.board_id.as_ref().is_some_and(|id| id.as_str() == target)).collect();
-        match matches.as_slice() {
-            [single] => (*single).clone(),
-            [] => {
-                if let Ok(board_id) = BoardId::parse(target)
-                    && swarm.boards.contains_key(&board_id)
-                {
-                    return Err(RpcError::new(
-                        crate::orchestration::swarm::KIND_UNRESOLVED,
-                        format!("board {target:?} has no unique owning Group"),
-                        "orphan boards are not readable; create groups through group.create",
-                    ));
-                }
-                return Err(target_not_found(target));
-            }
-            _ => {
+        if matches.is_empty() {
+            if let Ok(board_id) = BoardId::parse(target)
+                && swarm.boards.contains_key(&board_id)
+            {
                 return Err(RpcError::new(
-                    crate::orchestration::swarm::KIND_INVALID_BINDING,
-                    format!("board {target:?} is claimed by more than one Group"),
-                    "each Board belongs to exactly one Group",
+                    crate::orchestration::swarm::KIND_UNRESOLVED,
+                    format!("board {target:?} has no unique owning Group"),
+                    "orphan boards are not readable; create groups through group.create",
                 ));
             }
+            return Err(target_not_found(target));
         }
+        if matches.iter().all(|group| !caller_can_read_group(caller, group)) {
+            return Err(target_not_found(target));
+        }
+        if matches.len() > 1 {
+            return Err(RpcError::new(
+                crate::orchestration::swarm::KIND_INVALID_BINDING,
+                format!("board {target:?} is claimed by more than one Group"),
+                "each Board belongs to exactly one Group",
+            ));
+        }
+        (*matches[0]).clone()
     };
     if !caller_can_read_group(caller, &group) {
         return Err(target_not_found(target));
@@ -416,7 +417,11 @@ fn resolve_subagent(
     let agent = if let Some(agent) = agents.get(target) {
         agent.clone()
     } else {
-        let mut matches: Vec<&AgentRow> = agents.values().filter(|agent| agent.handle == target).collect();
+        let mut matches: Vec<&AgentRow> = agents
+            .values()
+            .filter(|agent| agent.handle == target)
+            .filter(|agent| caller_can_read_agent(caller, agents, &agent.agent_uuid))
+            .collect();
         match matches.len() {
             0 => return Err(target_not_found(target)),
             1 => matches.remove(0).clone(),
