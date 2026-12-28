@@ -96,9 +96,9 @@ torcho group wait team --member verifier --since 2 --timeout 30
 torcho group wait team --member verifier --since 2 --all-messages
 ```
 
-`monitor` is a one-shot, stateless inspection. Without `--wake` it only reads
-the roster, messages, and optional terminal probes; it writes no record and
-sends nothing. It classifies the board as `empty_roster`, `active_members`,
+`monitor` is a one-shot inspection. Without `--wake`, `--revive`, `--nudge`,
+or `--cadence` it only reads the roster, messages, and optional terminal
+probes; it writes no record and sends nothing. It classifies the board as `empty_roster`, `active_members`,
 `unread_mention`, `waiting_on_idle_board`, `idle_timeout`, or
 `no_suggested_target`, and returns one deterministic `suggested_target`:
 the waiting member with the earliest unread matching seq, or when the board is
@@ -109,9 +109,21 @@ target. A healthy board stays untouched even with `--wake`. `--probe` observes
 terminal liveness without rewriting the roster: a finished terminal counts as
 stopped, while a missing record stays unknown.
 
+`--revive` is coordinator-gated and revives stopped workers that have unread
+mentions by delivering a wake for their latest pending mention. It records
+the delivery outcome and changes the declared state to `working` only after
+an acknowledged delivery; killed members and tombstoned names are refused.
+`--nudge` is coordinator-gated and sends at most one turn-end nudge per wake
+sequence, recorded without automatic retry. `--cadence` is coordinator-gated
+and persists `quiet_since_ms`, `last_alert_ms`, and `alert_count` on the
+board; the defaults are 3 minutes quiet, 10 minutes between repeats, and 3
+alerts, overridable with `--quiet-ms`, `--repeat-ms`, and `--max-alerts`.
+Terminal probes never rewrite declared state or trigger revive.
+
 ```sh
 torcho group monitor team
 torcho group monitor team --idle-seconds 120 --probe --wake
+torcho group monitor team --revive --nudge --cadence --quiet-ms 180000 --repeat-ms 600000 --max-alerts 3
 ```
 
 Permissions follow the orchestration operation table. A run terminal's

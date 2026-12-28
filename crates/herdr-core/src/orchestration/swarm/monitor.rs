@@ -112,6 +112,23 @@ fn unread_for(member: &Member, messages: &[Message]) -> (Vec<u64>, bool) {
     (unread_seqs, unread_mentions)
 }
 
+pub(super) fn unread_mentions_for(member: &Member, messages: &[Message]) -> Vec<u64> {
+    let cursor = member.wait_cursor.unwrap_or(0);
+    let mut unread_seqs = Vec::new();
+    for message in messages {
+        if message.seq <= cursor || message.author == member.name {
+            continue;
+        }
+        let mentions = mentions_of(message);
+        if mentions.iter().any(|mention| mention == &member.name || mention == MENTION_ALL)
+            && !unread_seqs.contains(&message.seq)
+        {
+            unread_seqs.push(message.seq);
+        }
+    }
+    unread_seqs
+}
+
 /// One-shot, stateless stall inspection. Only reads the board and the optional
 /// observation map; no member state is rewritten.
 pub fn inspect(

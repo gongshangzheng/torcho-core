@@ -264,6 +264,30 @@ pub struct SwarmMonitorParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
+    /// Opt in to coordinator-gated pending-post revive for stopped workers.
+    #[arg(long)]
+    #[serde(default)]
+    pub revive: bool,
+    /// Opt in to coordinator-gated turn-end nudges.
+    #[arg(long)]
+    #[serde(default)]
+    pub nudge: bool,
+    /// Opt in to persistent stall-monitor cadence updates.
+    #[arg(long)]
+    #[serde(default)]
+    pub cadence: bool,
+    /// Quiet interval in milliseconds for cadence alerts (default 180000).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_ms: Option<u64>,
+    /// Repeat interval in milliseconds for cadence alerts (default 600000).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_ms: Option<u64>,
+    /// Maximum cadence alerts before suppression (default 3).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_alerts: Option<u32>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]
@@ -292,4 +316,26 @@ pub struct SwarmMonitorResult {
     pub report: crate::orchestration::swarm::MonitorFacts,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nudge: Option<SwarmMonitorNudge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revives: Vec<SwarmMonitorRevive>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turn_nudges: Vec<SwarmMonitorTurnNudge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cadence: Option<crate::orchestration::swarm::MonitorCadence>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SwarmMonitorRevive {
+    pub member: String,
+    pub unread_seqs: Vec<u64>,
+    pub wake_seq: u64,
+    pub state_after: crate::orchestration::swarm::MemberState,
+    pub deliveries: Vec<SwarmDelivery>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SwarmMonitorTurnNudge {
+    pub member: String,
+    pub wake_seq: u64,
+    pub deliveries: Vec<SwarmDelivery>,
 }

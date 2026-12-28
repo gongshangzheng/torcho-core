@@ -361,6 +361,98 @@ fn nudge_body_targets_exactly_one_member_and_never_all() {
 }
 
 #[test]
+fn revive_plan_requires_stopped_worker_and_pending_mentions() {
+    let mut table = Table::default();
+    join(&mut table, "b", "worker", Some("t1"), 1);
+    join(&mut table, "b", "other", Some("t2"), 2);
+    table.set_state("b", "worker", MemberState::Stopped, 3).unwrap();
+    post(&mut table, "b", "other", "@worker please resume", 10);
+    let board = table.board("b").unwrap().unwrap().clone();
+    let plan = revive_plan(&board, "worker", 10_000, 120_000).unwrap();
+    assert_eq!(plan.member, "worker");
+    assert_eq!(plan.unread_seqs, vec![1]);
+    assert_eq!(plan.wake_seq, 1);
+    assert_eq!(revive_plan(&board, "other", 10_000, 120_000).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    table.set_state("b", "worker", MemberState::Killed, 4).unwrap();
+    let killed = table.board("b").unwrap().unwrap();
+    assert_eq!(revive_plan(killed, "worker", 20_000, 120_000).unwrap_err().kind, "member_killed");
+    let mut tombstone = board.clone();
+    tombstone.removed_members.push("worker".into());
+    assert_eq!(revive_plan(&tombstone, "worker", 20_000, 120_000).unwrap_err().kind, "member_killed");
+}
+
+#[test]
+fn revive_attempt_records_outcome_and_rate_limits() {
+    let mut table = Table::default();
+    join(&mut table, "b", "worker", Some("t1"), 1);
+    join(&mut table, "b", "other", Some("t2"), 2);
+    table.set_state("b", "worker", MemberState::Stopped, 3).unwrap();
+    post(&mut table, "b", "other", "@worker please resume", 10);
+    let plan = table.revive_plan("b", "worker", 100, 120_000).unwrap();
+    table.mark_revive_attempt("b", "worker", 100).unwrap();
+    let state = table
+        .record_revive("b", &plan, RecordedDeliveryStatus::Undelivered, "terminal_stopped".into(), 100)
+        .unwrap();
+    assert_eq!(state, MemberState::Stopped);
+    assert_eq!(table.revive_plan("b", "worker", 200, 120_000).unwrap_err().kind, "rate_limited");
+    assert_eq!(table.revive_plans("b", 200, 120_000).unwrap().len(), 0);
+    let board = table.board("b").unwrap().unwrap();
+    assert_eq!(board.revives.len(), 1);
+    assert_eq!(board.revives[0].state_after, MemberState::Stopped);
+    let plan = table.revive_plan("b", "worker", 120_100, 120_000).unwrap();
+    let state = table
+        .record_revive("b", &plan, RecordedDeliveryStatus::Delivered, "delivered".into(), 120_100)
+        .unwrap();
+    assert_eq!(state, MemberState::Working);
+}
+
+#[test]
+fn turn_end_nudge_is_once_per_wake_and_respects_post_watermark() {
+    let mut table = Table::default();
+    join(&mut table, "b", "worker", Some("t1"), 1);
+    join(&mut table, "b", "other", Some("t2"), 2);
+    table.set_state("b", "worker", MemberState::Stopped, 3).unwrap();
+    post(&mut table, "b", "other", "@worker first", 10);
+    post(&mut table, "b", "other", "@worker second", 20);
+    let board = table.board("b").unwrap().unwrap();
+    let plans = turn_end_nudge_plans(board);
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].wake_seq, 2);
+    table.record_turn_end_nudge("b", "worker", 2, RecordedDeliveryStatus::Undelivered, "send_failed".into(), 30).unwrap();
+    assert!(table.turn_end_nudge_plans("b").unwrap().is_empty());
+    table.post("b", PostInput { author: "worker".into(), body: "done".into(), kind: None, worktree: None }, 50).unwrap();
+    assert!(table.turn_end_nudge_plans("b").unwrap().is_empty());
+}
+
+#[test]
+fn monitor_cadence_defaults_quiet_repeat_and_alert_cap() {
+    let policy = MonitorPolicy::default();
+    assert_eq!(policy.quiet_ms, 180_000);
+    assert_eq!(policy.repeat_ms, 600_000);
+    assert_eq!(policy.max_alerts, 3);
+    let mut cadence = MonitorCadence::default();
+    let (next, alert) = observe_cadence(&cadence, StallReason::UnreadMention, Some("worker"), 100, &policy);
+    assert_eq!(next.quiet_since_ms, Some(100));
+    assert!(!alert);
+    cadence = next;
+    let (next, alert) = observe_cadence(&cadence, StallReason::UnreadMention, Some("worker"), 100 + 180_000, &policy);
+    assert!(alert);
+    cadence = record_cadence_alert(&next, 100 + 180_000);
+    assert_eq!(cadence.alert_count, 1);
+    let (_, alert) = observe_cadence(&cadence, StallReason::UnreadMention, Some("worker"), 100 + 180_000 + 599_999, &policy);
+    assert!(!alert);
+    cadence = record_cadence_alert(&cadence, 100 + 180_000 + 600_000);
+    cadence = record_cadence_alert(&cadence, 100 + 180_000 + 1_200_000);
+    assert_eq!(cadence.alert_count, 3);
+    let (_, alert) = observe_cadence(&cadence, StallReason::UnreadMention, Some("worker"), 100 + 180_000 + 1_800_000, &policy);
+    assert!(!alert);
+    let (cleared, alert) = observe_cadence(&cadence, StallReason::ActiveMembers, None, 100 + 2_000_000, &policy);
+    assert!(!alert);
+    assert_eq!(cleared.quiet_since_ms, None);
+    assert_eq!(cleared.alert_count, 0);
+}
+
+#[test]
 fn group_requires_owner_title_and_gates_metadata_updates() {
     let mut table = Table::default();
     assert_eq!(table.create_group("g1", &board_id("g1"), "   ", "Scope", None, 1).unwrap_err().kind, "invalid_params");
