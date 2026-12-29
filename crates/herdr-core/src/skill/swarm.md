@@ -112,12 +112,18 @@ stopped, while a missing record stays unknown.
 `--revive` is coordinator-gated and revives stopped workers that have unread
 mentions by delivering a wake for their latest pending mention. It records
 the delivery outcome and changes the declared state to `working` only after
-an acknowledged delivery; killed members and tombstoned names are refused.
+an acknowledged delivery; killed members and tombstoned names are refused, and
+repeated attempts are rate-limited. Each revive returns the member, its unread
+sequences, the wake sequence, the state after the attempt, and the typed
+delivery.
 `--nudge` is coordinator-gated and sends at most one turn-end nudge per wake
 sequence, recorded without automatic retry. `--cadence` is coordinator-gated
-and persists `quiet_since_ms`, `last_alert_ms`, and `alert_count` on the
-board; the defaults are 3 minutes quiet, 10 minutes between repeats, and 3
-alerts, overridable with `--quiet-ms`, `--repeat-ms`, and `--max-alerts`.
+and persists `quiet_since_ms`, `last_alert_ms`, `alert_count`, and
+`last_failure_ms` on the board; the defaults are 3 minutes quiet, 10 minutes
+between repeats, and 3 alerts, overridable with `--quiet-ms`, `--repeat-ms`,
+and `--max-alerts`. Non-positive policy values fail with `invalid_params`.
+Work clears the quiet clock and alert count, and a failed delivery or commit
+records the failure without advancing the alert count.
 Terminal probes never rewrite declared state or trigger revive.
 
 ```sh

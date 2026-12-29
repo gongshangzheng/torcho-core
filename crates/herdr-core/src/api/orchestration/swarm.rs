@@ -194,22 +194,36 @@ async fn deliver_targets(
     core: &crate::runtime::Core,
     message: &Message,
     targets: &[WakeTarget],
+    allow_stopped: bool,
 ) -> Result<Vec<SwarmDelivery>, RpcError> {
     let mut deliveries = Vec::new();
     for target in targets {
-        deliveries.push(deliver_one(core, &message.board_id, message.seq, &message.author, &target.name, target.explicit, false).await?);
+        let delivery = deliver_one(
+            core,
+            &message.board_id,
+            message.seq,
+            &message.author,
+            &target.name,
+            target.explicit,
+            allow_stopped,
+        )
+        .await?;
+        deliveries.push(delivery);
     }
     Ok(deliveries)
 }
 
 async fn deliver_notice_to_target(
     core: &crate::runtime::Core,
-    board_id: &str,
-    seq: u64,
-    author: &str,
+    message: &Message,
     target: &str,
 ) -> Result<SwarmDelivery, RpcError> {
-    deliver_one(core, board_id, seq, author, target, true, true).await
+    let targets = [WakeTarget { name: target.to_string(), explicit: true }];
+    deliver_targets(core, message, &targets, true)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| RpcError::internal("swarm delivery produced no result"))
 }
 
 fn recorded_status(delivery: &SwarmDelivery) -> RecordedDeliveryStatus {
@@ -370,7 +384,7 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
     }
     let message_seq = message.seq;
     let resolved = swarm::resolve_wake_targets(&mentions, &message.author, message_seq, &members);
-    let deliveries = deliver_targets(core, &message, &resolved.targets).await?;
+    let deliveries = deliver_targets(core, &message, &resolved.targets, false).await?;
     Ok(wake_result(&p.board_id, true, resolved.broadcast, message, &resolved.targets, deliveries))
 }
 
@@ -516,7 +530,7 @@ pub(in crate::api) async fn swarm_monitor(
         repeat_ms: p.repeat_ms.unwrap_or(swarm::cadence::DEFAULT_REPEAT_MS),
         max_alerts: p.max_alerts.unwrap_or(swarm::cadence::DEFAULT_MAX_ALERTS),
     };
-    if p.cadence {
+    if p.cadence || p.quiet_ms.is_some() || p.repeat_ms.is_some() || p.max_alerts.is_some() {
         policy.validate()?;
     }
     let now = now_ms();
@@ -541,7 +555,7 @@ pub(in crate::api) async fn swarm_monitor(
                 st.orchestration.swarm.mark_revive_attempt(&p.board_id, &plan.member, now)?;
                 st.orchestration.save_swarm();
             }
-            let delivery = deliver_notice_to_target(core, &p.board_id, plan.wake_seq, &plan.message.author, &plan.member).await?;
+            let delivery = deliver_notice_to_target(core, &plan.message, &plan.member).await?;
             let state_after = {
                 let mut st = core.lock();
                 let state_after = st.orchestration.swarm.record_revive(
@@ -572,7 +586,7 @@ pub(in crate::api) async fn swarm_monitor(
             st.orchestration.swarm.turn_end_nudge_plans(&p.board_id)?
         };
         for plan in plans {
-            let delivery = deliver_notice_to_target(core, &p.board_id, plan.wake_seq, &plan.message.author, &plan.member).await?;
+            let delivery = deliver_notice_to_target(core, &plan.message, &plan.member).await?;
             {
                 let mut st = core.lock();
                 st.orchestration.swarm.record_turn_end_nudge(
@@ -596,12 +610,15 @@ pub(in crate::api) async fn swarm_monitor(
         }
     }
     if p.cadence {
-        let (cadence, alert) = {
+        let (cadence, alert, observed_version) = {
             let mut st = core.lock();
             let (cadence, alert) = st.orchestration.swarm.observe_monitor_cadence(&p.board_id, &result.report, &policy, now)?;
             st.orchestration.save_swarm();
-            (cadence, alert)
+            (cadence, alert, writer.as_ref().map(|writer| writer.submitted_version()))
         };
+        if let (Some(writer), Some(version)) = (writer.as_ref(), observed_version) {
+            commit(writer, version).await?;
+        }
         result.cadence = Some(cadence.clone());
         if alert {
             if let Some(target) = result.report.suggested_target.clone() {
@@ -636,23 +653,40 @@ pub(in crate::api) async fn swarm_monitor(
                     (message, writer.as_ref().map(|writer| writer.submitted_version()).unwrap_or(0))
                 };
                 if let Some(writer) = writer.as_ref() {
-                    commit(writer, version).await?;
-                }
-                let deliveries = deliver_targets(core, &message, &[WakeTarget { name: target.clone(), explicit: true }]).await?;
-                let (needs_authority, authority_domain) = needs_authority(&deliveries);
-                let cadence_version = {
-                    let mut st = core.lock();
-                    if deliveries.iter().all(|delivery| delivery.status == SwarmDeliveryStatus::Delivered) {
-                        result.cadence = Some(st.orchestration.swarm.record_monitor_alert(&p.board_id, now)?);
-                    } else {
+                    if let Err(error) = commit(writer, version).await {
+                        let mut st = core.lock();
                         st.orchestration.swarm.record_monitor_failure(&p.board_id, now)?;
+                        st.orchestration.save_swarm();
+                        return Err(error);
                     }
+                }
+                let targets = [WakeTarget { name: target.clone(), explicit: true }];
+                let deliveries = deliver_targets(core, &message, &targets, false).await?;
+                let (needs_authority, authority_domain) = needs_authority(&deliveries);
+                let delivered = deliveries.iter().all(|delivery| delivery.status == SwarmDeliveryStatus::Delivered);
+                let prior_cadence = result.cadence.clone().unwrap_or_default();
+                let (next_cadence, cadence_version) = {
+                    let mut st = core.lock();
+                    let next = if delivered {
+                        st.orchestration.swarm.record_monitor_alert(&p.board_id, now)?
+                    } else {
+                        st.orchestration.swarm.record_monitor_failure(&p.board_id, now)?
+                    };
                     st.orchestration.save_swarm();
-                    writer.as_ref().map(|writer| writer.submitted_version())
+                    (next, writer.as_ref().map(|writer| writer.submitted_version()))
                 };
                 if let (Some(writer), Some(version)) = (writer.as_ref(), cadence_version) {
-                    commit(writer, version).await?;
+                    if let Err(error) = commit(writer, version).await {
+                        if delivered {
+                            let mut st = core.lock();
+                            st.orchestration.swarm.restore_monitor_cadence(&p.board_id, &prior_cadence)?;
+                            st.orchestration.swarm.record_monitor_failure(&p.board_id, now)?;
+                            st.orchestration.save_swarm();
+                        }
+                        return Err(error);
+                    }
                 }
+                result.cadence = Some(next_cadence);
                 result.nudge = Some(SwarmMonitorNudge {
                     message,
                     target,
@@ -703,7 +737,7 @@ pub(in crate::api) async fn swarm_monitor(
         };
         commit(&writer, version).await?;
         let targets = [WakeTarget { name: target.clone(), explicit: true }];
-        let deliveries = deliver_targets(core, &message, &targets).await?;
+        let deliveries = deliver_targets(core, &message, &targets, false).await?;
         let (needs_authority, authority_domain) = needs_authority(&deliveries);
         result.nudge = Some(SwarmMonitorNudge {
             message,

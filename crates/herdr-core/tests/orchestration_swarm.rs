@@ -804,3 +804,148 @@ fn group_create_is_the_only_board_creation_entry_point() {
     assert_eq!(stored_board(&stored, "team")["group_uuid"], "team");
     assert_eq!(stored["boards"][board.as_str()]["board_id"], board);
 }
+
+#[test]
+fn monitor_revive_nudge_and_cadence_are_coordinator_gated() {
+    let s = session();
+    let board = seed_group(&s, "team");
+    let worker_term = common::run(&s, &["cat"]);
+    let dead_term = common::run(&s, &["cat"]);
+    torcho_json(
+        &s,
+        &["group", "join", &board, "--name", "worker", "--terminal", &worker_term, "--state", "stopped"],
+    );
+    torcho_json(&s, &["group", "join", &board, "--name", "dead", "--terminal", &dead_term]);
+    torcho_json(&s, &["group", "join", &board, "--name", "writer", "--state", "waiting"]);
+    torcho_json(&s, &["group", "state", &board, "dead", "killed"]);
+    torcho_json(
+        &s,
+        &["group", "send", &board, "--author", "writer", "--body", "@worker @dead please resume", "--no-wake"],
+    );
+
+    for flag in ["--revive", "--nudge", "--cadence"] {
+        let out = torcho_worker(&s, &["group", "monitor", &board, flag]);
+        assert!(!out.status.success(), "{flag} must require coordinator credentials");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["error"]["kind"], "role_denied", "{flag}: {error}");
+    }
+
+    for (flag, field) in [
+        ("--quiet-ms", "quiet_ms"),
+        ("--repeat-ms", "repeat_ms"),
+        ("--max-alerts", "max_alerts"),
+    ] {
+        let error = torcho_error(&s, &["group", "monitor", &board, "--cadence", flag, "0"]);
+        assert_eq!(error["kind"], "invalid_params", "{field}: {error}");
+        assert!(error["message"].as_str().unwrap().contains(field), "{field}: {error}");
+    }
+
+    let revived = torcho_json(&s, &["group", "monitor", &board, "--revive"]);
+    let revive = &revived["revives"][0];
+    assert_eq!(revive["member"], "worker");
+    assert_eq!(revive["wake_seq"], 1);
+    assert_eq!(revive["unread_seqs"], json!([1]));
+    assert_eq!(revive["state_after"], "working");
+    assert_eq!(revive["deliveries"][0]["status"], "delivered");
+    assert_eq!(revived["revives"].as_array().unwrap().len(), 1);
+    let stored = stored_swarm(&s);
+    let stored_team = stored_board(&stored, "team");
+    let member_state = |name: &str| {
+        stored_team["members"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap()["state"].clone()
+    };
+    assert_eq!(member_state("worker"), "working");
+    assert_eq!(stored_team["revives"][0]["member"], "worker");
+    assert_eq!(stored_team["revives"][0]["state_after"], "working");
+    assert_eq!(member_state("dead"), "killed");
+    wait_until("revive notice reaches the worker terminal", || {
+        read_text(&s, &worker_term).contains(&format!("[swarm] board {board} #1 from writer for @worker"))
+    });
+
+    torcho_json(&s, &["group", "state", &board, "worker", "stopped"]);
+    let nudged = torcho_json(&s, &["group", "monitor", &board, "--nudge"]);
+    let turn_nudge = &nudged["turn_nudges"][0];
+    assert_eq!(turn_nudge["member"], "worker");
+    assert_eq!(turn_nudge["wake_seq"], 1);
+    assert_eq!(turn_nudge["deliveries"][0]["status"], "delivered");
+    let again = torcho_json(&s, &["group", "monitor", &board, "--nudge"]);
+    assert!(again["turn_nudges"].as_array().is_none_or(Vec::is_empty));
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["nudges"].as_array().unwrap().len(), 1);
+
+    torcho_json(&s, &["group", "state", &board, "worker", "waiting"]);
+    let cadence = torcho_json(&s, &["group", "monitor", &board, "--cadence"]);
+    assert!(cadence["cadence"]["quiet_since_ms"].is_u64());
+    assert_eq!(cadence["cadence"]["alert_count"], 0);
+    assert!(cadence["cadence"]["last_alert_ms"].is_null());
+    let stored_cadence = stored_board(&stored_swarm(&s), "team")["monitor_cadence"].clone();
+    assert_eq!(stored_cadence["quiet_since_ms"], cadence["cadence"]["quiet_since_ms"]);
+
+    let read_only = torcho_json(&s, &["group", "monitor", &board]);
+    assert!(read_only.get("cadence").is_none());
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["monitor_cadence"], stored_cadence);
+}
+
+#[test]
+fn monitor_cadence_alerts_at_most_three_times_and_clears_on_work() {
+    let s = session();
+    let board = seed_group(&s, "team");
+    let worker_term = common::run(&s, &["cat"]);
+    torcho_json(
+        &s,
+        &["group", "join", &board, "--name", "worker", "--terminal", &worker_term, "--state", "waiting"],
+    );
+    torcho_json(
+        &s,
+        &["group", "join", &board, "--name", "writer", "--state", "waiting"],
+    );
+    torcho_json(&s, &["group", "send", &board, "--author", "writer", "--body", "@worker stalled", "--no-wake"]);
+
+    let first = torcho_json(&s, &["group", "monitor", &board, "--cadence", "--quiet-ms", "1", "--repeat-ms", "1"]);
+    assert!(first["cadence"]["quiet_since_ms"].is_u64(), "{}", first["cadence"]);
+    assert!(first["cadence"]["alert_count"].as_u64().unwrap() <= 1, "{}", first["cadence"]);
+
+    let mut alerts = first["cadence"]["alert_count"].as_u64().unwrap();
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(5));
+        let result = torcho_json(&s, &["group", "monitor", &board, "--cadence", "--quiet-ms", "1", "--repeat-ms", "1"]);
+        alerts = result["cadence"]["alert_count"].as_u64().unwrap();
+    }
+    assert_eq!(alerts, 3);
+    assert_eq!(stored_board(&stored_swarm(&s), "team")["monitor_cadence"]["alert_count"], 3);
+
+    torcho_json(&s, &["group", "state", &board, "worker", "working"]);
+    let cleared = torcho_json(&s, &["group", "monitor", &board, "--cadence"]);
+    assert!(cleared["cadence"]["quiet_since_ms"].is_null());
+    assert_eq!(cleared["cadence"]["alert_count"], 0);
+}
+
+#[test]
+fn monitor_revive_failure_keeps_stopped_state_and_rate_limits_retries() {
+    let s = session();
+    let board = seed_group(&s, "team");
+    let finished = s.json(&["run", "--bg", "true"])["address"].as_str().unwrap().to_string();
+    wait_until("short terminal finishes", || s.json(&["get", &finished])["state"] == "finished");
+    torcho_json(
+        &s,
+        &["group", "join", &board, "--name", "worker", "--terminal", &finished, "--state", "stopped"],
+    );
+    torcho_json(&s, &["group", "join", &board, "--name", "writer"]);
+    torcho_json(&s, &["group", "send", &board, "--author", "writer", "--body", "@worker resume", "--no-wake"]);
+
+    let failed = torcho_json(&s, &["group", "monitor", &board, "--revive"]);
+    let revive = &failed["revives"][0];
+    assert_eq!(revive["member"], "worker");
+    assert_eq!(revive["state_after"], "stopped");
+    assert_eq!(revive["deliveries"][0]["status"], "undelivered");
+    assert_eq!(revive["deliveries"][0]["reason"], "terminal_stopped");
+    let stored = stored_swarm(&s);
+    let board_record = stored_board(&stored, "team");
+    assert_eq!(board_record["revives"][0]["status"], "undelivered");
+    assert_eq!(board_record["revives"][0]["state_after"], "stopped");
+    assert_eq!(
+        board_record["members"].as_array().unwrap().iter().find(|m| m["name"] == "worker").unwrap()["state"],
+        "stopped"
+    );
+
+    let retry = torcho_json(&s, &["group", "monitor", &board, "--revive"]);
+    assert!(retry["revives"].as_array().is_none_or(Vec::is_empty), "revive is rate-limited: {retry}");
+}
