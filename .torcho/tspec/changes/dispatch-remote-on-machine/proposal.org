@@ -1,0 +1,48 @@
+#+TITLE: Proposal: Dispatch tasks to another machine with --on
+#+LANGUAGE: en
+
+* Why
+
+~torcho dispatch~ currently executes ~batch.dispatch~ only on the local core, even though ~herdr-core~ already maintains framed machine connections and routes ~hc run --on <machine>~ through ~crates/herdr-core/src/remote/route.rs~. Coordinators working across connected machines must fall back to manual SSH invocations or raw ~hc~ commands, bypassing ~torcho~ batch idempotency, handle display, and structured diagnostics.
+
+* What Changes
+
+- Add ~--on <machine>~ to ~torcho dispatch~ and ~on: Option<String>~ to ~BatchDispatchParams~ so single-task and batch dispatches can target a checkout on another machine registered via ~hc machine add~ or the network layer.
+- Reuse the existing ~crates/herdr-core/src/remote/~ routing and forwarding path (~remote::route~, ~remote::forward_to~, ~remote::line~, ~features_are_current~) instead of introducing a parallel transport.
+- Prefix remote handles and terminal addresses in dispatch responses with ~<machine>/~ (extending localization beyond ~terminal~ to cover ~node_handle~, ~agent_handle~, and ~run_uuid~ display).
+- Add a protocol feature gate for remote ~batch.dispatch~ so older remote cores fail closed with ~needs_update~ instead of falling back to local execution.
+- Strip local auth secrets (~coordinator_token~, ~run_capability~, ~run_generation~) before forwarding to a remote core and document the explicit boundary between local caller auth and remote core ownership.
+- Keep ~torcho ls~, ~torcho get~, and ~torcho read~ observation boundaries explicit, reusing existing ~run.machine~ remote read support where already present.
+
+* Non-Goals
+
+- Do not invent a new RPC transport, SSH wrapper, or sidecar daemon alongside ~crates/herdr-core/src/remote/~.
+- Do not support multi-hop forwarding across network lines (the existing refusal in ~crates/herdr-core/src/server.rs~ stays intact).
+- Do not add silent local fallback when ~--on <machine>~ names an unknown, unreachable, unauthenticated, or incompatible machine.
+- Do not copy local ~coordinator.token~ or run capability tokens to remote cores.
+- Do not implement cross-machine ~torcho workspace~ mutations, ~run.send~, or federated ~torcho ls~ aggregation in this change.
+
+* Capabilities
+
+** New Capabilities
+
+- ~orchestration/dispatch-remote-on-machine~
+
+** Modified Capabilities
+
+- None (baseline ~orchestration/host-bridge~ and ~orchestration/run-lifecycle~ remain intact; any follow-up sync happens after implementation and owner decisions).
+
+* Impact
+
+- CLI: ~crates/herdr-core/src/cli/orch.rs~, ~crates/herdr-core/src/cli/orch/dispatch.rs~, ~crates/herdr-core/src/cli/orch/error.rs~, ~crates/herdr-core/src/cli/orch/format.rs~
+- API & types: ~crates/herdr-core/src/api.rs~, ~crates/herdr-core/src/api/types/orchestration.rs~, ~crates/herdr-core/src/api/batch.rs~
+- Routing & remote: ~crates/herdr-core/src/remote.rs~, ~crates/herdr-core/src/remote/route.rs~, ~crates/herdr-core/src/remote/run.rs~
+- Observation (documented boundary): ~crates/herdr-core/src/api/orchestration/batch_read.rs~, ~crates/herdr-core/src/api/orchestration/run.rs~, ~crates/herdr-core/src/api/orchestration/terminal_io.rs~
+- Manuals: ~crates/herdr-core/src/skill/supervision.md~, ~skills/torcho/SKILL.md~, plus schema regeneration (~HC_UPDATE_SCHEMA=1~)
+
+* Open Questions
+
+- Remote authorization policy for forwarded ~batch.dispatch~: should the remote core trust authenticated SSH/network machine lines for a scoped remote-dispatch grant, or require a separate remote-dispatch enrollment secret? Default before decision: fail closed (~denied~).
+- CLI exit code alignment in ~Cmd::Dispatch~ (~crates/herdr-core/src/cli/orch.rs:887,895~): preserve exit ~12~ for non-~unknown_harness~ dispatch refusals, or surface ~DiagnosticCode~ exit codes (~machine_unknown~ = 4, ~unavailable~ = 5, and a dedicated code for ~needs_update~)?
+- Follow-up scope for cross-machine ~torcho ls~ / ~torcho get~ / ~torcho read --on <machine>~ versus persisting local shadow records with ~run.machine = Some(<machine>)~.
+- Whether ~BatchView~ should persist/return an explicit ~machine~ field alongside ~<machine>/~-prefixed display handles.
