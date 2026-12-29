@@ -331,9 +331,13 @@ pub(super) async fn terminal_interrupt(core: Ctx<'_>, p: InterruptParams) -> Res
 pub(super) async fn events_subscribe(core: Ctx<'_>, p: SubscribeParams) -> Result<SubscribeResult, RpcError> {
     use crate::events::{Filter, Sink};
     // A terminal on a machine is named as it is here; one here, by its id.
-    let address = |t: &str| match t.split_once('/').filter(|(m, _)| core.lock().machines.iter().any(|x| x.name == *m)) {
-        Some(_) => Ok(t.to_string()),
-        None => resolve(core, t).map(crate::terminals::address),
+    let address = |t: &str| {
+        if let Some((prefix, local)) = t.split_once('/')
+            && let Some(m) = crate::remote::outbound(&core.lock(), prefix, false)
+        {
+            return Ok(format!("{}/{local}", m.name));
+        }
+        resolve(core, t).map(crate::terminals::address)
     };
     let terminal = p.terminal.as_deref().map(address).transpose()?;
     let children_of = p.children_of.as_deref().map(address).transpose()?;

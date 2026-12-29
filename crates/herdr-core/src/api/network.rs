@@ -113,19 +113,20 @@ pub(super) async fn machine_list(core: Ctx<'_>, _: Empty) -> Result<MachineListR
 
 pub(super) async fn machine_connect(core: Ctx<'_>, p: MachineParams) -> Result<crate::remote::MachineView, RpcError> {
     let m = {
-        let st = core.lock();
-        st.machines
-            .iter()
-            .find(|m| m.name == p.machine)
+        let mut st = core.lock();
+        let m = crate::remote::outbound(&st, &p.machine, false)
             .cloned()
-            .ok_or_else(|| crate::machines::unknown(&st.machines, &p.machine))?
+            .ok_or_else(|| crate::machines::unknown(&st.machines, &p.machine))?;
+        use crate::remote::LineState;
+        if !matches!(st.lines.get(&m.id), Some(LineState::Connected(_) | LineState::Connecting)) {
+            crate::remote::keep_up_locked(core.core, &mut st, m.id.clone());
+        }
+        m
     };
-    let connected = matches!(core.lock().lines.get(&m.id), Some(crate::remote::LineState::Connected(_)));
-    if !connected {
-        crate::remote::keep_up(core.core, m.id.clone());
-        crate::remote::dialed(core, &m.id).await;
-    }
-    Ok(crate::remote::view(&core.lock(), &m))
+    crate::remote::dialed(core, &m).await;
+    let st = core.lock();
+    let saved = crate::remote::current(&st, &m).ok_or_else(|| crate::machines::unknown(&st.machines, &p.machine))?;
+    Ok(crate::remote::view(&st, saved))
 }
 
 pub(super) async fn machine_rename(

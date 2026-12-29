@@ -89,8 +89,8 @@ fn not_started(e: &RpcError) -> bool {
 
 pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, params: Value) -> Result<Value, RpcError> {
     let deadline = if method == "terminal.send" { Duration::MAX } else { deadline_for(core, method, &params) };
-    let line = line(core, m).await?;
-    let grant = RunGrant::start(core, m, method, &params);
+    let (m, line) = route::connected(core, m).await?;
+    let grant = RunGrant::start(core, &m, method, &params);
     let result = line.call(&m.name, method, params, deadline).await;
     if let Some(grant) = grant {
         grant.answered(&result);

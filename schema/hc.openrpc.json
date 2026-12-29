@@ -4052,6 +4052,10 @@
               "null"
             ]
           },
+          "route_id": {
+            "description": "Stable selector for `on` and terminal addresses: `net:<member key>` or `core:<core id>`.",
+            "type": "string"
+          },
           "session": {
             "description": "The hc session there (null: its default).",
             "type": [
@@ -4110,6 +4114,7 @@
           "id",
           "host",
           "version",
+          "route_id",
           "state"
         ],
         "type": "object"
