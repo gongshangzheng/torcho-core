@@ -15,6 +15,14 @@ const SEED_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SEED_RUN: &str = "seed-run-agent";
 const DISPATCHER_NODE: &str = "dddddddddddddddddddddddddddddddd";
 const DISPATCHER_RUN: &str = "seed-run-dispatcher";
+const SECOND_AGENT_ID: &str = "abababababababababababababababab";
+const SECOND_AGENT_HANDLE: &str = "executor-2";
+const SECOND_NODE: &str = "cccccccccccccccccccccccccccccccc";
+const SECOND_RUN: &str = "seed-run-agent-2";
+const ACTIVE_AGENT_ID: &str = "adadadadadadadadadadadadadadadad";
+const ACTIVE_AGENT_HANDLE: &str = "executor-3";
+const ACTIVE_NODE: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const ACTIVE_RUN: &str = "seed-run-agent-3";
 const LEAF_ID: &str = "22222222-2222-4222-8222-222222222222";
 
 fn long_conn(s: &Session) -> Conn {
@@ -199,6 +207,24 @@ fn start_live_terminal(conn: &mut Conn, workspace: &Value) -> Value {
     );
     let launched = launched.get("result").unwrap_or_else(|| panic!("terminal.run failed: {launched}")).clone();
     assert_eq!(launched["address"], "t1", "{launched}");
+    std::thread::sleep(Duration::from_millis(600));
+    launched
+}
+
+fn start_live_terminal_at(conn: &mut Conn, request_id: u64, workspace: &Value, address: &str) -> Value {
+    let launched = rpc(
+        conn,
+        request_id,
+        "terminal.run",
+        json!({
+            "argv": ["sh", "-c", "read line; echo \"GOT-$line\"; exit 0"],
+            "cwd": workspace["path"],
+            "name": format!("retarget-session-{address}"),
+            "keep": true,
+        }),
+    );
+    let launched = launched.get("result").unwrap_or_else(|| panic!("terminal.run failed: {launched}")).clone();
+    assert_eq!(launched["address"], address, "{launched}");
     std::thread::sleep(Duration::from_millis(600));
     launched
 }
@@ -499,6 +525,25 @@ fn recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_ret
     let ls_independent_json: Value = serde_json::from_slice(&ls_independent.stdout).expect("ls JSON");
     assert_eq!(ls_independent_json["reuse_candidates"], json!([]), "{ls_independent_json}");
     assert_eq!(ls_independent_json["reuse_target"]["independent_acceptance"], json!(true), "{ls_independent_json}");
+    let ls_independent_human = torcho(
+        &s,
+        &[
+            "ls",
+            "--checkout",
+            repo.to_str().unwrap(),
+            "--change",
+            "reuse",
+            "--leaf-id",
+            LEAF_ID,
+            "--independent-acceptance",
+        ],
+    );
+    assert!(ls_independent_human.status.success(), "{}", String::from_utf8_lossy(&ls_independent_human.stderr));
+    let human = String::from_utf8_lossy(&ls_independent_human.stdout);
+    assert!(
+        human.contains("must open new (independent acceptance or blind review)"),
+        "human ls must project independent acceptance refusal: {human}"
+    );
     let independent_retarget = rpc(
         &mut conn,
         33,
@@ -594,6 +639,75 @@ fn recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_ret
 
     assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "main");
     assert_eq!(git(&repo, &["rev-parse", "HEAD"]).trim(), head, "dispatch must not move main");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn reuse_candidates_rank_two_idle_agents_stably_and_exclude_non_idle() {
+    let s = started_session();
+    let repo = init_repo(&s.root, "repo");
+    let workspace_a = workspace_create(&s, &repo, "rank-a", "feature/rank-a");
+    let workspace_b = workspace_create(&s, &repo, "rank-b", "feature/rank-b");
+    let workspace_c = workspace_create(&s, &repo, "rank-c", "feature/rank-c");
+    let path_a = PathBuf::from(workspace_a["path"].as_str().expect("rank-a path"));
+    let path_b = PathBuf::from(workspace_b["path"].as_str().expect("rank-b path"));
+    std::fs::write(path_a.join("crates/a/src/lib.rs"), "rank a source\n").expect("rank-a source");
+    std::fs::write(path_a.join("docs/guide.md"), "rank a docs\n").expect("rank-a docs");
+    git(&path_a, &["add", "crates/a/src/lib.rs", "docs/guide.md"]);
+    git(&path_a, &["commit", "-qm", "rank-a changes"]);
+    std::fs::write(path_b.join("docs/guide.md"), "rank b docs\n").expect("rank-b docs");
+    git(&path_b, &["add", "docs/guide.md"]);
+    git(&path_b, &["commit", "-qm", "rank-b change"]);
+    write_tspec_change(&repo, Some("crates/a,docs"));
+
+    seed_idle_with(&s, &workspace_a, |doc| {
+        let mut second = create_idle_agent(&workspace_b);
+        second["agent_uuid"] = json!(SECOND_AGENT_ID);
+        second["handle"] = json!(SECOND_AGENT_HANDLE);
+        second["terminal_address"] = json!("t2");
+        doc["agents"][SECOND_AGENT_ID] = second;
+        doc["nodes"][SECOND_NODE] = seed_node(SECOND_NODE, "node-2", "completed", json!([SECOND_AGENT_ID]));
+        let mut second_run = seed_run(SECOND_RUN, SECOND_NODE, SECOND_AGENT_ID, "completed", &workspace_b);
+        second_run["terminal"] = json!("t2");
+        doc["runs"][SECOND_RUN] = second_run;
+        doc["worktree_bindings"][workspace_b["workspace_id"].as_str().expect("rank-b workspace id")] =
+            json!(SECOND_AGENT_ID);
+
+        let mut active = create_idle_agent(&workspace_c);
+        active["agent_uuid"] = json!(ACTIVE_AGENT_ID);
+        active["handle"] = json!(ACTIVE_AGENT_HANDLE);
+        active["state"] = json!("active");
+        active["terminal_address"] = json!("t3");
+        doc["agents"][ACTIVE_AGENT_ID] = active;
+        doc["nodes"][ACTIVE_NODE] = seed_node(ACTIVE_NODE, "node-3", "completed", json!([ACTIVE_AGENT_ID]));
+        let mut active_run = seed_run(ACTIVE_RUN, ACTIVE_NODE, ACTIVE_AGENT_ID, "completed", &workspace_c);
+        active_run["terminal"] = json!("t3");
+        doc["runs"][ACTIVE_RUN] = active_run;
+        doc["worktree_bindings"][workspace_c["workspace_id"].as_str().expect("rank-c workspace id")] =
+            json!(ACTIVE_AGENT_ID);
+        doc["handle_seq"]["node"] = json!(3);
+    });
+    let mut conn = long_conn(&s);
+    start_live_terminal_at(&mut conn, 100, &workspace_a, "t1");
+    start_live_terminal_at(&mut conn, 101, &workspace_b, "t2");
+    start_live_terminal_at(&mut conn, 102, &workspace_c, "t3");
+
+    let first = list_target(&mut conn, 103, &repo, json!({"full": true}));
+    let rows = first["result"]["reuse_candidates"].as_array().expect("reuse candidates");
+    assert_eq!(rows.len(), 2, "only idle candidates are returned: {first}");
+    assert_eq!(rows[0]["agent_uuid"], json!(AGENT_ID), "{first}");
+    assert_eq!(rows[0]["score"], json!(2), "{first}");
+    assert_eq!(rows[0]["matched_paths"], json!(["crates/a/src/lib.rs", "docs/guide.md"]), "{first}");
+    assert_eq!(rows[1]["agent_uuid"], json!(SECOND_AGENT_ID), "{first}");
+    assert_eq!(rows[1]["score"], json!(1), "{first}");
+    assert_eq!(rows[1]["matched_paths"], json!(["docs/guide.md"]), "{first}");
+    assert!(!has_candidate(&first, ACTIVE_AGENT_ID), "non-idle candidate excluded: {first}");
+
+    let repeat = list_target(&mut conn, 104, &repo, json!({"full": true}));
+    assert_eq!(
+        repeat["result"]["reuse_candidates"], first["result"]["reuse_candidates"],
+        "repeat order is stable: {repeat}"
+    );
     let _ = s.hc(&["server", "stop"]);
 }
 
