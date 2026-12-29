@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
     assert_eq!(NodeState::ALL.len(), 8);
-    assert_eq!(NodeEvent::ALL.len(), 14);
+    assert_eq!(NodeEvent::ALL.len(), 15);
     let default_ctx = NodeTransitionContext::default();
     let resume_state = |state| match state {
         NodeState::Pending => ResumeState::Pending,
@@ -60,6 +60,9 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
                 (NodeState::Active, NodeEvent::ExecutorLost) => {
                     NodeTransitionContext { queue_entry_token_matches: true, ..default_ctx.clone() }
                 }
+                (NodeState::Active, NodeEvent::SettleLive) => {
+                    NodeTransitionContext { settle_live_allowed: true, ..default_ctx.clone() }
+                }
                 (NodeState::Waiting, NodeEvent::SignalReady) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {
                         wait_cause: WaitReason::NeedsAuthority,
@@ -85,7 +88,7 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
             }
         }
     }
-    assert_eq!(allowed, 29);
+    assert_eq!(allowed, 30);
 
     // Waiting rejects DeterministicCompleted; Active rejects VerificationPassed directly.
     assert_eq!(
@@ -112,6 +115,20 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
     assert_eq!(
         transition_node(NodeState::Active, NodeEvent::ExecutorLost, &default_ctx).unwrap_err().kind,
         KIND_STALE_INTENT
+    );
+    assert_eq!(
+        transition_node(NodeState::Active, NodeEvent::SettleLive, &default_ctx).unwrap_err().kind,
+        KIND_INVALID_TRANSITION
+    );
+    assert_eq!(
+        transition_node(
+            NodeState::Active,
+            NodeEvent::SettleLive,
+            &NodeTransitionContext { settle_live_allowed: true, ..default_ctx.clone() }
+        )
+        .unwrap()
+        .next_state,
+        NodeState::Completed
     );
 
     // DeterministicCompleted moves Active -> Verifying; self-verification is denied.
@@ -224,7 +241,7 @@ fn handoff_continues_same_attempt_and_rejects_stale_intents() {
 #[test]
 fn agent_matrix_keeps_retired_sole_terminal_and_defaults_visible() {
     assert_eq!(AgentState::ALL.len(), 5);
-    assert_eq!(AgentEvent::ALL.len(), 6);
+    assert_eq!(AgentEvent::ALL.len(), 7);
     assert_eq!(AgentWindowMode::default(), AgentWindowMode::Visible);
     assert!(AgentState::Retired.is_terminal());
     assert!(!AgentState::Failed.is_terminal());
@@ -234,6 +251,7 @@ fn agent_matrix_keeps_retired_sole_terminal_and_defaults_visible() {
         queue_entry_token_matches: true,
         removing_head: true,
         worktree_exclusive_holder_matches: true,
+        settle_live_allowed: true,
     };
     for event in AgentEvent::ALL {
         assert_eq!(
@@ -251,6 +269,29 @@ fn agent_matrix_keeps_retired_sole_terminal_and_defaults_visible() {
             .kind,
         KIND_STALE_INTENT
     );
+    assert_eq!(
+        transition_agent(
+            AgentState::Active,
+            AgentEvent::SettleLive,
+            &AgentTransitionContext { settle_live_allowed: true, ..Default::default() }
+        )
+        .unwrap()
+        .next_state,
+        AgentState::Idle
+    );
+    assert_eq!(
+        transition_agent(AgentState::Active, AgentEvent::SettleLive, &AgentTransitionContext::default())
+            .unwrap_err()
+            .kind,
+        KIND_INVALID_TRANSITION
+    );
+    for state in [AgentState::Ready, AgentState::Idle, AgentState::Failed] {
+        assert_eq!(
+            transition_agent(state, AgentEvent::SettleLive, &ctx).unwrap_err().kind,
+            KIND_INVALID_TRANSITION,
+            "{state:?} must reject SettleLive"
+        );
+    }
 }
 
 #[test]

@@ -35,6 +35,7 @@ pub(super) fn persist_agent_sandbox(
                 queue_entry_token_matches: false,
                 removing_head: false,
                 worktree_exclusive_holder_matches: false,
+                settle_live_allowed: false,
             };
             if let Ok(applied) = transition_agent(agent.state, AgentEvent::RuntimeFailed, &ctx) {
                 agent.state = applied.next_state;

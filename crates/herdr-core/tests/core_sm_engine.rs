@@ -151,6 +151,9 @@ fn full_node_agent_group_conformance_matrices() {
                 (NodeState::Active, NodeEvent::ExecutorLost) => {
                     NodeTransitionContext { queue_entry_token_matches: true, ..default_node_ctx.clone() }
                 }
+                (NodeState::Active, NodeEvent::SettleLive) => {
+                    NodeTransitionContext { settle_live_allowed: true, ..default_node_ctx.clone() }
+                }
                 (NodeState::Waiting, NodeEvent::SignalReady) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {
                         wait_cause: WaitReason::NeedsAuthority,
@@ -176,7 +179,7 @@ fn full_node_agent_group_conformance_matrices() {
             }
         }
     }
-    assert_eq!(node_allowed, 29);
+    assert_eq!(node_allowed, 30);
 
     let mut verify_node = node("n-verify", NodeState::Active);
     verify_node.code_writers.insert("writer-1".into());
@@ -210,6 +213,7 @@ fn full_node_agent_group_conformance_matrices() {
         queue_entry_token_matches: true,
         removing_head: true,
         worktree_exclusive_holder_matches: true,
+        settle_live_allowed: true,
     };
     let mut agent_allowed = 0usize;
     for state in AgentState::ALL {

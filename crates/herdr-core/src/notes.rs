@@ -550,11 +550,13 @@ impl Core {
             told.iter().filter_map(|(id, _)| st.reg.terminals.get(id)).map(|t| t.address.clone()).collect();
         let mut record_marks = false;
         for record in st.orchestration.core.state_mut().runs.values_mut() {
+            let mut changed = false;
             if record.terminal.as_deref().is_some_and(|a| told_addresses.iter().any(|t| t == a)) {
                 for round in &mut record.rounds {
                     if round.delivered_ms.is_none() {
                         round.delivered_ms = Some(now);
                         record_marks = true;
+                        changed = true;
                     }
                 }
                 if let Some(verify) = record.verify.as_mut()
@@ -562,7 +564,11 @@ impl Core {
                 {
                     verify.notified_ms = Some(now);
                     record_marks = true;
+                    changed = true;
                 }
+            }
+            if changed {
+                record.revision = record.revision.saturating_add(1);
             }
         }
         let _ = record_marks;

@@ -30,6 +30,8 @@ API and state-machine tests cover every acceptance, refusal, persistence, and au
 :DRIVER: orca
 :END:
 Model the explicit ~NodeEvent::SettleLive~ and ~AgentEvent::SettleLive~ transitions, the Run settlement fact, the attempt-scoped acceptance record, and Run revision increments without forged exit facts. Keep Node as the single lifecycle owner and make every state/event pair deterministic.
+*** [PARTIAL] 2026-12-29T00:00:00Z Slice 1 code-only: SettleLive events, Run revision/acceptance/settlement fields, CoreStore persistence/validation, and unit tests implemented; Cargo not run
+Code-only boundary: no RPC/CLI wiring, no runtime_node_graph/swarm/conversation edits. Two ~Run~ literals in ~crates/herdr-core/tests/runtime_node_graph.rs~ remain for the post-merge compile-glue pass.
 ** Criteria
 Unit tests cover every transition-closure and revision scenario listed under “State-machine coverage”, including rejected state/event pairs, immutable acceptance evidence, single-revision increments, and rollback before the snapshot rename.
 * TODO Add isolated live-terminal end-to-end and rejection-matrix tests

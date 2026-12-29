@@ -82,6 +82,9 @@ fn transition_matrix_is_closed_and_refusals_do_not_mutate() {
                 (NodeState::Active, NodeEvent::ExecutorLost) => {
                     NodeTransitionContext { queue_entry_token_matches: true, ..default_ctx.clone() }
                 }
+                (NodeState::Active, NodeEvent::SettleLive) => {
+                    NodeTransitionContext { settle_live_allowed: true, ..default_ctx.clone() }
+                }
                 (NodeState::Waiting, NodeEvent::SignalReady) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {
                         wait_cause: WaitReason::NeedsAuthority,
