@@ -1157,6 +1157,13 @@ fn core_state(s: &common::Session) -> Value {
     serde_json::from_slice(&std::fs::read(core_state_path(s)).expect("core-state")).expect("core-state JSON")
 }
 
+fn state_file_bytes(s: &common::Session) -> (Vec<u8>, Vec<u8>) {
+    (
+        std::fs::read(core_state_path(s)).expect("core-state"),
+        std::fs::read(s.root.join("state/herdr-core/test/terminals.json")).expect("terminals.json"),
+    )
+}
+
 fn wait_batch_item(s: &common::Session, request_id: &str) -> Value {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
@@ -1968,6 +1975,337 @@ fn cmd_dispatch_launch_emits_spawned_edge_from_authenticated_parent() {
         json!({"run_id": planner_run, "attempt": 1, "coordinator_token": COORDINATOR}),
     );
     assert!(killed.get("result").is_some(), "planner kill failed: {killed}");
+    let _ = s.hc(&["server", "stop"]);
+}
+
+fn delegate_grant(grant_id: &str, agent_uuid: &str) -> Value {
+    json!({
+        "child": {
+            "grant_id": grant_id,
+            "parent_grant_id": null,
+            "issuer": {"kind": "human", "id": "coordinator"},
+            "grantee": {"kind": "agent", "id": agent_uuid},
+            "domain": "scoped_grant",
+            "rules": [{"action": "operation:delegate", "scope": "*", "tier": "allow"}],
+            "expires_at_ms": null,
+            "budget_limit": null,
+            "revocation_epoch": 0,
+            "one_time": false,
+            "consumed": false,
+            "status": "active",
+            "bound_params_digest": null,
+            "preset": null,
+            "source": null,
+            "content_digest": null,
+        },
+        "coordinator_token": COORDINATOR,
+    })
+}
+
+#[test]
+fn run_bound_dispatch_refuses_missing_or_unknown_caller_without_side_effects() {
+    use common::orchestration::TOKEN;
+    use herdr_core::terminals::{NewTerminal, Registry};
+
+    let s = session_stopped();
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let ws = workspace_create(&s, &repo, "caller-missing", "caller/missing");
+    let ws_id = ws["workspace_id"].as_str().expect("workspace id").to_string();
+    let repo_id = ws["repo_id"].as_str().expect("repo id").to_string();
+    let now = herdr_core::runtime::now_ms();
+    let digest = herdr_core::orchestration::identity::digest(TOKEN).expect("token digest");
+
+    stop_core(&s);
+    let mut registry = Registry::default();
+    let terminal = registry
+        .create(NewTerminal { argv: vec!["sh".into()], cwd: s.root.display().to_string(), ..Default::default() }, now)
+        .expect("terminal");
+    assert_eq!(terminal, 1);
+    registry.finish(terminal, Some(0), None, "exited", now);
+    std::fs::write(
+        s.root.join("state/herdr-core/test/terminals.json"),
+        serde_json::to_vec(&registry).expect("terminals"),
+    )
+    .expect("write terminals");
+    edit_core_state(&s, |doc| {
+        for key in ["nodes", "agents", "runs"] {
+            if !doc[key].is_object() {
+                doc[key] = json!({});
+            }
+        }
+        doc["agents"]["a-caller"] = json!({
+            "agent_uuid": "a-caller",
+            "handle": "a-caller",
+            "display_name": "caller agent",
+            "revision": 1,
+            "state": "ready",
+            "worktree_uuid": ws_id.as_str(),
+            "node_queue": [],
+            "inbox": [],
+            "revocation_epoch": 0,
+            "sandbox_state": {"state": "disabled"},
+            "window_mode": "visible",
+        });
+        doc["nodes"]["n-caller"] = json!({
+            "node_uuid": "n-caller",
+            "handle": "n-caller",
+            "node_kind": "task",
+            "title": "caller task",
+            "summary": "caller task",
+            "revision": 1,
+            "state": "active",
+            "attempt": 1,
+            "code_writers": ["a-caller"],
+        });
+        doc["runs"]["r-caller"] = json!({
+            "run_uuid": "r-caller",
+            "node_uuid": "n-caller",
+            "agent_uuid": "a-caller",
+            "attempt": 1,
+            "reclaim_policy": "when_done",
+            "survival": "ephemeral_parent",
+            "role": "planner",
+            "work_role": "planner",
+            "task": {"change": "", "leaf": "caller-task", "source": "direct"},
+            "acceptance": [],
+            "terminal": "t1",
+            "workspace_id": ws_id.as_str(),
+            "repo_id": repo_id.as_str(),
+            "claim": {"scope": "unscoped", "files": [], "resources": []},
+            "capability_digest": digest.as_str(),
+            "capability_generation": 1,
+            "bound_pid": std::process::id(),
+            "bound_started_ms": now,
+            "evidence": {"recorded": false},
+            "report": {"status": "unknown", "attempt": 0},
+            "last_exit": {},
+            "created_ms": 1,
+            "updated_ms": 1,
+            "history": [],
+        });
+    });
+    start(&s);
+
+    let mut conn = long_conn(&s);
+    let issued = rpc(&mut conn, 1, "authority.issue", delegate_grant("g-caller-delegate", "a-caller"));
+    assert!(issued.get("result").is_some(), "authority.issue failed: {issued}");
+
+    let before = state_file_bytes(&s);
+    for (id, label, caller) in [(10u64, "omitted", None), (11, "unknown", Some("t-unknown"))] {
+        let mut batch = json!({
+            "checkout": repo.display().to_string(),
+            "request_id": format!("req-caller-missing-{label}"),
+            "batch_id": format!("caller-missing-{label}"),
+            "run_capability": TOKEN,
+            "run_generation": 1,
+            "items": [{"cmd": "true", "overrides": {"worktree_uuid": ws_id.as_str(), "accept": "true"}}],
+        });
+        if let Some(caller) = caller {
+            batch["caller"] = json!(caller);
+        }
+        let reply = rpc(&mut conn, id, "batch.dispatch", batch);
+        assert_eq!(reply["error"]["data"]["kind"], "missing_upstream", "{label} batch: {reply}");
+        assert_eq!(state_file_bytes(&s), before, "{label} batch refusal must not change core state or terminals");
+
+        let mut delegate = json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": format!("caller-missing-{label}"),
+            "files": ["f.txt"],
+            "role": "executor",
+            "program": ["sleep", "60"],
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        });
+        if let Some(caller) = caller {
+            delegate["caller"] = json!(caller);
+        }
+        let reply = rpc(&mut conn, id + 20, "run.delegate", delegate);
+        assert_eq!(reply["error"]["data"]["kind"], "missing_upstream", "{label} delegate: {reply}");
+        assert_eq!(state_file_bytes(&s), before, "{label} delegate refusal must not change core state or terminals");
+    }
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn run_bound_dispatch_refuses_ambiguous_caller_without_side_effects() {
+    use common::orchestration::TOKEN;
+    use herdr_core::terminals::{NewTerminal, Registry};
+
+    let s = session_stopped();
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let ws = workspace_create(&s, &repo, "caller-ambiguous", "caller/ambiguous");
+    let ws_id = ws["workspace_id"].as_str().expect("workspace id").to_string();
+    let repo_id = ws["repo_id"].as_str().expect("repo id").to_string();
+    let now = herdr_core::runtime::now_ms();
+    let digest = herdr_core::orchestration::identity::digest(TOKEN).expect("token digest");
+
+    stop_core(&s);
+    let mut registry = Registry::default();
+    for expected in 1..=2 {
+        let terminal = registry
+            .create(
+                NewTerminal { argv: vec!["sh".into()], cwd: s.root.display().to_string(), ..Default::default() },
+                now,
+            )
+            .expect("terminal");
+        assert_eq!(terminal, expected);
+        registry.finish(terminal, Some(0), None, "exited", now);
+    }
+    std::fs::write(
+        s.root.join("state/herdr-core/test/terminals.json"),
+        serde_json::to_vec(&registry).expect("terminals"),
+    )
+    .expect("write terminals");
+    edit_core_state(&s, |doc| {
+        for key in ["nodes", "agents", "runs"] {
+            if !doc[key].is_object() {
+                doc[key] = json!({});
+            }
+        }
+        for agent in ["a-caller", "a-other"] {
+            doc["agents"][agent] = json!({
+                "agent_uuid": agent,
+                "handle": agent,
+                "display_name": agent,
+                "revision": 1,
+                "state": "ready",
+                "worktree_uuid": ws_id.as_str(),
+                "node_queue": [],
+                "inbox": [],
+                "revocation_epoch": 0,
+                "sandbox_state": {"state": "disabled"},
+                "window_mode": "visible",
+            });
+        }
+        for (node, title, attempt) in [("n-caller", "caller task", 1u32), ("n-other", "other task", 2u32)] {
+            doc["nodes"][node] = json!({
+                "node_uuid": node,
+                "handle": node,
+                "node_kind": "task",
+                "title": title,
+                "summary": title,
+                "revision": 1,
+                "state": "active",
+                "attempt": attempt,
+                "code_writers": [],
+            });
+        }
+        doc["runs"]["r-caller"] = json!({
+            "run_uuid": "r-caller",
+            "node_uuid": "n-caller",
+            "agent_uuid": "a-caller",
+            "attempt": 1,
+            "reclaim_policy": "when_done",
+            "survival": "ephemeral_parent",
+            "role": "planner",
+            "work_role": "planner",
+            "task": {"change": "", "leaf": "caller-task", "source": "direct"},
+            "acceptance": [],
+            "terminal": "t1",
+            "workspace_id": ws_id.as_str(),
+            "repo_id": repo_id.as_str(),
+            "claim": {"scope": "unscoped", "files": [], "resources": []},
+            "capability_digest": digest.as_str(),
+            "capability_generation": 1,
+            "bound_pid": std::process::id(),
+            "bound_started_ms": now,
+            "evidence": {"recorded": false},
+            "report": {"status": "unknown", "attempt": 0},
+            "last_exit": {},
+            "created_ms": 1,
+            "updated_ms": 1,
+            "history": [],
+        });
+        doc["runs"]["r-other-current"] = json!({
+            "run_uuid": "r-other-current",
+            "node_uuid": "n-other",
+            "agent_uuid": "a-other",
+            "attempt": 2,
+            "reclaim_policy": "when_done",
+            "survival": "ephemeral_parent",
+            "role": "worker",
+            "work_role": "executor",
+            "task": {"change": "", "leaf": "other-task", "source": "direct"},
+            "acceptance": [],
+            "terminal": "t2",
+            "workspace_id": ws_id.as_str(),
+            "repo_id": repo_id.as_str(),
+            "claim": {"scope": "unscoped", "files": [], "resources": []},
+            "evidence": {"recorded": false},
+            "report": {"status": "unknown", "attempt": 0},
+            "last_exit": {},
+            "created_ms": 1,
+            "updated_ms": 1,
+            "history": [],
+        });
+        doc["runs"]["r-other-stale"] = json!({
+            "run_uuid": "r-other-stale",
+            "node_uuid": "n-other",
+            "agent_uuid": "a-other",
+            "attempt": 1,
+            "reclaim_policy": "when_done",
+            "survival": "ephemeral_parent",
+            "role": "worker",
+            "work_role": "executor",
+            "task": {"change": "", "leaf": "other-stale-task", "source": "direct"},
+            "acceptance": [],
+            "terminal": "t1",
+            "workspace_id": ws_id.as_str(),
+            "repo_id": repo_id.as_str(),
+            "claim": {"scope": "unscoped", "files": [], "resources": []},
+            "evidence": {"recorded": false},
+            "report": {"status": "unknown", "attempt": 0},
+            "last_exit": {},
+            "created_ms": 1,
+            "updated_ms": 1,
+            "history": [],
+        });
+    });
+    start(&s);
+
+    let mut conn = long_conn(&s);
+    let issued = rpc(&mut conn, 1, "authority.issue", delegate_grant("g-ambiguous-delegate", "a-caller"));
+    assert!(issued.get("result").is_some(), "authority.issue failed: {issued}");
+
+    let before = state_file_bytes(&s);
+    let batch = rpc(
+        &mut conn,
+        10,
+        "batch.dispatch",
+        json!({
+            "checkout": repo.display().to_string(),
+            "request_id": "req-caller-ambiguous",
+            "batch_id": "caller-ambiguous",
+            "caller": "t1",
+            "run_capability": TOKEN,
+            "run_generation": 1,
+            "items": [{"cmd": "true", "overrides": {"worktree_uuid": ws_id.as_str(), "accept": "true"}}],
+        }),
+    );
+    assert_eq!(batch["error"]["data"]["kind"], "ambiguous_upstream", "{batch}");
+    assert_eq!(state_file_bytes(&s), before, "ambiguous batch refusal must not change core state or terminals");
+
+    let delegate = rpc(
+        &mut conn,
+        11,
+        "run.delegate",
+        json!({
+            "checkout": repo.display().to_string(),
+            "direct": true,
+            "task_id": "caller-ambiguous",
+            "files": ["f.txt"],
+            "role": "executor",
+            "program": ["sleep", "60"],
+            "caller": "t1",
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    assert_eq!(delegate["error"]["data"]["kind"], "ambiguous_upstream", "{delegate}");
+    assert_eq!(state_file_bytes(&s), before, "ambiguous delegate refusal must not change core state or terminals");
     let _ = s.hc(&["server", "stop"]);
 }
 

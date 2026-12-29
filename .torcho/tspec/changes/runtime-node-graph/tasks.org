@@ -128,6 +128,15 @@ Code-only phase; Cargo was not run. Added node_graph_does_not_derive_edges_from_
 :RECORDED_AT: 2026-12-28T18:10:19.730Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): runtime_node_graph covers v6 edge persistence and reload, corrupt-edge fail-closed load, caller resolution, client edge-field rejection, caller-spawned edges, DependsOn/Verifies/RetryOf/Supersedes/HandedOffTo derivation through batch_dispatch/run_delegate/run_retarget, prose no-edge, and RPC-created edge restart persistence. RPC-level ambiguous-caller refusal is unreachable from valid persisted state because put_run rejects duplicate live terminal bindings.
+*** [PARTIAL] 2026-12-29T10:39:13.000Z Code-only RPC refusal tests added for missing, unknown, and ambiguous run-bound callers
+:PROPERTIES:
+:ID: f4c207ab-da65-4fdd-a981-b5009911eb7f
+:SLUG: record-9
+:RESULT: partial
+:CRITERIA_SHA256: 38cc01b49deae0c97c35375789105fa62891ddd1fbf8a1eb560217285176e139
+:RECORDED_AT: 2026-12-29T10:39:13.000Z
+:END:
+Code-only phase; Cargo was not run. Added run_bound_dispatch_refuses_missing_or_unknown_caller_without_side_effects and run_bound_dispatch_refuses_ambiguous_caller_without_side_effects to runtime_node_graph.rs. The tests issue a real run-bound batch.dispatch and run.delegate over RPC, assert missing_upstream for omitted and unknown callers, assert ambiguous_upstream for a valid v6 state whose stale attempt shares the caller terminal, and require byte-identical core-state.json and terminals.json after every refusal. Added early run-bound caller guards in api/batch.rs and delegate/run_delegate.rs so unresolved callers refuse before creation; top-level coordinator calls keep their existing zero-match semantics.
 * TODO Implement --cmd command Node execution, output capture, timeout and cancellation
 :PROPERTIES:
 :ID: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
