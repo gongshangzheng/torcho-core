@@ -548,7 +548,7 @@ fn a_login_counts_when_the_shell_startup_there_ends_non_zero() {
     let rohan = Session::new();
     let mut s = Session::new();
     s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
-    let t = run(&s, &["sh", "-c", &format!("{BIN} machine add rc-rohan; echo added-$?; sleep 100")]);
+    let t = run(&s, &["sh", "-c", &format!("{} machine add rc-rohan; echo added-$?; sleep 100", s.bin.display())]);
     wait_until("interactive add finished", || text(&s, &t).contains("added-"));
     let screen = text(&s, &t);
     assert!(screen.contains("added-0"), "{screen}");
