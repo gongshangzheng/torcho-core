@@ -1,6 +1,45 @@
 {
   "components": {
     "schemas": {
+      "AcceptanceOutcomeRecord": {
+        "properties": {
+          "command_digest": {
+            "type": "string"
+          },
+          "command_index": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "could_not_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "signal": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "timed_out": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command_index",
+          "command_digest"
+        ],
+        "type": "object"
+      },
       "AcceptanceOutcomeView": {
         "properties": {
           "command": {
@@ -16,6 +55,15 @@
           "exit_code"
         ],
         "type": "object"
+      },
+      "AcceptancePhase": {
+        "enum": [
+          "accepting",
+          "passed",
+          "rejected",
+          "interrupted"
+        ],
+        "type": "string"
       },
       "AdvisoryDiagnostic": {
         "additionalProperties": false,
@@ -57,6 +105,111 @@
         },
         "required": [
           "agents"
+        ],
+        "type": "object"
+      },
+      "AgentRow": {
+        "properties": {
+          "agent_uuid": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "inbox": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "node_queue": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/QueueEntry"
+            },
+            "type": "array"
+          },
+          "parent_agent_uuid": {
+            "description": "Immutable first-class parent pointer; `None` only for root agents.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revocation_epoch": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sandbox_state": {
+            "$ref": "#/components/schemas/EnforcementState",
+            "default": {
+              "state": "disabled"
+            }
+          },
+          "session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native session identity written by dispatch and `--fork` dispatch; read-only."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentState"
+          },
+          "terminal_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window_mode": {
+            "$ref": "#/components/schemas/AgentWindowMode",
+            "default": "visible"
+          },
+          "worktree_retention_intent_key": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "worktree_uuid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent_uuid",
+          "handle",
+          "display_name",
+          "revision",
+          "state"
         ],
         "type": "object"
       },
@@ -166,6 +319,104 @@
           "resize_notifications",
           "automatic_input",
           "size_control"
+        ],
+        "type": "object"
+      },
+      "AttemptAcceptance": {
+        "properties": {
+          "acceptance_id": {
+            "type": "string"
+          },
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "binding_snapshot_digest": {
+            "type": "string"
+          },
+          "clean_after": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "clean_before": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "command_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "commands_digest": {
+            "type": "string"
+          },
+          "failure_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "head_after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head_before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "outcomes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AcceptanceOutcomeRecord"
+            },
+            "type": "array"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/AcceptancePhase"
+          },
+          "run_uuid": {
+            "type": "string"
+          },
+          "started_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verifier": {
+            "$ref": "#/components/schemas/VerifierIdentity"
+          }
+        },
+        "required": [
+          "acceptance_id",
+          "run_uuid",
+          "attempt",
+          "node_uuid",
+          "verifier",
+          "phase",
+          "commands_digest",
+          "command_count",
+          "binding_snapshot_digest",
+          "started_ms"
         ],
         "type": "object"
       },
@@ -1963,6 +2214,13 @@
         ],
         "type": "object"
       },
+      "CredentialKind": {
+        "enum": [
+          "coordinator_token",
+          "run_capability"
+        ],
+        "type": "string"
+      },
       "DecisionAnswerResult": {
         "properties": {
           "chosen_path": {
@@ -2422,6 +2680,102 @@
         "type": "object"
       },
       "Empty": {
+        "type": "object"
+      },
+      "EnforcementState": {
+        "oneOf": [
+          {
+            "properties": {
+              "state": {
+                "const": "disabled",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "active_grant_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "backend": {
+                "type": "string"
+              },
+              "max_revocation_epoch": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "plan": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SandboxPlan"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "const": "enforced",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "backend",
+              "max_revocation_epoch",
+              "active_grant_ids"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "const": "failed_closed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "reason"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "EntityRevisions": {
+        "properties": {
+          "agent": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "run": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run",
+          "node",
+          "agent"
+        ],
         "type": "object"
       },
       "EvidenceView": {
@@ -4873,6 +5227,104 @@
         ],
         "type": "string"
       },
+      "NodeRow": {
+        "description": "Core `Node` row. Carries `attempt`, intentionally omitting `generation`.",
+        "properties": {
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "code_writers": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "decision_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deterministic_receipt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handle": {
+            "type": "string"
+          },
+          "node_kind": {
+            "$ref": "#/components/schemas/NodeKind"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "park_cause": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParkCause"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queue_reservation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueueReservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeState"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeWaitInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "node_uuid",
+          "handle",
+          "node_kind",
+          "title",
+          "summary",
+          "revision",
+          "state",
+          "attempt"
+        ],
+        "type": "object"
+      },
       "NodeState": {
         "enum": [
           "pending",
@@ -4957,6 +5409,19 @@
           "body"
         ],
         "type": "object"
+      },
+      "ParkCause": {
+        "description": "Typed cause recorded when a Node enters `Waiting`.",
+        "enum": [
+          "holder_lost",
+          "stopped_by_restart",
+          "no_terminal_to_adopt",
+          "line_disconnected",
+          "orphaned_observed",
+          "other",
+          "unspecified"
+        ],
+        "type": "string"
       },
       "PauseKind": {
         "enum": [
@@ -5559,6 +6024,42 @@
         ],
         "type": "object"
       },
+      "QueueEntry": {
+        "properties": {
+          "admission_id": {
+            "type": "string"
+          },
+          "expected_attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_uuid",
+          "admission_id",
+          "expected_attempt"
+        ],
+        "type": "object"
+      },
+      "QueueReservation": {
+        "properties": {
+          "admission_id": {
+            "type": "string"
+          },
+          "agent_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_uuid",
+          "admission_id"
+        ],
+        "type": "object"
+      },
       "ReadResult": {
         "properties": {
           "complete": {
@@ -5916,6 +6417,55 @@
           "state",
           "ended_ms",
           "final_text"
+        ],
+        "type": "object"
+      },
+      "RunAcceptResult": {
+        "properties": {
+          "acceptance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AttemptAcceptance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent": {
+            "$ref": "#/components/schemas/AgentRow"
+          },
+          "audit_event_id": {
+            "type": "string"
+          },
+          "node": {
+            "$ref": "#/components/schemas/NodeRow"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          },
+          "run_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "settlement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run",
+          "run_revision",
+          "node",
+          "agent",
+          "audit_event_id"
         ],
         "type": "object"
       },
@@ -6424,6 +6974,55 @@
         ],
         "type": "object"
       },
+      "RunSettleResult": {
+        "properties": {
+          "acceptance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AttemptAcceptance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent": {
+            "$ref": "#/components/schemas/AgentRow"
+          },
+          "audit_event_id": {
+            "type": "string"
+          },
+          "node": {
+            "$ref": "#/components/schemas/NodeRow"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunView"
+          },
+          "run_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "settlement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettlementRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run",
+          "run_revision",
+          "node",
+          "agent",
+          "audit_event_id"
+        ],
+        "type": "object"
+      },
       "RunView": {
         "properties": {
           "acceptance": {
@@ -6870,6 +7469,215 @@
         ],
         "type": "string"
       },
+      "SandboxMode": {
+        "enum": [
+          "disabled",
+          "read-only",
+          "workspace-write-offline"
+        ],
+        "type": "string"
+      },
+      "SandboxOptions": {
+        "properties": {
+          "allow_cargo_window_lock_proxy": {
+            "default": false,
+            "description": "D4: single-file proxy lock write grant when using `/usr/bin/python3`.",
+            "type": "boolean"
+          },
+          "allow_outbound_network": {
+            "default": false,
+            "type": "boolean"
+          },
+          "git_commit": {
+            "default": false,
+            "description": "D2: `.git` writes stay denied unless explicitly requested and granted.",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SandboxMode",
+            "default": "disabled"
+          }
+        },
+        "type": "object"
+      },
+      "SandboxPlan": {
+        "properties": {
+          "active_grant_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allow_outbound_network": {
+            "type": "boolean"
+          },
+          "allow_read": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allow_write": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deny_read": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deny_write": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deny_write_regexes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "effective_mode": {
+            "$ref": "#/components/schemas/SandboxMode"
+          },
+          "git_commit_enabled": {
+            "type": "boolean"
+          },
+          "global_deny_enforced": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "max_revocation_epoch": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "packed_refs_denied": {
+            "description": "D3: `packed-refs` and `packed-refs.lock` stay denied even with `git_commit`.",
+            "type": "boolean"
+          },
+          "paths": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxRuntimePaths"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reallow_read_dirs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reallow_read_files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "effective_mode",
+          "allow_read",
+          "deny_read",
+          "reallow_read_files",
+          "allow_write",
+          "deny_write",
+          "deny_write_regexes",
+          "allow_outbound_network",
+          "global_deny_enforced",
+          "max_revocation_epoch",
+          "active_grant_ids",
+          "git_commit_enabled",
+          "packed_refs_denied"
+        ],
+        "type": "object"
+      },
+      "SandboxRuntimePaths": {
+        "properties": {
+          "cargo_home": {
+            "type": "string"
+          },
+          "cargo_registry_dir": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cargo_window_lock": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coordinator_token": {
+            "type": "string"
+          },
+          "git_common_dir": {
+            "type": "string"
+          },
+          "git_dir": {
+            "type": "string"
+          },
+          "role_file": {
+            "type": "string"
+          },
+          "rustup_home": {
+            "type": "string"
+          },
+          "sandbox_tmpdir": {
+            "type": "string"
+          },
+          "state_root": {
+            "type": "string"
+          },
+          "target_dir": {
+            "type": "string"
+          },
+          "user_secret_dirs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "workspace_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_dir",
+          "git_dir",
+          "git_common_dir",
+          "target_dir",
+          "rustup_home",
+          "cargo_home",
+          "sandbox_tmpdir",
+          "state_root",
+          "coordinator_token",
+          "role_file"
+        ],
+        "type": "object"
+      },
       "ScopeConfirmation": {
         "additionalProperties": false,
         "properties": {
@@ -7088,6 +7896,95 @@
           "provider",
           "model",
           "account_home"
+        ],
+        "type": "object"
+      },
+      "SettlementRecord": {
+        "properties": {
+          "acceptance_id": {
+            "type": "string"
+          },
+          "acceptance_record_digest": {
+            "type": "string"
+          },
+          "after": {
+            "$ref": "#/components/schemas/EntityRevisions"
+          },
+          "agent_after": {
+            "$ref": "#/components/schemas/AgentState"
+          },
+          "agent_before": {
+            "$ref": "#/components/schemas/AgentState"
+          },
+          "agent_uuid": {
+            "type": "string"
+          },
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "before": {
+            "$ref": "#/components/schemas/EntityRevisions"
+          },
+          "binding_snapshot_digest": {
+            "type": "string"
+          },
+          "node_after": {
+            "$ref": "#/components/schemas/NodeState"
+          },
+          "node_before": {
+            "$ref": "#/components/schemas/NodeState"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "run_uuid": {
+            "type": "string"
+          },
+          "session_digest": {
+            "type": "string"
+          },
+          "settled_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "settlement_id": {
+            "type": "string"
+          },
+          "terminal_address": {
+            "type": "string"
+          },
+          "workspace_generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "settlement_id",
+          "run_uuid",
+          "attempt",
+          "node_uuid",
+          "agent_uuid",
+          "acceptance_id",
+          "acceptance_record_digest",
+          "before",
+          "after",
+          "node_before",
+          "node_after",
+          "agent_before",
+          "agent_after",
+          "terminal_address",
+          "workspace_id",
+          "workspace_generation",
+          "session_digest",
+          "binding_snapshot_digest",
+          "settled_ms"
         ],
         "type": "object"
       },
@@ -8250,6 +9147,29 @@
           "task_key",
           "execution_run_id",
           "criterion_ids"
+        ],
+        "type": "object"
+      },
+      "VerifierIdentity": {
+        "properties": {
+          "credential_kind": {
+            "$ref": "#/components/schemas/CredentialKind"
+          },
+          "grant_id": {
+            "type": "string"
+          },
+          "identity_digest": {
+            "type": "string"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/Principal"
+          }
+        },
+        "required": [
+          "principal",
+          "credential_kind",
+          "grant_id",
+          "identity_digest"
         ],
         "type": "object"
       },
@@ -15551,6 +16471,517 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/RunView"
+        }
+      }
+    },
+    {
+      "description": "Run the frozen acceptance commands for a live attempt through daemon exec and record the attempt-scoped acceptance result without touching Node or Agent lifecycle.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "needs_authority"
+          },
+          "message": "needs_authority"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "self_verification_denied"
+          },
+          "message": "self_verification_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "run_not_active"
+          },
+          "message": "run_not_active"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "node_not_active"
+          },
+          "message": "node_not_active"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "agent_not_active"
+          },
+          "message": "agent_not_active"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "node_binding_missing"
+          },
+          "message": "node_binding_missing"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_not_recorded"
+          },
+          "message": "acceptance_not_recorded"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_in_progress"
+          },
+          "message": "acceptance_in_progress"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_already_recorded"
+          },
+          "message": "acceptance_already_recorded"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "terminal_not_live"
+          },
+          "message": "terminal_not_live"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "binding_mismatch"
+          },
+          "message": "binding_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "commit_unknown"
+          },
+          "message": "commit_unknown"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "audit_unavailable"
+          },
+          "message": "audit_unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.accept",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "run_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunAcceptResult"
+        }
+      }
+    },
+    {
+      "description": "As coordinator, settle an accepted live attempt: complete the Node, idle the Agent, record the Run settlement, and keep the terminal and worktree binding alive.",
+      "errors": [
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "needs_authority"
+          },
+          "message": "needs_authority"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "self_verification_denied"
+          },
+          "message": "self_verification_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "run_not_active"
+          },
+          "message": "run_not_active"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "node_not_active"
+          },
+          "message": "node_not_active"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "agent_not_active"
+          },
+          "message": "agent_not_active"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "node_binding_missing"
+          },
+          "message": "node_binding_missing"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_not_recorded"
+          },
+          "message": "acceptance_not_recorded"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_not_passed"
+          },
+          "message": "acceptance_not_passed"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_rejected"
+          },
+          "message": "acceptance_rejected"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_interrupted"
+          },
+          "message": "acceptance_interrupted"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_stale"
+          },
+          "message": "acceptance_stale"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_in_progress"
+          },
+          "message": "acceptance_in_progress"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "acceptance_already_recorded"
+          },
+          "message": "acceptance_already_recorded"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "terminal_not_live"
+          },
+          "message": "terminal_not_live"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "binding_mismatch"
+          },
+          "message": "binding_mismatch"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "workspace_dirty"
+          },
+          "message": "workspace_dirty"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "head_changed"
+          },
+          "message": "head_changed"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "queue_conflict"
+          },
+          "message": "queue_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "decision_pending"
+          },
+          "message": "decision_pending"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "already_settled"
+          },
+          "message": "already_settled"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "audit_unavailable"
+          },
+          "message": "audit_unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "commit_unknown"
+          },
+          "message": "commit_unknown"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.settle",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "acceptance_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "agent_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "attempt",
+          "required": false,
+          "schema": {
+            "default": 1,
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "node_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "run_revision",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "run_uuid",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunSettleResult"
         }
       }
     },

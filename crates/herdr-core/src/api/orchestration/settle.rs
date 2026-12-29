@@ -630,7 +630,7 @@ pub(in crate::api) async fn run_accept(core: Ctx<'_>, p: RunAcceptParams) -> Res
                 .values()
                 .filter(|record| {
                     !st.orchestration.core.run_state(record).is_terminal()
-                        && crate::orchestration::identity::owns(record, Some(token), generation)
+                        && crate::orchestration::identity::owns(record, Some(token), Some(generation))
                 })
                 .min_by(|left, right| left.run_id.cmp(&right.run_id))
                 .cloned();
@@ -1709,12 +1709,12 @@ mod tests {
     #[tokio::test]
     async fn settle_refuses_dirty_worktree_head_change_and_stale_acceptance() {
         let h = setup("settle-head", vec!["true".into()]);
-        let call = call(&h.core);
-        let accepted = run_accept(&call, accept_params(&h, 0)).await.expect("accept");
+        let head_call = call(&h.core);
+        let accepted = run_accept(&head_call, accept_params(&h, 0)).await.expect("accept");
         let acceptance_id = accepted.acceptance.as_ref().expect("acceptance").acceptance_id.clone();
 
         std::fs::write(h.workspace.join("new.txt"), "new\n").expect("new file");
-        let dirty = run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("dirty");
+        let dirty = run_settle(&head_call, settle_params(&h, 2, &acceptance_id)).await.expect_err("dirty");
         assert_eq!(dirty.kind, KIND_WORKSPACE_DIRTY);
         std::fs::remove_file(h.workspace.join("new.txt")).expect("clean");
         let git = |args: &[&str]| {
@@ -1724,23 +1724,23 @@ mod tests {
         std::fs::write(h.workspace.join("file.txt"), "two\n").expect("change");
         git(&["add", "."]);
         git(&["commit", "-m", "two"]);
-        let changed = run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("head changed");
+        let changed = run_settle(&head_call, settle_params(&h, 2, &acceptance_id)).await.expect_err("head changed");
         assert_eq!(changed.kind, KIND_HEAD_CHANGED);
-        drop(call);
+        drop(head_call);
         drop(h.core);
         let _ = std::fs::remove_dir_all(h.root);
 
         let h = setup("settle-stale", vec!["true".into()]);
-        let call = call(&h.core);
-        let accepted = run_accept(&call, accept_params(&h, 0)).await.expect("accept");
+        let stale_call = call(&h.core);
+        let accepted = run_accept(&stale_call, accept_params(&h, 0)).await.expect("accept");
         let acceptance_id = accepted.acceptance.as_ref().expect("acceptance").acceptance_id.clone();
         {
             let mut st = h.core.lock();
             st.orchestration.core.state_mut().runs.get_mut(&h.run_id).expect("run").acceptance.push("false".into());
         }
-        let stale = run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("stale commands");
+        let stale = run_settle(&stale_call, settle_params(&h, 2, &acceptance_id)).await.expect_err("stale commands");
         assert_eq!(stale.kind, KIND_ACCEPTANCE_STALE);
-        drop(call);
+        drop(stale_call);
         drop(h.core);
         let _ = std::fs::remove_dir_all(h.root);
     }

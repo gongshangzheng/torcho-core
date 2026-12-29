@@ -167,8 +167,8 @@ impl State {
 
     #[cfg(test)]
     pub(crate) fn attach_test_holder(&mut self, instance: &str, terminal_ids: &[u32]) {
-        let (writer, _writer_rx) = mpsc::channel::<Vec<u8>>(1);
-        let (bye, _bye_rx) = mpsc::channel::<()>(1);
+        let (writer, _writer_rx) = mpsc::channel::<Vec<u8>>();
+        let (bye, _bye_rx) = mpsc::channel::<()>();
         self.holders.push(Link { writer, pid: 1, instance: instance.to_string(), current: true, bye, bye_rx: None });
         for &id in terminal_ids {
             if let Some(terminal) = self.reg.terminals.get_mut(&id) {
