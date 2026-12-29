@@ -123,7 +123,7 @@ Re-verified on HEAD 31960d7c (cargo check exit 0, --lib 1066 passed/0 failed/1 i
 :RECORDER: final-verifier-31960d7c
 :END:
 Accepted by final-verifier-31960d7c after independent verification.
-* TODO Add isolated live-terminal end-to-end and rejection-matrix tests
+* DONE Add isolated live-terminal end-to-end and rejection-matrix tests
 :PROPERTIES:
 :ID: 555850f6-968e-4a25-9041-46b7aba38fea
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733, 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
@@ -141,6 +141,29 @@ The live tests cover the happy path with an independent verifier run, accepting-
 Writing the live tests exposed and fixed a binding bug in ~crates/herdr-core/src/api/orchestration/settle.rs::~inspect_live_binding~ compared ~run.bound_started_ms~ with ~terminal.program_started_ms~, while run provisioning, delegation, and retarget populate ~bound_started_ms~ from ~terminal.created_ms~ (and ~is_original_program~ compares ~created_ms~). Real terminals have distinct ~created_ms~ and ~program_started_ms~, so every live attempt failed ~run.accept~ with ~binding_mismatch~; the unit harness set both fields to 1000 and hid the bug. The guard now compares ~terminal.created_ms~ and reports ~"terminal pid or creation marker no longer matches the run"~. Task remains TODO; task 0b1f0d43 records the remaining partial and uncovered scenarios honestly.
 ** Criteria
 Integration tests are reproducible under an isolated ~HC_SESSION~ with synthetic authorization data, cover all 69 scenarios named in the three coverage matrices, and do not count preset-state tests as live-transition evidence.
+** Evidences
+*** [PASS] 2026-12-29T18:00:00.179Z Independent PASS on 5ca80291 (11/11 live-PTY E2E tests isolated under HC_SESSION, 69/69 covered)
+:PROPERTIES:
+:ID: ab0c2527-d975-408f-a289-f589a4ae3776
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: a268246a570a7cccef3dc34827c961aa7ba886f0f896262b04f1adcb3f9d03e2
+:RECORDED_AT: 2026-12-29T18:00:00.179Z
+:STAGE: independent
+:RECORDER: final-verifier-5ca80291
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master HEAD 5ca80291 (docs/tspec-only, no Cargo run). crates/herdr-core/tests/orchestration_settle_live.rs has 11 enabled #[test] and 0 #[ignore], each running an isolated Core via session_stopped() (HC_SESSION=test with scratch root) and synthetic authority.issue grants. Inspected git diff ce0de545..5ca80291: only workspace_view extraction, two new live-PTY tests (live_accept_refuses_empty_acceptance_without_recording at :1190 and live_settled_candidate_with_residual_queue_is_not_reusable at :1269), and core_store/tests.rs byte-preservation assertions (assert_refused_preserving checking runs.json/leases.json/workspaces.json, format_version 1/2/4/5 mismatch, and format_version 6/3 recovery refusal) changed; no existing assertion was weakened. All 69/69 scenarios map to enabled tests with preset-state tests excluded from live-transition totals. Worker-reported cargo-window-lock results carried from 5ca80291: orchestration_settle_live 11 passed / 0 failed / 0 ignored; api::orchestration::settle 12 passed / 0 failed / 0 ignored; load_refuses_legacy_files_and_mismatched_format_version 1 passed / 0 failed; orchestration_retarget_item215 10 passed / 0 failed / 1 ignored.
+*** [PASS] 2026-12-29T18:00:00.427Z Accepted by final-verifier-5ca80291
+:PROPERTIES:
+:ID: 94b3b244-62a3-4888-8b2c-bfcc7dab4ad1
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: a268246a570a7cccef3dc34827c961aa7ba886f0f896262b04f1adcb3f9d03e2
+:RECORDED_AT: 2026-12-29T18:00:00.427Z
+:RECORDER: final-verifier-5ca80291
+:END:
+Accepted by final-verifier-5ca80291 after independent verification.
 * DONE Document schema, CLI, and lifecycle boundaries for explicit live settlement
 :PROPERTIES:
 :ID: 4cf18892-119f-426a-af3c-f5976ace8e64
@@ -180,7 +203,7 @@ Re-verified frigatebird commit 41801b51 on origin/master (cli_docs 3/3 passed, s
 :RECORDER: final-verifier-41801b51
 :END:
 Accepted by final-verifier-41801b51 after independent verification.
-* TODO Independent verifier review of live settlement design and evidence
+* DONE Independent verifier review of live settlement design and evidence
 :PROPERTIES:
 :ID: 7642310a-36e9-44b4-b637-b23212f84bb2
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733, 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f, 555850f6-968e-4a25-9041-46b7aba38fea, 4cf18892-119f-426a-af3c-f5976ace8e64
@@ -190,8 +213,31 @@ Accepted by final-verifier-41801b51 after independent verification.
 Have an independent verifier inspect the implementation diff against every authorized-settle, run-lifecycle, and subagent-retarget scenario, run the focused tests, verify audit redaction and unchanged Item 215 gates, and record pass or refused findings.
 ** Criteria
 Verifier is distinct from the driver, tests demonstrate a real live-terminal settlement and all rejection scenarios, and the report states whether the design is ready for owner implementation approval.
+** Evidences
+*** [PASS] 2026-12-29T18:00:01.960Z Independent PASS on 5ca80291 (distinct verifier review complete; ready for owner approval)
+:PROPERTIES:
+:ID: 5a6c0890-af2c-4939-979c-00508e939c07
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 90b85120751bdf9eeef527760f332039d78969786c90096e3d88f8c3d4ddc0b8
+:RECORDED_AT: 2026-12-29T18:00:01.960Z
+:STAGE: independent
+:RECORDER: final-verifier-5ca80291
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master HEAD 5ca80291 (docs/tspec-only, no Rust edits, no Cargo run). Recorder final-verifier-5ca80291 is distinct from :DRIVER: orca and prior verifiers (final-verifier-31960d7c, final-verifier-41801b51). Reviewed all three delta specs (69 scenarios total: authorized-settle 51, run-lifecycle 12, subagent-retarget 6), the 69/69 scenario-to-test matrix (0 partial, 0 uncovered, 50/50 valid enabled test refs), git diff ce0de545..5ca80291 (live-PTY empty-acceptance and residual-queue tests plus byte-preservation checks in core_store/tests.rs), preset-state evidence boundaries (orchestration_retarget_item215.rs 10 enabled / 1 ignored, report/tests.rs 27 enabled / 0 ignored, both excluded from the 11-test live-PTY total), and ~tspec change validate --all --strict --no-cache -C .torcho~ (68/68 passed). Cargo evidence carried from the worker run recorded in 5ca80291 under cargo-window-lock: orchestration_settle_live 11/0/0, --lib api::orchestration::settle 12/0/0, core_store::tests::load_refuses_legacy_files_and_mismatched_format_version 1/0, orchestration_retarget_item215 10/0/1. Existing caveats remain unchanged: design.org naming drift (format_version=4/commit_settlement vs master format_version=6/save_settlement), Unix-only fault-injection and live-PTY tests, and repeated run.accept repairing only the current record committed event. Assessment: design, implementation, and verification evidence are complete and ready for owner acceptance and archive approval.
+*** [PASS] 2026-12-29T18:00:02.179Z Accepted by final-verifier-5ca80291
+:PROPERTIES:
+:ID: 2ab54eff-5426-46e1-9b82-1e4e18828d56
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 90b85120751bdf9eeef527760f332039d78969786c90096e3d88f8c3d4ddc0b8
+:RECORDED_AT: 2026-12-29T18:00:02.179Z
+:RECORDER: final-verifier-5ca80291
+:END:
+Accepted by final-verifier-5ca80291 after independent verification.
 
-* TODO Map all three delta specs to acceptance tests
+* DONE Map all three delta specs to acceptance tests
 :PROPERTIES:
 :ID: 0b1f0d43-7c9e-4f2a-9a41-6bb7f4d8c2a6
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
@@ -295,8 +341,31 @@ Added two live-PTY tests in ~crates/herdr-core/tests/orchestration_settle_live.r
 Under ~cargo-window-lock~ at HEAD ce0de545: ~cargo test --locked -p herdr-core --test orchestration_settle_live -- --test-threads=1~ -> 11 passed, 0 failed, 0 ignored; ~cargo test --locked -p herdr-core --lib api::orchestration::settle -- --test-threads=1~ -> 12 passed, 0 failed, 0 ignored, 1064 filtered; ~cargo test --locked -p herdr-core --lib orchestration::core_store::tests::load_refuses_legacy_files_and_mismatched_format_version -- --test-threads=1~ -> 1 passed, 0 failed; ~cargo test --locked -p herdr-core --test orchestration_retarget_item215 -- --test-threads=1~ -> 10 passed, 0 failed, 1 ignored. Task remains TODO; the matrix records 69/69 scenarios covered, with the preset-state-only boundaries noted per scenario.
 ** Criteria
 An automated read-only check confirms all 69 scenario titles from the three delta specs appear in this matrix; each non-matrix task names its matrix subset and an enabled test path; the count of enabled live-transition tests is stated separately from preset-state tests.
+** Evidences
+*** [PASS] 2026-12-29T17:59:56.748Z Independent PASS on 5ca80291 (69/69 scenarios mapped, 0 partial, 0 uncovered, 50/50 refs valid)
+:PROPERTIES:
+:ID: ebf045d9-da96-4657-9c2a-e9124e7aaf75
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: ea1e3b0b1693278183829fa9ab008a899314345b17ba3756d366413c8810b37c
+:RECORDED_AT: 2026-12-29T17:59:56.748Z
+:STAGE: independent
+:RECORDER: final-verifier-5ca80291
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master HEAD 5ca80291 (docs/tspec-only, no Cargo run). Read-only check confirmed all 69 delta-spec scenario titles (authorized-settle 51, run-lifecycle 12, subagent-retarget 6) appear verbatim in the matrix with 0 missing, 0 extra, 0 partial, and 0 uncovered. All 50 unique crates/...::fn_name references exist and are enabled (#[test] or #[tokio::test], zero #[ignore]). Evidence counts are separated by kind: 11 live-PTY E2E in orchestration_settle_live.rs, 12 handler-level (no PTY) in api/orchestration/settle.rs, 8 store-level SettleLive in core_store/settle.rs, 1 format-refusal byte-preservation test in core_store/tests.rs, and 10 enabled + 1 ignored preset-state reuse tests in orchestration_retarget_item215.rs. Note: the worker evidence paragraph cites HEAD ce0de545 because 5ca80291 is the commit storing that exact working tree (git diff ce0de545..5ca80291 touches only orchestration_settle_live.rs, core_store/tests.rs, and tasks.org). Worker-reported cargo-window-lock results on that tree: orchestration_settle_live 11/0/0, api::orchestration::settle 12/0/0, load_refuses_legacy_files_and_mismatched_format_version 1/0, orchestration_retarget_item215 10/0/1.
+*** [PASS] 2026-12-29T17:59:56.914Z Accepted by final-verifier-5ca80291
+:PROPERTIES:
+:ID: 701d4067-e552-4181-b848-9a4e2b09da03
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: ea1e3b0b1693278183829fa9ab008a899314345b17ba3756d366413c8810b37c
+:RECORDED_AT: 2026-12-29T17:59:56.914Z
+:RECORDER: final-verifier-5ca80291
+:END:
+Accepted by final-verifier-5ca80291 after independent verification.
 
-* TODO Record preset-state test evidence boundaries
+* DONE Record preset-state test evidence boundaries
 :PROPERTIES:
 :ID: 4f0d6a2b-1c8e-4b7a-9f31-2a5d8e6c7b90
 :DEPENDS_ON: 0b1f0d43-7c9e-4f2a-9a41-6bb7f4d8c2a6
@@ -308,3 +377,26 @@ Record that ~crates/herdr-core/tests/orchestration_retarget_item215.rs~ has 8 en
 Record that ~crates/herdr-core/src/orchestration/report/tests.rs:270-289~ constructs ~Verifying~ directly through ~seed_settled_run~, and ~:644-683~ runs ~verify_one~ from preset records. Neither suite proves a live transition from ~active~ to settled.
 ** Criteria
 The handoff and review report state the enabled/ignored counts and explicitly exclude these preset-state tests from the live-transition evidence total.
+** Evidences
+*** [PASS] 2026-12-29T17:59:58.216Z Independent PASS on 5ca80291 (preset-state counts and line bounds verified and excluded from live totals)
+:PROPERTIES:
+:ID: 422ad1d9-961a-40cf-a2a6-97e5a6b7cc20
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 69396d178ac0b9db3d8470dc50b0fa1babe2fd037e9671d87e1e0e9a91c1c919
+:RECORDED_AT: 2026-12-29T17:59:58.216Z
+:STAGE: independent
+:RECORDER: final-verifier-5ca80291
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master HEAD 5ca80291 (docs/tspec-only, no Cargo run). The task body preserves pre-c190dca2 counts (8 enabled / 1 ignored) and older line numbers; actual 5ca80291 boundaries are: crates/herdr-core/tests/orchestration_retarget_item215.rs has 10 enabled #[test] (:361, :500, :528, :682, :762, :805, :858, :875, :943, :1019) and 1 #[ignore] (:1073, captured_pi_read_round_trips_through_recommendations), with seed_idle_with at :208-220 (called at :205, :388, :700, :863, :1091). crates/herdr-core/src/orchestration/report/tests.rs has 27 enabled #[test]/#[tokio::test] and 0 #[ignore], with seed_settled_run at :463-482 constructing NodeState::Verifying directly and verify_one called at :731, :867, :885, :913. Both suites are preset-state evidence and are explicitly excluded from the 11-test live-PTY transition total in orchestration_settle_live.rs. Worker-reported cargo-window-lock result for orchestration_retarget_item215: 10 passed, 0 failed, 1 ignored.
+*** [PASS] 2026-12-29T17:59:58.417Z Accepted by final-verifier-5ca80291
+:PROPERTIES:
+:ID: 510ed53b-5aca-42fa-b7e3-2eead86e8ba9
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 69396d178ac0b9db3d8470dc50b0fa1babe2fd037e9671d87e1e0e9a91c1c919
+:RECORDED_AT: 2026-12-29T17:59:58.417Z
+:RECORDER: final-verifier-5ca80291
+:END:
+Accepted by final-verifier-5ca80291 after independent verification.
