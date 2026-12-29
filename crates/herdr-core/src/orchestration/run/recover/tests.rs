@@ -118,6 +118,11 @@ fn recover_is_idempotent_and_classified() {
     assert!(closed.last_edge_was_a_skip());
     assert_eq!(runs.run_state(runs.get("0123456789abcdef01234560", 1).unwrap()), NodeState::Active);
     assert_eq!(runs.run_state(runs.get("0123456789abcdef01234562", 1).unwrap()), NodeState::Waiting);
+    let unknown_wait = runs.run_wait(runs.get("0123456789abcdef01234562", 1).unwrap()).expect("wait");
+    assert_eq!(unknown_wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(unknown_wait.wait_owner, WaitOwner::Human("owner".into()));
+    assert_eq!(unknown_wait.return_point, "recover");
+    assert_eq!(unknown_wait.resume_state, ResumeState::Active);
     assert_eq!(runs.get("0123456789abcdef01234563", 1).unwrap().outcome, Some(Outcome::Missing));
 
     let second = reconcile(&mut runs, &facts, &barrier).expect("second reconcile");
@@ -179,6 +184,11 @@ fn restart_waits_unfinished_chain_without_advancing() {
     assert!(report.changed);
     let after = runs.get(&id, 1).unwrap();
     assert_eq!(runs.run_state(after), NodeState::Waiting);
+    let chain_wait = runs.run_wait(after).expect("wait");
+    assert_eq!(chain_wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(chain_wait.wait_owner, WaitOwner::Human("owner".into()));
+    assert_eq!(chain_wait.return_point, "chain");
+    assert_eq!(chain_wait.resume_state, ResumeState::Active);
     assert_eq!(after.chain_verified_count(), 1);
     std::fs::remove_dir_all(dir).expect("clean up");
 }

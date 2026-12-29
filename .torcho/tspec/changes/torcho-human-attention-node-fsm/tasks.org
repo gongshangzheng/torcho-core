@@ -105,6 +105,15 @@ Code-only pass on 2026-12-28. run/transition tests now assert the recorded retur
 :RECORDED_AT: 2026-12-28T18:10:12.099Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): wait writers in parking.rs, recover.rs, hooks.rs, authority_gate.rs, transition.rs, and decision_tree.rs construct typed NodeWaitInfo records; transition tests assert recorded return_point and explicit Active resume_state; authority_gate tests cover named-owner parking and no-adjudicator permission_denied denial without parking.
+*** [PARTIAL] 2026-12-29T09:40:41.000Z Added missing return_point, resume_state, and typed wait_owner assertions for parking, hooks, and recover
+:PROPERTIES:
+:ID: 74571d3d-afa6-4647-967b-de945f13cdfd
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: ce964d1867c7b19e1ef0ed92c41f24a669804ed5c6c6f8c4e4487c68822f6069
+:RECORDED_AT: 2026-12-29T09:40:41.000Z
+:END:
+Code-only pass on 2026-12-29 (no Cargo run, no production code edits, no forbidden files touched; task remains TODO). Verified all six wait writers (~run/parking.rs~, ~run/recover.rs~, ~run/hooks.rs~, ~run/authority_gate.rs~, ~run/transition.rs~, ~core_store/decision_tree.rs~) already emit typed ~NodeWaitInfo~ (~WaitReason~, ~WaitOwner~, ~ResumeState::Active~) with unchanged ~return_point~ labels and no internal owner-string reparsing. Added explicit assertions for ~wait_cause~, typed ~wait_owner~, ~return_point~, and ~resume_state == ResumeState::Active~ in ~run/parking.rs~, ~run/hooks.rs~, and ~run/recover/tests.rs~. Pending serial Cargo filters: ~orchestration::run::parking~, ~orchestration::run::hooks~, ~orchestration::run::recover~, ~orchestration::run::transition~, ~orchestration::run::authority_gate~, and ~orchestration::core_store::tests_decision_tree~.
 * TODO Add HumanPause and RequirementsChanged transitions with idempotency and cancellation priority
 :PROPERTIES:
 :ID: 5ba8bd2a-ed58-44d2-9652-5aa6bb407897
