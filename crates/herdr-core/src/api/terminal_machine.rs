@@ -18,8 +18,18 @@ pub(super) async fn terminal_list(core: Ctx<'_>, p: ListParams) -> Result<ListRe
             .filter(|t| p.labels.iter().all(|Label(k, v)| t.labels.get(k) == Some(v)))
             .collect();
         let hidden = if p.all { 0 } else { matching.iter().filter(|t| !t.is_live()).count() };
-        let terminals: Vec<serde_json::Value> =
-            matching.into_iter().filter(|t| p.all || t.is_live()).cloned().map(|t| json!(Public(t))).collect();
+        let terminals: Vec<serde_json::Value> = matching
+            .into_iter()
+            .filter(|t| p.all || t.is_live())
+            .cloned()
+            .map(|t| {
+                let mut record = json!(Public(t));
+                if afar {
+                    crate::remote::wire_parent(&st, &mut record);
+                }
+                record
+            })
+            .collect();
         let machines = if afar || p.on.is_some() { Vec::new() } else { st.machines.clone() };
         (terminals, hidden, machines)
     };
@@ -227,17 +237,8 @@ pub(super) async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<At
         ));
     };
     let id = resolve(core, &p.terminal)?;
-    if p.caller.as_deref().and_then(crate::terminals::parse_id) == Some(id) {
-        return Err(RpcError::new(
-            "refused",
-            format!(
-                "{} is the terminal you are in: attached to itself, it would show its own output forever",
-                crate::terminals::address(id)
-            ),
-            "attach from another terminal",
-        ));
-    }
     let req = crate::viewers::AttachRequest {
+        caller: p.caller.as_deref().and_then(crate::terminals::parse_id),
         observe: p.observe,
         resize_notifications: p.resize_notifications,
         size_control: p.size_control,
@@ -261,7 +262,7 @@ pub(super) async fn machine_exec(core: Ctx<'_>, p: ExecParams) -> Result<ExecRes
 }
 
 pub(super) fn from_afar(core: Ctx<'_>) -> bool {
-    core.conn.is_some_and(|conn| conn.network || crate::remote::is_peer(core, conn))
+    core.conn.is_some_and(|conn| conn.network || conn.peer_id.get().is_some())
 }
 
 pub(super) async fn file_read(core: Ctx<'_>, p: FileReadParams) -> Result<FileReadResult, RpcError> {
@@ -363,12 +364,19 @@ pub(super) async fn events_subscribe(core: Ctx<'_>, p: SubscribeParams) -> Resul
 }
 
 /// A machine name that is free: valid, not another machine's, not this core's own.
-pub(super) fn free_name(core: &Core, st: &crate::runtime::State, name: &str) -> Result<(), RpcError> {
+pub(super) fn free_name(core: &Core, st: &crate::runtime::State, name: &str, id: Option<&str>) -> Result<(), RpcError> {
     crate::addr::check_name(name)?;
-    if name == core.info.name || name == core.info.id || st.machines.iter().any(|m| m.name == name) {
+    if crate::remote::name_taken(core, st, name) {
         return Err(RpcError::new(
             "name_taken",
             format!("{name:?} is already a machine here"),
+            "pick another with --name",
+        ));
+    }
+    if id.is_some_and(|id| crate::remote::peer_conflict(st, id, name)) {
+        return Err(RpcError::new(
+            "name_taken",
+            format!("a machine that dialed in already goes by {name:?} here"),
             "pick another with --name",
         ));
     }
@@ -386,16 +394,16 @@ pub(super) async fn machine_add(core: Ctx<'_>, p: MachineAddParams) -> Result<cr
     if let Some(session) = &p.session {
         crate::addr::check_name(session)?;
     }
-    let name = |st: &crate::runtime::State| match &p.name {
-        Some(name) => free_name(core, st, name).map(|_| name.clone()),
+    let name = |st: &crate::runtime::State, id: Option<&str>| match &p.name {
+        Some(name) => free_name(core, st, name, id).map(|_| name.clone()),
         None => (!via)
-            .then(|| crate::machines::default_name(&target, |name| free_name(core, st, name).is_err()))
+            .then(|| crate::machines::default_name(&target, |name| free_name(core, st, name, id).is_err()))
             .flatten()
             .ok_or_else(|| {
                 RpcError::invalid_params(format!("can't make a name from {target:?}")).with_hint("give one with --name")
             }),
     };
-    name(&core.lock())?;
+    name(&core.lock(), None)?;
     let hello = crate::machines::hello(&core.paths, to, p.session.as_deref()).await?;
     let text = |k: &str| hello["core"][k].as_str().unwrap_or_default().to_string();
     let id = text("id");
@@ -404,7 +412,7 @@ pub(super) async fn machine_add(core: Ctx<'_>, p: MachineAddParams) -> Result<cr
     }
     let mut st = core.lock();
     let machine = crate::machines::Machine {
-        name: name(&st)?,
+        name: name(&st, Some(&id))?,
         target,
         via,
         temporary: p.temporary,
@@ -436,6 +444,7 @@ pub(super) async fn machine_add(core: Ctx<'_>, p: MachineAddParams) -> Result<cr
         ));
     }
     st.machines.push(machine.clone());
+    crate::remote::assign_peer_name(core, &mut st, &machine.id, &machine.name);
     crate::machines::save(&core.paths.state, &st.machines);
     drop(st);
     crate::remote::keep_up(core.core, machine.id.clone());

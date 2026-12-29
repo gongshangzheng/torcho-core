@@ -726,6 +726,64 @@ fn a_terminal_cannot_attach_to_itself() {
 }
 
 #[test]
+fn recording_to_a_file_does_not_close_an_attach_loop() {
+    for record_first in [true, false] {
+        let s = Session::new();
+        let bin = s.bin.display();
+        let log = s.root.join("recording");
+        let a = run(&s, &["sh", "-c", "echo from-a; exec sh"]);
+        let b = run(&s, &["sh", "-c", "echo from-b; exec sh"]);
+        let record = || {
+            s.json(&["send", &a, &format!("{bin} attach --observe {b} > {} </dev/null &", log.display())]);
+        };
+        let recorded = |marker: &str| std::fs::read_to_string(&log).unwrap_or_default().contains(marker);
+        if record_first {
+            record();
+            wait_until("recording b", || recorded("from-b"));
+        }
+        s.json(&["send", &b, &format!("{bin} attach {a}")]);
+        wait_until("b shows a", || text(&s, &b).contains("from-a"));
+        if !record_first {
+            record();
+        }
+        wait_until("recording b showing a", || recorded("from-a"));
+    }
+}
+
+#[test]
+fn a_pipe_can_still_show_the_attached_terminal() {
+    let s = Session::new();
+    let bin = s.bin.display();
+    let a = run(&s, &["sh", "-c", "echo from-a; exec sh"]);
+    let b = run(&s, &["sh", "-c", &format!("{bin} attach {a}")]);
+    wait_until("b shows a", || text(&s, &b).contains("from-a"));
+    s.json(&["send", &a, &format!("{bin} attach --observe {b} | tee /dev/null")]);
+    wait_until("loop refused", || text(&s, &a).contains("already shows"));
+}
+
+#[test]
+fn a_terminal_cannot_attach_to_one_that_shows_it() {
+    // c shows b shows a: a showing either would send the same output round forever.
+    let s = Session::new();
+    let bin = s.bin.display().to_string();
+    let attached_to = |t: &str| run(&s, &["sh", "-c", &format!("{bin} attach {t}; sleep 100")]);
+    let a = run(&s, &["sh", "-c", "echo from-a; sleep 100"]);
+    let b = attached_to(&a);
+    let c = attached_to(&b);
+    wait_until("the chain", || text(&s, &c).contains("from-a"));
+
+    let mut conn = Framed::open(&s);
+    let mut attach =
+        |t: &str| conn.call("terminal.attach", json!({"terminal": t, "caller": a, "cols": 80, "rows": 24}));
+    for t in [&b, &c] {
+        let reply = attach(t);
+        assert_eq!(reply["error"]["data"]["kind"], "refused", "{t}: {reply}");
+    }
+    s.json(&["kill", &b]);
+    wait_until("c no longer shows a", || attach(&c)["result"]["channel"].is_u64());
+}
+
+#[test]
 fn a_late_reply_from_the_viewers_terminal_never_reaches_the_program() {
     let s = Session::new();
     let got = s.root.join("got");
@@ -770,6 +828,27 @@ fn the_picker_takes_text_and_enter_in_one_read() {
     v.typed(b"beta\r");
     v.until("picked and printed", |v| v.closed.is_some());
     assert!(s.json(&["read", &picker])["text"].as_str().unwrap().contains("name: beta"));
+}
+
+#[test]
+fn hc_attach_reports_mode_2048_once_even_if_the_outer_terminal_replies() {
+    let s = Session::new();
+    let got = s.root.join("got");
+    let probe = format!("stty raw -echo; printf '\\033[?2048hready'; cat > {}", got.display());
+    let inner = run(&s, &["sh", "-c", &probe]);
+    wait_until("subscribed", || text(&s, &inner).contains("ready"));
+    let attach = after_go(&s, &format!("exec {} attach {inner}", s.bin.display()));
+    let outer = run(&s, &["sh", "-c", &attach]);
+    let mut v = Viewer::attach(&s, &outer, 90, 25, json!({}));
+    go(&s);
+    v.shows("ready");
+    let received = || std::fs::read(&got).unwrap_or_default();
+    wait_until("core reported the new grid", || received().ends_with(b"t"));
+    let report = received();
+    assert!(report.starts_with(b"\x1b[48;25;90;"));
+    v.typed(b"\x1b[48;25;90;450;810tx");
+    wait_until("typed", || received().ends_with(b"x"));
+    assert_eq!(received(), [report.as_slice(), b"x"].concat());
 }
 
 #[test]

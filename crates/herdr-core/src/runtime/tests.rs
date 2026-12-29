@@ -37,6 +37,7 @@ async fn image_streams_share_one_timer_task_and_keep_the_latest_deadline() {
             &viewer,
             id,
             AttachRequest {
+                caller: None,
                 observe: false,
                 resize_notifications: false,
                 size_control: false,
@@ -171,6 +172,7 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
             &viewer,
             id,
             AttachRequest {
+                caller: None,
                 observe: false,
                 resize_notifications: false,
                 size_control: false,
@@ -299,6 +301,7 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
             &person,
             id,
             AttachRequest {
+                caller: None,
                 observe: false,
                 resize_notifications: false,
                 size_control: false,
@@ -645,7 +648,7 @@ fn on_fake_holder(root: &std::path::Path, answers: &[&str]) -> (Arc<Core>, u32, 
             });
         }
     });
-    core.take_over(platform::connect(&socket).unwrap(), false, &socket, None).unwrap();
+    assert!(core.take_over(platform::connect(&socket).unwrap(), false, &socket, None).unwrap().is_some());
     (core, id, reports)
 }
 

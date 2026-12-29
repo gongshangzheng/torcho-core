@@ -214,7 +214,7 @@ pub fn login(paths: &crate::paths::Paths, to: Reach) -> Result<(), RpcError> {
     }
     paths.create_dirs().map_err(|e| RpcError::internal(e.to_string()))?;
     let mut cmd = ssh(paths, target, &["BatchMode=no", "ControlPersist=600"]);
-    cmd.env_remove("SSH_ASKPASS").env("SSH_ASKPASS_REQUIRE", "never").arg(target).arg("exit");
+    cmd.env_remove("SSH_ASKPASS").env("SSH_ASKPASS_REQUIRE", "never").arg(target).arg("exit 0");
     match cmd.status() {
         Ok(s) if s.success() => Ok(()),
         Ok(_) => Err(RpcError::new("needs_login", format!("logging in to {target} failed"), "ssh said why, above")),
@@ -247,6 +247,10 @@ fn is_windows(target: &str) -> bool {
 /// install. `.\` reads the same in cmd and PowerShell.
 const WINDOWS_HC: &str = r".\AppData\Local\Programs\herdr-core\herdr-core.exe";
 
+// Use a reserved scope instead of a new flag or variable. Older cores already
+// strip HC_SCOPE before starting services, and real cleanup tokens are random.
+pub(crate) const REMOTE_SCOPE: &str = "remote-connect";
+
 /// The pipe to the core there: `herdr-core connect`, found on PATH, else in
 /// ~/.local/bin. On Windows, whose shell may be cmd or PowerShell, one line
 /// both read alike; the installer put hc on PATH. Never prompts: a login a
@@ -257,15 +261,16 @@ fn pipe(
     session: Option<&str>,
     windows: bool,
 ) -> Result<tokio::process::Command, RpcError> {
+    let scope = crate::sweep::VAR;
     let remote = if windows {
         let session = session.map(|s| format!(" --session {s}")).unwrap_or_default();
         format!(
-            "cmd /d /c \"if exist {WINDOWS_HC} ({WINDOWS_HC} connect{session}) else (echo {NOT_HERE} 1>&2 & exit /b 127)\""
+            "cmd /d /c \"if exist {WINDOWS_HC} (set {scope}={REMOTE_SCOPE}& {WINDOWS_HC} connect{session}) else (echo {NOT_HERE} 1>&2 & exit /b 127)\""
         )
     } else {
         let session = session.map(|s| format!("HC_SESSION={s} ")).unwrap_or_default();
         format!(
-            "sh -c 'p=$(command -v hc) || p=$HOME/.local/bin/hc; [ -x \"$p\" ] || {{ p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; [ -x \"$p\" ] || {{ echo \"{NOT_HERE}\" >&2; exit 127; }}; }}; {session}exec \"$p\" connect'"
+            "sh -c 'p=$(command -v hc) || p=$HOME/.local/bin/hc; [ -x \"$p\" ] || {{ p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; [ -x \"$p\" ] || {{ echo \"{NOT_HERE}\" >&2; exit 127; }}; }}; {session}{scope}={REMOTE_SCOPE} exec \"$p\" connect'"
         )
     };
     let options = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=4"];
@@ -439,7 +444,8 @@ fn platform(uname: &str) -> String {
     let os = match words.next() {
         Some("Linux") => "linux",
         Some("Darwin") => "macos",
-        Some(os) if os.starts_with("MINGW") || os.starts_with("MSYS") => "windows",
+        // GnuWin32-style coreutils say `windows32` whatever the CPU; install_windows ignores the arch.
+        Some(os) if os.starts_with("MINGW") || os.starts_with("MSYS") || os == "windows32" => "windows",
         other => other.unwrap_or("?"),
     };
     let arch = match words.next() {
@@ -707,6 +713,8 @@ mod tests {
         assert_eq!(platform("Linux x86_64"), "linux x86_64");
         assert_eq!(platform("MINGW64_NT-10.0 x86_64"), "windows x86_64");
         assert_eq!(platform("MSYS_NT-10.0 x86_64"), "windows x86_64");
+        // GnuWin32-style coreutils (Chocolatey's uname.exe) on 64-bit Windows.
+        assert_eq!(platform("windows32 i686-pc"), "windows i686-pc");
     }
 
     #[test]
@@ -730,7 +738,7 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "cmd /d /c \"if exist {WINDOWS_HC} ({WINDOWS_HC} connect --session s1) else (echo {NOT_HERE} 1>&2 & exit /b 127)\""
+                "cmd /d /c \"if exist {WINDOWS_HC} (set HC_SCOPE=remote-connect& {WINDOWS_HC} connect --session s1) else (echo {NOT_HERE} 1>&2 & exit /b 127)\""
             )
         );
     }

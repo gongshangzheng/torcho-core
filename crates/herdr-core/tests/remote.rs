@@ -299,6 +299,9 @@ fn listing_an_unknown_machine_reports_the_routing_error() {
     assert_eq!(error["error"]["kind"], "machine_unknown");
 }
 
+#[path = "remote/peers.rs"]
+mod peers;
+
 #[test]
 fn two_machines_that_added_each_other_list_at_once() {
     let (mut rohan, mut s) = (Session::new(), Session::new()); // s stops first: it would dial rohan back up
@@ -370,6 +373,30 @@ fn terminals_on_another_machine_work_like_local_ones() {
     assert_eq!(s.json(&["kill", &t])["state"], "finished");
     s.json(&["rm", &t]);
     assert_eq!(s.err(&["--json", "read", "nope/t1"]).1["error"]["kind"], "machine_unknown");
+}
+
+#[test]
+fn removing_a_live_remote_terminal_suggests_killing_it_there() {
+    let (_rohan, s) = with_rohan();
+    let local = run(&s, &["sleep", "100"]);
+    let remote = run(&s, &["--on", "rohan", "--name", "worker", "sleep", "100"]);
+    assert_eq!(remote, format!("rohan/{local}"));
+
+    let (_, local_error) = s.err(&["rm", &local]);
+    assert_eq!(local_error["error"]["hint"], format!("kill it first: hc kill {local}"));
+    for address in [remote.as_str(), "rohan/worker"] {
+        let (_, error) = s.err(&["rm", address]);
+        assert_eq!(error["error"]["kind"], "live");
+        assert_eq!(error["error"]["hint"], format!("kill it first: hc kill {address}"));
+    }
+    let (_, error) = s.err(&["rm", "rohan/t999999"]);
+    assert_eq!(error["error"]["kind"], "not_found");
+
+    let (_, error) = s.err(&["rm", &remote]);
+    let address = error["error"]["hint"].as_str().unwrap().strip_prefix("kill it first: hc kill ").unwrap();
+    assert_eq!(s.json(&["kill", address])["state"], "finished");
+    assert_eq!(get(&s, &local)["state"], "live");
+    assert_eq!(s.json(&["rm", &remote])["removed"], remote);
 }
 
 /// A local agent (it reports status; what is typed into it shows on its

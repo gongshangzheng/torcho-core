@@ -69,6 +69,7 @@ impl Paths {
                 "use a shorter HC_SESSION (or socket in the config)",
             ));
         }
+        crate::platform::check_socket(&socket)?;
         Ok(Paths { socket, holder_socket, config, state, coordinator_token_path })
     }
 

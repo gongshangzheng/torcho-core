@@ -142,11 +142,12 @@ pub(super) async fn machine_rename(
         return Err(RpcError::new("denied", "this machine's name comes from the network", "hc network status"));
     }
     if p.new_name != p.machine {
-        free_name(core, &st, &p.new_name)?;
+        free_name(core, &st, &p.new_name, Some(&st.machines[i].id))?;
     }
     let id = st.machines[i].id.clone();
     st.machines[i].name = p.new_name.clone();
     if p.new_name != p.machine {
+        crate::remote::assign_peer_name(core, &mut st, &id, &p.new_name);
         crate::remote::rename_mirror(core, &mut st, &id, &p.machine, &p.new_name);
     }
     crate::machines::save(&core.paths.state, &st.machines);

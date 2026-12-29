@@ -544,6 +544,17 @@ fn a_login_banner_does_not_get_in_the_way() {
 }
 
 #[test]
+fn a_login_counts_when_the_shell_startup_there_ends_non_zero() {
+    let rohan = Session::new();
+    let mut s = Session::new();
+    s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
+    let t = run(&s, &["sh", "-c", &format!("{} machine add rc-rohan; echo added-$?; sleep 100", s.bin.display())]);
+    wait_until("interactive add finished", || text(&s, &t).contains("added-"));
+    let screen = text(&s, &t);
+    assert!(screen.contains("added-0"), "{screen}");
+}
+
+#[test]
 fn adding_says_what_went_wrong_and_saves_nothing() {
     let rohan = Session::new();
     let mut s = Session::new();

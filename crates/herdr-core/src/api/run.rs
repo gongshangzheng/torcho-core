@@ -202,7 +202,10 @@ async fn terminal_run_inner(
     }
     // Wrap only the PTY child command after adapter transforms, never core or holder.
     apply_sandbox_plan(&mut p.argv, &mut p.env, role.sandbox_plan.as_ref(), None)?;
-    let (started, removal) = start(core, p, template, preallocated_id, ephemeral_env).await?;
+    let (mut started, removal) = start(core, p, template, preallocated_id, ephemeral_env).await?;
+    if started.parent.as_ref().is_some_and(|p| p.contains('/')) && from_afar(core) {
+        started.parent = caller.clone();
+    }
     let id = started.id();
     let first_message = match first.filter(|text| !text.is_empty()) {
         Some(text) => Some(core.first_message(id, quiet_ready, &text, caller.as_deref()).await),
@@ -346,7 +349,7 @@ async fn start<'a>(
             let new = NewTerminal {
                 template,
                 die_with_parent: parent.is_some() && !p.outlive_parent,
-                parent,
+                parent: parent.map(|p| crate::remote::display_address(&st, &p)),
                 notify: !p.no_notify,
                 rm: p.rm,
                 keep: p.keep,
@@ -402,7 +405,7 @@ async fn start<'a>(
                 let new = NewTerminal {
                     template,
                     die_with_parent: parent.is_some() && !p.outlive_parent,
-                    parent,
+                    parent: parent.map(|p| crate::remote::display_address(&st, &p)),
                     notify: !p.no_notify,
                     rm: p.rm,
                     keep: p.keep,

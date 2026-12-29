@@ -66,6 +66,31 @@ pub fn can_replace(path: &Path) -> bool {
     unsafe { libc::access(dir.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
+/// This session's current 8-hex holder generations (`<prefix><id>.sock`) in
+/// the holder's dir, sorted.
+pub(crate) fn holder_endpoints(legacy: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
+    let dir = legacy.parent().expect("socket has a dir");
+    let mut sockets: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let s = p.display().to_string();
+            s.strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(".sock"))
+                .is_some_and(|id| id.len() == crate::paths::HOLDER_ID && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+        .collect();
+    sockets.sort();
+    Ok(sockets)
+}
+
+/// Any socket path that fits can keep its holders beside it.
+pub fn check_socket(_socket: &Path) -> Result<(), crate::rpc::RpcError> {
+    Ok(())
+}
+
 pub fn may_autostart(_explicit: bool) -> Result<(), crate::rpc::RpcError> {
     Ok(())
 }
@@ -330,22 +355,43 @@ pub(super) fn remove_link_only(
 pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
-    let from = CString::new(from.as_os_str().as_bytes())?;
-    let to = CString::new(to.as_os_str().as_bytes())?;
+    let c_from = CString::new(from.as_os_str().as_bytes())?;
+    let c_to = CString::new(to.as_os_str().as_bytes())?;
     #[cfg(not(target_os = "macos"))]
     let result = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
             libc::AT_FDCWD,
-            from.as_ptr(),
+            c_from.as_ptr(),
             libc::AT_FDCWD,
-            to.as_ptr(),
+            c_to.as_ptr(),
             libc::RENAME_NOREPLACE,
         )
     };
     #[cfg(target_os = "macos")]
-    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    let result = unsafe { libc::renamex_np(c_from.as_ptr(), c_to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        return Ok(());
+    }
+    let err = io::Error::last_os_error();
+    // NFS, some sandboxes and old kernels refuse renameat2 flags (EINVAL, EPERM, ENOSYS).
+    #[cfg(not(target_os = "macos"))]
+    if matches!(err.raw_os_error(), Some(libc::ENOSYS | libc::EPERM | libc::EINVAL)) {
+        return link_noreplace(from, to);
+    }
+    Err(err)
+}
+
+/// `rename_noreplace` without renameat2: link() fails with EEXIST when `to` is taken, so only one
+/// caller wins. Removes `to` again when `from` cannot be removed.
+#[cfg(not(target_os = "macos"))]
+fn link_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::hard_link(from, to)?;
+    if let Err(err) = std::fs::remove_file(from) {
+        let _ = std::fs::remove_file(to);
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// Takes the lock on `file` unless someone else holds it.
@@ -596,6 +642,23 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "display socket stayed live after listener drop");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn link_noreplace_moves_a_file_but_never_over_an_existing_one() {
+        let dir = dir("link-noreplace");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::write(&from, "new").unwrap();
+        link_noreplace(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+
+        std::fs::write(&from, "second").unwrap();
+        let err = link_noreplace(&from, &to).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "second");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
     }
 
     #[test]
