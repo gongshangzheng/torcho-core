@@ -67,6 +67,39 @@ pub fn check_not_code_writer(verifier: &str, code_writers: &BTreeSet<String>) ->
     Ok(())
 }
 
+pub fn check_signoff_criteria(
+    assigned_criteria: &[String],
+    signed_criteria: &BTreeSet<String>,
+) -> Result<(), RpcError> {
+    if assigned_criteria.is_empty() {
+        return Err(RpcError::invalid_params("verification signoff requires at least one assigned criterion"));
+    }
+    if let Some(criterion) = signed_criteria
+        .iter()
+        .find(|criterion| !assigned_criteria.contains(criterion))
+    {
+        return Err(RpcError::invalid_params(format!(
+            "criterion {criterion:?} is not part of this verifier assignment"
+        )));
+    }
+    Ok(())
+}
+
+pub fn check_report_cannot_verify(
+    report_disposed: bool,
+    acceptance_passed: bool,
+    exit_confirmed: bool,
+) -> Result<(), RpcError> {
+    if report_disposed && (!acceptance_passed || !exit_confirmed) {
+        return Err(RpcError::new(
+            "verification_incomplete",
+            "a report disposition cannot substitute for accepted work and a confirmed exit",
+            "keep the run in verification until acceptance and exit facts both pass",
+        ));
+    }
+    Ok(())
+}
+
 /// Who may sign a Verifier Node's `VerificationPassed`. The assigned verifier
 /// signs its own current verify Run; an authorized upstream signs the current
 /// execution Run. Drivers, Executors, actual delivery writers, replaced Runs,
@@ -340,6 +373,35 @@ mod tests {
             binding.verify("verify-agent", "verify-run", Some("verifier"), None, &[], false).unwrap_err().kind,
             crate::orchestration::verifier_assignment::KIND_SNAPSHOT_MISMATCH
         );
+    }
+
+    #[test]
+    fn signoff_criteria_and_report_disposition_do_not_authorize_verification() {
+        let assigned = vec!["criterion-a".to_string(), "criterion-b".to_string()];
+        check_signoff_criteria(&assigned, &BTreeSet::new()).expect("unsigned criteria remain pending");
+        check_signoff_criteria(&assigned, &BTreeSet::from(["criterion-a".to_string()]))
+            .expect("a subset of assigned criteria may be signed");
+        assert_eq!(
+            check_signoff_criteria(&assigned, &BTreeSet::from(["criterion-c".to_string()]))
+                .unwrap_err()
+                .kind,
+            "invalid_params"
+        );
+        assert_eq!(
+            check_signoff_criteria(&[], &BTreeSet::new()).unwrap_err().kind,
+            "invalid_params"
+        );
+
+        assert_eq!(
+            check_report_cannot_verify(true, false, true).unwrap_err().kind,
+            "verification_incomplete"
+        );
+        assert_eq!(
+            check_report_cannot_verify(true, true, false).unwrap_err().kind,
+            "verification_incomplete"
+        );
+        check_report_cannot_verify(true, true, true).expect("a report adds no requirement beyond the two facts");
+        check_report_cannot_verify(false, false, false).expect("an unknown report does not block other checks");
     }
 
     #[test]

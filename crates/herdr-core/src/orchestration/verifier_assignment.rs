@@ -157,11 +157,22 @@ pub fn stage_for_runs(
         || verify_node.node_kind != crate::orchestration::core_sm::NodeKind::Verify
         || execution_node.attempt != execution.attempt
         || verify_node.attempt != verify.attempt
+        || !matches!(
+            execution_node.state,
+            crate::orchestration::core_sm::NodeState::Active
+                | crate::orchestration::core_sm::NodeState::Verifying
+                | crate::orchestration::core_sm::NodeState::Completed
+        )
+        || !matches!(
+            verify_node.state,
+            crate::orchestration::core_sm::NodeState::Ready
+                | crate::orchestration::core_sm::NodeState::Active
+        )
     {
         return Err(RpcError::new(
             "snapshot_mismatch",
-            "verifier binding must name the current execution Node and a current verify Node",
-            "bind the assignment to the current verify Run and its independent execution Run",
+            "verifier binding must name a live execution Node and a current verify Node",
+            "bind the assignment to the current verify Run before it settles and its independent execution Run",
         ));
     }
     let role = |run: &crate::orchestration::run::Run| {
@@ -174,6 +185,13 @@ pub fn stage_for_runs(
             "snapshot_mismatch",
             "verifier binding must bind a verifier Run to a non-verifier execution Run",
             "create or choose an independent verifier Run for this execution",
+        ));
+    }
+    if core.verifier_assignments().values().any(|existing| existing.verify_run_id == verify_run_id) {
+        return Err(RpcError::new(
+            KIND_STALE_RUN,
+            format!("verify Run {verify_run_id} already belongs to a verifier assignment"),
+            "create a new verify Run UUID for every verifier assignment or replacement",
         ));
     }
     Ok(StagedVerifierAssignment {
@@ -590,5 +608,75 @@ mod tests {
         assert_eq!(bound_change("openspec:change-a:id:1.1"), Some("change-a"));
         assert_eq!(bound_change("direct:plain-task"), None);
         assert_eq!(bound_change("openspec:bad/change:id:1"), None);
+    }
+
+    #[test]
+    fn staged_binding_refuses_terminal_verify_nodes_and_replayed_verify_runs() {
+        use crate::orchestration::core_sm::{NodeKind, NodeState};
+        use crate::orchestration::core_store::CoreStore;
+        use crate::orchestration::run::{TaskRef, sample_record, test_add_run};
+
+        let execution = || {
+            let mut run = sample_record(NodeState::Active);
+            run.run_id = "exec-run".into();
+            run.node_uuid = "exec-node".into();
+            run.agent_uuid = "driver".into();
+            run.task = TaskRef::openspec("chg", "1.1");
+            run.work_role = Some("executor".into());
+            run
+        };
+        let verify = || {
+            let mut run = sample_record(NodeState::Active);
+            run.run_id = "verify-run".into();
+            run.node_uuid = "verify-node".into();
+            run.agent_uuid = "verifier".into();
+            run.task = TaskRef::openspec("chg", "1.1");
+            run.work_role = Some("verifier".into());
+            run
+        };
+        let binding = VerifierDispatchBinding {
+            assignment_key: "snap:chg:1.1".into(),
+            snapshot_sha256: "a".repeat(64),
+            task_key: "openspec:chg:id:1.1".into(),
+            execution_run_id: "exec-run".into(),
+            criterion_ids: vec!["c1".into()],
+            replace_verify_run_id: None,
+        };
+
+        let mut store = CoreStore::empty();
+        test_add_run(&mut store, execution(), NodeState::Active);
+        test_add_run(&mut store, verify(), NodeState::Active);
+        store.state_mut().nodes.get_mut("verify-node").unwrap().node_kind = NodeKind::Verify;
+        store.state_mut().nodes.get_mut("verify-node").unwrap().attempt = 1;
+        stage_for_runs(&store, &binding, "verify-run", "verify-node", "verifier", "verifier").unwrap();
+
+        let mut settled = store.clone();
+        settled.state_mut().nodes.get_mut("verify-node").unwrap().state = NodeState::Completed;
+        assert_eq!(
+            stage_for_runs(&settled, &binding, "verify-run", "verify-node", "verifier", "verifier")
+                .unwrap_err()
+                .kind,
+            KIND_SNAPSHOT_MISMATCH
+        );
+
+        let row = VerifierAssignment::new(
+            &binding.assignment_key,
+            &binding.snapshot_sha256,
+            &binding.task_key,
+            &binding.execution_run_id,
+            "verify-run",
+            "verifier",
+            "verify-node",
+            binding.criterion_ids.clone(),
+            10,
+        )
+        .unwrap();
+        store.bind_verifier_assignment(row).unwrap();
+        assert_eq!(
+            stage_for_runs(&store, &binding, "verify-run", "verify-node", "verifier", "verifier")
+                .unwrap_err()
+                .kind,
+            KIND_STALE_RUN
+        );
     }
 }
