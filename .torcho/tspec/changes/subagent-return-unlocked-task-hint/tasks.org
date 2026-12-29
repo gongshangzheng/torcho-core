@@ -1,0 +1,60 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Unlocked-task hint implementation
+:PROPERTIES:
+:ID: d811801e-e341-4b6e-b4df-9aa825ba652a
+:HANDLE: unlocked-task-hint-implementation
+:END:
+Implement the read-only ~tspec task next --json~ delta query, pure 1-line hint formatter, and non-blocking attachment across subagent completion and return notification paths after owner confirmation of baseline persistence scope.
+
+** TODO Decide baseline persistence and change scoping
+:PROPERTIES:
+:ID: 43714f96-37c8-4479-ade6-b3146f120fa1
+:HANDLE: decide-baseline-persistence-and-scoping
+:KIND: decision
+:OPTIONS: persist-on-run,memory-only
+:END:
+Choose whether the baseline startable task set ~B~ is persisted as an optional field on ~Run~ (~core_state.json~) so restarts preserve deltas, or held in memory only so restarts omit the hint cleanly without modifying ~Run~ schema.
+
+** TODO Add ~tspec task next~ query, delta, and hint formatter
+:PROPERTIES:
+:ID: cd210dcc-94cc-43a1-9504-2defd503da58
+:HANDLE: add-tspec-task-next-query-and-hint-formatter
+:DEPENDS_ON: 43714f96-37c8-4479-ade6-b3146f120fa1
+:FILES: crates/herdr-core/src/orchestration
+:RESOURCES: shared-cargo
+:DRIVER: orca
+:END:
+Expose planning-root detection over ~resolve_planning_dir_with_override~ in ~crates/herdr-core/src/orchestration/graph.rs~ and add pure helpers ~parse_startable_task_keys~, ~unlocked_task_count~, and ~format_unlocked_task_hint~ plus an async wrapper calling ~run_async_with_timeout~ with ~["task", "next", "--json"]~.
+
+*** Criteria
+**** Verify parser, delta, and formatter contract
+:PROPERTIES:
+:ID: 8100c6a4-2d3b-4a55-aae6-919c652f2ffd
+:SLUG: verify-query-delta-formatter
+:VERIFIER: intelligence
+:END:
+Run unit tests covering set-difference delta (~A \ B~), cross-change keys, singular/plural 1-line format, zero-delta omission, non-~tspec~ skip, and malformed/failing CLI rejection. Matches Scenarios: ~Completing a task unlocks one downstream task while another starts~, ~Cross-change unlock is counted under the same checkout~, ~Zero unlocked tasks leaves the notification unchanged~, and ~Non-tspec checkout skips tspec execution cleanly~.
+
+** TODO Wire baseline capture and hint attachment into return paths
+:PROPERTIES:
+:ID: 0b74ab45-cb80-4092-96b7-ee49c67d440c
+:HANDLE: wire-hint-into-return-paths
+:DEPENDS_ON: cd210dcc-94cc-43a1-9504-2defd503da58
+:FILES: crates/herdr-core/src
+:RESOURCES: shared-cargo
+:DRIVER: orca
+:END:
+Capture baseline ~B~ outside the ~State~ lock when a ~Run~ starts. Precompute optional unlocked-task hint asynchronously outside the ~State~ lock in ~Core::deliver_notes~ / ~Core::type_note~, ~Job::NotesAfar~ (~crates/herdr-core/src/notes.rs~), and ~run_send~ (~--parent~, ~crates/herdr-core/src/api/orchestration/terminal_io.rs~), plus callers of ~wrap_turn_result~ (~crates/herdr-core/src/orchestration/auto_return.rs~). Reserve hint bytes inside ~MAX_AFAR_NOTE_BYTES~ for remote notes, omit hints for live ~blocked~/~error~ notes and missing baselines, log CLI failures to ~stderr~, and do not enqueue ~MessageQueue~ ~steer~ items.
+
+*** Criteria
+**** Verify return notification formatting and isolation
+:PROPERTIES:
+:ID: 6930be05-916b-4cc2-8b33-495af3bb8131
+:SLUG: verify-return-path-integration
+:VERIFIER: intelligence
+:END:
+Run targeted ~herdr-core~ tests covering ~notes::tests~, ~api::orchestration::terminal_io::tests~, ~orchestration::auto_return::tests~, and an end-to-end return notification check confirming hint placement outside ~</hc>~ and ~</torcho>~, remote budget trimming, missing-baseline omission, ~stderr~ logging on CLI failure, and absence of ~MessageQueue~ ~steer~ entries. Matches Scenarios: ~Single unlocked task appends singular one-line hint~, ~Multiple unlocked tasks append plural one-line hint~, ~Remote note size cap preserves the trailing hint~, ~Missing baseline omits the hint without falling back to total count~, ~Live blocked or error note omits the hint~, ~Malformed JSON or CLI failure does not swallow the error or drop the return message~, and ~Unlocked-task hint never creates a steer message~.
