@@ -11,7 +11,7 @@
 :END:
 先固定只读 API、稳定定位、权限边界、Group 从属看板关系和 Codex 支持矩阵；未获得描述性证据的 provider 保持 ~unsupported~。
 
-** TODO 定义 conversation search/show RPC、CLI 与稳定定位类型
+** DONE 定义 conversation search/show RPC、CLI 与稳定定位类型
 :PROPERTIES:
 :ID: 12a0b4bb-2d4d-4d86-8d9a-0db6a95a4b11
 :FILES: crates/herdr-core/src/api/types/orchestration.rs,crates/herdr-core/src/cli/orchestration,crates/herdr-core/src/cli/orch.rs
@@ -53,7 +53,29 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :RECORDED_AT: 2026-12-28T18:11:17.754Z
 :END:
 VERIFY keyword absent; revert accidental start
-** VERIFY 实现 group 权威搜索、从属看板一致性与既有权限水位
+**** [PASS] 2026-12-29T12:38:51.579Z Independent PASS on 1462102e (orchestration_conversation 8/8, m0 13/13 x2, cli_docs 3/3, skill 25/25)
+:PROPERTIES:
+:ID: 63958801-0607-44e4-9a5b-dc259bdf8794
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 9d436148105000aa8f7ff7cb6df625ffeaf690985cb08ed74f662da82e51a2de
+:RECORDED_AT: 2026-12-29T12:38:51.579Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, orchestration_conversation 8/8, m0 13/13 x2, cli_docs 3/3, skill 25/25, --lib 1052 passed/1 ignored). tests/orchestration_conversation.rs verifies explicit scope, limit bounds, malformed cursor, scope-specific filter rejection, unsupported source, malformed show locator, compact summaries, and show bounds/full permissions.
+**** [PASS] 2026-12-29T12:38:51.731Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: a59157e1-b9c7-4d3c-a066-0500100e2dd0
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 9d436148105000aa8f7ff7cb6df625ffeaf690985cb08ed74f662da82e51a2de
+:RECORDED_AT: 2026-12-29T12:38:51.731Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
+** DONE 实现 group 权威搜索、从属看板一致性与既有权限水位
 :PROPERTIES:
 :ID: 3f56a8a0-9ef2-4b6d-8a8c-4d2a74fd7b22
 :FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/api/orchestration/core_sm_api.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/collab/mod.rs
@@ -85,6 +107,28 @@ Audited 3a7edde9, 4b801ec0, and d0673179. orchestration_swarm 10/10, swarm::test
 :RECORDED_AT: 2026-12-28T18:07:18.362Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): GroupRow.board_id immutable unique binding, group.create as sole Board entry point, orphan/legacy/duplicate/mismatch rejection, and real appended-message group search with watermark permissions, cursor revocation, show bounds, and Waiting/Archived read-only semantics are compiled and passing in orchestration_conversation.rs and orchestration_swarm.rs.
+**** [PASS] 2026-12-29T12:38:51.871Z Independent PASS on 1462102e (orchestration_conversation 8/8, orchestration_swarm 13/13)
+:PROPERTIES:
+:ID: 8fe32079-d3ab-4883-929d-1f92f3646e6b
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: b695beb97ce826397a356d1ee318332a6800f394a02b28dde23690b4e23f57af
+:RECORDED_AT: 2026-12-29T12:38:51.871Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, orchestration_conversation 8/8, orchestration_swarm 13/13, --lib 1052 passed/1 ignored). group.create is the sole Board entry point with immutable GroupRow.board_id; orphan/legacy/duplicate/mismatch rejection, joined_seq watermark, historical_read_denied, Waiting/Archived read-only semantics, and real appended-message search pass.
+**** [PASS] 2026-12-29T12:38:52.020Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: f4ff0179-4ec5-417b-bd20-303a39460488
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: b695beb97ce826397a356d1ee318332a6800f394a02b28dde23690b4e23f57af
+:RECORDED_AT: 2026-12-29T12:38:52.020Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 ** TODO 由主人裁定旧记录迁移与隐式建板行为
 :PROPERTIES:
 :ID: 8e1f5b1a-6c2d-4f3a-9e8b-0d7a6c5e4b33
@@ -209,7 +253,7 @@ NOTE (code-only 2026-12-29): 新增 ~orchestration/conversation/index.rs~：只�
 :RECORDED_AT: 2026-12-28T10:41:10.000Z
 :END:
 Audited 3a7edde9 and the task note on origin/master@d0673179. The implementation queries authoritative swarm.json or Codex thread sources directly. No derived index, deletion/rebuild/corruption path, or index-related test exists in the landed commits, so the index criteria remain unimplemented.
-** VERIFY 接入现有读取权限并实现无权目标不泄露
+** DONE 接入现有读取权限并实现无权目标不泄露
 :PROPERTIES:
 :ID: 9bf3e7a4-768c-44cc-a7db-7f34f1f8d777
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/orchestration/roles.rs
@@ -243,7 +287,29 @@ Audited 3a7edde9, 4b801ec0, and d0673179. conversation 10/10 covers pre-join wat
 :RECORDED_AT: 2026-12-28T18:07:18.749Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): API-level permission tests assert unauthorized group targets leak no metadata, readable-only pagination capacity, invalid/missing credential indistinguishability, and revoked cursors returning stale_cursor without leaking revoked entries in orchestration_conversation.rs.
-** VERIFY 实现过滤、稳定排序、游标与 show 上下文读取衔接
+**** [PASS] 2026-12-29T12:38:52.163Z Independent PASS on 1462102e (orchestration_conversation 8/8)
+:PROPERTIES:
+:ID: 4e7a08fe-3935-427b-8948-2cc3d6a2c7f2
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: b2f0b04eeeb4da6ce4c65bce7dcf62d0ad3001caf885e9995a20ed9e37c7b3b2
+:RECORDED_AT: 2026-12-29T12:38:52.163Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: orchestration_conversation 8/8, --lib 1052 passed/1 ignored). Verified API-level non-leakage, readable-only pagination capacity, indistinguishable missing vs invalid credentials (conversation_credentials_missing_and_invalid_are_indistinguishable), and revoked cursor invalidation returning stale_cursor without leaking revoked entries.
+**** [PASS] 2026-12-29T12:38:52.322Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: ddb0e56c-42fc-4bc8-a073-e65bc6e33368
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: b2f0b04eeeb4da6ce4c65bce7dcf62d0ad3001caf885e9995a20ed9e37c7b3b2
+:RECORDED_AT: 2026-12-29T12:38:52.322Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
+** DONE 实现过滤、稳定排序、游标与 show 上下文读取衔接
 :PROPERTIES:
 :ID: a0b4f8c6-b8e1-4f6d-b6c1-4d1f2a9e0e88
 :FILES: crates/herdr-core/src/api/orchestration,crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/orchestration
@@ -277,6 +343,28 @@ Audited 3a7edde9 and d0673179. conversation 10/10 covers conjunctive keyword mat
 :RECORDED_AT: 2026-12-28T18:07:18.879Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): conversation/tests.rs and orchestration_conversation.rs cover conjunctive keyword filtering, scope-specific filter rejection, stable time+locator ordering, bound cursors with stale_cursor on version/identity/authorization change, and show before/after bounds plus full not bypassing permission.
+**** [PASS] 2026-12-29T12:38:52.465Z Independent PASS on 1462102e (orchestration_conversation 8/8, --lib 1052/1052)
+:PROPERTIES:
+:ID: 10eb13cf-f6e2-47ac-af70-8adb4f5b0511
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 2602297ff241355683f903fe4ea064b533fbe57b390117d0f219c98be85c97a7
+:RECORDED_AT: 2026-12-29T12:38:52.465Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: orchestration_conversation 8/8, --lib 1052 passed/1 ignored). Verified conjunctive keyword/time/author selection for show (conversation_search_keyword_time_author_selects_message_for_show), scope-specific filter rejection, deterministic ordering, bound cursors across restart/identity/append (conversation_cursor_survives_restart_and_concurrent_appends_keep_one_snapshot), and show before/after/full bounds.
+**** [PASS] 2026-12-29T12:38:52.613Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: fd4016df-1940-4769-a7ac-e503a095b874
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 2602297ff241355683f903fe4ea064b533fbe57b390117d0f219c98be85c97a7
+:RECORDED_AT: 2026-12-29T12:38:52.613Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 * DOING Wave 3: 真实样例、并发、压缩与精简输出验收
 :PROPERTIES:
 :ID: b2d6a1e0-30f8-4b7a-9a0d-6d5e8c4f1f99

@@ -65,7 +65,7 @@ Re-inspected origin/master@b6f59881 with evidence commit 89d1952a. core_store/te
 :RECORDER: batch-verify-89d1952a
 :END:
 Accepted by batch-verify-89d1952a after independent verification.
-* TODO Convert existing wait writers and gate adjudicator resolution to typed wait records
+* DONE Convert existing wait writers and gate adjudicator resolution to typed wait records
 :PROPERTIES:
 :ID: a2e893b7-b51b-4afe-9b98-e7201f7303bd
 :DEPENDS_ON: 2c0fa187-259a-4ce9-9855-ae1a2f237126
@@ -114,7 +114,29 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :RECORDED_AT: 2026-12-29T09:40:41.000Z
 :END:
 Code-only pass on 2026-12-29 (no Cargo run, no production code edits, no forbidden files touched; task remains TODO). Verified all six wait writers (~run/parking.rs~, ~run/recover.rs~, ~run/hooks.rs~, ~run/authority_gate.rs~, ~run/transition.rs~, ~core_store/decision_tree.rs~) already emit typed ~NodeWaitInfo~ (~WaitReason~, ~WaitOwner~, ~ResumeState::Active~) with unchanged ~return_point~ labels and no internal owner-string reparsing. Added explicit assertions for ~wait_cause~, typed ~wait_owner~, ~return_point~, and ~resume_state == ResumeState::Active~ in ~run/parking.rs~, ~run/hooks.rs~, and ~run/recover/tests.rs~. Pending serial Cargo filters: ~orchestration::run::parking~, ~orchestration::run::hooks~, ~orchestration::run::recover~, ~orchestration::run::transition~, ~orchestration::run::authority_gate~, and ~orchestration::core_store::tests_decision_tree~.
-* TODO Add HumanPause and RequirementsChanged transitions with idempotency and cancellation priority
+*** [PASS] 2026-12-29T12:39:07.096Z Independent PASS on 1462102e (--lib 1052/1052, all 6 wait writers verified)
+:PROPERTIES:
+:ID: 3660617e-a6e7-466d-9479-20176581ba4e
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: ce964d1867c7b19e1ef0ed92c41f24a669804ed5c6c6f8c4e4487c68822f6069
+:RECORDED_AT: 2026-12-29T12:39:07.096Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, --lib 1052 passed/1 ignored). All six wait writers (run/parking.rs, run/recover.rs, run/hooks.rs, run/authority_gate.rs, run/transition.rs, core_store/decision_tree.rs) emit typed NodeWaitInfo with WaitReason, WaitOwner, unchanged return_point, and ResumeState::Active; 21cfe2c9 added missing assertions in parking, hooks, and recover/tests.rs alongside transition, authority_gate, and tests_decision_tree.rs.
+*** [PASS] 2026-12-29T12:39:07.248Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: e3433f29-1be7-4cca-9120-1a996961acd3
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: ce964d1867c7b19e1ef0ed92c41f24a669804ed5c6c6f8c4e4487c68822f6069
+:RECORDED_AT: 2026-12-29T12:39:07.248Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
+* DONE Add HumanPause and RequirementsChanged transitions with idempotency and cancellation priority
 :PROPERTIES:
 :ID: 5ba8bd2a-ed58-44d2-9652-5aa6bb407897
 :DEPENDS_ON: a2e893b7-b51b-4afe-9b98-e7201f7303bd
@@ -154,6 +176,28 @@ Code-only pass on 2026-12-28. core_sm tests now assert SignalReady is rejected w
 :RECORDED_AT: 2026-12-28T18:10:12.225Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests cover HumanPause idempotency, RequirementsChanged record append, Ready/Active/Verifying block and resume, Pending resume, terminal pause rejection, signoff rejection return to Verifying, 32-record cap, cancel_outranks_resume rejection, and revalidation failure keeping the node waiting.
+*** [PASS] 2026-12-29T12:39:07.709Z Independent PASS on 1462102e (--lib 1052/1052, core_sm 30 allowed pairs + human_attention 21 tests)
+:PROPERTIES:
+:ID: f318528d-fba8-4f09-b2d1-126e3ecc7a9e
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 180fef1f245287e90085d3473dcd1a5d20e973e3ecd82f396724aa5a068eaaa3
+:RECORDED_AT: 2026-12-29T12:39:07.709Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, --lib 1052 passed/1 ignored). core_sm/tests.rs covers full 8x15 matrix (30 allowed pairs), ClaimBoardClaim/HandoffRelease, VerificationFailed rejection, no-self-verification, and cancel_outranks_resume_when_both_release_checks_pass; core_store/tests_human_attention.rs covers pause idempotency, terminal pause rejection, Pending/Ready/Verifying pause and resume, failed revalidation keeping Waiting, and SignoffGranted/SignoffRejected paths.
+*** [PASS] 2026-12-29T12:39:07.867Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: 1e65a38c-4503-4970-af47-1ca2797ebec4
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 180fef1f245287e90085d3473dcd1a5d20e973e3ecd82f396724aa5a068eaaa3
+:RECORDED_AT: 2026-12-29T12:39:07.867Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 * TODO Wire HumanPause and RequirementsChanged through API and CLI with typed owners
 :PROPERTIES:
 :ID: 979d7d88-5bcd-4e06-9fb9-90874fb5d3ff

@@ -143,7 +143,7 @@ NOTE (code-only 2026-12-29): ~orchestration/session_ops.rs~ 已包含 ~CompactOu
 ** Criteria
 四个 agent 返回 ~/compact~，其余返回空；缺省预算为 ~16_000 token / 64_000 byte~；摘要以声明行开头且不含 thinking 段；材料为空返回 ~None~；超长材料按 token 与 byte 双上限裁剪。
 
-* TODO Enforce write-scope containment before the admission window and report it separately
+* DONE Enforce write-scope containment before the admission window and report it separately
 :PROPERTIES:
 :ID: 9953dd60-1b32-4c47-80bf-d6119a5ac708
 :HANDLE: enforce-write-scope-containment-before-the-admission-window-and-report-it-separately
@@ -157,6 +157,29 @@ NOTE (code-only 2026-12-29): ~orchestration/session_ops.rs~ 已包含 ~CompactOu
 NOTE (code-only 2026-12-29): 写域入窗前检查已存在于 ~admission/mod.rs~：~Facts::gather~ 通过 ~gather_agent_scopes~ 收集非终止 Run 的有效写域，~plan~ 与 ~plan_batch~ 在 startup/refusal 检查之后、窗口之前调用 ~write_scope_covers~，以 ~HeldReason::WriteScopeOutOfScope~（~write_scope_out_of_scope~）挂起；~graph::report~ 已输出 ~claimable_by~、~out_of_scope~ 与独立 ~Counts.out_of_scope~；~api/orchestration/batch_dispatch.rs~ 在 ~tx_admission~ 之前复算并以 ~write_scope_out_of_scope~ 拒绝。本次补充未使用 mock 的单元覆盖：越界候选即使存在相交的活动 Run 也不进入 ~first_conflict~，以及 batch dispatch 越界拒绝时 snapshot 不变、无 Run 创建。Cargo 未运行，任务保持 TODO 等待串行验证。
 ** Criteria
 越界候选不占用窗口槽位也不进入 ~first_conflict~；~graph.list~ 的 ~ready~ 与 ~out_of_scope~ 分开计数；直传认领越界时不创建 Run。
+** Evidences
+*** [PASS] 2026-12-29T12:39:23.027Z Independent PASS on 1462102e (--lib 1052/1052)
+:PROPERTIES:
+:ID: 1bf0c01c-5658-4cd1-b73f-e8694e636d14
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 72eca6e467f15c21582eb4306cb68b7cd40fdd09ff30bf63070197e7a0af7249
+:RECORDED_AT: 2026-12-29T12:39:23.027Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, --lib 1052 passed/1 ignored). admission/tests_batch.rs verifies write_scope_holds_out_of_scope_candidates_before_conflict_and_window, write_scope_out_of_scope_candidate_skips_conflict_arbitration, and batch_items_out_of_write_scope_are_held_before_conflict_and_window; graph/tests.rs::report_names_claimable_agents_and_counts_out_of_scope_separately verifies separate ready/out_of_scope counts; batch_dispatch/tests.rs::write_scope_out_of_scope_refuses_before_tx_admission_and_creates_no_run verifies zero Run creation.
+*** [PASS] 2026-12-29T12:39:23.170Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: cd6fffca-238c-488d-b289-2d90b3fd8864
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 72eca6e467f15c21582eb4306cb68b7cd40fdd09ff30bf63070197e7a0af7249
+:RECORDED_AT: 2026-12-29T12:39:23.170Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 
 * TODO Wire delegate --fork, compact_control, and handoff modes into CoreStore and RPC
 :PROPERTIES:
@@ -172,7 +195,7 @@ NOTE (code-only 2026-12-29): 写域入窗前检查已存在于 ~admission/mod.rs
 ** Criteria
 fork 派发五步任一失败时无新 Agent、worktree 或终端；衰减失败返回 ~attenuation_violation~；Planner 以 ~--fork~ 派 Planner 仍被 ~permission_denied~ 拒绝；无 ~mode~ 的请求 ~invalid_params~；Mode A 四项任一不等返回 ~handoff_mode_unsupported~；Mode B 阶段为 ~Requested → Compacting → SourceExited → Released → Admitted → Completed~；~unavailable~ 以 ~handoff_compact_unavailable~ 失败。
 
-* TODO Add the experimental idle-agent reuse switch
+* DONE Add the experimental idle-agent reuse switch
 :PROPERTIES:
 :ID: afb0684f-38c3-4ab7-9dc7-d7532221771d
 :HANDLE: add-the-experimental-idle-agent-reuse-switch
@@ -185,6 +208,29 @@ fork 派发五步任一失败时无新 Agent、worktree 或终端；衰减失败
 在 ~orchestration/config.rs~ 新增 ~ExperimentalConfig~ 与开关字段，在 ~run/provision.rs~ 消费开关以决定复用或新建。
 ** Criteria
 开关缺省 ~false~ 且行为与现状一致；开启时命中的 ~Idle~ Agent 被复用且不新建 worktree；写冲突时退回新建并记录原因；~torcho.toml~ 未知字段仍被拒绝。
+** Evidences
+*** [PASS] 2026-12-29T12:39:23.606Z Independent PASS on 1462102e (--lib 1052/1052)
+:PROPERTIES:
+:ID: 4d8796a2-db38-4f3b-a31e-8d5295b3cede
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 5be704c45395320e60f8c60caf03ba893919d2f7908a314c1ccc774ce3582dad
+:RECORDED_AT: 2026-12-29T12:39:23.606Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, --lib 1052 passed/1 ignored). orchestration/config.rs verifies reuse_idle_agent_by_write_scope defaults to false, parses true/false under deny_unknown_fields; orchestration/run/provision.rs::idle_agent_reuse_switch_respects_scope_holder_and_conflicts verifies switch_off, idle reuse without new worktree, write_domain_conflict fallback, write_scope_out_of_scope, busy skip, and not_sole_holder fallback; batch_dispatch/tests.rs verifies flag forwarding to admission::Facts.
+*** [PASS] 2026-12-29T12:39:23.765Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: f79ae7ee-9b82-4bf0-8956-9444f016d76b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 5be704c45395320e60f8c60caf03ba893919d2f7908a314c1ccc774ce3582dad
+:RECORDED_AT: 2026-12-29T12:39:23.765Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 
 * TODO Expose CLI subcommands, refresh OpenRPC schema, and update supervision docs
 :PROPERTIES:

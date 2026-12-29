@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* VERIFY Implement revive, turn-end nudge, and cadence types
+* DONE Implement revive, turn-end nudge, and cadence types
 :PROPERTIES:
 :ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c11
 :HANDLE: implement-revive-nudge-cadence-types
@@ -31,14 +31,37 @@ not run; task remains TODO until serial verification.
 :RECORDED_AT: 2026-12-28T17:58:32.053Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): MonitorPolicy, MonitorCadence, ReviveRecord, NudgeRecord, and the pure revive/nudge/cadence helpers in orchestration/swarm/cadence.rs with unit tests in swarm/tests.rs are compiled and passing. Per-wake nudge deduplication, killed/tombstone exclusion, policy validation, and cadence transitions are covered by the green suite.
+*** [PASS] 2026-12-29T12:37:42.196Z Independent PASS on 1462102e (4b741c8c --lib 1052/1052, orchestration_swarm 13/13, m0 13/13)
+:PROPERTIES:
+:ID: 1ad2da0f-dbe7-4562-ac45-d3ebeef4b096
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 22b898ac0bb62a11238485b0b9e95e7f82edb4945112ec39b59184953118fd60
+:RECORDED_AT: 2026-12-29T12:37:42.196Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, --lib 1052 passed/1 ignored, orchestration_swarm 13/13, m0 13/13 x2). Checked crates/herdr-core/src/orchestration/swarm/tests.rs: monitor_policy_validation_rejects_zero_values, revive_plan_requires_stopped_worker_and_pending_mentions (killed and tombstone exclusion), revive_attempt_records_outcome_and_rate_limits, turn_end_nudge_is_once_per_wake_and_respects_post_watermark, monitor_cadence_defaults_quiet_repeat_and_alert_cap, and cadence_failure_records_timestamp_without_advancing_alert_count.
+*** [PASS] 2026-12-29T12:38:26.214Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: 88c6bfb0-8a21-4d74-904b-14b75a4e0042
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 22b898ac0bb62a11238485b0b9e95e7f82edb4945112ec39b59184953118fd60
+:RECORDED_AT: 2026-12-29T12:38:26.214Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 
-* TODO Wire coordinator-gated revive and nudge delivery
+* DONE Wire coordinator-gated revive and nudge delivery
 :PROPERTIES:
 :ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c12
 :HANDLE: wire-revive-and-nudge-delivery
 :DEPENDS_ON: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c11
 :FILES: crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/src/api/types/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 Add coordinator-gated revive and turn-end nudge actions using
 ~deliver_targets~ and the ordered writer, recording delivery outcomes without
@@ -64,14 +87,37 @@ Cargo not run; task remains TODO until serial verification.
 :RECORDED_AT: 2026-12-28T18:00:24.740Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): swarm.monitor is coordinator-gated for wake/revive/nudge/cadence, wires --revive and --nudge through deliver_targets and the ordered writer, and records revive/nudge outcomes without rewriting declared state from probes. Unit tests in swarm/tests.rs cover nudge targeting, revive planning, killed/tombstone exclusion, failed revive state retention, and once-per-wake nudge deduplication. Observed gap: orchestration_swarm.rs has no CLI-level test invoking --revive or --nudge; the criteria wording about isolated CLI and real-terminal tests is only partly met by unit coverage.
+*** [PASS] 2026-12-29T12:39:21.306Z Independent PASS on 1462102e (orchestration_swarm 13/13, --lib 1052/1052)
+:PROPERTIES:
+:ID: 86b9e89a-61e9-4669-97d5-2dde3f97d7f3
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: f334974767c944bd27d6e24388b1af6d7a37795b72d5cc03d2f40a400480c35f
+:RECORDED_AT: 2026-12-29T12:39:21.306Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, orchestration_swarm 13/13, --lib 1052 passed/1 ignored). tests/orchestration_swarm.rs::monitor_revive_nudge_and_cadence_are_coordinator_gated verifies real-terminal revive from pending mention, killed refusal, once-per-wake nudge, and role_denied gating; monitor_revive_failure_keeps_stopped_state_and_rate_limits_retries verifies failed revive stays stopped and rate-limits retries; swarm/tests.rs::revive_plan_requires_stopped_worker_and_pending_mentions verifies tombstone exclusion in revive_plan called by swarm.monitor --revive.
+*** [PASS] 2026-12-29T12:39:21.451Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: 5371c438-27a2-4948-902b-22eb9fe50eae
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: f334974767c944bd27d6e24388b1af6d7a37795b72d5cc03d2f40a400480c35f
+:RECORDED_AT: 2026-12-29T12:39:21.451Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 
-* TODO Persist and validate monitor cadence
+* DONE Persist and validate monitor cadence
 :PROPERTIES:
 :ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c13
 :HANDLE: persist-and-validate-monitor-cadence
 :DEPENDS_ON: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c12
 :FILES: crates/herdr-core/src/orchestration/swarm.rs,crates/herdr-core/src/api/orchestration/swarm.rs,crates/herdr-core/tests/orchestration_swarm.rs
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 Persist ~quiet_since_ms~, ~last_alert_ms~, and ~alert_count~ per board in
 ~orchestration/swarm.json~ and advance them only from explicit monitor calls
@@ -108,14 +154,37 @@ TODO until serial verification.
 :RECORDED_AT: 2026-12-28T18:00:51.504Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): Board persists monitor_cadence with defaults 180000/600000/3, MonitorPolicy::validate enforces the configurable --quiet-ms/--repeat-ms/--max-alerts policy, and cadence advances only from explicit coordinator-gated monitor calls through record_monitor_alert/record_monitor_failure. Unit test monitor_cadence_defaults_quiet_repeat_and_alert_cap covers defaults, quiet window, repeat interval, alert cap, and work clearing cadence. Observed gap: no CLI-level test invokes --cadence or the validation rejections.
+*** [PASS] 2026-12-29T12:39:21.882Z Independent PASS on 1462102e (orchestration_swarm 13/13, --lib 1052/1052)
+:PROPERTIES:
+:ID: f9f8b435-304a-4992-ac2a-5dc35c08b9cb
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 293b45e1c03707386351c083be4a06d2cbed8be2aa01a202d41c822ff92204dd
+:RECORDED_AT: 2026-12-29T12:39:21.882Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, orchestration_swarm 13/13, --lib 1052 passed/1 ignored). swarm/tests.rs verifies 180000/600000/3 defaults, policy validation, work clearing cadence, alert cap, and record_monitor_failure without advancing alert_count (called in api/orchestration/swarm.rs:663,678,688). tests/orchestration_swarm.rs verifies CLI zero-value invalid_params rejections, alert cap 3, work clearing cadence, and read-only monitor leaving cadence unchanged.
+*** [PASS] 2026-12-29T12:39:22.023Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: cff1b53b-ca73-48c5-bce6-6a2c64cf68ea
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 293b45e1c03707386351c083be4a06d2cbed8be2aa01a202d41c822ff92204dd
+:RECORDED_AT: 2026-12-29T12:39:22.023Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 
-* TODO Sync swarm contract and schema
+* DONE Sync swarm contract and schema
 :PROPERTIES:
 :ID: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c14
 :HANDLE: sync-swarm-contract-and-schema
 :DEPENDS_ON: 7a3c1f42-5b2e-4c9a-9d61-0e8f2a4b6c13
 :FILES: crates/herdr-core/src/skill/swarm.md,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
+:DRIVER: orca
 :END:
 Document revive, turn-end nudge, and cadence policy in the swarm skill
 manual and regenerate the OpenRPC schema after the RPC change.
@@ -138,3 +207,25 @@ schema regeneration were not run; task remains TODO.
 :RECORDED_AT: 2026-12-28T18:01:11.496Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): schema/hc.openrpc.json documents revive, nudge, cadence, quiet_ms, repeat_ms, max_alerts and the SwarmMonitorResult revive/nudge/cadence fields; crates/herdr-core/src/skill/swarm.md documents the same coordinator-gated flags and defaults; cli_docs, skill, and m0 checks pass on 89d1952a; strict change validation passes.
+*** [PASS] 2026-12-29T12:39:22.447Z Independent PASS on 1462102e (m0 13/13 x2, skill 25/25, cli_docs 3/3, strict validate 68/68)
+:PROPERTIES:
+:ID: e8be746f-ff4e-442a-af73-6a477d3db943
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 4d755b5bf6023e7903e95173fec7703856298eaa2e1b94559456ca817586cbb5
+:RECORDED_AT: 2026-12-29T12:39:22.447Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: m0 13/13 x2, skill 25/25, cli_docs 3/3, orchestration_swarm 13/13). crates/herdr-core/src/skill/swarm.md documents revive rate limiting, revive result fields, last_failure_ms, invalid_params rejection, and failure-not-advancing-alert-count semantics; schema/hc.openrpc.json carries the RPC contract; ~tspec change validate --all --strict --no-cache~ passes 68/68.
+*** [PASS] 2026-12-29T12:39:22.592Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: 10527b6e-19f7-4123-ac8b-1a12e12778c7
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 4d755b5bf6023e7903e95173fec7703856298eaa2e1b94559456ca817586cbb5
+:RECORDED_AT: 2026-12-29T12:39:22.592Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.

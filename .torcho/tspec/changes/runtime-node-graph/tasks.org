@@ -44,7 +44,7 @@ Recorder: rng-slice1-verifier. Verified 8f3b8ff5 is merged into origin/master@93
 :END:
 Accepted by rng-slice1-verifier after independent verification.
 
-* VERIFY Implement append-only runtime Node graph, automatic spawned tree and typed fact edge derivation
+* DONE Implement append-only runtime Node graph, automatic spawned tree and typed fact edge derivation
 :PROPERTIES:
 :ID: 17f6edec-b8da-4eca-9591-76bff5b54e74
 :HANDLE: implement-append-only-runtime-node-graph-automatic-spawned-tree-and-typed-fact-edge-derivation
@@ -137,6 +137,28 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :RECORDED_AT: 2026-12-29T10:39:13.000Z
 :END:
 Code-only phase; Cargo was not run. Added run_bound_dispatch_refuses_missing_or_unknown_caller_without_side_effects and run_bound_dispatch_refuses_ambiguous_caller_without_side_effects to runtime_node_graph.rs. The tests issue a real run-bound batch.dispatch and run.delegate over RPC, assert missing_upstream for omitted and unknown callers, assert ambiguous_upstream for a valid v6 state whose stale attempt shares the caller terminal, and require byte-identical core-state.json and terminals.json after every refusal. Added early run-bound caller guards in api/batch.rs and delegate/run_delegate.rs so unresolved callers refuse before creation; top-level coordinator calls keep their existing zero-match semantics.
+*** [PASS] 2026-12-29T12:39:06.067Z Independent PASS on 1462102e (runtime_node_graph 21/21, m0 13/13 x2, 0.1.23 v6 smoke)
+:PROPERTIES:
+:ID: 1ca845dc-e3d0-4a12-9d1e-875da05ff6d3
+:SLUG: record-10
+:RESULT: pass
+:CRITERIA_SHA256: 38cc01b49deae0c97c35375789105fa62891ddd1fbf8a1eb560217285176e139
+:RECORDED_AT: 2026-12-29T12:39:06.067Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, runtime_node_graph 21/21, m0 13/13 x2, --lib 1052 passed/1 ignored; installed hc 0.1.23 SHA 5ecb8503... smoke from 6101eaa6 verified format_version=6 with zero legacy warnings). Covers v6 edges persistence/reload, format mismatch refusal, 8 corrupt-edge refusals, RPC missing/unknown/ambiguous caller zero-side-effect refusal (01e0cb86), top-level roots, typed fact edges (verifies/retry_of/supersedes/depends_on/handed_off_to), client edge-field rejection, prose no-edge, and RPC-created edge restart persistence.
+*** [PASS] 2026-12-29T12:39:06.216Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: 39b4820f-6dc0-4050-90f5-2640d8d1e5a1
+:SLUG: record-11
+:RESULT: pass
+:CRITERIA_SHA256: 38cc01b49deae0c97c35375789105fa62891ddd1fbf8a1eb560217285176e139
+:RECORDED_AT: 2026-12-29T12:39:06.216Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 * TODO Implement --cmd command Node execution, output capture, timeout and cancellation
 :PROPERTIES:
 :ID: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f

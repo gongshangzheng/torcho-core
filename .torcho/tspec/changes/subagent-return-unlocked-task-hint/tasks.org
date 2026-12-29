@@ -3,14 +3,14 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Unlocked-task hint implementation
+* DOING Unlocked-task hint implementation
 :PROPERTIES:
 :ID: d811801e-e341-4b6e-b4df-9aa825ba652a
 :HANDLE: unlocked-task-hint-implementation
 :END:
 Implement the on-the-fly, read-only ~tspec task next --change <change> --json~ helper, pure 1-line hint formatter, and non-blocking attachment across subagent completion and return notification paths with zero ~core-state.json~ schema change.
 
-** TODO Add ~tspec task next --change~ helper and hint formatter
+** DONE Add ~tspec task next --change~ helper and hint formatter
 :PROPERTIES:
 :ID: cd210dcc-94cc-43a1-9504-2defd503da58
 :HANDLE: add-tspec-task-next-query-and-hint-formatter
@@ -37,6 +37,28 @@ Run unit tests covering single-Change filtering (ignoring other Changes), empty 
 :RECORDED_AT: 2026-12-29T09:32:44.000Z
 :END:
 Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Added ~has_tspec_project~, ~parse_change_startable_task_count~, ~format_unlocked_task_hint~, ~append_unlocked_task_hint~, ~unlocked_hint_target~, and ~query_unlocked_task_hint_async~ in ~crates/herdr-core/src/orchestration/graph.rs~ plus unit test ~startable_task_hint_counts_only_target_change_formats_one_line_and_rejects_bad_output~ in ~crates/herdr-core/src/orchestration/graph/tests.rs~. No baseline snapshot or ~core-state.json~ field was added. Serial Cargo filter: ~cargo test --locked -p herdr-core --lib orchestration::graph::tests::startable_task_hint_counts_only_target_change_formats_one_line_and_rejects_bad_output~.
+**** [PASS] 2026-12-29T12:39:24.202Z Independent PASS on 1462102e (--lib 1052/1052)
+:PROPERTIES:
+:ID: d9a1fc9c-28ca-42fa-937d-51d97219cb2b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 667ed63f92cfaddd2a691f2d9781ea7951fd7dadda1d2686989109c3aae7863c
+:RECORDED_AT: 2026-12-29T12:39:24.202Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, --lib 1052 passed/1 ignored). graph/tests.rs::startable_task_hint_counts_only_target_change_formats_one_line_and_rejects_bad_output verifies single-Change filtering, empty groups returning 0, singular/plural 1-line formatting, zero/blank omission, non-tspec skip, and malformed/failing CLI rejection; notes::tests::hint_target_skips_live_stuck_and_direct_runs_and_remote_cap_preserves_trailing_hint verifies direct run omission.
+**** [PASS] 2026-12-29T12:39:24.348Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: 0738d157-47df-419b-a6e5-21cdc353ac86
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 667ed63f92cfaddd2a691f2d9781ea7951fd7dadda1d2686989109c3aae7863c
+:RECORDED_AT: 2026-12-29T12:39:24.348Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 
 ** TODO Wire on-the-fly hint attachment into return paths
 :PROPERTIES:

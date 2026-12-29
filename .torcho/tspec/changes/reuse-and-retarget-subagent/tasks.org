@@ -119,7 +119,7 @@ Recorder: batch2-final-verifier. Verified b300e9ec diff in cli/orch/format.rs (d
 :RECORDER: batch2-final-verifier
 :END:
 Accepted by batch2-final-verifier after independent verification.
-* DOING Rank reusable idle subagents by git change similarity with must-new exclusions
+* DONE Rank reusable idle subagents by git change similarity with must-new exclusions
 :PROPERTIES:
 :ID: 3b967dc9-a169-4d46-a5ea-10f9588f5550
 :HANDLE: rank-reusable-idle-subagents-by-git-change-similarity-with-must-new-exclusions
@@ -157,6 +157,28 @@ Docs-only audit at 3350573f; no Cargo run. bfcf05fb landed the CLI must-open-new
 :RECORDED_AT: 2026-12-29T10:39:38.000Z
 :END:
 Code-only test update; no Cargo run. Added unmocked integration assertions in crates/herdr-core/tests/orchestration_retarget_item215.rs: reuse_candidates_rank_two_idle_agents_stably_and_exclude_non_idle creates two idle agents with scores 2 and 1, asserts higher-overlap-first with matched_paths, repeats the call for stable ordering, and verifies an active third agent is excluded; recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_retarget now asserts human torcho ls output contains must open new (independent acceptance or blind review). No production code changed; Cargo verification remains pending, so 3b967dc9 stays DOING/PARTIAL and is not marked DONE.
+*** [PASS] 2026-12-29T12:39:06.504Z Independent PASS on 1462102e (orchestration_retarget_item215 9+1/10)
+:PROPERTIES:
+:ID: 7d4017bb-f0d0-4579-bf03-3868ef320143
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 2a506d51926dd3c034383fa2801b98ddfa4edfd600f72facce4025fc6f2933d3
+:RECORDED_AT: 2026-12-29T12:39:06.504Z
+:STAGE: independent
+:RECORDER: final-verifier-1462102e
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check exit 0, orchestration_retarget_item215 9+1/10 with 1 ignored real-Pi capture, --lib 1052 passed/1 ignored). reuse_candidates_rank_two_idle_agents_stably_and_exclude_non_idle verifies higher-overlap-first ranking with matched_paths, repeated-call stability, and active exclusion; recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_retarget verifies cross-repo/write-scope/independent-acceptance exclusions, human torcho_tty ls must-open-new label (fixed in 4b741c8c), fork+to refusal, and read-only zero node creation.
+*** [PASS] 2026-12-29T12:39:06.654Z Accepted by final-verifier-1462102e
+:PROPERTIES:
+:ID: fd6157cd-00fb-489c-8a87-a7b57334207b
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 2a506d51926dd3c034383fa2801b98ddfa4edfd600f72facce4025fc6f2933d3
+:RECORDED_AT: 2026-12-29T12:39:06.654Z
+:RECORDER: final-verifier-1462102e
+:END:
+Accepted by final-verifier-1462102e after independent verification.
 * TODO Verify retarget and ls end to end and update manuals and schema
 :PROPERTIES:
 :ID: cceebfc7-9e85-4d7d-9e5a-9f2797e2e974
