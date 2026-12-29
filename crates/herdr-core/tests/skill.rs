@@ -485,6 +485,9 @@ fn the_migrated_boundaries_reference_names_torcho_and_tspec_as_authority() {
     assert!(boundaries.starts_with("#+TITLE:"), "org title keyword stays on the first line");
     assert!(boundaries.contains("torcho --skill"));
     assert!(boundaries.contains("tspec"));
+    assert!(boundaries.contains("torcho file read/write --worktree"));
+    assert!(!boundaries.contains("hc file --on"), "boundaries reference must not recommend bare hc file for worktrees");
+    assert!(!boundaries.contains("hc exec --on"), "boundaries reference must not recommend bare hc exec for managed runs");
     for needle in [
         "* 代码无法替代的判断",
         "本文件不再逐条复述",
