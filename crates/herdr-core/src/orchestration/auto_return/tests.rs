@@ -32,6 +32,13 @@ fn turn_end_wraps_verified_address_and_rejects_unverified_placeholder() {
     let missing = turn("3", None, None, true);
     assert!(missing.binding_unknown);
     assert_eq!(wrap_turn_result(&missing, "done"), None, "missing address emits no placeholder tag");
+    let hint = "fix-audio-sync: 2 startable tasks — run: tspec task next --change fix-audio-sync";
+    assert_eq!(wrap_turn_result_with_hint(&missing, "done", Some(hint)), None);
+    assert_eq!(
+        wrap_turn_result_with_hint(&remote, "hi", Some(hint)).as_deref(),
+        Some("<torcho id=\"t42\" machine=\"box-1\">hi</torcho>\nfix-audio-sync: 2 startable tasks — run: tspec task next --change fix-audio-sync")
+    );
+    assert_eq!(wrap_turn_result_with_hint(&remote, "hi", None), wrap_turn_result(&remote, "hi"));
 }
 
 #[test]

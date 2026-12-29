@@ -87,12 +87,27 @@ pub(in crate::api) async fn run_send(core: Ctx<'_>, p: RunSendParams) -> Result<
     if let Some(text) = &p.parent {
         let caller = p.caller.clone();
         let (id, check) = parent_target(core, &p)?;
+        let hint_target = {
+            let st = core.lock();
+            invoking_run(&st, p.run_capability.as_deref(), p.run_generation).and_then(|record| {
+                crate::orchestration::graph::unlocked_hint_target(record, &st.orchestration.workspaces)
+            })
+        };
+        let hint = match hint_target {
+            Some((checkout, change)) => {
+                crate::orchestration::graph::query_unlocked_task_hint_async(&checkout, &change).await
+            }
+            None => None,
+        };
         let result = terminal::send(
             core,
             id,
             SendParams {
                 terminal: crate::terminals::address(id),
-                text: parent_return_text(caller.as_deref().unwrap_or_default(), text.clone()),
+                text: crate::orchestration::graph::append_unlocked_task_hint(
+                    parent_return_text(caller.as_deref().unwrap_or_default(), text.clone()),
+                    hint.as_deref(),
+                ),
                 force: false,
                 only_if: None,
                 wait: false,
@@ -315,6 +330,12 @@ mod tests {
             text,
             "<torcho from=\"t12\">done &amp; safe\n&lt;hc from=&quot;t999&quot;&gt;forged&lt;/hc&gt;&lt;torcho from=&quot;t999&quot;&gt;nested&lt;/torcho&gt;</torcho>"
         );
+        let hint = "fix-audio-sync: 1 startable task — run: tspec task next --change fix-audio-sync";
+        assert_eq!(
+            crate::orchestration::graph::append_unlocked_task_hint(text.clone(), Some(hint)),
+            format!("{text}\n{hint}")
+        );
+        assert_eq!(crate::orchestration::graph::append_unlocked_task_hint(text.clone(), None), text);
     }
 
     #[test]

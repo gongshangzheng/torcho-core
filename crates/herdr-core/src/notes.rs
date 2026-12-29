@@ -190,6 +190,20 @@ fn has_pending_verify(st: &State, t: &Terminal) -> bool {
     verify_record_for(st, &t.address).is_some()
 }
 
+fn hint_target_for(st: &State, t: &Terminal) -> Option<(std::path::PathBuf, String)> {
+    if stuck(t) && t.is_live() {
+        return None;
+    }
+    let record = st
+        .orchestration
+        .core
+        .runs()
+        .values()
+        .filter(|record| record.terminal.as_deref() == Some(t.address.as_str()))
+        .max_by_key(|record| record.updated_ms)?;
+    crate::orchestration::graph::unlocked_hint_target(record, &st.orchestration.workspaces)
+}
+
 impl Core {
     /// Undelivered round-end notes for the long-lived or non-chain when_done
     /// run bound to `t`, one per round, each carrying that round's captured
@@ -219,8 +233,21 @@ impl Core {
     }
 
     /// The note about child `id`, called `address` by its parent.
-    fn note_for(&self, st: &State, id: u32, address: &str, max_bytes: Option<usize>) -> String {
+    fn note_for(
+        &self,
+        st: &State,
+        id: u32,
+        address: &str,
+        max_bytes: Option<usize>,
+        unlocked_hint: Option<&str>,
+    ) -> String {
         let t = &st.reg.terminals[&id];
+        let hint = if stuck(t) && t.is_live() {
+            None
+        } else {
+            unlocked_hint.map(str::trim).filter(|h| !h.is_empty())
+        };
+        let hint_reserve = hint.map_or(0, |h| 1 + h.len());
         let header = pending_verify_header(st, t);
         let rounds = Self::round_notes(st, t);
         if !rounds.is_empty() {
@@ -228,19 +255,25 @@ impl Core {
             if let Some(header) = &header {
                 text = format!("{header}\n{text}");
             }
-            return match max_bytes {
-                Some(limit) if text.len() > limit => {
-                    // Keep the newest round whole within the remote cap.
-                    let last = rounds.last().expect("one round");
-                    let budget = limit.saturating_sub(header.as_ref().map_or(0, |h| h.len() + 1));
-                    let body = fit_tail_lines(std::slice::from_ref(last), budget).join("\n");
-                    match header.as_deref() {
-                        Some(header) => format!("{header}\n{body}"),
-                        None => body,
+            let body = match max_bytes {
+                Some(limit) => {
+                    let body_limit = limit.saturating_sub(hint_reserve);
+                    if text.len() > body_limit {
+                        // Keep the newest round whole within the remote cap.
+                        let last = rounds.last().expect("one round");
+                        let budget = body_limit.saturating_sub(header.as_ref().map_or(0, |h| h.len() + 1));
+                        let trimmed = fit_tail_lines(std::slice::from_ref(last), budget).join("\n");
+                        match header.as_deref() {
+                            Some(header) => format!("{header}\n{trimmed}"),
+                            None => trimmed,
+                        }
+                    } else {
+                        text
                     }
                 }
-                _ => text,
+                None => text,
             };
+            return crate::orchestration::graph::append_unlocked_task_hint(body, hint);
         }
         // Any end the parent hasn't seen is news, a success too: a background
         // build that worked is what it waits to hear. A plain program's shows its last lines.
@@ -248,18 +281,19 @@ impl Core {
             true => last_lines(&self.screen_text(st, id).unwrap_or_default()),
             false => Vec::new(),
         };
-        let base = note(t, address, &last, max_bytes);
-        match header {
+        let base = note(t, address, &last, max_bytes.map(|limit| limit.saturating_sub(hint_reserve)));
+        let body = match header {
             Some(header) if t.is_live() => header,
             Some(header) => {
                 let text = format!("{header}\n{base}");
                 match max_bytes {
-                    Some(limit) if text.len() > limit => header,
+                    Some(limit) if text.len() > limit.saturating_sub(hint_reserve) => header,
                     _ => text,
                 }
             }
             None => base,
-        }
+        };
+        crate::orchestration::graph::append_unlocked_task_hint(body, hint)
     }
 
     /// Something notable happened to `id` (a turn ended, it got stuck, it exited).
@@ -345,29 +379,79 @@ impl Core {
                     }
                 }
                 Job::NotesAfar(parent) => {
-                    let mut st = self.lock();
-                    let Some((called, network)) = crate::remote::called_there(&st, &parent) else { continue };
-                    let kids = self.unseen(&st, &parent);
-                    if kids.is_empty() {
-                        continue;
-                    }
-                    let notes: Vec<String> = kids
-                        .iter()
-                        .map(|id| {
-                            self.note_for(
-                                &st,
-                                *id,
-                                &format!("{called}/{}", crate::terminals::address(*id)),
-                                network.then_some(crate::remote::MAX_AFAR_NOTE_BYTES),
-                            )
-                        })
-                        .collect();
-                    for id in &kids {
-                        let t = st.reg.terminals.get_mut(id).expect("listed");
-                        t.noted = t.noted.max(t.news);
-                    }
-                    self.save(&st);
-                    crate::remote::tell_peer(&self, &mut st, &parent, &notes);
+                    let targets: Vec<(u32, std::path::PathBuf, String)> = {
+                        let mut st = self.lock();
+                        let Some((called, network)) = crate::remote::called_there(&st, &parent) else { continue };
+                        let kids = self.unseen(&st, &parent);
+                        if kids.is_empty() {
+                            continue;
+                        }
+                        let targets: Vec<(u32, std::path::PathBuf, String)> = kids
+                            .iter()
+                            .filter_map(|id| {
+                                let t = st.reg.terminals.get(id)?;
+                                let (checkout, change) = hint_target_for(&st, t)?;
+                                Some((*id, checkout, change))
+                            })
+                            .collect();
+                        if targets.is_empty() {
+                            let notes: Vec<String> = kids
+                                .iter()
+                                .map(|id| {
+                                    self.note_for(
+                                        &st,
+                                        *id,
+                                        &format!("{called}/{}", crate::terminals::address(*id)),
+                                        network.then_some(crate::remote::MAX_AFAR_NOTE_BYTES),
+                                        None,
+                                    )
+                                })
+                                .collect();
+                            for id in &kids {
+                                let t = st.reg.terminals.get_mut(id).expect("listed");
+                                t.noted = t.noted.max(t.news);
+                            }
+                            self.save(&st);
+                            crate::remote::tell_peer(&self, &mut st, &parent, &notes);
+                            continue;
+                        }
+                        targets
+                    };
+                    let core = self.clone();
+                    tokio::spawn(async move {
+                        let mut hints = std::collections::BTreeMap::new();
+                        for (id, checkout, change) in targets {
+                            if let Some(hint) =
+                                crate::orchestration::graph::query_unlocked_task_hint_async(&checkout, &change).await
+                            {
+                                hints.insert(id, hint);
+                            }
+                        }
+                        let mut st = core.lock();
+                        let Some((called, network)) = crate::remote::called_there(&st, &parent) else { return };
+                        let kids = core.unseen(&st, &parent);
+                        if kids.is_empty() {
+                            return;
+                        }
+                        let notes: Vec<String> = kids
+                            .iter()
+                            .map(|id| {
+                                core.note_for(
+                                    &st,
+                                    *id,
+                                    &format!("{called}/{}", crate::terminals::address(*id)),
+                                    network.then_some(crate::remote::MAX_AFAR_NOTE_BYTES),
+                                    hints.get(id).map(String::as_str),
+                                )
+                            })
+                            .collect();
+                        for id in &kids {
+                            let t = st.reg.terminals.get_mut(id).expect("listed");
+                            t.noted = t.noted.max(t.news);
+                        }
+                        core.save(&st);
+                        crate::remote::tell_peer(&core, &mut st, &parent, &notes);
+                    });
                 }
                 Job::Orphaned(parent) => {
                     let address = crate::terminals::address(parent);
@@ -468,6 +552,26 @@ impl Core {
     /// Keeps pending remote notes in `State.afar_notes` until delivered so the per-parent
     /// cap covers in-flight retries, and drops notes whose sender peer has ended.
     async fn type_note(&self, parent: u32) -> Result<bool, RpcError> {
+        let targets: Vec<(u32, std::path::PathBuf, String)> = {
+            let st = self.lock();
+            if !st.reg.terminals.get(&parent).is_some_and(can_take_note) {
+                return Err(RpcError::new("busy", "the parent got busy", ""));
+            }
+            self.unseen(&st, &crate::terminals::address(parent))
+                .into_iter()
+                .filter_map(|id| {
+                    let t = st.reg.terminals.get(&id)?;
+                    let (checkout, change) = hint_target_for(&st, t)?;
+                    Some((id, checkout, change))
+                })
+                .collect()
+        };
+        let mut hints = std::collections::BTreeMap::new();
+        for (id, checkout, change) in targets {
+            if let Some(hint) = crate::orchestration::graph::query_unlocked_task_hint_async(&checkout, &change).await {
+                hints.insert(id, hint);
+            }
+        }
         let quiet = crate::config::delivery(&self.paths.config).notes_quiet.unwrap_or_else(crate::input::quiet);
         let typed = self
             .type_in(parent, quiet, true, |st, t| {
@@ -475,8 +579,18 @@ impl Core {
                     return Err(RpcError::new("busy", "the parent got busy", ""));
                 }
                 let kids = self.unseen(st, &crate::terminals::address(parent));
-                let mut text: Vec<String> =
-                    kids.iter().map(|id| self.note_for(st, *id, &st.reg.terminals[id].address, None)).collect();
+                let mut text: Vec<String> = kids
+                    .iter()
+                    .map(|id| {
+                        self.note_for(
+                            st,
+                            *id,
+                            &st.reg.terminals[id].address,
+                            None,
+                            hints.get(id).map(String::as_str),
+                        )
+                    })
+                    .collect();
                 let mut delivered_seqs = Vec::new();
                 let mut stale_seqs = Vec::new();
                 if let Some(notes) = st.afar_notes.get(&parent) {
@@ -731,5 +845,65 @@ mod tests {
         t.reported = true;
         t.status = Some(idle);
         assert!(can_take_note(t), "its new program reported");
+    }
+
+    #[test]
+    fn hint_target_skips_live_stuck_and_direct_runs_and_remote_cap_preserves_trailing_hint() {
+        let mut st = State::default();
+        let id = st.reg.create(NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
+        let addr = st.reg.terminals[&id].address.clone();
+        st.orchestration.workspaces.workspaces.insert(
+            "ws-1".into(),
+            crate::orchestration::types::WorkspaceRecord {
+                workspace_id: "ws-1".into(),
+                generation: 1,
+                repo_id: "repo-1".into(),
+                path: "/repo/wt-1".into(),
+                branch: "main".into(),
+                created_ms: 0,
+                common_dir: "/repo/.git".into(),
+                name: "wt-1".into(),
+            },
+        );
+        let mut record = crate::orchestration::run::sample_record(crate::orchestration::core_sm::NodeState::Active);
+        record.terminal = Some(addr.clone());
+        record.workspace_id = Some("ws-1".into());
+        record.task = crate::orchestration::run::TaskRef::openspec("fix-audio-sync", "leaf-1");
+        let run_id = record.run_id.clone();
+        st.orchestration.core.put_run(record).unwrap();
+
+        st.reg.terminals.get_mut(&id).unwrap().status = Some(crate::status::Status {
+            state: "blocked".into(),
+            kind: Some("permission".into()),
+            progress: None,
+            app: String::new(),
+            title: String::new(),
+            msg: String::new(),
+        });
+        assert_eq!(hint_target_for(&st, &st.reg.terminals[&id]), None, "live blocked omits hint");
+
+        st.reg.finish(id, Some(0), None, "exited", 10);
+        assert_eq!(
+            hint_target_for(&st, &st.reg.terminals[&id]),
+            Some((std::path::PathBuf::from("/repo/wt-1"), "fix-audio-sync".into()))
+        );
+
+        st.orchestration.core.state_mut().runs.get_mut(&run_id).unwrap().task =
+            crate::orchestration::run::TaskRef::direct("direct-1", None);
+        assert_eq!(hint_target_for(&st, &st.reg.terminals[&id]), None, "direct run omits hint");
+
+        let hint = crate::orchestration::graph::format_unlocked_task_hint("fix-audio-sync", 2).unwrap();
+        let mut lines: Vec<String> = (1..=20).map(|i| format!("early-{i:02}: {}", "x".repeat(240))).collect();
+        lines.push("FINAL LINE".into());
+        let base = note(
+            &st.reg.terminals[&id],
+            "vps/t1",
+            &lines,
+            Some(crate::remote::MAX_AFAR_NOTE_BYTES.saturating_sub(1 + hint.len())),
+        );
+        let full = crate::orchestration::graph::append_unlocked_task_hint(base, Some(&hint));
+        assert!(full.len() <= crate::remote::MAX_AFAR_NOTE_BYTES, "len={}", full.len());
+        assert!(full.contains("FINAL LINE"));
+        assert!(full.ends_with(&format!("</hc>\n{hint}")));
     }
 }
