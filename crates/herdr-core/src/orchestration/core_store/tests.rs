@@ -835,45 +835,44 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
 fn load_refuses_legacy_files_and_mismatched_format_version() {
     let dir = scratch("legacy");
     assert_eq!(CoreStore::load(&dir).unwrap().state().format_version, FORMAT_VERSION);
+    let assert_refused_preserving = |file: &str, bytes: &[u8], expected: &str| {
+        let path = dir.join(file);
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(CoreStore::load(&dir).unwrap_err().kind, expected);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            bytes,
+            "{file} must remain byte-identical after a refused load"
+        );
+    };
 
-    std::fs::write(dir.join("runs.json"), b"{}").unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_LEGACY_FORMAT_REFUSED);
-    std::fs::remove_file(dir.join("runs.json")).unwrap();
+    for legacy in ["runs.json", "leases.json", "workspaces.json"] {
+        assert_refused_preserving(legacy, b"{}", KIND_LEGACY_FORMAT_REFUSED);
+        std::fs::remove_file(dir.join(legacy)).unwrap();
+    }
 
-    std::fs::write(dir.join("leases.json"), b"{}").unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_LEGACY_FORMAT_REFUSED);
-    std::fs::remove_file(dir.join("leases.json")).unwrap();
+    for bytes in [
+        r#"{"format_version":1}"#.as_bytes(),
+        r#"{"format_version":2}"#.as_bytes(),
+        r#"{"format_version":4,"nodes":{},"agents":{}}"#.as_bytes(),
+        r#"{"format_version":5,"executions":{}}"#.as_bytes(),
+    ] {
+        assert_refused_preserving(CORE_STATE_FILE, bytes, KIND_FORMAT_VERSION_MISMATCH);
+    }
 
-    std::fs::write(dir.join("workspaces.json"), b"{}").unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_LEGACY_FORMAT_REFUSED);
-    std::fs::remove_file(dir.join("workspaces.json")).unwrap();
-
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":1}"#).unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
-
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":2}"#).unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
-
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":4}"#).unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
-
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":5}"#).unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_FORMAT_VERSION_MISMATCH);
-
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":6}"#).unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
-
-    std::fs::write(dir.join(CORE_STATE_FILE), br#"{"format_version":3,"legacy_field":true}"#).unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
-
-    std::fs::write(
-        dir.join(CORE_STATE_FILE),
+    assert_refused_preserving(CORE_STATE_FILE, br#"{"format_version":6}"#, KIND_RECOVERY_REQUIRED);
+    assert_refused_preserving(
+        CORE_STATE_FILE,
+        br#"{"format_version":3,"legacy_field":true}"#,
+        KIND_RECOVERY_REQUIRED,
+    );
+    assert_refused_preserving(
+        CORE_STATE_FILE,
         br#"{"format_version":3,"nodes":{"n1":{"node_uuid":"n1","revision":0,"state":"ready","attempt":0}}}"#,
-    )
-    .unwrap();
-    assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+        KIND_RECOVERY_REQUIRED,
+    );
 
-    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

@@ -288,7 +288,7 @@ fn retarget_direct(conn: &mut Conn, id: u64, repo: &Path, to: &str, extra: Value
     rpc(conn, id, "run.delegate", params)
 }
 
-fn workspace_path(s: &Session, workspace_id: &str) -> String {
+fn workspace_view(s: &Session, workspace_id: &str) -> Value {
     let mut conn = long_conn(s);
     let reply = rpc(&mut conn, 90, "workspace.list", json!({}));
     reply["result"]["workspaces"]
@@ -296,10 +296,12 @@ fn workspace_path(s: &Session, workspace_id: &str) -> String {
         .expect("workspaces")
         .iter()
         .find(|workspace| workspace["workspace_id"] == workspace_id)
-        .unwrap_or_else(|| panic!("workspace {workspace_id} missing: {reply}"))["path"]
-        .as_str()
-        .expect("path")
-        .to_string()
+        .cloned()
+        .unwrap_or_else(|| panic!("workspace {workspace_id} missing: {reply}"))
+}
+
+fn workspace_path(s: &Session, workspace_id: &str) -> String {
+    workspace_view(s, workspace_id)["path"].as_str().expect("path").to_string()
 }
 
 #[test]
@@ -1181,6 +1183,238 @@ fn live_settled_candidate_respects_reuse_gates_without_auto_dispatch() {
     assert_eq!(after["agents"][&agent_uuid]["state"], "idle", "{after}");
     assert_eq!(after["agents"][&agent_uuid]["node_queue"], json!([]), "{after}");
     assert_eq!(get(&s, &terminal)["state"], "live");
+    drop(conn);
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn live_accept_refuses_empty_acceptance_without_recording() {
+    let s = started_session();
+    let repo = init_repo(&s.root, "repo");
+    let delegated = delegate_direct_live(&s, &repo, "empty-acceptance", json!([]), json!(["sh", "-c", "sleep 60"]));
+    let run_id = delegated["run"]["run_id"].as_str().expect("run id").to_string();
+    let terminal = delegated["terminal"].as_str().expect("terminal").to_string();
+    let run = wait_stored_run(&s, &run_id);
+    assert_eq!(run["acceptance"], json!([]), "{run}");
+    let node_uuid = run["node_uuid"].as_str().expect("node uuid").to_string();
+    let agent_uuid = run["agent_uuid"].as_str().expect("agent uuid").to_string();
+    wait_until("empty-acceptance run is active", || {
+        let state = core_state(&s);
+        state["nodes"][&node_uuid]["state"] == "active" && state["agents"][&agent_uuid]["state"] == "active"
+    });
+    let mut conn = long_conn(&s);
+    issue_grant(
+        &mut conn,
+        2,
+        "coordinator-verify",
+        json!({"kind": "human", "id": "coordinator"}),
+        "VerificationPassed",
+        "*",
+    );
+    let (run_revision, node_revision, agent_revision) = revisions(&s, &run_id, &node_uuid, &agent_uuid);
+    let before_audit = settle_audit(&s);
+    let refused = rpc(
+        &mut conn,
+        3,
+        "run.accept",
+        json!({
+            "run_uuid": run_id,
+            "attempt": 1,
+            "run_revision": run_revision,
+            "node_revision": node_revision,
+            "agent_revision": agent_revision,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(refused["error"]["data"]["kind"], "acceptance_not_recorded", "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("no declared acceptance commands")),
+        "{refused}"
+    );
+    let after = core_state(&s);
+    assert_eq!(after["runs"][&run_id]["revision"], run_revision, "{after}");
+    assert!(after["runs"][&run_id]["acceptance_record"].is_null(), "{after}");
+    assert_eq!(after["nodes"][&node_uuid]["state"], "active", "{after}");
+    assert_eq!(after["agents"][&agent_uuid]["state"], "active", "{after}");
+    assert_eq!(get(&s, &terminal)["state"], "live");
+    let audit = settle_audit(&s);
+    assert_eq!(audit.len(), before_audit.len() + 1, "one refusal recorded: {audit:?}");
+    let refusal = audit.last().expect("refusal audit");
+    assert_eq!(refusal["operation"], "run.accept", "{refusal}");
+    assert_eq!(refusal["outcome"], "refused", "{refusal}");
+    assert_eq!(refusal["refusal_code"], "acceptance_not_recorded", "{refusal}");
+    assert_eq!(refusal["run_before_revision"], run_revision, "{refusal}");
+    assert_eq!(refusal["run_after_revision"], run_revision, "{refusal}");
+    let repeated = rpc(
+        &mut conn,
+        4,
+        "run.accept",
+        json!({
+            "run_uuid": run_id,
+            "attempt": 1,
+            "run_revision": run_revision,
+            "node_revision": node_revision,
+            "agent_revision": agent_revision,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(repeated["error"]["data"]["kind"], "acceptance_not_recorded", "{repeated}");
+    assert_eq!(settle_audit(&s).len(), audit.len(), "repeated empty-command refusal is deduplicated");
+    drop(conn);
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn live_settled_candidate_with_residual_queue_is_not_reusable() {
+    let s = started_session();
+    let repo = init_repo(&s.root, "repo");
+    let requester_repo = init_repo(&s.root, "requester-repo");
+    let delegated = delegate_direct_live(&s, &repo, "residual-queue", json!(["true"]), json!(["sh", "-c", "sleep 60"]));
+    let run_id = delegated["run"]["run_id"].as_str().expect("run id").to_string();
+    let terminal = delegated["terminal"].as_str().expect("terminal").to_string();
+    let run = wait_stored_run(&s, &run_id);
+    let node_uuid = run["node_uuid"].as_str().expect("node uuid").to_string();
+    let agent_uuid = run["agent_uuid"].as_str().expect("agent uuid").to_string();
+    let agent_handle = core_state(&s)["agents"][&agent_uuid]["handle"].as_str().expect("agent handle").to_string();
+    wait_until("candidate run is active", || {
+        let state = core_state(&s);
+        state["nodes"][&node_uuid]["state"] == "active" && state["agents"][&agent_uuid]["state"] == "active"
+    });
+    let mut conn = long_conn(&s);
+    issue_grant(
+        &mut conn,
+        2,
+        "coordinator-verify",
+        json!({"kind": "human", "id": "coordinator"}),
+        "VerificationPassed",
+        "*",
+    );
+    let (run_revision, node_revision, agent_revision) = revisions(&s, &run_id, &node_uuid, &agent_uuid);
+    let accepted = rpc(
+        &mut conn,
+        3,
+        "run.accept",
+        json!({
+            "run_uuid": run_id,
+            "attempt": 1,
+            "run_revision": run_revision,
+            "node_revision": node_revision,
+            "agent_revision": agent_revision,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let accepted = accepted.get("result").unwrap_or_else(|| panic!("run.accept failed: {accepted}")).clone();
+    let settled = rpc(
+        &mut conn,
+        4,
+        "run.settle",
+        json!({
+            "run_uuid": run_id,
+            "attempt": 1,
+            "run_revision": accepted["run_revision"],
+            "node_revision": accepted["node"]["revision"],
+            "agent_revision": accepted["agent"]["revision"],
+            "acceptance_id": accepted["acceptance"]["acceptance_id"],
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let settled = settled.get("result").unwrap_or_else(|| panic!("run.settle failed: {settled}")).clone();
+    assert_eq!(settled["node"]["state"], "completed", "{settled}");
+    assert_eq!(settled["agent"]["state"], "idle", "{settled}");
+
+    let listed = run_list(&mut conn, 5, &repo, json!({}));
+    assert!(
+        listed["result"]["reuse_candidates"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["agent_uuid"] == agent_uuid)),
+        "settled live candidate must be reusable before the residual queue: {listed}"
+    );
+
+    let requester = delegate_direct_live(
+        &s,
+        &requester_repo,
+        "residual-queue-requester",
+        json!(["true"]),
+        json!(["sh", "-c", "sleep 60"]),
+    );
+    let requester_run_id = requester["run"]["run_id"].as_str().expect("requester run id").to_string();
+    let requester_workspace_id = requester["workspace_id"].as_str().expect("requester workspace").to_string();
+    let requester_run = wait_stored_run(&s, &requester_run_id);
+    let requester_node_uuid = requester_run["node_uuid"].as_str().expect("requester node").to_string();
+    let requester_agent_uuid = requester_run["agent_uuid"].as_str().expect("requester agent").to_string();
+    wait_until("requester run is active", || {
+        let state = core_state(&s);
+        state["nodes"][&requester_node_uuid]["state"] == "active"
+            && state["agents"][&requester_agent_uuid]["state"] == "active"
+    });
+    let requester_generation =
+        workspace_view(&s, &requester_workspace_id)["generation"].as_u64().expect("requester generation");
+    let submitted = rpc(
+        &mut conn,
+        6,
+        "authority.write_scope_request",
+        json!({
+            "request_id": "live-residual-queue",
+            "requester_agent_uuid": requester_agent_uuid,
+            "node_uuid": requester_node_uuid,
+            "worktree_uuid": requester_workspace_id,
+            "worktree_generation": requester_generation,
+            "scope_version": 1,
+            "permission_epoch": 0,
+            "delta_digest": "live-residual-queue-delta",
+            "requested_scopes": [{"kind": "file", "value": "crates/a/src/lib.rs"}],
+            "approver_agent_uuid": agent_uuid,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert!(submitted.get("result").is_some(), "write_scope_request failed: {submitted}");
+    let decision_uuid = submitted["result"]["queued_decision_node"].as_str().expect("queued decision node").to_string();
+
+    let residual = core_state(&s);
+    assert_eq!(residual["agents"][&agent_uuid]["state"], "idle", "{residual}");
+    let queued = residual["agents"][&agent_uuid]["node_queue"].as_array().expect("node queue");
+    assert_eq!(queued.len(), 1, "settled agent must hold one residual queue entry: {residual}");
+    assert_eq!(queued[0]["node_uuid"], decision_uuid, "{residual}");
+    assert_eq!(residual["nodes"][&decision_uuid]["state"], "ready", "{residual}");
+    assert_eq!(residual["nodes"][&decision_uuid]["node_kind"], "decision", "{residual}");
+    assert_eq!(get(&s, &terminal)["state"], "live", "the reuse blocker is the queue, not the terminal");
+
+    let listed = run_list(&mut conn, 7, &repo, json!({}));
+    assert!(
+        listed["result"]["reuse_candidates"]
+            .as_array()
+            .is_none_or(|rows| rows.iter().all(|row| row["agent_uuid"] != agent_uuid)),
+        "settled candidate with a residual queue must be excluded: {listed}"
+    );
+    let before_retarget = core_state(&s);
+    let refused = retarget_direct(&mut conn, 8, &repo, &agent_handle, json!({}));
+    assert_eq!(refused["error"]["data"]["kind"], "precondition_unmet", "{refused}");
+    assert!(
+        refused["error"]["message"].as_str().is_some_and(|message| message.contains("still has queued nodes")),
+        "{refused}"
+    );
+    let after = core_state(&s);
+    assert_eq!(
+        after["runs"].as_object().map(|rows| rows.len()),
+        before_retarget["runs"].as_object().map(|rows| rows.len()),
+        "refused retarget creates no run: {after}"
+    );
+    assert_eq!(
+        after["nodes"].as_object().map(|rows| rows.len()),
+        before_retarget["nodes"].as_object().map(|rows| rows.len()),
+        "refused retarget creates no node: {after}"
+    );
+    assert_eq!(
+        after["agents"].as_object().map(|rows| rows.len()),
+        before_retarget["agents"].as_object().map(|rows| rows.len()),
+        "refused retarget creates no agent: {after}"
+    );
+    let remaining = after["agents"][&agent_uuid]["node_queue"].as_array().expect("node queue");
+    assert_eq!(remaining.len(), 1, "residual queue entry remains: {after}");
+    assert_eq!(remaining[0]["node_uuid"], decision_uuid, "{after}");
+    assert_eq!(after["nodes"][&decision_uuid]["state"], "ready", "residual decision stays queued: {after}");
     drop(conn);
     let _ = s.hc(&["server", "stop"]);
 }
