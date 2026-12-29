@@ -212,6 +212,14 @@ pub fn wrap_turn_result(record: &TurnDelivery, body: &str) -> Option<String> {
     Some(format!("<torcho id=\"{}\"{machine_attr}>{}</torcho>", escape_xml(addr), escape_xml(body)))
 }
 
+/// Wraps a turn result and appends an optional trusted unlocked-task hint
+/// outside the escaped `<torcho>` envelope. Returns `None` when the verified
+/// terminal address is missing.
+pub fn wrap_turn_result_with_hint(record: &TurnDelivery, body: &str, unlocked_hint: Option<&str>) -> Option<String> {
+    wrap_turn_result(record, body)
+        .map(|wrapped| crate::orchestration::graph::append_unlocked_task_hint(wrapped, unlocked_hint))
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitApprovalState {

@@ -760,6 +760,57 @@ fn planning_dir_prefers_override_then_torcho_tspec_then_tspec() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn startable_task_hint_counts_only_target_change_formats_one_line_and_rejects_bad_output() {
+    let run_ok = |stdout: &str| Run {
+        command: "tspec task next --change fix-audio-sync --json".into(),
+        status: Some(0),
+        stdout: stdout.into(),
+        stderr: String::new(),
+    };
+    let mixed = r#"{"groups":[{"change":"other","tasks":[{"task":"t-other"}]},{"change":"fix-audio-sync","tasks":[{"task":"t-1"},{"task":"t-2"}]}],"root":{"path":"/repo","source":"nearest"}}"#;
+    assert_eq!(parse_change_startable_task_count(&run_ok(mixed), "fix-audio-sync").unwrap(), 2);
+    assert_eq!(parse_change_startable_task_count(&run_ok(r#"{"groups":[]}"#), "fix-audio-sync").unwrap(), 0);
+
+    let failed = Run {
+        command: "tspec task next --change fix-audio-sync --json".into(),
+        status: Some(1),
+        stdout: String::new(),
+        stderr: "boom".into(),
+    };
+    assert_eq!(parse_change_startable_task_count(&failed, "fix-audio-sync").unwrap_err().kind, KIND_UNAVAILABLE);
+    assert_eq!(parse_change_startable_task_count(&run_ok("{}"), "fix-audio-sync").unwrap_err().kind, KIND_UNREADABLE);
+    assert_eq!(
+        parse_change_startable_task_count(&run_ok(r#"{"groups":[{"change":"fix-audio-sync","tasks":[{"task":" "}]}]}"#), "fix-audio-sync")
+            .unwrap_err()
+            .kind,
+        KIND_UNREADABLE
+    );
+
+    assert_eq!(format_unlocked_task_hint("fix-audio-sync", 0), None);
+    assert_eq!(format_unlocked_task_hint("  ", 3), None);
+    assert_eq!(
+        format_unlocked_task_hint("fix-audio-sync", 1).as_deref(),
+        Some("fix-audio-sync: 1 startable task — run: tspec task next --change fix-audio-sync")
+    );
+    assert_eq!(
+        format_unlocked_task_hint("fix-audio-sync", 3).as_deref(),
+        Some("fix-audio-sync: 3 startable tasks — run: tspec task next --change fix-audio-sync")
+    );
+    assert_eq!(append_unlocked_task_hint("body".into(), None), "body");
+    assert_eq!(
+        append_unlocked_task_hint("</hc>".into(), Some("fix-audio-sync: 1 startable task — run: tspec task next --change fix-audio-sync")),
+        "</hc>\nfix-audio-sync: 1 startable task — run: tspec task next --change fix-audio-sync"
+    );
+
+    let temp = std::env::temp_dir().join(format!("hc-hint-nontspec-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&temp).unwrap();
+    assert!(!has_tspec_project(&temp));
+    std::fs::create_dir_all(temp.join(".torcho/tspec")).unwrap();
+    assert!(has_tspec_project(&temp));
+    std::fs::remove_dir_all(&temp).unwrap();
+}
+
 #[tokio::test]
 async fn memoized_caches_successes_but_never_failures() {
     let key = format!("cache-test-{}", crate::platform::random_hex());

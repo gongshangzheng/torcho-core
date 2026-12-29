@@ -28,6 +28,15 @@ Expose planning-root detection over ~resolve_planning_dir_with_override~ in ~cra
 :VERIFIER: intelligence
 :END:
 Run unit tests covering single-Change filtering (ignoring other Changes), empty ~groups: []~ returning ~0~, singular/plural 1-line format (~<change>: 1 startable task — run: tspec task next --change <change>~ / ~<change>: {N} startable tasks — run: tspec task next --change <change>~), zero-count and blank-Change omission, non-~tspec~ skip, and malformed/failing CLI rejection. Matches Scenarios: ~Query counts only tasks belonging to the subagent Change~, ~Direct or unbound run omits the hint without querying tspec~, ~Zero unlocked tasks leaves the notification unchanged~, and ~Non-tspec checkout skips tspec execution cleanly~.
+*** Evidences
+**** [PARTIAL] 2026-12-29T09:32:44.000Z Code-only implementation of Change-scoped query helper and 1-line formatter
+:PROPERTIES:
+:ID: 6969bf7f-a2c1-4fb9-86c0-1071c0b7dfc4
+:SLUG: record-1
+:RESULT: partial
+:RECORDED_AT: 2026-12-29T09:32:44.000Z
+:END:
+Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Added ~has_tspec_project~, ~parse_change_startable_task_count~, ~format_unlocked_task_hint~, ~append_unlocked_task_hint~, ~unlocked_hint_target~, and ~query_unlocked_task_hint_async~ in ~crates/herdr-core/src/orchestration/graph.rs~ plus unit test ~startable_task_hint_counts_only_target_change_formats_one_line_and_rejects_bad_output~ in ~crates/herdr-core/src/orchestration/graph/tests.rs~. No baseline snapshot or ~core-state.json~ field was added. Serial Cargo filter: ~cargo test --locked -p herdr-core --lib orchestration::graph::tests::startable_task_hint_counts_only_target_change_formats_one_line_and_rejects_bad_output~.
 
 ** TODO Wire on-the-fly hint attachment into return paths
 :PROPERTIES:
@@ -48,3 +57,12 @@ Precompute optional unlocked-task hint asynchronously outside the ~State~ lock f
 :VERIFIER: intelligence
 :END:
 Run targeted ~herdr-core~ tests covering ~notes::tests~, ~api::orchestration::terminal_io::tests~, ~orchestration::auto_return::tests~, and an end-to-end return notification check confirming hint placement outside ~</hc>~ and ~</torcho>~, remote budget trimming, zero ~core-state.json~ schema change, live ~blocked~/~error~ omission, ~stderr~ logging on CLI failure, and absence of ~MessageQueue~ ~steer~ entries. Matches Scenarios: ~Zero core-state schema change~, ~Single startable task appends singular one-line hint~, ~Multiple startable tasks append plural one-line hint~, ~Remote note size cap preserves the trailing hint~, ~Live blocked or error note omits the hint~, ~Malformed JSON or CLI failure does not swallow the error or drop the return message~, and ~Unlocked-task hint never creates a steer message~.
+*** Evidences
+**** [PARTIAL] 2026-12-29T09:32:44.000Z Code-only wiring across notes, terminal_io, and auto_return
+:PROPERTIES:
+:ID: 4335094f-0062-4e68-97cc-4f18bd167003
+:SLUG: record-1
+:RESULT: partial
+:RECORDED_AT: 2026-12-29T09:32:44.000Z
+:END:
+Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Wired async out-of-lock ~query_unlocked_task_hint_async~ pre-fetch and trailing-line placement outside ~</hc>~ / ~</torcho>~ in ~crates/herdr-core/src/notes.rs~ (~Core::type_note~, ~Job::NotesAfar~, ~Core::note_for~ with ~MAX_AFAR_NOTE_BYTES~ reservation and live-stuck omission), ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ (~run_send --parent~), and ~crates/herdr-core/src/orchestration/auto_return.rs~ (~wrap_turn_result_with_hint~). No ~MessageQueue~ ~steer~ items are emitted and ~core-state.json~ schema is unchanged. Added unit tests in ~notes::tests~, ~api::orchestration::terminal_io::tests~, and ~orchestration::auto_return::tests~. Serial Cargo filters: ~notes::tests~, ~api::orchestration::terminal_io::tests~, ~orchestration::auto_return::tests~.

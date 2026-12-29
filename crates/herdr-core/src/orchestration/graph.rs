@@ -256,6 +256,120 @@ fn apply_planning_dir_env(checkout: &Path, override_dir: Option<&std::ffi::OsStr
     }
 }
 
+pub fn has_tspec_project(checkout: &Path) -> bool {
+    let override_dir = std::env::var_os(TSPEC_DIR_ENV);
+    resolve_planning_dir_with_override(checkout, override_dir.as_deref()).is_some()
+}
+
+#[derive(Deserialize)]
+struct TaskNextOutput {
+    groups: Vec<TaskNextGroup>,
+}
+
+#[derive(Deserialize)]
+struct TaskNextGroup {
+    change: String,
+    tasks: Vec<TaskNextItem>,
+}
+
+#[derive(Deserialize)]
+struct TaskNextItem {
+    task: String,
+}
+
+pub fn parse_change_startable_task_count(run: &Run, change: &str) -> Result<usize, RpcError> {
+    let change = change.trim();
+    if change.is_empty() {
+        return Err(RpcError::invalid_params("change slug must be non-blank"));
+    }
+    if run.status != Some(0) {
+        let detail = if !run.stderr.trim().is_empty() { run.stderr.trim() } else { run.stdout.trim() };
+        return Err(RpcError::new(
+            KIND_UNAVAILABLE,
+            format!(
+                "`{}` failed with {}: {detail}",
+                run.command,
+                run.status.map_or_else(|| "no exit status".into(), |s| format!("exit status {s}"))
+            ),
+            "fix the tspec CLI failure so startable tasks can be queried",
+        ));
+    }
+    let output: TaskNextOutput = serde_json::from_str(&run.stdout).map_err(|e| {
+        RpcError::new(
+            KIND_UNREADABLE,
+            format!("`{}` answered unreadable task-next JSON: {e}", run.command),
+            "verify the tspec CLI version emits `groups` entries with `change` and `tasks[].task`",
+        )
+    })?;
+    let mut count = 0usize;
+    for group in output.groups {
+        if group.change != change {
+            continue;
+        }
+        for item in group.tasks {
+            if item.task.trim().is_empty() {
+                return Err(RpcError::new(
+                    KIND_UNREADABLE,
+                    format!("`{}` reported an empty task identifier under change {change}", run.command),
+                    "ensure every task entry in tspec task next output has a non-empty `task` key",
+                ));
+            }
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+pub fn format_unlocked_task_hint(change: &str, startable_count: usize) -> Option<String> {
+    let change = change.trim();
+    if change.is_empty() || startable_count == 0 {
+        return None;
+    }
+    let noun = if startable_count == 1 { "task" } else { "tasks" };
+    Some(format!("{change}: {startable_count} startable {noun} — run: tspec task next --change {change}"))
+}
+
+pub fn append_unlocked_task_hint(message: String, hint: Option<&str>) -> String {
+    match hint.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(hint) => format!("{message}\n{hint}"),
+        None => message,
+    }
+}
+
+pub fn unlocked_hint_target(
+    record: &crate::orchestration::run::Run,
+    workspaces: &crate::orchestration::workspace::Table,
+) -> Option<(PathBuf, String)> {
+    if record.task.source != crate::orchestration::run::TaskSource::OpenSpec {
+        return None;
+    }
+    let change = record.task.change.trim();
+    if change.is_empty() {
+        return None;
+    }
+    let checkout = crate::orchestration::verify_state::bound_worktree(record, workspaces)?;
+    Some((PathBuf::from(checkout), change.to_string()))
+}
+
+pub async fn query_unlocked_task_hint_async(checkout: &Path, change: &str) -> Option<String> {
+    let change = change.trim();
+    if change.is_empty() || !has_tspec_project(checkout) {
+        return None;
+    }
+    let run = run_async_with_timeout(checkout, &["task", "next", "--change", change, "--json"], TSPEC_TIMEOUT).await;
+    match parse_change_startable_task_count(&run, change) {
+        Ok(count) => format_unlocked_task_hint(change, count),
+        Err(err) => {
+            eprintln!(
+                "core: cannot query unlocked tspec tasks for {} change {change}: {}",
+                checkout.display(),
+                err.message
+            );
+            None
+        }
+    }
+}
+
 pub fn command(checkout: &Path, invocation: &Invocation) -> String {
     match invocation {
         Invocation::Tspec(args) => format!("{TSPEC_BIN} {} -C {}", args.join(" "), checkout.display()),
