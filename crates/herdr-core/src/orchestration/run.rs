@@ -66,6 +66,10 @@ pub const KIND_AGENT_NOT_ACTIVE: &str = "agent_not_active";
 pub const KIND_ALREADY_SETTLED: &str = "already_settled";
 pub const KIND_TERMINAL_NOT_LIVE: &str = "terminal_not_live";
 pub const KIND_BINDING_MISMATCH: &str = "binding_mismatch";
+pub const KIND_WORKSPACE_DIRTY: &str = "workspace_dirty";
+pub const KIND_HEAD_CHANGED: &str = "head_changed";
+pub const KIND_COMMIT_UNKNOWN: &str = "commit_unknown";
+pub const KIND_AUDIT_UNAVAILABLE: &str = "audit_unavailable";
 
 /// Whether an execution in `state` still claims its task key and write domain.
 pub fn holds_claim(state: NodeState) -> bool {
@@ -426,7 +430,7 @@ pub fn acceptance_commands_digest(commands: &[String]) -> String {
     crate::orchestration::identity::hex_digest(&bytes)
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AcceptancePhase {
     Accepting,
@@ -441,14 +445,14 @@ impl AcceptancePhase {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CredentialKind {
     CoordinatorToken,
     RunCapability,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct VerifierIdentity {
     pub principal: Principal,
     pub credential_kind: CredentialKind,
@@ -456,7 +460,60 @@ pub struct VerifierIdentity {
     pub identity_digest: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub fn verifier_identity_digest(principal: &Principal, credential_kind: CredentialKind, grant_id: &str) -> String {
+    let input = (principal, credential_kind, grant_id);
+    let bytes = serde_json::to_vec(&input).expect("verifier identity serializes");
+    crate::orchestration::identity::hex_digest(&bytes)
+}
+
+pub fn session_digest(session: Option<&crate::orchestration::role_adapters::SessionRef>) -> String {
+    match session {
+        Some(session) => {
+            crate::orchestration::identity::hex_digest(&serde_json::to_vec(session).expect("session serializes"))
+        }
+        None => crate::orchestration::identity::hex_digest(b"session:none"),
+    }
+}
+
+pub struct BindingSnapshot<'a> {
+    pub terminal_address: &'a str,
+    pub pid: u32,
+    pub program_started_ms: u64,
+    pub created_ms: u64,
+    pub workspace_id: &'a str,
+    pub workspace_generation: u64,
+    pub lease_holder: &'a str,
+    pub session_digest: &'a str,
+}
+
+pub fn binding_snapshot_digest(snapshot: &BindingSnapshot<'_>) -> String {
+    let input = (
+        snapshot.terminal_address,
+        snapshot.pid,
+        snapshot.program_started_ms,
+        snapshot.created_ms,
+        snapshot.workspace_id,
+        snapshot.workspace_generation,
+        snapshot.lease_holder,
+        snapshot.session_digest,
+    );
+    let bytes = serde_json::to_vec(&input).expect("binding snapshot serializes");
+    crate::orchestration::identity::hex_digest(&bytes)
+}
+
+pub fn acceptance_id_for(
+    run_uuid: &str,
+    attempt: u32,
+    commands_digest: &str,
+    binding_snapshot_digest: &str,
+    verifier_identity_digest: &str,
+) -> String {
+    let input = (run_uuid, attempt, commands_digest, binding_snapshot_digest, verifier_identity_digest);
+    let bytes = serde_json::to_vec(&input).expect("acceptance identity serializes");
+    crate::orchestration::identity::hex_digest(&bytes)
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct AcceptanceOutcomeRecord {
     pub command_index: u32,
     pub command_digest: String,
@@ -470,7 +527,7 @@ pub struct AcceptanceOutcomeRecord {
     pub could_not_run: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct AttemptAcceptance {
     pub acceptance_id: String,
     pub run_uuid: String,
@@ -630,7 +687,7 @@ impl AttemptAcceptance {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntityRevisions {
     pub run: u64,
     pub node: u64,
@@ -650,7 +707,7 @@ pub fn settlement_id_for(
     crate::orchestration::identity::hex_digest(&bytes)
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct SettlementRecord {
     pub settlement_id: String,
     pub run_uuid: String,
@@ -1233,5 +1290,51 @@ mod tests {
         for invalid in ["", "-lead", ".lead", "_lead", "has space", "a/b", "a:b", &"x".repeat(129)] {
             assert!(!valid_direct_task_id(invalid), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn settlement_digests_are_deterministic_and_bind_each_input() {
+        let session = crate::orchestration::role_adapters::SessionRef {
+            agent: "codex".into(),
+            native_session_id: "0199b3c0-0000-7000-8000-000000000001".into(),
+            provider: "openai".into(),
+            model: "gpt-5".into(),
+            account_home: "/home/pi".into(),
+        };
+        let no_session = session_digest(None);
+        let with_session = session_digest(Some(&session));
+        assert_eq!(no_session, session_digest(None));
+        assert_ne!(no_session, with_session);
+
+        let snapshot = BindingSnapshot {
+            terminal_address: "t1",
+            pid: 42,
+            program_started_ms: 1000,
+            created_ms: 900,
+            workspace_id: "wt-1",
+            workspace_generation: 7,
+            lease_holder: "agent-1",
+            session_digest: &with_session,
+        };
+        let binding = binding_snapshot_digest(&snapshot);
+        assert_eq!(binding, binding_snapshot_digest(&snapshot));
+        let changed = BindingSnapshot { workspace_generation: 8, ..snapshot };
+        assert_ne!(binding, binding_snapshot_digest(&changed));
+
+        let coordinator =
+            verifier_identity_digest(&Principal::Human("coordinator".into()), CredentialKind::CoordinatorToken, "g-1");
+        assert_eq!(
+            coordinator,
+            verifier_identity_digest(&Principal::Human("coordinator".into()), CredentialKind::CoordinatorToken, "g-1")
+        );
+        assert_ne!(
+            coordinator,
+            verifier_identity_digest(&Principal::Agent("a-1".into()), CredentialKind::RunCapability, "g-1")
+        );
+
+        let acceptance = acceptance_id_for("run-1", 1, "commands", &binding, &coordinator);
+        assert_eq!(acceptance, acceptance_id_for("run-1", 1, "commands", &binding, &coordinator));
+        assert_ne!(acceptance, acceptance_id_for("run-1", 2, "commands", &binding, &coordinator));
+        assert_ne!(acceptance, acceptance_id_for("run-1", 1, "other", &binding, &coordinator));
     }
 }

@@ -5,6 +5,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod settle;
+pub use settle::*;
+
 pub use crate::api::orchestration::batch_read::{
     BatchItemView, BatchView, GraphItem, GraphLeaf, PreflightGate, RunItem, RunMinimal, TerminalItem,
     TerminalReadError, WorktreeSnapshot,
