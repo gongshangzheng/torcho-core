@@ -20,6 +20,15 @@
 :VERIFIER: intelligence
 :END:
 恢复决策用快照可测；无观测 active 被清理；验收证据只能由验收门写入。
+** Evidences
+*** [PARTIAL] 2026-12-29T09:50:00.000Z Code-only audit maps implemented guards vs remaining prompt-settlement and Missing-state gaps
+:PROPERTIES:
+:ID: bf1d91ad-b038-4e1d-8957-bb503902d23a
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:RECORDED_AT: 2026-12-29T09:50:00.000Z
+:END:
+Code-only audit (no Cargo run): ~core_store/mod.rs:459-564~ (forbidden, read-only) implements ~validate_runs()~ called by ~CoreStore::load~ (~core_store/mod.rs:2069~), failing closed with ~KIND_RECOVERY_REQUIRED~ on missing refs, identity aliasing, ~run.attempt > node.attempt~, duplicate live terminals, missing bound runs, and multiple bound runs per attempt. ~orchestration/run/recover.rs~ classifies snapshots into ~Intact~/~Orphaned~/~Unknown~/~Missing~/~Deferred~ and parks ~Unknown~ active runs in ~Waiting(NeedsAuthority)~. ~orchestration/run/verdict.rs~ keeps ~exit_proven~ / ~record_exit_fact~ separate from ~acceptance_passed~ / ~record_evidence~ / ~verification_blocker~. Open gaps left outside this code-only pass: (1) ~recover.rs:340-346~ sets ~Outcome::Missing~ while leaving ~NodeState::Active~, and ~runtime/tests_orchestration.rs:302-308~ currently asserts ~NodeState::Active~ for ~Outcome::Missing~; (2) ~batch_finish.rs:296-306~ and ~run/hooks.rs:183~ still emit ~NodeEvent::NormalTurnEnd~ unconditionally and ~fsms/prompt-settlement.mmd~ is not synthesized into ~core_sm/mod.rs~ (forbidden); (3) ~status.rs~ tracks ~turn_ended~ on terminal status updates, whereas ~executor_exited~ is not yet a separate typed orchestration event.
 * TODO Add restart and exit integration tests
 :PROPERTIES:
 :ID: rra00002-0000-4000-8000-000000000002
@@ -41,3 +50,12 @@
 对应 Scenario: Durable wait survives restart、Broken attempt fails closed、Executor exit is not completion、A stale criterion verdict cannot settle a current submission
 对照纯提示与绑定任务，检查等待期间结束、批量回传、重复终态、软中断和取消。合成全局 FSM 时确认普通回合结束不再无条件送验。
 对应 Scenario: A returned prompt settles without a file or read receipt、Waiting and interrupted turns cannot complete the head
+** Evidences
+*** [PARTIAL] 2026-12-29T09:50:00.000Z Added recovery integration test in orchestration_cli_convergence.rs (Cargo run pending)
+:PROPERTIES:
+:ID: 53c51689-81b2-48a0-9f1f-9d7a846a3e30
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:RECORDED_AT: 2026-12-29T09:50:00.000Z
+:END:
+Code-only edit (no Cargo run): added ~recovery_wait_broken_attempt_and_exit_without_acceptance~ to ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ covering durable ~paused_by_human~ wait surviving restart, corrupt attempt fail-closed (~has no bound run~ and ~has multiple bound runs~ with exact file bytes preserved), and zero-code terminal exit without acceptance returning ~evidence_not_recorded:~. Still open: stale criterion verdict scenario, pure-prompt settlement and waiting/interrupted turn scenarios (awaiting ~prompt-settlement.mmd~ synthesis into ~core_sm/mod.rs~), and running ~cargo test --locked -p herdr-core --test orchestration_cli_convergence recovery -- --test-threads=1~ plus ~tspec change validate run-recovery-acceptance-separation --strict --full~.

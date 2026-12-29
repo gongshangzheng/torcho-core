@@ -1281,3 +1281,119 @@ fn launch_observation_rejects_old_generation_wrong_label_and_preserves_timeout_a
     let _ = s.json(&["kill", "--force", &new_addr]);
 }
 
+#[test]
+fn recovery_wait_broken_attempt_and_exit_without_acceptance() {
+    use herdr_core::orchestration::core_store::{CORE_STATE_FILE, CoreStore, KIND_RECOVERY_REQUIRED};
+    use herdr_core::orchestration::run::verdict::{TerminalObservation, acceptance_passed, verification_blocker};
+    use herdr_core::terminals::{NewTerminal, Registry};
+
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "rra-recovery"},
+        "claim": {"scope": "proven", "files": ["rra.txt"], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 60'"}
+    }])
+    .to_string();
+    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-rra-recovery", "--items", &items]);
+    assert_eq!(
+        dispatched.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&dispatched.stdout),
+        String::from_utf8_lossy(&dispatched.stderr)
+    );
+    let dispatch_json: Value = serde_json::from_slice(&dispatched.stdout).expect("dispatch json");
+    let run_uuid = dispatch_json["items"][0]["run_uuid"].as_str().expect("run_uuid").to_string();
+    let terminal = dispatch_json["items"][0]["terminal"].as_str().expect("terminal").to_string();
+    let raw_state = read_state_file(&s, "orchestration/core-state.json").expect("core-state.json");
+    let state_json: Value = serde_json::from_slice(&raw_state).expect("parse core-state.json");
+    let node_uuid = state_json["runs"][&run_uuid]["node_uuid"].as_str().expect("node_uuid").to_string();
+
+    // Durable wait survives daemon restart with the same typed cause and owner.
+    let mut conn = s.connect();
+    let paused = conn.call(
+        1,
+        "node.pause",
+        json!({
+            "node_uuid": node_uuid,
+            "wait_owner": "human:owner-1",
+            "reason": "hold for operator check",
+            "coordinator_token": common::orchestration::COORDINATOR,
+        }),
+    );
+    assert_eq!(paused["result"]["node_state"], "waiting", "{paused}");
+    assert_eq!(paused["result"]["wait"]["wait_cause"], "paused_by_human", "{paused}");
+    assert_eq!(paused["result"]["wait"]["wait_owner"], "human:owner-1", "{paused}");
+    drop(conn);
+
+    assert!(s.hc(&["server", "stop"]).status.success());
+    let paused_bytes = read_state_file(&s, "orchestration/core-state.json").expect("persisted paused state");
+    start(&s);
+
+    let after_view = torcho_ok(&s, &["--json", "get", &run_uuid]);
+    assert_eq!(after_view["state"], "waiting", "{after_view}");
+    let mut conn = s.connect();
+    let repaused = conn.call(
+        2,
+        "node.pause",
+        json!({
+            "node_uuid": node_uuid,
+            "wait_owner": "human:owner-1",
+            "reason": "idempotent check",
+            "coordinator_token": common::orchestration::COORDINATOR,
+        }),
+    );
+    assert_eq!(repaused["result"]["node_state"], "waiting", "{repaused}");
+    assert_eq!(repaused["result"]["wait"]["wait_cause"], "paused_by_human", "{repaused}");
+    assert_eq!(repaused["result"]["wait"]["wait_owner"], "human:owner-1", "{repaused}");
+    drop(conn);
+    let _ = s.json(&["kill", "--force", &terminal]);
+    assert!(s.hc(&["server", "stop"]).status.success());
+
+    // Broken attempt references fail closed without rewriting core-state.json.
+    let base: Value = serde_json::from_slice(&paused_bytes).expect("parse paused core-state.json");
+
+    let mut missing = base.clone();
+    let next_attempt = missing["nodes"][&node_uuid]["attempt"].as_u64().expect("node attempt") + 1;
+    missing["nodes"][&node_uuid]["attempt"] = json!(next_attempt);
+    let missing_dir = s.root.join("broken-missing-attempt");
+    std::fs::create_dir_all(&missing_dir).expect("missing_dir");
+    let missing_bytes = serde_json::to_vec_pretty(&missing).expect("encode missing attempt");
+    std::fs::write(missing_dir.join(CORE_STATE_FILE), &missing_bytes).expect("write missing attempt");
+    let missing_err = CoreStore::load(&missing_dir).expect_err("missing bound run must fail closed");
+    assert_eq!(missing_err.kind, KIND_RECOVERY_REQUIRED, "{missing_err:?}");
+    assert!(missing_err.message.contains("has no bound run"), "{missing_err:?}");
+    assert_eq!(std::fs::read(missing_dir.join(CORE_STATE_FILE)).expect("read back"), missing_bytes);
+
+    let mut dup = base;
+    let mut dup_run = dup["runs"][&run_uuid].clone();
+    dup_run["run_id"] = json!("dup-run-id");
+    dup_run["terminal"] = Value::Null;
+    dup["runs"]["dup-run-id"] = dup_run;
+    let dup_dir = s.root.join("broken-duplicate-attempt");
+    std::fs::create_dir_all(&dup_dir).expect("dup_dir");
+    let dup_bytes = serde_json::to_vec_pretty(&dup).expect("encode dup attempt");
+    std::fs::write(dup_dir.join(CORE_STATE_FILE), &dup_bytes).expect("write dup attempt");
+    let dup_err = CoreStore::load(&dup_dir).expect_err("duplicate bound run must fail closed");
+    assert_eq!(dup_err.kind, KIND_RECOVERY_REQUIRED, "{dup_err:?}");
+    assert!(dup_err.message.contains("has multiple bound runs"), "{dup_err:?}");
+    assert_eq!(std::fs::read(dup_dir.join(CORE_STATE_FILE)).expect("read back"), dup_bytes);
+
+    // Zero-code executor exit without acceptance evidence cannot pass the verification gate.
+    let mut reg = Registry::default();
+    let term_id = reg
+        .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+        .expect("terminal creates");
+    reg.finish(term_id, Some(0), None, "exited", 2000);
+    let observed = TerminalObservation::from_terminal(&reg.terminals[&term_id]);
+    assert!(observed.exit_proven);
+    assert_eq!(observed.exit_code, Some(0));
+    assert!(!acceptance_passed(&[]));
+    let blocker = verification_blocker(&observed, &[]).expect("exit 0 without acceptance must block");
+    assert!(blocker.starts_with("evidence_not_recorded:"), "blocker={blocker}");
+}
+
