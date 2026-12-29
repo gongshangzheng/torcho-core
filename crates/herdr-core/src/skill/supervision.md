@@ -22,6 +22,11 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   and kill; responses include `node_uuid` and `agent_uuid`). An agent tracks
   role, work role, terminal, workspace, parent, and state (`ready`, `idle`,
   `active`, `failed`, `retired`).
+- Semantic handles use `<role>-<seq>` (for example `worker-1`) for agents and
+  `node-<seq>` (for example `node-1`) for nodes. Canonical UUID/32-hex IDs (for
+  example `0123456789abcdef0123456789abcdef`) remain accepted everywhere; handles
+  are scoped to the current core (`core-state.json` `format_version = 6` does
+  not auto-migrate older versions).
 - Groups are `hierarchical`, `claim_board`, or `best_of_n` (only state
   `active`). `claim_board` and `best_of_n` require `--acceptance-gate`, and
   claiming checks affinity and permission.
