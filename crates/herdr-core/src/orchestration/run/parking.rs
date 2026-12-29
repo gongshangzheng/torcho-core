@@ -273,6 +273,9 @@ mod tests {
         assert_eq!(table.run_park_cause(&waiting), Some(ParkCause::HolderLost));
         let wait = table.run_wait(&waiting).expect("wait");
         assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+        assert_eq!(wait.wait_owner, WaitOwner::Human("owner".into()));
+        assert_eq!(wait.return_point, "execute");
+        assert_eq!(wait.resume_state, ResumeState::Active);
         assert!(wait.wait_detail.contains("holder_lost"), "{}", wait.wait_detail);
         assert_eq!(parked_for_unknown_exit(&table, &waiting), Ok(true));
         assert_eq!(unknown_exit_cause(&table, &waiting), Ok(Some(ParkCause::HolderLost)));

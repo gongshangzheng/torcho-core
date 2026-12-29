@@ -315,6 +315,11 @@ mod tests {
         assert_eq!(observe_finish(&mut runs, &terminal, 3000).unwrap(), Finish::Waiting(ParkCause::HolderLost));
         assert_eq!(runs.run_state(runs.get(&run_id, 1).unwrap()), NodeState::Waiting);
         assert_eq!(runs.run_park_cause(runs.get(&run_id, 1).unwrap()), Some(ParkCause::HolderLost));
+        let wait = runs.run_wait(runs.get(&run_id, 1).unwrap()).expect("wait");
+        assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+        assert_eq!(wait.wait_owner, WaitOwner::Human("owner".into()));
+        assert_eq!(wait.return_point, "execute");
+        assert_eq!(wait.resume_state, ResumeState::Active);
     }
 
     #[test]
@@ -338,5 +343,10 @@ mod tests {
         let waiting = runs.get(&run_id, 1).unwrap();
         assert_eq!(runs.run_state(waiting), NodeState::Waiting);
         assert_eq!(runs.run_park_cause(waiting), Some(ParkCause::OrphanedObserved));
+        let wait = runs.run_wait(waiting).expect("wait");
+        assert_eq!(wait.wait_cause, WaitReason::OrphanedObserved);
+        assert_eq!(wait.wait_owner, WaitOwner::RecoveryOwner(RecoveryOwner::Parent));
+        assert_eq!(wait.return_point, "orphan_converge");
+        assert_eq!(wait.resume_state, ResumeState::Active);
     }
 }
