@@ -48,8 +48,12 @@ Isolated CLI and real-terminal tests show a stopped worker revived from a
 pending mention, a killed or tombstoned member refused, a failed revive
 recorded with unchanged state, and one nudge per wake.
 Code-only note (not verified): wired coordinator-gated ~--revive~ and
-~--nudge~ in ~swarm.monitor~ through ~deliver_one~ and the ordered writer,
-with additive result types and CLI rendering. Cargo not run; task remains TODO.
+~--nudge~ in ~swarm.monitor~ through ~deliver_targets~ (now shared with
+~deliver_one~) and the ordered writer, with additive result types and CLI
+rendering. Added CLI-level integration tests in ~orchestration_swarm.rs~ for
+revive from a pending mention, killed-member exclusion, failed revive keeping
+~stopped~ with a rate-limited retry, once-per-wake nudge, and role gating.
+Cargo not run; task remains TODO until serial verification.
 ** Evidences
 *** [PASS] 2026-12-28T18:00:24.740Z 89d1952a serial 160/160 and m0 13/13 green; revive/nudge delivery wired and unit-tested
 :PROPERTIES:
@@ -78,8 +82,13 @@ clearing cadence, alert cap, and failed delivery or commit not advancing the
 alert count.
 Code-only note (not verified): persisted ~monitor_cadence~ on ~Board~ with
 defaults 180000/600000/3 and validated ~--quiet-ms~, ~--repeat-ms~,
-~--max-alerts~; cadence advances only on explicit coordinator-gated calls.
-Cargo not run; task remains TODO.
+~--max-alerts~ at the API boundary. Cadence observes now commit their snapshot
+before returning; a failed alert commit restores the prior cadence and records
+~last_failure_ms~ without advancing ~alert_count~; a failed reminder post
+records ~last_failure_ms~. Added unit tests for policy validation, failure
+without alert increment, and revive planning, plus CLI integration tests for
+the alert cap, work clearing cadence, and invalid-policy rejections. Cargo not
+run; task remains TODO.
 ** Evidences
 *** [PASS] 2026-12-28T18:00:51.504Z 89d1952a serial 160/160 and m0 13/13 green; monitor cadence persisted and validated
 :PROPERTIES:
@@ -104,8 +113,12 @@ manual and regenerate the OpenRPC schema after the RPC change.
 ** Criteria
 Schema, skill, and strict ~tspec change validate~ checks pass.
 Code-only note (not verified): updated ~crates/herdr-core/src/skill/swarm.md~
-and CLI help/renderers; OpenRPC schema regeneration is still pending. Cargo
-and schema checks not run; task remains TODO.
+with revive rate limiting, revive result fields, ~last_failure_ms~, invalid
+policy rejection, and failure-not-advancing-alert-count semantics; CLI help
+and renderer tests cover the new monitor outcomes. The checked-in
+~schema/hc.openrpc.json~ already carries the revive, nudge, cadence, and
+policy fields, and ~tspec change validate~ passed in this wave. Cargo and
+schema regeneration were not run; task remains TODO.
 ** Evidences
 *** [PASS] 2026-12-28T18:01:11.496Z 89d1952a serial 160/160 and m0 13/13 green; swarm schema and manual synced
 :PROPERTIES:

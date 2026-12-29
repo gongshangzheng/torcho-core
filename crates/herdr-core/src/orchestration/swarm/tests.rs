@@ -453,6 +453,58 @@ fn monitor_cadence_defaults_quiet_repeat_and_alert_cap() {
 }
 
 #[test]
+fn monitor_policy_validation_rejects_zero_values() {
+    let quiet = MonitorPolicy { quiet_ms: 0, ..MonitorPolicy::default() };
+    assert_eq!(quiet.validate().unwrap_err().kind, "invalid_params");
+    let repeat = MonitorPolicy { repeat_ms: 0, ..MonitorPolicy::default() };
+    assert_eq!(repeat.validate().unwrap_err().kind, "invalid_params");
+    let alerts = MonitorPolicy { max_alerts: 0, ..MonitorPolicy::default() };
+    assert_eq!(alerts.validate().unwrap_err().kind, "invalid_params");
+    assert!(MonitorPolicy::default().validate().is_ok());
+    assert!(MonitorPolicy { quiet_ms: 1, repeat_ms: 1, max_alerts: 1 }.validate().is_ok());
+}
+
+#[test]
+fn cadence_failure_records_timestamp_without_advancing_alert_count() {
+    let mut table = Table::default();
+    ensure_board(&mut table, "b", 0);
+    join(&mut table, "b", "worker", Some("t1"), 1);
+    join(&mut table, "b", "writer", Some("t2"), 2);
+    table.set_state("b", "worker", MemberState::Waiting, 3).unwrap();
+    table.set_state("b", "writer", MemberState::Waiting, 4).unwrap();
+    post(&mut table, "b", "writer", "@worker stalled", 10);
+    let policy = MonitorPolicy::default();
+    let facts = inspect(table.board("b").unwrap(), 1_000, 300.0, &BTreeMap::new());
+    assert_eq!(facts.reason, StallReason::UnreadMention);
+    let (cadence, alert) = table.observe_monitor_cadence("b", &facts, &policy, 1_000).unwrap();
+    assert!(!alert);
+    assert_eq!(cadence.quiet_since_ms, Some(1_000));
+    let after_failure = table.record_monitor_failure("b", 1_500).unwrap();
+    assert_eq!(after_failure.last_failure_ms, Some(1_500));
+    assert_eq!(after_failure.alert_count, 0);
+    assert_eq!(after_failure.last_alert_ms, None);
+    assert_eq!(after_failure.quiet_since_ms, Some(1_000));
+}
+
+#[test]
+fn revive_plans_select_only_stopped_members_with_pending_mentions() {
+    let mut table = Table::default();
+    ensure_board(&mut table, "b", 0);
+    join(&mut table, "b", "writer", Some("t1"), 1);
+    join(&mut table, "b", "ready", Some("t2"), 2);
+    join(&mut table, "b", "killed", Some("t3"), 3);
+    join(&mut table, "b", "quiet", Some("t4"), 4);
+    table.set_state("b", "writer", MemberState::Stopped, 5).unwrap();
+    table.set_state("b", "killed", MemberState::Killed, 6).unwrap();
+    table.set_state("b", "quiet", MemberState::Stopped, 7).unwrap();
+    post(&mut table, "b", "ready", "@writer @killed @quiet resume", 10);
+    let plans = table.revive_plans("b", 100, cadence::DEFAULT_REVIVE_INTERVAL_MS).unwrap();
+    let names: Vec<&str> = plans.iter().map(|plan| plan.member.as_str()).collect();
+    assert_eq!(names, vec!["writer", "quiet"]);
+    assert!(plans.iter().all(|plan| plan.wake_seq == 1));
+}
+
+#[test]
 fn group_requires_owner_title_and_gates_metadata_updates() {
     let mut table = Table::default();
     assert_eq!(table.create_group("g1", &board_id("g1"), "   ", "Scope", None, 1).unwrap_err().kind, "invalid_params");

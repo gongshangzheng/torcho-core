@@ -23,7 +23,7 @@ pub(super) enum SwarmCmd {
     Post(SwarmPostParams),
     /// Wait on core change events for a matching message on a board.
     Wait(SwarmWaitParams),
-    /// One-shot stateless stall inspection; read-only unless --wake.
+    /// One-shot stall inspection; read-only unless --wake, --revive, --nudge, or --cadence.
     Monitor(SwarmMonitorParams),
 }
 
@@ -331,5 +331,19 @@ mod tests {
         assert!(text.contains("STALLED (unread_mention)"), "{text}");
         assert!(text.contains("waiting verifier · unread #2"), "{text}");
         assert!(text.contains("suggested target verifier"), "{text}");
+
+        let with_outcomes = json!({
+            "board_id": "team", "head_seq": 2, "active_count": 0, "reason": "unread_mention",
+            "stalled": true, "last_activity_ms": 10, "idle_for_seconds": 12.0, "idle_seconds": 300.0,
+            "waiting_members": [{"name": "verifier", "unread_seqs": [2]}],
+            "stopped_members": [], "suggested_target": "verifier",
+            "revives": [{"member": "verifier", "wake_seq": 2, "state_after": "working"}],
+            "turn_nudges": [{"member": "verifier", "wake_seq": 2}],
+            "cadence": {"quiet_since_ms": 100, "last_alert_ms": 500, "alert_count": 1},
+        });
+        let text = monitor_human(&with_outcomes);
+        assert!(text.contains("revived verifier from #2 → working"), "{text}");
+        assert!(text.contains("turn-end nudge verifier at #2"), "{text}");
+        assert!(text.contains("cadence quiet_since=100 last_alert=500 alerts=1"), "{text}");
     }
 }

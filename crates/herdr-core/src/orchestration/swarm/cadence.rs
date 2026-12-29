@@ -356,9 +356,21 @@ impl Table {
         Ok(next)
     }
 
-    pub fn record_monitor_failure(&mut self, board_id: &str, now_ms: u64) -> Result<(), RpcError> {
+    pub fn record_monitor_failure(&mut self, board_id: &str, now_ms: u64) -> Result<MonitorCadence, RpcError> {
         let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
         board.monitor_cadence.last_failure_ms = Some(now_ms);
+        let next = board.monitor_cadence.clone();
+        self.mark_dirty();
+        Ok(next)
+    }
+
+    pub fn restore_monitor_cadence(
+        &mut self,
+        board_id: &str,
+        cadence: &MonitorCadence,
+    ) -> Result<(), RpcError> {
+        let board = self.linked_board_mut(board_id)?.ok_or_else(|| group_not_found(board_id))?;
+        board.monitor_cadence = cadence.clone();
         self.mark_dirty();
         Ok(())
     }
