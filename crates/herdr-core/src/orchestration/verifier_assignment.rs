@@ -630,6 +630,7 @@ mod tests {
             run.run_id = "verify-run".into();
             run.node_uuid = "verify-node".into();
             run.agent_uuid = "verifier".into();
+            run.terminal = Some("t8".into());
             run.task = TaskRef::openspec("chg", "1.1");
             run.work_role = Some("verifier".into());
             run

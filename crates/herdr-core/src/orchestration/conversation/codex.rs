@@ -317,6 +317,7 @@ pub struct VerifiedSession {
 }
 
 /// A read result plus the source revision observed before and after reading.
+#[derive(Debug)]
 pub struct ThreadSnapshot {
     pub verified: VerifiedThread,
     pub items_revision: Option<Value>,
