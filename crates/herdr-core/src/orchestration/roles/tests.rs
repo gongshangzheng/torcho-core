@@ -523,6 +523,7 @@ fn a_later_attach_changes_nothing_in_the_record() {
     {
         let conn = std::sync::Arc::new(crate::wire::Conn::default());
         let request = crate::viewers::AttachRequest {
+            caller: None,
             observe: true,
             resize_notifications: false,
             size_control: false,
