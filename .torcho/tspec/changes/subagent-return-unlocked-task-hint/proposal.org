@@ -1,23 +1,26 @@
 #+TITLE: Subagent Return Unlocked-Task Hint
 
 * Why
-When a subagent dispatched by ~torcho-core~ finishes a task or reports back, the parent agent often needs to know whether downstream ~tspec~ leaf tasks became startable. Without a concise signal in the return notification, the parent either polls ~tspec task next~ after every return or misses newly unblocked work.
+When a subagent dispatched by ~torcho-core~ finishes a task or reports back, the parent agent needs to know whether startable ~tspec~ leaf tasks exist in that subagent's own Change. Without a concise signal in the return notification, the parent either polls ~tspec task next --change <change>~ after every return or misses ready work in that Change.
 
 * What Changes
-- Whenever a subagent dispatched by ~torcho-core~ completes a turn, finishes a run, or sends a return report via ~torcho send --parent~, ~torcho-core~ computes the newly unlocked startable task count ~N~ for the run's bound checkout by diffing ~tspec task next --json~ snapshots taken before execution (~B~) and at return time (~A~): ~N = |A \ B|~.
+- Whenever a subagent dispatched by ~torcho-core~ completes a turn, finishes a run, or sends a return report via ~torcho send --parent~, ~torcho-core~ computes ~N~ on the fly through a read-only lower-layer helper that runs ~tspec task next --change <change> --json~ against the run's bound checkout. No baseline is stored on ~Run~ or in memory, and ~core-state.json~ schema does not change.
+- ~N~ is scoped strictly to the reporting subagent's own bound ~OpenSpec~ Change (~record.task.change~). Cross-change tasks are excluded.
 - When ~N >= 1~, ~torcho-core~ appends one plain trailing line outside the escaped child body:
-  - ~1 task unlocked. Inspect: tspec task next~ (for ~N == 1~)
-  - ~{N} tasks unlocked. Inspect: tspec task next~ (for ~N >= 2~)
-- When ~N == 0~, when the bound checkout contains no ~tspec~ project, or when the baseline or completion query cannot produce a valid snapshot, the return notification stays byte-for-byte unchanged.
-- Existing ~tspec task next~ CLI is reused as the inspection command. No new CLI command, flag, or inline task dump is introduced.
+  - ~1 task unlocked. Inspect: tspec task next --change <change>~ (for ~N == 1~)
+  - ~{N} tasks unlocked. Inspect: tspec task next --change <change>~ (for ~N >= 2~)
+- When ~N == 0~, when the run has no bound ~OpenSpec~ Change (for example ~TaskSource::Direct~ or blank ~change~), when the bound checkout contains no ~tspec~ project, or when the query fails, the return notification stays byte-for-byte unchanged.
+- Existing ~tspec task next --change <change>~ CLI is reused as the inspection command. No new CLI command, flag, or inline task dump is introduced.
 - Boundary relative to ~subagent-auto-return-and-wait~: passive ~tspec~ task statistics remain excluded from ~MessageQueue~ ~steer~ messages. The hint is appended directly to the subagent completion or return notification itself.
 
 * Non-Goals
+- Storing baseline startable task snapshots on ~Run~ or in daemon memory.
+- Counting startable tasks across other Active Changes in the repository or reporting cross-change unlocks.
 - Dumping task IDs, slugs, titles, or dependency details inline in the return notification.
 - Inventing a new ~torcho~ or ~tspec~ subcommand for inspecting unlocked tasks.
 - Emitting unlocked-task hints as standalone ~MessageQueue~ ~steer~ facts or on live ~blocked~/~error~ stuck notes.
 - Treating an unlocked-task hint as verification evidence, completion proof, or authorization to start a task.
-- Modifying Rust source files or running Cargo builds in this specification change.
+- Modifying ~core-state.json~ schema, Rust source files, or running Cargo builds in this specification change.
 
 * Capabilities
 ** New Capabilities
@@ -25,14 +28,12 @@ When a subagent dispatched by ~torcho-core~ finishes a task or reports back, the
 
 * Impact
 - Planned implementation touches:
-  - ~crates/herdr-core/src/orchestration/graph.rs~ (expose planning-root check and add ~tspec task next --json~ query/parser + delta helper).
-  - ~crates/herdr-core/src/orchestration/run.rs~ (optional baseline snapshot storage on ~Run~ or companion store record).
+  - ~crates/herdr-core/src/orchestration/graph.rs~ (expose planning-root check and add read-only ~tspec task next --change <change> --json~ query/parser + 1-line hint formatter).
   - ~crates/herdr-core/src/notes.rs~ (async pre-fetch outside the ~State~ lock for ~Core::deliver_notes~ / ~Core::type_note~ and ~Job::NotesAfar~; append hint outside ~<hc>~ / ~[VERIFY]~ and reserve budget inside ~MAX_AFAR_NOTE_BYTES~).
   - ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ (append hint outside ~<torcho from="...">~ in ~run_send~ when ~--parent~ is used).
   - ~crates/herdr-core/src/orchestration/auto_return.rs~ (append hint outside ~<torcho id="...">~ when delivering verified auto-return envelopes).
-  - Dispatch/start paths that create a ~Run~ record (capture baseline snapshot ~B~ outside the ~State~ lock).
-- No FSM file is required because the change adds a read-only set-difference projection without introducing new entity states or transitions.
+- ~crates/herdr-core/src/orchestration/run.rs~ and ~core-state.json~ require zero schema or field changes.
+- No FSM file is required because the change adds a stateless read-only query projection without introducing new entity states or transitions.
 
 * Open Questions
-- Baseline persistence scope: decide before implementation whether to persist the baseline startable task set ~B~ directly on ~Run~ (so daemon restarts preserve delta accuracy) or keep it in memory (restarts omit the hint cleanly with zero schema change to ~Run~).
-- Multi-change scoping: this design queries ~tspec task next --json~ unscoped for the checkout so cross-change dependency unlocks are included under the single ~tspec task next~ command; confirm if any workflow requires restricting ~B~ and ~A~ to ~--change <Run.task.change>~.
+- None. Both design decisions were settled by the owner on 2026-12-29: compute on the fly with zero baseline storage or ~core-state.json~ schema change, and scope ~N~ strictly to the reporting subagent's own Change.

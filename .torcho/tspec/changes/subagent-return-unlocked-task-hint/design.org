@@ -1,11 +1,13 @@
 #+TITLE: Design: Subagent Return Unlocked-Task Hint
 
 * Context
-The owner directed that whenever a subagent dispatched by ~torcho-core~ reports back or completes, the return notification appends a single short line naming the count ~N~ of newly unlocked startable tasks and the existing ~tspec task next~ command to inspect them. The design enforces progressive disclosure (no inline task list), omits the line when ~N == 0~ or the checkout has no ~tspec~ project, and avoids fallback counts or silent error swallowing.
+The owner directed that whenever a subagent dispatched by ~torcho-core~ reports back or completes, the return notification appends a single short line naming the count ~N~ of unlocked startable tasks and the existing ~tspec task next~ command to inspect them. On 2026-12-29, the owner settled two design decisions:
+1. Do not store a baseline on ~Run~ or in memory; compute ~N~ on the fly via a read-only lower-layer helper at subagent return/completion time (zero ~core-state.json~ schema change).
+2. Scope ~N~ strictly to the reporting subagent's own bound ~OpenSpec~ Change; cross-change unlocks are excluded, and the hint is omitted when the subagent has no bound Change or ~N == 0~.
 
 This change complements ~subagent-auto-return-and-wait~. That change prohibits pushing ~tspec~ active-change or startable-leaf statistics into ~MessageQueue~ as standalone ~steer~ facts. Here, the hint attaches only to the subagent completion or return notification produced when a child finishes or reports back, leaving ~MessageQueue~ strictly for agent, worktree, role, and write-scope facts.
 
-No ~fsms/*.mmd~ file is authored. Computing ~unlocked = A \ B~ from two read-only ~tspec task next --json~ snapshots introduces no entity lifecycle, guard transition, retry loop, or waiting state.
+No ~fsms/*.mmd~ file is authored. Computing ~N~ on the fly from one read-only ~tspec task next --change <change> --json~ call introduces no entity lifecycle, guard transition, retry loop, or waiting state.
 
 * Existing Return-Notification Paths
 The table below maps every current subagent completion and return-report formatting path inspected in ~crates/herdr-core/src/~.
@@ -16,7 +18,7 @@ The table below maps every current subagent completion and return-report formatt
 | ~crates/herdr-core/src/notes.rs~ | ~Core::round_notes~ (lines 198-219) | ~<hc>{addr}{name} round {r} ended ({state}). Final: ...\n...\nRead: hc read {addr}</hc>~ | Called by ~Core::note_for~ | Receives hint via ~Core::note_for~ trailing line |
 | ~crates/herdr-core/src/notes.rs~ | ~pending_verify_header~ (lines 170-187) calling ~verify_state::header~ (~verify_state.rs~ lines 208-210) | ~[VERIFY] {handle} · {summary} · Ready for independent verifier.~ | Called by ~Core::note_for~ | Receives hint via ~Core::note_for~ trailing line when verify header is emitted for a settled/completed run |
 | ~crates/herdr-core/src/notes.rs~ | ~note~ (lines 125-156) | ~<hc>{addr}{name} exited ({how}). [Last lines:\n...\n]Read: hc read {addr}</hc>~ | Called by ~Core::note_for~; remote callers pass ~Some(remote::MAX_AFAR_NOTE_BYTES)~ (~4096~ bytes, ~crates/herdr-core/src/remote.rs~ line 712) | When ~max_bytes~ is ~Some(limit)~, reserve ~1 + hint.len()~ bytes from the front-trimmed ~last_lines~ budget before emitting so the trailing hint is never truncated |
-| ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ | ~run_send~ (lines 85-143) calling ~parent_return_text~ (lines 298-302) | ~<torcho from="{escaped_from}">{escaped_text}</torcho>~ | Async handler; ~parent_target~ checks binding under lock, then ~terminal::send~ runs outside lock | Fetch hint asynchronously outside ~core.lock()~ after ~parent_target~ resolves the bound ~Run~ checkout; append ~\n{hint}~ after ~</torcho>~ (outside escaped untrusted child text) |
+| ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ | ~run_send~ (lines 85-143) calling ~parent_return_text~ (lines 298-302) | ~<torcho from="{escaped_from}">{escaped_text}</torcho>~ | Async handler; ~parent_target~ checks binding under lock, then ~terminal::send~ runs outside lock | Fetch hint asynchronously outside ~core.lock()~ after ~parent_target~ resolves the bound ~Run~ checkout and ~record.task.change~; append ~\n{hint}~ after ~</torcho>~ (outside escaped untrusted child text) |
 | ~crates/herdr-core/src/orchestration/auto_return.rs~ | ~wrap_turn_result~ (lines 201-213) | ~<torcho id="{addr}"[ machine="{machine}"]>{escaped_body}</torcho>~ | Pure formatter | Keep ~wrap_turn_result~ escaping only the child body; callers delivering a completed turn envelope append ~\n{hint}~ after ~</torcho>~ via the shared pure hint formatter |
 | ~crates/herdr-core/src/orchestration/batch_finish.rs~ | ~observe_terminal_finish_with_secrets~ (lines 176-323), ~verify_node~ (lines 358-488) | Updates node/run state and emits ~stderr~ diagnostics (~core: ...~); emits no parent prose note today | ~verify_node~ is async and releases lock for acceptance commands | Out of scope for prose formatting until batch return notifications are wired; future caller reuses the same helper |
 | ~crates/herdr-core/src/orchestration/report.rs~ | ~persist_captured~ (lines 386-490), ~verify_one~ (lines 903-1094) | Persists settle report body and updates ~Run.report~ / ~Run.evidence~; emits no parent prose note | Async outside ~State~ lock | No change needed; ~notes.rs~ observes the run via ~Core::news~ (~runtime.rs:631~, ~viewers.rs:332~) |
@@ -26,16 +28,18 @@ Note on ~crates/herdr-core/src/cli/components/pi-result-extension.mjs~: line 39 
 Note on ~crates/herdr-core/src/orchestration/auto_return.rs::coalesce_count_facts~ (line 266): that function coalesces ~MessageQueue~ ~steer~ facts for agent/worktree counts and is intentionally not reused for ~tspec~ unlocked-task hints.
 
 * Architecture & Module Breakdown
-** 1. Planning-Root Detection and Checkout Resolution
-Reuse the existing checkout and planning-root helpers instead of adding a second detection rule:
+** 1. Bound Change and Planning-Root Resolution
+Reuse existing ~Run~ fields, checkout lookup, and planning-root helpers without changing ~core-state.json~:
+- Extract the bound Change from ~record.task~ (~crates/herdr-core/src/orchestration/run.rs~ lines 142-215): require ~record.task.source == TaskSource::OpenSpec~ and a non-blank ~record.task.change.trim()~. For ~TaskSource::Direct~ or blank ~change~, omit the hint immediately without spawning ~tspec~.
 - Resolve the run's checkout path with ~crate::orchestration::verify_state::bound_worktree(record, workspaces)~ (~crates/herdr-core/src/orchestration/verify_state.rs~ lines 212-219), which reads ~record.workspace_id~ from ~WorkspaceTable~ and falls back to ~record.chain.workspace_path~. If ~None~, omit the hint without spawning ~tspec~.
 - Expose a thin wrapper over ~resolve_planning_dir_with_override(checkout, override_dir)~ in ~crates/herdr-core/src/orchestration/graph.rs~ (lines 237-248), reusing ~TSPEC_DIR_ENV~ (line 26), ~DEFAULT_PLANNING_DIR~ (~".torcho/tspec"~, line 27), and ~FALLBACK_PLANNING_DIR~ (~"tspec"~, line 28).
 - When ~resolve_planning_dir_with_override~ returns ~None~, treat the checkout as a non-~tspec~ repository: do not spawn ~tspec~, log no error, and return ~None~ (zero change to the notification).
 
-** 2. Querying ~tspec task next --json~
-Add a focused read-only query helper in ~crates/herdr-core/src/orchestration/graph.rs~ backed by the existing async CLI seam:
-- Command: ~run_async_with_timeout(checkout, &["task", "next", "--json"], TSPEC_TIMEOUT).await~ (~graph.rs~ lines 269-272 and 211). This automatically acquires ~crate::orchestration::subprocess_permit()~ (~orchestration/mod.rs~ lines 61-63, ~ORCH_SUBPROCESS_LIMIT = 8~), applies ~apply_planning_dir_env~ (~graph.rs~ lines 251-256), and sets ~kill_on_drop(true)~.
-- Pure parser ~parse_startable_task_keys(run: &Run) -> Result<BTreeSet<String>, RpcError>~ accepts the live CLI JSON schema:
+** 2. On-the-Fly Query via ~tspec task next --change <change> --json~
+Add a read-only lower-layer helper in ~crates/herdr-core/src/orchestration/graph.rs~ backed by the existing async CLI seam:
+- Confirmed CLI syntax from ~tspec task next --help~: ~--change <slug,...>~ limits the query to the listed Changes (example: ~tspec task next --change fix-audio-sync --json~).
+- Command: ~run_async_with_timeout(checkout, &["task", "next", "--change", change, "--json"], TSPEC_TIMEOUT).await~ (~graph.rs~ lines 269-272 and 211). This acquires ~crate::orchestration::subprocess_permit()~ (~orchestration/mod.rs~ lines 61-63, ~ORCH_SUBPROCESS_LIMIT = 8~), applies ~apply_planning_dir_env~ (~graph.rs~ lines 251-256), and sets ~kill_on_drop(true)~.
+- Pure parser ~parse_change_startable_task_count(run: &Run, change: &str) -> Result<usize, RpcError>~ validates the live CLI JSON schema:
 #+BEGIN_SRC json
 {
   "groups": [
@@ -49,42 +53,39 @@ Add a focused read-only query helper in ~crates/herdr-core/src/orchestration/gra
   "root": { "path": "<abs-path>", "source": "nearest" }
 }
 #+END_SRC
-- Canonical task key: ~format!("{}/{}", group.change, item.task)~. Empty ~change~ or ~task~ values are treated as malformed JSON and rejected with ~KIND_UNREADABLE~. Missing ~groups~ field, non-zero exit status, spawn failure, or timeout are rejected with ~KIND_UNAVAILABLE~ / ~KIND_UNREADABLE~ naming ~run.command~ and the exit/parse reason.
-- Never parse Org files directly in Rust and never fall back to ~internal-readonly-graph~ or a guessed count.
+- When no startable tasks exist for ~change~, ~tspec task next --change <change> --json~ returns ~"groups": []~, yielding ~Ok(0)~.
+- Count only entries where ~group.change == change~ and ~item.task.trim()~ is non-empty. Cross-change groups are ignored (never counted into ~N~). Empty ~task~ identifiers, missing ~groups~ field, non-zero exit status, spawn failure, or timeout are rejected with ~KIND_UNAVAILABLE~ / ~KIND_UNREADABLE~ naming ~run.command~ and the exit or parse reason.
+- Never parse Org files directly in Rust, never fall back to ~internal-readonly-graph~, and never store a baseline on ~Run~ or in memory.
 
-** 3. Computing Newly Unlocked Count ~N~
-Using set difference over canonical task keys ensures that finishing one startable task while unlocking another produces ~N = 1~ rather than a net-zero count change:
-- Baseline snapshot ~B~: capture ~parse_startable_task_keys~ asynchronously outside the ~State~ lock when a ~Run~ is dispatched/started (only when ~bound_worktree~ and ~resolve_planning_dir_with_override~ return ~Some~). Associate ~B~ with the ~Run~ identity (~run_id~, ~attempt~).
-- Return-time snapshot ~A~: capture ~parse_startable_task_keys~ asynchronously outside the ~State~ lock when building a completion, round-end, verify, or ~--parent~ return notification.
-- Delta calculation (pure function ~unlocked_task_count(baseline: &BTreeSet<String>, current: &BTreeSet<String>) -> usize~):
-  - ~N = current.difference(baseline).count()~.
-- Error and missing-data rules:
-  - Non-~tspec~ checkout (~resolve_planning_dir_with_override == None~): omit hint silently, zero subprocesses spawned.
-  - Missing baseline ~B~ (for example, an in-flight run started before this feature existed or after an unpersisted restart): omit hint; never substitute ~current.len()~ for ~N~.
-  - Baseline or return-time ~tspec task next --json~ failure (when a ~tspec~ project exists): emit a ~stderr~ diagnostic matching existing ~core: ...~ format (for example, ~core: cannot query unlocked tspec tasks for {}: {}~), omit the hint line, and deliver the subagent return notification normally.
+** 3. Error and Missing-Data Handling
+- No bound ~OpenSpec~ Change (~TaskSource::Direct~ or blank ~change~): omit hint silently, zero subprocesses spawned.
+- Non-~tspec~ checkout (~resolve_planning_dir_with_override == None~): omit hint silently, zero subprocesses spawned.
+- Query failure (when a bound Change and ~tspec~ project both exist): emit a ~stderr~ diagnostic matching existing ~core: ...~ format (for example, ~core: cannot query unlocked tspec tasks for {} change {}: {}~), omit the hint line, and deliver the subagent return notification normally. Never fabricate ~N = 0~ or substitute a fallback count.
+- ~N == 0~: omit hint silently, zero bytes appended.
 
 ** 4. Exact 1-Line Agent-Facing Format
-Pure formatter ~format_unlocked_task_hint(unlocked_count: usize) -> Option<String>~:
-- ~0~ -> ~None~ (zero bytes appended, no extra newline).
-- ~1~ -> ~Some("1 task unlocked. Inspect: tspec task next".to_string())~.
-- ~n >= 2~ -> ~Some(format!("{n} tasks unlocked. Inspect: tspec task next"))~.
+Pure formatter ~format_unlocked_task_hint(change: &str, unlocked_count: usize) -> Option<String>~:
+- ~0~ or blank ~change~ -> ~None~ (zero bytes appended, no extra newline).
+- ~1~ -> ~Some(format!("1 task unlocked. Inspect: tspec task next --change {change}"))~.
+- ~n >= 2~ -> ~Some(format!("{n} tasks unlocked. Inspect: tspec task next --change {change}"))~.
 
 Placement rules:
 - Always a single line containing no embedded newline, no task slugs, no titles, and no list items.
+- Names ~N~ and the exact scoped inspection command ~tspec task next --change <change>~.
 - Always placed *outside* the escaped child envelope (~</torcho>~ or ~</hc>~) as a trailing ~\n{hint}~ line so trusted Core metadata stays distinct from untrusted child prose and existing XML-escaping tests stay unchanged.
 - In ~notes.rs~, ~Core::note_for~ receives ~unlocked_hint: Option<&str>~ computed before entering ~self.type_in~ (local parents) or before locking to send ~Job::NotesAfar~ (remote parents). Live ~blocked~ and ~error~ stuck notes pass ~None~.
 - For remote notes capped by ~remote::MAX_AFAR_NOTE_BYTES~ (~4096~ bytes), ~note_for~ subtracts ~1 + hint.len()~ from the ~last_lines~ budget before calling ~fit_tail_lines~, keeping the identity header, trailing diagnostic, ~Read:~ pointer, and unlocked-task hint intact.
 
 * Approach
-Three alternatives were evaluated:
-1. Calling ~tspec task next --json~ synchronously inside ~Core::note_for~: rejected because ~Core::type_note~ invokes ~note_for~ inside ~self.type_in~ while holding ~State~ lock; spawning a subprocess under the lock stalls the daemon.
-2. Comparing integer counts (~A.len().saturating_sub(B.len())~): rejected because starting task ~X~ while unlocking task ~Y~ yields ~A.len() == B.len()~ and hides ~Y~. Set difference ~A \ B~ reports the real newly startable delta.
-3. Appending the hint inside ~<torcho>...</torcho>~ or pushing it via ~MessageQueue~ ~steer~: rejected because ~<torcho>~ wraps untrusted escaped child text, and ~subagent-auto-return-and-wait~ explicitly excludes ~tspec~ task statistics from ~MessageQueue~ ~steer~.
+Settled decisions from the owner (2026-12-29):
+1. *On-the-fly query with zero baseline state*: persisting a baseline on ~Run~ or keeping one in memory was rejected to avoid ~core-state.json~ schema changes and stale/lost-on-restart baselines. A read-only lower-layer helper calls ~tspec task next --change <change> --json~ at return/completion time.
+2. *Single-Change scope*: querying all Active Changes across the repository was rejected to prevent unrelated Changes from creating noise in a subagent's return notification. Scoping with ~--change <change>~ keeps ~N~ and the inspection command focused solely on the reporting subagent's own Change.
+3. *Envelope placement*: appending the hint inside ~<torcho>...</torcho>~ or pushing it via ~MessageQueue~ ~steer~ was rejected because ~<torcho>~ wraps untrusted escaped child text, and ~subagent-auto-return-and-wait~ excludes ~tspec~ task statistics from ~MessageQueue~ ~steer~.
 
-The selected design isolates planning-root check, JSON parsing, delta calculation, and 1-line formatting as pure functions in ~crates/herdr-core/src/orchestration/graph.rs~ (testable without spawning processes), executes subprocess calls exclusively outside ~State~ lock via ~graph::run_async_with_timeout~, and attaches the trusted hint line outside the child envelope on all completion/return notification paths.
+The selected design isolates planning-root check, JSON parsing, Change-scoped counting, and 1-line formatting as pure functions in ~crates/herdr-core/src/orchestration/graph.rs~ (testable without spawning processes), executes subprocess calls exclusively outside ~State~ lock via ~graph::run_async_with_timeout~, and attaches the trusted hint line outside the child envelope on all completion/return notification paths.
 
 * Risks & Boundaries
-- *Stale snapshot if two children finish concurrently in the same checkout*: each child diffs against its own run-start baseline ~B~, so both can transiently report overlapping newly unlocked tasks until their baseline advances or the parent inspects ~tspec task next~. Advancing the shared parent baseline after emission can be considered if noisy in practice; no speculative deduplication cache is added initially.
+- *On-the-fly count reflects currently startable tasks in the Change*: without a stored baseline, ~N~ reports the current startable leaf count for the subagent's own Change at return time (excluding other Changes). If a parent wants full task details or dependencies, it runs the exact command in the hint (~tspec task next --change <change>~).
 - *Subprocess latency on return delivery*: bounded by ~TSPEC_TIMEOUT~ (~15s~) and ~ORCH_SUBPROCESS_LIMIT~ (~8~); consider a tighter per-hint timeout only if real measurements show delay.
 - *Non-blocking failure guarantee*: a broken ~tspec~ installation or invalid ~tasks.org~ never drops or delays delivery of the child's actual exit/return message beyond the bounded timeout, and always logs the exact failure to ~stderr~ rather than fabricating ~N = 0~.
-- *No state-machine impact*: existing ~core_sm~, ~subagent-auto-return.mmd~, and ~authority-wait-resume.mmd~ transitions remain unchanged.
+- *Zero schema and state-machine impact*: ~core-state.json~, ~Run~, ~core_sm~, ~subagent-auto-return.mmd~, and ~authority-wait-resume.mmd~ remain unchanged.
