@@ -364,7 +364,7 @@ fn node_attention_requirements_changed_and_resume_state_are_wired_through_api_an
             "2001",
         ],
     );
-    assert_eq!(rejected["error"]["data"]["kind"], "invalid_params", "{rejected}");
+    assert_eq!(rejected["error"]["kind"], "invalid_params", "{rejected}");
     assert!(
         rejected["error"]["message"].as_str().is_some_and(|message| message.contains("human wait_owner")),
         "{rejected}"

@@ -115,7 +115,7 @@ fn unlocked_task_hint_is_typed_outside_the_return_envelope_and_not_persisted() {
     let parent_text = text(&s, &parent);
     assert!(parent_text.contains("demo: "), "{parent_text}");
     assert!(hint_follows_close_tag(&parent_text, "</hc>"), "{parent_text}");
-    assert!(parent_text.contains("CHILD-FINAL"), "{parent_text}");
+    assert!(parent_text.contains("exited (exit 0)"), "{parent_text}");
 
     let core_state = read_core_state(&s);
     assert!(!core_state.contains("startable task"), "the hint is not a persistent fact: {core_state}");
@@ -136,7 +136,8 @@ fn unlocked_task_hint_is_typed_outside_run_send_parent_envelope() {
     common::touch(&s, "release-send");
 
     wait_until_for("run.send parent return reaches the parent", Duration::from_secs(30), || {
-        text(&s, &parent).contains("RETURN-VIA-SEND")
+        let text = text(&s, &parent);
+        text.contains("RETURN-VIA-SEND") && text.contains("startable task")
     });
     let parent_text = text(&s, &parent);
     assert!(parent_text.contains("<torcho from=\""), "{parent_text}");
@@ -163,7 +164,9 @@ fn unlocked_task_hint_query_failure_is_reported_on_stderr_without_dropping_the_r
             .contains("cannot query unlocked tspec tasks")
     });
     wait_until_for("child return survives the failed hint query", Duration::from_secs(20), || {
-        text(&s, &parent).contains("CHILD-FAILED")
+        let child = delegated["terminal"].as_str().expect("child terminal");
+        let parent_text = text(&s, &parent);
+        parent_text.contains(child) && parent_text.contains("exited (exit 0)")
     });
     let stderr = std::fs::read_to_string(s.root.join("core-stderr.log")).expect("stderr log");
     let parent_text = text(&s, &parent);
