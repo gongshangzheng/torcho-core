@@ -148,6 +148,15 @@ Audited 3b967dc9 against crates/herdr-core/src/api/orchestration/run.rs:145-258,
 :RECORDED_AT: 2026-12-29T10:24:20.000Z
 :END:
 Docs-only audit at 3350573f; no Cargo run. bfcf05fb landed the CLI must-open-new label (cli/orch.rs:820) and the independent-acceptance JSON assertion (tests/orchestration_retarget_item215.rs:466-501); its recorded serial verification was 39/39 (orchestration::retarget 9/9, cli::orch 19/19, tests/cli_docs 3/3, orchestration_retarget_item215 8/8 with 1 ignored real-Pi capture). 4e54cf11 removed context_full from proposal/design/spec/tasks. Current code implements deterministic read-over-git, score-desc, run_id-asc sorting (api/orchestration/run.rs:252-257), read-only recommendations, cross-repo/write-scope/independent-acceptance filtering, and idle filtering. Criteria remain PARTIAL because no test creates two idle candidates to assert higher-overlap-first or repeated-call ordering, and no integration test asserts non-idle exclusion or the human must-open-new label; 3b967dc9 stays DOING.
+*** [PARTIAL] 2026-12-29T10:39:38.000Z Added four unmocked retarget assertions; Cargo verification remains pending and 3b967dc9 stays DOING
+:PROPERTIES:
+:ID: 30c4ebaf-59a0-4d36-a6bb-6970e5fc1320
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 2a506d51926dd3c034383fa2801b98ddfa4edfd600f72facce4025fc6f2933d3
+:RECORDED_AT: 2026-12-29T10:39:38.000Z
+:END:
+Code-only test update; no Cargo run. Added unmocked integration assertions in crates/herdr-core/tests/orchestration_retarget_item215.rs: reuse_candidates_rank_two_idle_agents_stably_and_exclude_non_idle creates two idle agents with scores 2 and 1, asserts higher-overlap-first with matched_paths, repeats the call for stable ordering, and verifies an active third agent is excluded; recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_retarget now asserts human torcho ls output contains must open new (independent acceptance or blind review). No production code changed; Cargo verification remains pending, so 3b967dc9 stays DOING/PARTIAL and is not marked DONE.
 * TODO Verify retarget and ls end to end and update manuals and schema
 :PROPERTIES:
 :ID: cceebfc7-9e85-4d7d-9e5a-9f2797e2e974
