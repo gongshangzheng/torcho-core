@@ -90,10 +90,11 @@ pub enum NodeEvent {
     ExecutorLost,
     ClaimBoardClaim,
     HandoffRelease,
+    SettleLive,
 }
 
 impl NodeEvent {
-    pub const ALL: [NodeEvent; 14] = [
+    pub const ALL: [NodeEvent; 15] = [
         NodeEvent::DependenciesSatisfied,
         NodeEvent::Activate,
         NodeEvent::Block,
@@ -108,6 +109,7 @@ impl NodeEvent {
         NodeEvent::ExecutorLost,
         NodeEvent::ClaimBoardClaim,
         NodeEvent::HandoffRelease,
+        NodeEvent::SettleLive,
     ];
 
     pub fn name(self) -> &'static str {
@@ -126,6 +128,7 @@ impl NodeEvent {
             NodeEvent::ExecutorLost => "executor_lost",
             NodeEvent::ClaimBoardClaim => "claim_board_claim",
             NodeEvent::HandoffRelease => "handoff_release",
+            NodeEvent::SettleLive => "settle_live",
         }
     }
 }
@@ -453,6 +456,7 @@ pub struct NodeTransitionContext {
     pub cancel_outranks_resume: bool,
     pub wake: Option<WakeDraft>,
     pub deterministic_receipt: Option<String>,
+    pub settle_live_allowed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -542,6 +546,12 @@ pub fn transition_node(
             Ok(NodeTransition { next_state: NodeState::Ready, increment_attempt: true, ..stay(NodeState::Ready) })
         }
         (NodeState::Active, NodeEvent::HandoffRelease) => Ok(stay(NodeState::Ready)),
+        (NodeState::Active, NodeEvent::SettleLive) => {
+            if !ctx.settle_live_allowed {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            Ok(stay(NodeState::Completed))
+        }
         (NodeState::Ready, NodeEvent::ClaimBoardClaim) => {
             if !ctx.claim_board_valid {
                 return Err(invalid_transition("node", state.name(), event.name()));
@@ -729,16 +739,18 @@ pub enum AgentEvent {
     HeadEnded,
     Retire,
     RuntimeFailed,
+    SettleLive,
 }
 
 impl AgentEvent {
-    pub const ALL: [AgentEvent; 6] = [
+    pub const ALL: [AgentEvent; 7] = [
         AgentEvent::EnqueueNode,
         AgentEvent::RemoveQueuedNode,
         AgentEvent::DispatchStart,
         AgentEvent::HeadEnded,
         AgentEvent::Retire,
         AgentEvent::RuntimeFailed,
+        AgentEvent::SettleLive,
     ];
 
     pub fn name(self) -> &'static str {
@@ -749,6 +761,7 @@ impl AgentEvent {
             AgentEvent::HeadEnded => "head_ended",
             AgentEvent::Retire => "retire",
             AgentEvent::RuntimeFailed => "runtime_failed",
+            AgentEvent::SettleLive => "settle_live",
         }
     }
 }
@@ -819,6 +832,7 @@ pub struct AgentTransitionContext {
     pub queue_entry_token_matches: bool,
     pub removing_head: bool,
     pub worktree_exclusive_holder_matches: bool,
+    pub settle_live_allowed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -880,6 +894,12 @@ pub fn transition_agent(
                     "HeadEnded token does not match active head entry",
                     "ignore stale intent without changing Agent state",
                 ));
+            }
+            Ok(stay(AgentState::Idle))
+        }
+        (AgentState::Active, AgentEvent::SettleLive) => {
+            if !ctx.settle_live_allowed {
+                return Err(invalid_transition("agent", state.name(), event.name()));
             }
             Ok(stay(AgentState::Idle))
         }

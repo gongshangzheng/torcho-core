@@ -19,9 +19,11 @@ pub mod transition;
 pub mod verdict;
 
 pub use crate::orchestration::core_sm::ParkCause;
-use crate::orchestration::core_sm::{NodeEvent, NodeState};
+use crate::orchestration::authority::Principal;
+use crate::orchestration::core_sm::{AgentState, NodeEvent, NodeState};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Bounded history kept on each execution record.
 pub const HISTORY_LIMIT: usize = 32;
@@ -50,6 +52,20 @@ pub fn trim_rounds(rounds: &mut Vec<Round>) {
 
 pub const KIND_UNREADABLE: &str = "unavailable";
 pub const KIND_TERMINAL_BOUND: &str = "terminal_bound";
+pub const KIND_ACCEPTANCE_NOT_RECORDED: &str = "acceptance_not_recorded";
+pub const KIND_ACCEPTANCE_NOT_PASSED: &str = "acceptance_not_passed";
+pub const KIND_ACCEPTANCE_REJECTED: &str = "acceptance_rejected";
+pub const KIND_ACCEPTANCE_INTERRUPTED: &str = "acceptance_interrupted";
+pub const KIND_ACCEPTANCE_STALE: &str = "acceptance_stale";
+pub const KIND_ACCEPTANCE_IN_PROGRESS: &str = "acceptance_in_progress";
+pub const KIND_ACCEPTANCE_ALREADY_RECORDED: &str = "acceptance_already_recorded";
+pub const KIND_QUEUE_CONFLICT: &str = "queue_conflict";
+pub const KIND_RUN_NOT_ACTIVE: &str = "run_not_active";
+pub const KIND_NODE_NOT_ACTIVE: &str = "node_not_active";
+pub const KIND_AGENT_NOT_ACTIVE: &str = "agent_not_active";
+pub const KIND_ALREADY_SETTLED: &str = "already_settled";
+pub const KIND_TERMINAL_NOT_LIVE: &str = "terminal_not_live";
+pub const KIND_BINDING_MISMATCH: &str = "binding_mismatch";
 
 /// Whether an execution in `state` still claims its task key and write domain.
 pub fn holds_claim(state: NodeState) -> bool {
@@ -389,6 +405,322 @@ pub struct Handover {
     pub superseded_by_run_id: Option<String>,
 }
 
+fn require_non_blank(field: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Err(format!("{field} must not be blank"));
+    }
+    Ok(())
+}
+
+pub fn acceptance_command_digest(command: &str) -> String {
+    crate::orchestration::identity::hex_digest(command.as_bytes())
+}
+
+pub fn acceptance_commands_digest(commands: &[String]) -> String {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(commands.len() as u64).to_le_bytes());
+    for command in commands {
+        bytes.extend_from_slice(&(command.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(command.as_bytes());
+    }
+    crate::orchestration::identity::hex_digest(&bytes)
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AcceptancePhase {
+    Accepting,
+    Passed,
+    Rejected,
+    Interrupted,
+}
+
+impl AcceptancePhase {
+    pub fn is_terminal(self) -> bool {
+        self != AcceptancePhase::Accepting
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialKind {
+    CoordinatorToken,
+    RunCapability,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct VerifierIdentity {
+    pub principal: Principal,
+    pub credential_kind: CredentialKind,
+    pub grant_id: String,
+    pub identity_digest: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AcceptanceOutcomeRecord {
+    pub command_index: u32,
+    pub command_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub timed_out: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+    #[serde(default)]
+    pub could_not_run: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AttemptAcceptance {
+    pub acceptance_id: String,
+    pub run_uuid: String,
+    pub attempt: u32,
+    pub node_uuid: String,
+    pub verifier: VerifierIdentity,
+    pub phase: AcceptancePhase,
+    pub commands_digest: String,
+    pub command_count: u32,
+    #[serde(default)]
+    pub outcomes: Vec<AcceptanceOutcomeRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clean_before: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clean_after: Option<bool>,
+    pub binding_snapshot_digest: String,
+    pub started_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_ms: Option<u64>,
+}
+
+impl AttemptAcceptance {
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self.acceptance_id == other.acceptance_id
+            && self.run_uuid == other.run_uuid
+            && self.attempt == other.attempt
+            && self.node_uuid == other.node_uuid
+            && self.verifier == other.verifier
+            && self.commands_digest == other.commands_digest
+            && self.command_count == other.command_count
+            && self.binding_snapshot_digest == other.binding_snapshot_digest
+            && self.started_ms == other.started_ms
+    }
+
+    pub fn digest(&self) -> String {
+        let bytes = serde_json::to_vec(self).expect("attempt acceptance serializes");
+        crate::orchestration::identity::hex_digest(&bytes)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        for (field, value) in [
+            ("acceptance_id", self.acceptance_id.as_str()),
+            ("run_uuid", self.run_uuid.as_str()),
+            ("node_uuid", self.node_uuid.as_str()),
+            ("commands_digest", self.commands_digest.as_str()),
+            ("binding_snapshot_digest", self.binding_snapshot_digest.as_str()),
+            ("verifier.grant_id", self.verifier.grant_id.as_str()),
+            ("verifier.identity_digest", self.verifier.identity_digest.as_str()),
+        ] {
+            require_non_blank(field, value)?;
+        }
+        self.verifier.principal.validate().map_err(|error| error.message)?;
+        match (self.verifier.credential_kind, &self.verifier.principal) {
+            (CredentialKind::CoordinatorToken, Principal::Human(id)) if id == "coordinator" => {}
+            (CredentialKind::RunCapability, Principal::Agent(id)) if !id.trim().is_empty() => {}
+            _ => return Err("verifier identity does not match credential_kind".into()),
+        }
+        if let Some(head) = self.head_before.as_deref() {
+            require_non_blank("head_before", head)?;
+        }
+        if let Some(head) = self.head_after.as_deref() {
+            require_non_blank("head_after", head)?;
+        }
+        if let Some(finished) = self.finished_ms
+            && finished < self.started_ms
+        {
+            return Err("finished_ms precedes started_ms".into());
+        }
+        let mut seen = BTreeSet::new();
+        for outcome in &self.outcomes {
+            if outcome.command_index >= self.command_count {
+                return Err("outcome command_index exceeds command_count".into());
+            }
+            if !seen.insert(outcome.command_index) {
+                return Err("outcomes contain duplicate command_index".into());
+            }
+            require_non_blank("outcome.command_digest", &outcome.command_digest)?;
+            if outcome.could_not_run && (outcome.exit_code.is_some() || outcome.signal.is_some() || outcome.timed_out)
+            {
+                return Err("a command that could not run cannot carry exit, signal, or timeout facts".into());
+            }
+            if outcome.timed_out && outcome.exit_code.is_some() {
+                return Err("a timed-out command cannot carry an exit code".into());
+            }
+        }
+        match self.phase {
+            AcceptancePhase::Accepting => {
+                if self.command_count == 0 {
+                    return Err("accepting requires at least one command".into());
+                }
+                if !self.outcomes.is_empty()
+                    || self.failure_code.is_some()
+                    || self.finished_ms.is_some()
+                    || self.head_before.is_some()
+                    || self.head_after.is_some()
+                    || self.clean_before.is_some()
+                    || self.clean_after.is_some()
+                {
+                    return Err("accepting cannot carry terminal acceptance facts".into());
+                }
+            }
+            AcceptancePhase::Passed => {
+                if self.command_count == 0 {
+                    return Err("passed requires at least one command".into());
+                }
+                if self.outcomes.len() != self.command_count as usize {
+                    return Err("passed requires one outcome per command".into());
+                }
+                if self.failure_code.is_some() || self.finished_ms.is_none() {
+                    return Err("passed requires finished_ms and no failure_code".into());
+                }
+                let Some(head_before) = self.head_before.as_deref() else {
+                    return Err("passed requires head_before and head_after".into());
+                };
+                let Some(head_after) = self.head_after.as_deref() else {
+                    return Err("passed requires head_before and head_after".into());
+                };
+                if head_before != head_after {
+                    return Err("passed requires unchanged HEAD".into());
+                }
+                if self.clean_before != Some(true) || self.clean_after != Some(true) {
+                    return Err("passed requires a clean worktree before and after".into());
+                }
+                if self.outcomes.iter().any(|outcome| {
+                    outcome.exit_code != Some(0)
+                        || outcome.timed_out
+                        || outcome.signal.is_some()
+                        || outcome.could_not_run
+                }) {
+                    return Err("passed requires every command outcome to exit zero".into());
+                }
+            }
+            AcceptancePhase::Rejected => {
+                if self.failure_code.as_deref().is_none_or(|code| code.trim().is_empty()) {
+                    return Err("rejected requires failure_code".into());
+                }
+                if self.finished_ms.is_none() {
+                    return Err("rejected requires finished_ms".into());
+                }
+            }
+            AcceptancePhase::Interrupted => {
+                if self.failure_code.as_deref() != Some("interrupted") {
+                    return Err("interrupted requires failure_code interrupted".into());
+                }
+                if self.finished_ms.is_none() {
+                    return Err("interrupted requires finished_ms".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntityRevisions {
+    pub run: u64,
+    pub node: u64,
+    pub agent: u64,
+}
+
+pub fn settlement_id_for(
+    run_uuid: &str,
+    attempt: u32,
+    acceptance_id: &str,
+    before: &EntityRevisions,
+    terminal_address: &str,
+    workspace_generation: u64,
+) -> String {
+    let input = (run_uuid, attempt, acceptance_id, before, terminal_address, workspace_generation);
+    let bytes = serde_json::to_vec(&input).expect("settlement identity serializes");
+    crate::orchestration::identity::hex_digest(&bytes)
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SettlementRecord {
+    pub settlement_id: String,
+    pub run_uuid: String,
+    pub attempt: u32,
+    pub node_uuid: String,
+    pub agent_uuid: String,
+    pub acceptance_id: String,
+    pub acceptance_record_digest: String,
+    pub before: EntityRevisions,
+    pub after: EntityRevisions,
+    pub node_before: NodeState,
+    pub node_after: NodeState,
+    pub agent_before: AgentState,
+    pub agent_after: AgentState,
+    pub terminal_address: String,
+    pub workspace_id: String,
+    pub workspace_generation: u64,
+    pub session_digest: String,
+    pub binding_snapshot_digest: String,
+    pub settled_ms: u64,
+}
+
+impl SettlementRecord {
+    pub fn compute_id(&self) -> String {
+        settlement_id_for(
+            &self.run_uuid,
+            self.attempt,
+            &self.acceptance_id,
+            &self.before,
+            &self.terminal_address,
+            self.workspace_generation,
+        )
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        for (field, value) in [
+            ("settlement_id", self.settlement_id.as_str()),
+            ("run_uuid", self.run_uuid.as_str()),
+            ("node_uuid", self.node_uuid.as_str()),
+            ("agent_uuid", self.agent_uuid.as_str()),
+            ("acceptance_id", self.acceptance_id.as_str()),
+            ("acceptance_record_digest", self.acceptance_record_digest.as_str()),
+            ("terminal_address", self.terminal_address.as_str()),
+            ("workspace_id", self.workspace_id.as_str()),
+            ("session_digest", self.session_digest.as_str()),
+            ("binding_snapshot_digest", self.binding_snapshot_digest.as_str()),
+        ] {
+            require_non_blank(field, value)?;
+        }
+        if self.node_before != NodeState::Active || self.node_after != NodeState::Completed {
+            return Err("settlement node transition must be active -> completed".into());
+        }
+        if self.agent_before != AgentState::Active || self.agent_after != AgentState::Idle {
+            return Err("settlement agent transition must be active -> idle".into());
+        }
+        let run_after = self.before.run.checked_add(1).ok_or_else(|| "settlement run revision overflow".to_string())?;
+        let node_after =
+            self.before.node.checked_add(1).ok_or_else(|| "settlement node revision overflow".to_string())?;
+        let agent_after =
+            self.before.agent.checked_add(1).ok_or_else(|| "settlement agent revision overflow".to_string())?;
+        if self.after.run != run_after || self.after.node != node_after || self.after.agent != agent_after {
+            return Err("settlement revisions must each advance by exactly one".into());
+        }
+        if self.settlement_id != self.compute_id() {
+            return Err("settlement_id does not match the deterministic settlement identity".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     #[serde(rename = "run_uuid", alias = "run_id")]
@@ -396,6 +728,8 @@ pub struct Run {
     pub node_uuid: String,
     pub agent_uuid: String,
     pub attempt: u32,
+    #[serde(default)]
+    pub revision: u64,
     pub reclaim_policy: ReclaimPolicy,
     pub survival: Survival,
     pub role: String,
@@ -403,6 +737,12 @@ pub struct Run {
     pub work_role: Option<String>,
     pub task: TaskRef,
     pub acceptance: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_record: Option<AttemptAcceptance>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_attempts: Vec<AttemptAcceptance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settlement: Option<SettlementRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -505,6 +845,89 @@ impl Run {
     pub fn last_edge_was_a_skip(&self) -> bool {
         self.history.last().is_some_and(|edge| edge.skip)
     }
+
+    pub fn validate_settlement_state(&self) -> Result<(), String> {
+        if self.settlement.is_some() && self.acceptance_record.is_none() {
+            return Err("settlement requires a passed acceptance record".into());
+        }
+        if let Some(retained) = &self.retained_attempts {
+            for old in retained {
+                old.validate()?;
+                if old.attempt >= self.attempt || old.run_uuid != self.run_id || old.node_uuid != self.node_uuid {
+                    return Err("retained acceptance does not precede the current Run attempt".into());
+                }
+                if retained.iter().filter(|other| other.attempt == old.attempt).count() > 1 {
+                    return Err("retained acceptance contains duplicate attempts".into());
+                }
+            }
+        }
+        if let Some(acceptance) = &self.acceptance_record {
+            if acceptance.run_uuid != self.run_id
+                || acceptance.attempt != self.attempt
+                || acceptance.node_uuid != self.node_uuid
+            {
+                return Err("acceptance record identity does not match the Run".into());
+            }
+            if acceptance.command_count as usize != self.acceptance.len() {
+                return Err("acceptance record command_count does not match the Run acceptance set".into());
+            }
+            if acceptance.commands_digest != acceptance_commands_digest(&self.acceptance) {
+                return Err("acceptance record commands_digest does not match the Run acceptance set".into());
+            }
+            acceptance.validate()?;
+            for outcome in &acceptance.outcomes {
+                let Some(command) = self.acceptance.get(outcome.command_index as usize) else {
+                    return Err("acceptance outcome command_index is outside the Run acceptance set".into());
+                };
+                if outcome.command_digest != acceptance_command_digest(command) {
+                    return Err("acceptance outcome command_digest does not match the Run command".into());
+                }
+            }
+            if let Some(retained) = self.retained_attempts.last()
+                && retained.attempt >= acceptance.attempt
+            {
+                return Err("retained acceptance must precede the current acceptance attempt".into());
+            }
+        }
+        if let Some(settlement) = &self.settlement {
+            settlement.validate()?;
+            let Some(acceptance) = &self.acceptance_record else {
+                return Err("settlement requires a passed acceptance record".into());
+            };
+            if acceptance.phase != AcceptancePhase::Passed {
+                return Err("settlement requires a passed acceptance record".into());
+            }
+            if settlement.run_uuid != self.run_id
+                || settlement.attempt != self.attempt
+                || settlement.node_uuid != self.node_uuid
+                || settlement.agent_uuid != self.agent_uuid
+            {
+                return Err("settlement record identity does not match the Run".into());
+            }
+            if settlement.acceptance_id != acceptance.acceptance_id {
+                return Err("settlement acceptance_id does not match the acceptance record".into());
+            }
+            if settlement.acceptance_record_digest != acceptance.digest() {
+                return Err("settlement acceptance_record_digest does not match the acceptance record".into());
+            }
+            if settlement.binding_snapshot_digest != acceptance.binding_snapshot_digest {
+                return Err("settlement binding digest does not match the acceptance record".into());
+            }
+            if settlement.after.run != self.revision {
+                return Err("settled Run revision does not match settlement after.run".into());
+            }
+            if self.terminal.as_deref() != Some(settlement.terminal_address.as_str()) {
+                return Err("settlement terminal_address does not match the Run terminal".into());
+            }
+            if self.workspace_id.as_deref() != Some(settlement.workspace_id.as_str()) {
+                return Err("settlement workspace_id does not match the Run workspace".into());
+            }
+            if self.outcome != Some(Outcome::Completed) {
+                return Err("settled Run must record the completed outcome".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// In-memory execution table synchronized directly into `core-state.json` via `CoreStore`.
@@ -523,12 +946,16 @@ pub(crate) fn sample_record(_state: NodeState) -> Run {
         node_uuid: "node-0123456789abcdef01234567".into(),
         agent_uuid: "agent-0123456789abcdef01234567".into(),
         attempt: 1,
+        revision: 0,
         reclaim_policy: ReclaimPolicy::WhenDone,
         survival: Survival::EphemeralParent,
         role: "worker".into(),
         work_role: Some("executor".into()),
         task: TaskRef::openspec("torcho-core-state-machine-impl", "82d75a14"),
         acceptance: Vec::new(),
+        acceptance_record: None,
+        retained_attempts: Vec::new(),
+        settlement: None,
         machine: None,
         terminal: Some("t7".into()),
         workspace_id: Some("0123456789abcdef01234568".into()),

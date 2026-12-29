@@ -45,6 +45,7 @@ pub use handoff::{
     HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState, HandoffTargetInit, HandoffTargetSpec,
     HandoffTransaction,
 };
+pub use settle::{SettleLiveReceipt, SettleLiveTx};
 
 pub const CORE_STATE_FILE: &str = "core-state.json";
 pub const FORMAT_VERSION: u32 = 6;
@@ -381,13 +382,84 @@ impl CoreStore {
         &mut self,
         mut run: crate::orchestration::run::Run,
     ) -> Result<crate::orchestration::run::Run, RpcError> {
-        if let Some(existing) = self.state.runs.get(&run.run_id)
-            && existing.acceptance != run.acceptance
-        {
+        crate::orchestration::run::file::normalize_record(&mut run);
+        run.validate_settlement_state().map_err(|why| {
+            RpcError::new(
+                crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                format!("run {} has invalid settlement state: {why}", run.run_id),
+                "record only validated acceptance and settlement facts",
+            )
+        })?;
+        if let Some(existing) = self.state.runs.get(&run.run_id).cloned() {
+            if existing.acceptance != run.acceptance {
+                return Err(RpcError::new(
+                    crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                    format!("run {} acceptance is immutable", run.run_id),
+                    "record attempt evidence without rewriting the admitted acceptance command",
+                ));
+            }
+            match (&existing.acceptance_record, &run.acceptance_record) {
+                (None, _) => {}
+                (Some(left), Some(right)) if left == right => {}
+                (Some(left), Some(right))
+                    if left.phase == crate::orchestration::run::AcceptancePhase::Accepting
+                        && right.phase.is_terminal()
+                        && left.same_identity(right) => {}
+                (Some(left), Some(_)) if left.phase.is_terminal() => {
+                    return Err(RpcError::new(
+                        crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                        format!("run {} terminal acceptance record is immutable", run.run_id),
+                        "keep a terminal acceptance phase unchanged",
+                    ));
+                }
+                (Some(_), None) => {
+                    return Err(RpcError::new(
+                        crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                        format!("run {} acceptance record cannot be removed", run.run_id),
+                        "keep the attempt acceptance record intact",
+                    ));
+                }
+                _ => {
+                    return Err(RpcError::new(
+                        crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                        format!("run {} acceptance record is immutable", run.run_id),
+                        "keep the attempt acceptance identity and terminal phase unchanged",
+                    ));
+                }
+            }
+            if run.retained_attempts.len() < existing.retained_attempts.len()
+                || !run.retained_attempts.starts_with(&existing.retained_attempts)
+            {
+                return Err(RpcError::new(
+                    crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                    format!("run {} retained attempt history is append-only", run.run_id),
+                    "keep prior attempt acceptance records intact",
+                ));
+            }
+            if existing.settlement.is_some() {
+                let mut comparable = run.clone();
+                comparable.revision = existing.revision;
+                if comparable != existing {
+                    return Err(RpcError::new(
+                        crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                        format!("run {} is already settled", run.run_id),
+                        "settled Runs are immutable",
+                    ));
+                }
+                return Ok(existing);
+            }
+            if run.settlement.is_some() {
+                return Err(RpcError::new(
+                    crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                    format!("run {} settlement must be committed through tx_settle_live", run.run_id),
+                    "use the live settlement transaction",
+                ));
+            }
+        } else if run.settlement.is_some() {
             return Err(RpcError::new(
                 crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
-                format!("run {} acceptance is immutable", run.run_id),
-                "record attempt evidence without rewriting the admitted acceptance command",
+                format!("run {} settlement must be committed through tx_settle_live", run.run_id),
+                "use the live settlement transaction",
             ));
         }
         let terminal = run.terminal.clone();
@@ -412,7 +484,23 @@ impl CoreStore {
                 ));
             }
         }
-        crate::orchestration::run::file::normalize_record(&mut run);
+        if let Some(existing) = self.state.runs.get(&run.run_id) {
+            let mut comparable = run.clone();
+            comparable.revision = existing.revision;
+            if comparable == *existing {
+                run.revision = existing.revision;
+            } else {
+                run.revision = existing.revision.checked_add(1).ok_or_else(|| {
+                    RpcError::new(
+                        crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                        format!("run {} revision overflow", run.run_id),
+                        "inspect the run record before retrying",
+                    )
+                })?;
+            }
+        } else {
+            run.revision = 0;
+        }
         self.state.runs.insert(run.run_id.clone(), run.clone());
         Ok(run)
     }
@@ -435,6 +523,12 @@ impl CoreStore {
         }
         run.run_id = crate::platform::random_hex();
         run.attempt = node.attempt;
+        run.revision = 0;
+        if let Some(acceptance) = run.acceptance_record.take() {
+            run.retained_attempts.push(acceptance);
+        }
+        run.acceptance_record = None;
+        run.settlement = None;
         run.machine = None;
         run.terminal = None;
         run.bound_pid = None;
@@ -492,6 +586,24 @@ impl CoreStore {
                 return Err(RpcError::new(
                     KIND_RECOVERY_REQUIRED,
                     format!("{at} attempt {} exceeds node {} attempt {}", run.attempt, node.node_uuid, node.attempt),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            if let Err(why) = run.validate_settlement_state() {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} invalid settlement state: {why}"),
+                    "stop startup in recovery barrier and inspect core-state.json",
+                ));
+            }
+            if run.settlement.is_some() && node.state != NodeState::Completed {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!(
+                        "{at} has a settlement record but node {} is {}",
+                        node.node_uuid,
+                        node.state.name()
+                    ),
                     "stop startup in recovery barrier and inspect core-state.json",
                 ));
             }
@@ -558,6 +670,47 @@ impl CoreStore {
                     format!("node {} attempt {} has multiple bound runs", node.node_uuid, node.attempt),
                     "stop startup in recovery barrier and inspect core-state.json",
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_run_settlements(&self) -> Result<(), RpcError> {
+        for (key, run) in &self.state.runs {
+            let at = format!("run {key}");
+            if let Err(why) = run.validate_settlement_state() {
+                return Err(RpcError::new(
+                    KIND_RECOVERY_REQUIRED,
+                    format!("{at} invalid settlement state: {why}"),
+                    "inspect core-state.json before saving",
+                ));
+            }
+            if run.settlement.is_some() {
+                let Some(node) = self.state.nodes.get(&run.node_uuid) else {
+                    return Err(RpcError::new(
+                        KIND_RECOVERY_REQUIRED,
+                        format!("{at} references missing node {}", run.node_uuid),
+                        "inspect core-state.json before saving",
+                    ));
+                };
+                if node.state != NodeState::Completed {
+                    return Err(RpcError::new(
+                        KIND_RECOVERY_REQUIRED,
+                        format!(
+                            "{at} has a settlement record but node {} is {}",
+                            node.node_uuid,
+                            node.state.name()
+                        ),
+                        "inspect core-state.json before saving",
+                    ));
+                }
+                if !self.state.agents.contains_key(&run.agent_uuid) {
+                    return Err(RpcError::new(
+                        KIND_RECOVERY_REQUIRED,
+                        format!("{at} references missing agent {}", run.agent_uuid),
+                        "inspect core-state.json before saving",
+                    ));
+                }
             }
         }
         Ok(())
@@ -2080,6 +2233,7 @@ impl CoreStore {
     pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
         self.state.batches.check_integrity()?;
         self.validate_node_graph()?;
+        self.validate_run_settlements()?;
         self.validate_verifier_assignments()?;
         self.validate_human_attention()?;
         self.validate_sessions()?;
@@ -2364,6 +2518,7 @@ fn wake_id_for(node_uuid: &str, wait: &crate::orchestration::core_sm::NodeWaitIn
 
 mod node_graph;
 mod outbox;
+pub mod settle;
 mod transactions;
 
 pub use node_graph::{NodeGraphSlice, build_node_graph_slice};

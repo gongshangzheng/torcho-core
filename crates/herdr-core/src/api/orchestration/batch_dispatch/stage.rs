@@ -279,6 +279,7 @@ pub(super) fn stage_dispatch_run(
         node_uuid: node_uuid.to_string(),
         agent_uuid: agent_uuid.to_string(),
         attempt,
+        revision: 0,
         reclaim_policy: crate::orchestration::run::ReclaimPolicy::WhenDone,
         survival: crate::orchestration::run::Survival::EphemeralParent,
         role: if matches!(normalized_item.target, batch::BatchExecutionTarget::Cmd { .. }) {
@@ -289,6 +290,9 @@ pub(super) fn stage_dispatch_run(
         work_role: Some(work_role.name().into()),
         task: task_ref,
         acceptance: normalized_item.effective.accept.clone().map(|command| vec![command]).unwrap_or_default(),
+        acceptance_record: None,
+        retained_attempts: Vec::new(),
+        settlement: None,
         machine: None,
         terminal: None,
         workspace_id: worktree_uuid.map(str::to_string),

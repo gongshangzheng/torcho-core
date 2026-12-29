@@ -228,11 +228,17 @@ impl CoreStore {
                 "inspect the launch record before retrying",
             ));
         }
+        let terminal_changed = run.terminal.as_deref() != Some(terminal);
+        let parent_changed =
+            parent_terminal.is_some() && run.parent_terminal.as_deref() != parent_terminal;
         run.terminal = Some(terminal.to_string());
         if parent_terminal.is_some() {
             run.parent_terminal = parent_terminal.map(str::to_string);
         }
         run.updated_ms = now_ms;
+        if terminal_changed || parent_changed {
+            run.revision = run.revision.saturating_add(1);
+        }
         Ok(())
     }
 
@@ -340,6 +346,7 @@ impl CoreStore {
                             .find(|run| run.node_uuid == node_uuid && run.attempt == node.attempt)
                         {
                             run.terminal = reserved.clone();
+                            run.revision = run.revision.saturating_add(1);
                         }
                     }
                     node.revision = node.revision.saturating_add(1);
