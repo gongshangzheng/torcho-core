@@ -110,8 +110,8 @@ fn inspect_live_binding(core: &Core, st: &State, run: &Run, agent: &AgentRow) ->
     if terminal.address != address && terminal.address != local {
         return Err(binding_mismatch("terminal address no longer matches the run"));
     }
-    if run.bound_pid != Some(pid) || run.bound_started_ms != Some(program_started_ms) {
-        return Err(binding_mismatch("terminal pid or program start marker no longer matches the run"));
+    if run.bound_pid != Some(pid) || run.bound_started_ms != Some(terminal.created_ms) {
+        return Err(binding_mismatch("terminal pid or creation marker no longer matches the run"));
     }
     let Some(workspace_id) = run.workspace_id.as_deref().filter(|id| !id.trim().is_empty()) else {
         return Err(binding_mismatch("run has no workspace binding"));
