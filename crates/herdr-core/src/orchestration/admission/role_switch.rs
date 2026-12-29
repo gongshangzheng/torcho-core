@@ -96,6 +96,7 @@ pub struct RoleSwitchRequest<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleSwitchReceipt {
     pub revoked_grants: Vec<String>,
+    pub revoked_requests: Vec<String>,
     pub new_grant_id: String,
     pub derived_prompt: String,
     pub worktree_uuid_preserved: Option<String>,
@@ -167,11 +168,17 @@ pub fn switch_agent_role_atomic(
 
     let mut next_store = store.clone();
     let mut revoked_grants = Vec::new();
+    let mut revoked_requests = Vec::new();
     for old_id in target_grants {
         let outcome = next_store.revoke_grant(&old_id)?;
         for id in outcome.revoked_grants {
             if !revoked_grants.contains(&id) {
                 revoked_grants.push(id);
+            }
+        }
+        for req_id in outcome.revoked_requests {
+            if !revoked_requests.contains(&req_id) {
+                revoked_requests.push(req_id);
             }
         }
     }
@@ -184,6 +191,7 @@ pub fn switch_agent_role_atomic(
 
     Ok(RoleSwitchReceipt {
         revoked_grants,
+        revoked_requests,
         new_grant_id: req.new_grant_id.into(),
         derived_prompt,
         worktree_uuid_preserved: req.worktree_uuid.map(str::to_string),

@@ -1062,6 +1062,30 @@ mod authority_api_tests {
         assert_eq!(consumed.outcome, "allow");
         assert!(consumed.one_time_consumed);
 
+        let pending_before_switch = authority_evaluate_at(
+            &dir,
+            AuthorityEvaluateParams {
+                node_id: "n-3".into(),
+                return_point: "merge".into(),
+                requester: Principal::Agent("plan-1".into()),
+                action: "worktree:merge_remove".into(),
+                scope: "crates/herdr-core".into(),
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: "p-merge-pending".into(),
+                policy_revision: 1,
+                request_id: "req-pending-before-switch".into(),
+                request_expires_at_ms: 5_000,
+                parent_grant_id: Some("g-plan".into()),
+                now_ms: Some(1_250),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(pending_before_switch.outcome, "ask");
+
         let switched = authority_role_switch_at(
             &dir,
             AuthorityRoleSwitchParams {
@@ -1093,6 +1117,11 @@ mod authority_api_tests {
         assert_eq!(switched.worktree_uuid_preserved.as_deref(), Some("wt-42"));
         assert_eq!(switched.node_attempt_preserved, Some(3));
         assert!(switched.derived_prompt.contains("inline"));
+        let persisted_after_switch = crate::orchestration::persistence::load_authority(&dir).unwrap();
+        assert_eq!(
+            persisted_after_switch.pending_requests["req-pending-before-switch"].status,
+            crate::orchestration::authority::RequestStatus::Revoked
+        );
 
         let snap = authority_snapshot_at(
             &dir,

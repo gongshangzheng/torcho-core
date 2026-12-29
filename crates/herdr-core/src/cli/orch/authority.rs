@@ -244,6 +244,11 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
                     file.grants.insert(id.clone(), updated);
                 }
             }
+            for req_id in &receipt.revoked_requests {
+                if let Some(updated) = store.request(req_id).cloned() {
+                    file.pending_requests.insert(req_id.clone(), updated);
+                }
+            }
             if let Some(new_grant) = store.grant(&receipt.new_grant_id).cloned() {
                 file.grants.insert(receipt.new_grant_id.clone(), new_grant);
             }

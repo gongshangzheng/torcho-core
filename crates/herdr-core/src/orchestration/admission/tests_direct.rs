@@ -567,6 +567,21 @@ fn partial_scope_authority_isolates_allow_ask_and_deny_and_switches_roles_atomic
     assert_eq!(bad_switch.kind, KIND_ATTENUATION_VIOLATION);
     assert_eq!(store.grant("g-plan").unwrap().status, GrantStatus::Active);
 
+    let pending_req = crate::orchestration::authority::OneTimeGrantRequest::new(
+        "req-plan-pending",
+        plan.clone(),
+        "worktree:merge_remove",
+        "crates/herdr-core",
+        crate::orchestration::authority::AuthorityDomain::ProjectAuthority,
+        "params-pending",
+        1,
+        5_000,
+        Some(arch.clone()),
+        Some("g-plan".into()),
+    )
+    .unwrap();
+    store.submit_request(pending_req).unwrap();
+
     let receipt = switch_agent_role_atomic(
         &mut store,
         &RoleSwitchRequest {
@@ -587,6 +602,11 @@ fn partial_scope_authority_isolates_allow_ask_and_deny_and_switches_roles_atomic
     .unwrap();
     assert!(receipt.revoked_grants.contains(&"g-plan".into()));
     assert!(receipt.revoked_grants.contains(&"g-exec".into()));
+    assert_eq!(receipt.revoked_requests, vec!["req-plan-pending"]);
+    assert_eq!(
+        store.request("req-plan-pending").unwrap().status,
+        crate::orchestration::authority::RequestStatus::Revoked
+    );
     assert_eq!(store.grant("g-plan").unwrap().status, GrantStatus::Revoked);
     assert_eq!(store.grant("g-exec").unwrap().status, GrantStatus::Revoked);
     assert_eq!(store.grant("g-plan-verifier").unwrap().status, GrantStatus::Active);
