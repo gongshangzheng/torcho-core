@@ -98,6 +98,13 @@ pub fn evaluate_and_park(
                     )),
                 });
             };
+            if let Some(parent_id) = input.parent_grant_id
+                && !store.grant_is_effective(parent_id, input.now_ms)
+            {
+                return Ok(GateActionOutcome::Denied {
+                    error: permission_denied_error(format!("request parent grant {parent_id:?} is no longer active")),
+                });
+            }
             let req = OneTimeGrantRequest::new(
                 input.request_id,
                 input.requester.clone(),
@@ -549,5 +556,48 @@ mod tests {
             other => panic!("expected Denied after all adjudicators were revoked, got {other:?}"),
         }
         assert!(store.request("req-third").is_none());
+    }
+
+    #[test]
+    fn ask_with_revoked_parent_grant_is_denied_without_creating_request() {
+        let mut store = AuthorityStore::new();
+        for grant_id in ["g-plan-revoked", "g-plan-active"] {
+            store
+                .insert_root_grant(PermissionGrant {
+                    grant_id: grant_id.into(),
+                    parent_grant_id: None,
+                    issuer: Principal::Human("owner".into()),
+                    grantee: agent("plan-1"),
+                    domain: AuthorityDomain::ProjectAuthority,
+                    rules: vec![PermissionRule::new("worktree:merge_remove", "*", PermissionTier::Ask)],
+                    expires_at_ms: Some(10_000),
+                    budget_limit: Some(10),
+                    revocation_epoch: 0,
+                    one_time: false,
+                    consumed: false,
+                    status: GrantStatus::Active,
+                    bound_params_digest: None,
+                    preset: None,
+                    source: None,
+                    content_digest: None,
+                })
+                .unwrap();
+        }
+        store.insert_root_grant(root_allow_grant("g-arch", agent("arch-1"), "worktree:merge_remove")).unwrap();
+        store.revoke_grant("g-plan-revoked").unwrap();
+        let plan = agent("plan-1");
+        let outcome = evaluate_and_park(
+            &mut store,
+            &GateCheckInput {
+                parent_grant_id: Some("g-plan-revoked"),
+                ..ask_gate_input(&plan, "req-revoked-parent")
+            },
+        )
+        .unwrap();
+        match outcome {
+            GateActionOutcome::Denied { error } => assert_eq!(error.kind, KIND_PERMISSION_DENIED),
+            other => panic!("expected Denied for revoked parent_grant_id, got {other:?}"),
+        }
+        assert!(store.request("req-revoked-parent").is_none());
     }
 }

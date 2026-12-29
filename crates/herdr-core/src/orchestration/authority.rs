@@ -663,11 +663,10 @@ impl AuthorityStore {
             }
         }
 
-        let revoked_set: BTreeSet<&str> = revoked_grants.iter().map(String::as_str).collect();
         let mut revoked_requests = Vec::new();
         for req in self.pending_requests.values_mut() {
             if req.status == RequestStatus::Pending
-                && req.parent_grant_id.as_deref().is_some_and(|pid| revoked_set.contains(pid))
+                && req.parent_grant_id.as_deref().is_some_and(|pid| visited.contains(pid))
             {
                 req.status = RequestStatus::Revoked;
                 revoked_requests.push(req.request_id.clone());
@@ -825,6 +824,11 @@ impl AuthorityStore {
         }
         if approver == &req.requester {
             return Err(permission_denied_error("requester cannot self-approve a one-time grant"));
+        }
+        if let Some(parent_id) = req.parent_grant_id.as_deref()
+            && !self.grant_is_effective(parent_id, now_ms)
+        {
+            return Err(permission_denied_error(format!("request parent grant {parent_id:?} is no longer active")));
         }
         let Some(approver_grant) = self.grants.get(approver_grant_id) else {
             return Err(permission_denied_error(format!("approver grant {approver_grant_id:?} not found")));

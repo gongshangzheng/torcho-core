@@ -176,6 +176,15 @@ Code-only pass on 2026-12-28. authority_gate tests cover revocation cascading to
 :RECORDED_AT: 2026-12-28T18:10:05.091Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): authority_gate tests cover revocation cascading to requests and in-flight effects, queued and executing checks denied before action, unrelated work continuing, and revoked adjudicators rerouting or denying. Full Node lifecycle, API, and CLI enforcement before every action remains unproven.
+*** [PARTIAL] 2026-12-29T09:29:11.000Z Code-only revocation gap fixes across authority, authority_gate, and role switch persistence
+:PROPERTIES:
+:ID: b6b8d3bb-b8ed-47f2-9a46-cec7ca2536c0
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-29T09:29:11.000Z
+:END:
+Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Audited ~authority.rs~, ~run/authority_gate.rs~, ~admission/role_switch.rs~, ~api/orchestration/~, and ~cli/orch/authority.rs~. Fixed three revocation gaps outside forbidden files: (1) ~authority.rs::revoke_grant~ now sweeps pending requests anchored to any grant in ~visited~ instead of only newly flipped ~revoked_grants~; (2) ~authority.rs::approve_request~ and ~run/authority_gate.rs::evaluate_and_park~ now reject an ineffective ~parent_grant_id~ with ~permission_denied~; (3) ~admission/role_switch.rs::RoleSwitchReceipt~ now carries ~revoked_requests~ so ~api/orchestration/authority_role.rs::authority_role_switch_at~ and ~cli/orch/authority.rs~ (~AuthorityCmd::RoleSwitch~) persist revoked ~pending_requests~ to ~authority.json~. Added unmocked unit tests covering those paths. Forbidden-file boundary unchanged: ~core_store/mod.rs:1403-1505~ (~resume_paused_node~) and ~core_sm/mod.rs~ / ~run.rs~ do not link ~CoreStore~ node resumption to ~AuthorityStore~ revocation; ~require_coordinator(...)~ endpoints in ~core_sm_api.rs~, ~shared_scope.rs~, ~worktree_file.rs~, and ~handoff.rs~ check ~coordinator.token~ rather than ~AuthorityStore~ grants, while ~gate()~-protected RPCs reload ~authority.json~ and call ~check_effective_authority~ before acting.
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d

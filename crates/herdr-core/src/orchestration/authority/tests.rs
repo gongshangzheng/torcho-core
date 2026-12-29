@@ -319,6 +319,39 @@ fn cascade_revocation_invalidates_derived_one_time_grants_and_pending_requests()
 }
 
 #[test]
+fn approve_rejects_inactive_parent_grant_and_repeat_revoke_sweeps_pending_requests() {
+    let mut store = AuthorityStore::new();
+    store.insert_root_grant(architect_root("g-arch", agent("arch-1"))).unwrap();
+    store.issue_derived_grant(planner_child("g-arch", "g-plan", agent("arch-1"), agent("plan-1")), 1_000).unwrap();
+    store.revoke_grant("g-plan").unwrap();
+
+    let stale = OneTimeGrantRequest::new(
+        "req-stale",
+        agent("plan-1"),
+        "worktree:merge_remove",
+        "wt-3",
+        AuthorityDomain::ProjectAuthority,
+        "params-stale",
+        1,
+        5_000,
+        Some(agent("arch-1")),
+        Some("g-plan".into()),
+    )
+    .unwrap();
+    let digest = stale.request_digest.clone();
+    store.submit_request(stale).unwrap();
+
+    let err = store.approve_request("req-stale", &agent("arch-1"), "g-arch", &digest, "g-tmp-stale", 1_100).unwrap_err();
+    assert_eq!(err.kind, KIND_PERMISSION_DENIED);
+    assert!(store.grant("g-tmp-stale").is_none());
+
+    let sweep = store.revoke_grant("g-plan").unwrap();
+    assert!(sweep.revoked_grants.is_empty());
+    assert_eq!(sweep.revoked_requests, vec!["req-stale"]);
+    assert_eq!(store.request("req-stale").unwrap().status, RequestStatus::Revoked);
+}
+
+#[test]
 fn no_self_verification_and_read_only_snapshot() {
     let mut store = AuthorityStore::new();
     store.insert_root_grant(architect_root("g-arch", agent("arch-1"))).unwrap();
