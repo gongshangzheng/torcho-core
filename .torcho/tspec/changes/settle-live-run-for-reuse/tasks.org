@@ -35,7 +35,7 @@ Re-verified design.org, proposal.org, and all three delta specs (authorized-sett
 :RECORDER: final-verifier-31960d7c
 :END:
 Accepted by final-verifier-31960d7c after independent verification.
-* TODO Implement coordinator-only run.settle API and secret-safe audit
+* DONE Implement coordinator-only run.settle API and secret-safe audit
 :PROPERTIES:
 :ID: 6e7e750e-24a9-46be-b1fa-7463a04e4c43
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
@@ -66,6 +66,28 @@ API and state-machine tests cover every acceptance, refusal, persistence, and au
 :VERIFICATION_MODE: manual
 :END:
 Re-verified on HEAD 31960d7c (cargo check exit 0, --lib 1066 passed/0 failed/1 ignored, m0 13/13 x2). Unit tests in api/orchestration/settle.rs (7 async tests), orchestration/audit.rs (2 settle audit tests), and cli/orch/tests.rs (accept_and_settle_commands_parse_revision_and_attempt_flags) cover happy path, bad/ambiguous credentials, stale revisions, dirty/HEAD-changed/stale acceptance, binding mismatch, queue conflict, self-verification refusal, duplicate settlement and missing committed audit repair, redacted/deterministic/deduplicated audit, torn tail, and CLI parsing. Kept TODO because three API/audit criteria remain open: (1) acceptance audit repair on repeated run.accept is not implemented; (2) no test simulates audit append/fsync failure during refusal or live commit returning audit_unavailable; (3) no test simulates post-rename directory fsync failure returning commit_unknown.
+*** [PASS] 2026-12-29T15:35:31.636Z Independent PASS on 41801b51 (api::orchestration::settle 12/12, all 18 API/audit scenarios covered)
+:PROPERTIES:
+:ID: f48d8864-a84a-4b18-98cd-1daae672735a
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 9ca20a8bc1ee22067a9735fc4ee15d02e98e5b4a636c93bbba75556128a3db6b
+:RECORDED_AT: 2026-12-29T15:35:31.636Z
+:STAGE: independent
+:RECORDER: final-verifier-41801b51
+:VERIFICATION_MODE: manual
+:END:
+Re-verified frigatebird commit 41801b51 on origin/master (cargo test --locked -p herdr-core --lib api::orchestration::settle 12/12 passed; cli_docs 3/3; skill 25/25). Confirmed run_accept now checks acceptance_record before revision/lifecycle guards and repairs missing committed audit entries via audit.append_once when updated_ms and binding_snapshot_digest match (returning audit_unavailable on repair append failure, otherwise acceptance_in_progress/acceptance_already_recorded without rerunning commands or advancing revisions). Confirmed two unused check_acceptance_evidence bindings were removed at former settle.rs:1112 and 1205. All 18 API and audit coverage scenarios map to enabled tests across api/orchestration/settle.rs (including 5 new real-filesystem #[cfg(unix)] tests for refusal_audit_failure, accept_audit_failure, settle_audit_failure, accept_directory_sync_failure, and settle_directory_sync_failure), orchestration/core_store/settle.rs, orchestration/audit.rs, and orchestration/report/tests.rs; noted that the 5 new fault-injection tests are Unix-only attempt-1 tests and repeated run.accept repairs only the current record committed event (not an earlier lost accepting-phase event).
+*** [PASS] 2026-12-29T15:35:31.764Z Accepted by final-verifier-41801b51
+:PROPERTIES:
+:ID: d6f3ff12-558e-4f33-a4bb-f20623b845e2
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 9ca20a8bc1ee22067a9735fc4ee15d02e98e5b4a636c93bbba75556128a3db6b
+:RECORDED_AT: 2026-12-29T15:35:31.764Z
+:RECORDER: final-verifier-41801b51
+:END:
+Accepted by final-verifier-41801b51 after independent verification.
 * DONE Add guarded live-settle transition and acceptance evidence model
 :PROPERTIES:
 :ID: 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
@@ -113,7 +135,7 @@ Run a real isolated Core with a real temporary Git repository and a controllable
 The Slice 2 tests use an isolated Core and temporary Git repository for unit-level acceptance and settlement coverage, but they do not exercise a controllable live terminal process or the full 69-scenario rejection matrix. This task remains TODO; Cargo has not been run.
 ** Criteria
 Integration tests are reproducible under an isolated ~HC_SESSION~ with synthetic authorization data, cover all 69 scenarios named in the three coverage matrices, and do not count preset-state tests as live-transition evidence.
-* TODO Document schema, CLI, and lifecycle boundaries for explicit live settlement
+* DONE Document schema, CLI, and lifecycle boundaries for explicit live settlement
 :PROPERTIES:
 :ID: 4cf18892-119f-426a-af3c-f5976ace8e64
 :DEPENDS_ON: 6e7e750e-24a9-46be-b1fa-7463a04e4c43, 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
@@ -129,6 +151,29 @@ Documented ~torcho accept~ (~run.accept~) and ~torcho settle~ (~run.settle~) in 
 The manual remains under the skill limits (11,723 bytes, 182 lines). ~docs/commands.md~ is generated from ~hc~ help only and ~cli_docs~ asserts its exact bytes, so it has no torcho section to update. OpenRPC schema ~schema/hc.openrpc.json~ already contains ~run.accept~ and ~run.settle~ from 31960d7c; this slice changed no API or CLI shape and did not regenerate schema. Cargo under ~cargo-window-lock~: ~cargo test --locked -p herdr-core --test skill --test cli_docs -- --test-threads=1~ passed, with ~skill~ 25/25 and ~cli_docs~ 3/3. Task remains TODO pending independent verification.
 ** Criteria
 Generated schema, CLI help, supervision documentation, and contract tests describe the coordinator-only settle API and its refusal semantics without changing default dispatch or role permissions.
+** Evidences
+*** [PASS] 2026-12-29T15:35:32.731Z Independent PASS on 41801b51 (supervision.md, OpenRPC schema, cli_docs 3/3, skill 25/25)
+:PROPERTIES:
+:ID: 641462a7-3b8d-43f3-a86c-f96c7f5b5613
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 197d8c355d0ed558084167add77b9c28508404fc88d3d028eaec873afada2639
+:RECORDED_AT: 2026-12-29T15:35:32.731Z
+:STAGE: independent
+:RECORDER: final-verifier-41801b51
+:VERIFICATION_MODE: manual
+:END:
+Re-verified frigatebird commit 41801b51 on origin/master (cli_docs 3/3 passed, skill 25/25 passed; api::orchestration::settle 12/12 passed). crates/herdr-core/src/skill/supervision.md (182 lines, 11723 bytes) documents torcho accept (run.accept) and torcho settle (run.settle) with exact CLI flags matching crates/herdr-core/src/cli/orch/tests.rs, credential derivation, independent-verifier restriction, accepting/passed/rejected phases without Node movement, repeated-accept and duplicate-settlement audit repair, separate live-terminal and idle-Agent facts, typed refusals, audit_unavailable, commit_unknown, and unchanged default dispatch/reuse gates. schema/hc.openrpc.json already contains run.accept (line 16621) and run.settle (line 16915) from 31960d7c. docs/commands.md is generated hc-only help verified byte-exact by cli_docs 3/3 (zero torcho sections).
+*** [PASS] 2026-12-29T15:35:32.868Z Accepted by final-verifier-41801b51
+:PROPERTIES:
+:ID: 1255c404-e016-41ae-9c1a-ab4fa9eda607
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 197d8c355d0ed558084167add77b9c28508404fc88d3d028eaec873afada2639
+:RECORDED_AT: 2026-12-29T15:35:32.868Z
+:RECORDER: final-verifier-41801b51
+:END:
+Accepted by final-verifier-41801b51 after independent verification.
 * TODO Independent verifier review of live settlement design and evidence
 :PROPERTIES:
 :ID: 7642310a-36e9-44b4-b637-b23212f84bb2
