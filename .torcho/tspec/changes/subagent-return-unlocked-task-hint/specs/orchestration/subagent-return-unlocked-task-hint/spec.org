@@ -1,51 +1,51 @@
 #+TITLE: orchestration/subagent-return-unlocked-task-hint Specification
 
 * Purpose
-When a subagent dispatched by ~torcho-core~ completes or reports back, the return notification appends a single progressive-disclosure line naming the count ~N~ of newly unlocked startable ~tspec~ tasks and the existing ~tspec task next~ command to inspect them.
+When a subagent dispatched by ~torcho-core~ completes or reports back, the return notification appends a single progressive-disclosure line naming the count ~N~ of startable ~tspec~ tasks in that subagent's own Change and the existing ~tspec task next --change <change>~ command to inspect them.
 
 * ADDED Requirements
 
-** Requirement: Return notification computes newly unlocked task count from real startable deltas
-~torcho-core~ SHALL compute ~N~ for a run's bound checkout from the set difference ~A \ B~ of canonical ~"{change}/{task}"~ keys returned by ~tspec task next --json~, where ~B~ is captured at run start and ~A~ is queried asynchronously outside the ~State~ lock when building the return notification. ~torcho-core~ SHALL NOT derive ~N~ from total counts, integer subtraction, or Org prose, and SHALL NOT invoke ~tspec~ under the ~State~ lock.
+** Requirement: Return notification queries startable tasks on the fly for the subagent Change only
+~torcho-core~ SHALL compute ~N~ on the fly via a read-only lower-layer helper running ~tspec task next --change <change> --json~ outside the ~State~ lock for the subagent's own bound ~OpenSpec~ Change (~record.task.change~). ~torcho-core~ SHALL NOT store a baseline on ~Run~ or in memory, SHALL NOT modify ~core-state.json~ schema, and SHALL NOT count tasks from other Active Changes.
 
-*** Scenario: Completing a task unlocks one downstream task while another starts
-- *GIVEN* baseline snapshot ~B~ contains ~{"change-a/task-1"}~ and return-time snapshot ~A~ contains ~{"change-a/task-2"}~
-- *WHEN* ~torcho-core~ computes the unlocked-task delta for the returning subagent
-- *THEN* ~N~ equals ~1~ (derived from ~A \ B = {"change-a/task-2"}~), even though ~|A| == |B| == 1~.
+*** Scenario: Query counts only tasks belonging to the subagent Change
+- *GIVEN* a returning subagent is bound to ~change-a~ and the CLI JSON contains startable tasks under both ~change-a~ (2 tasks) and ~change-b~ (5 tasks)
+- *WHEN* ~torcho-core~ parses the response from ~tspec task next --change change-a --json~
+- *THEN* ~N~ equals ~2~ and tasks under ~change-b~ are excluded.
 
-*** Scenario: Cross-change unlock is counted under the same checkout
-- *GIVEN* baseline snapshot ~B~ contains ~{"change-a/task-1"}~ and return-time snapshot ~A~ contains ~{"change-a/task-1", "change-b/task-9"}~
-- *WHEN* ~torcho-core~ computes the unlocked-task delta for the checkout
-- *THEN* ~N~ equals ~1~ and the notification points to ~tspec task next~.
+*** Scenario: Direct or unbound run omits the hint without querying tspec
+- *GIVEN* a returning subagent has ~TaskSource::Direct~ or a blank ~record.task.change~
+- *WHEN* ~torcho-core~ prepares the return notification
+- *THEN* ~torcho-core~ does not spawn ~tspec~ and appends zero bytes.
 
-*** Scenario: Missing baseline omits the hint without falling back to total count
-- *GIVEN* a checkout has a ~tspec~ project and return-time snapshot ~A~ contains 3 startable tasks, while no valid baseline snapshot ~B~ exists for the run
-- *WHEN* ~torcho-core~ formats the return notification
-- *THEN* no unlocked-task hint line is appended and ~3~ is not reported as newly unlocked.
+*** Scenario: Zero core-state schema change
+- *GIVEN* a persisted ~Run~ record in ~core-state.json~
+- *WHEN* this feature is implemented
+- *THEN* no baseline field is added to ~Run~ or ~core-state.json~ and no in-memory baseline map is required.
 
 ** Requirement: Return notification appends one short progressive-disclosure hint when N is positive
-When ~N >= 1~, ~torcho-core~ SHALL append exactly one trailing line outside the escaped child body (~</hc>~ or ~</torcho>~) on subagent completion, round-end, pending verify header, and ~torcho send --parent~ return notifications. The line SHALL be ~1 task unlocked. Inspect: tspec task next~ for ~N == 1~ and ~{N} tasks unlocked. Inspect: tspec task next~ for ~N >= 2~. The notification SHALL NOT inline task IDs, slugs, titles, or task lists, and SHALL NOT introduce a new inspection command.
+When ~N >= 1~, ~torcho-core~ SHALL append one trailing line outside ~</hc>~ or ~</torcho>~ on completion, round-end, pending verify header, and ~torcho send --parent~ return notifications: ~<change>: 1 startable task — run: tspec task next --change <change>~ (~N == 1~) or ~<change>: {N} startable tasks — run: tspec task next --change <change>~ (~N >= 2~). It SHALL NOT inline task details or add a new command.
 
-*** Scenario: Single unlocked task appends singular one-line hint
-- *GIVEN* a returning subagent's delta yields ~N == 1~
+*** Scenario: Single startable task appends singular one-line hint
+- *GIVEN* a returning subagent bound to ~fix-audio-sync~ yields ~N == 1~
 - *WHEN* ~torcho-core~ builds a ~<torcho from="t12">...</torcho>~ or ~<hc>t12 exited (exit 0). Read: hc read t12</hc>~ return notification
-- *THEN* the final line outside the closing tag is exactly ~1 task unlocked. Inspect: tspec task next~ and no task ID, slug, or title is dumped inline.
+- *THEN* the final line outside the closing tag is exactly ~fix-audio-sync: 1 startable task — run: tspec task next --change fix-audio-sync~ and no task ID, slug, or title is dumped inline.
 
-*** Scenario: Multiple unlocked tasks append plural one-line hint
-- *GIVEN* a returning subagent's delta yields ~N == 3~
+*** Scenario: Multiple startable tasks append plural one-line hint
+- *GIVEN* a returning subagent bound to ~fix-audio-sync~ yields ~N == 3~
 - *WHEN* ~torcho-core~ builds the return notification
-- *THEN* the final line outside the closing tag is exactly ~3 tasks unlocked. Inspect: tspec task next~ and the child body XML escaping remains unchanged.
+- *THEN* the final line outside the closing tag is exactly ~fix-audio-sync: 3 startable tasks — run: tspec task next --change fix-audio-sync~ and the child body XML escaping remains unchanged.
 
 *** Scenario: Remote note size cap preserves the trailing hint
-- *GIVEN* a remote parent note is constrained to ~MAX_AFAR_NOTE_BYTES~ (~4096~ bytes) and ~N == 2~
+- *GIVEN* a remote parent note is constrained to ~MAX_AFAR_NOTE_BYTES~ (~4096~ bytes), bound to ~fix-audio-sync~, and ~N == 2~
 - *WHEN* ~torcho-core~ formats an exit note with long trailing lines
-- *THEN* ~fit_tail_lines~ trims earlier output lines to reserve room for ~\n2 tasks unlocked. Inspect: tspec task next~ so the hint is preserved intact within the byte cap.
+- *THEN* ~fit_tail_lines~ trims earlier output lines to reserve room for ~\nfix-audio-sync: 2 startable tasks — run: tspec task next --change fix-audio-sync~ so the hint is preserved intact within the byte cap.
 
-** Requirement: Zero change for zero delta, non-tspec checkouts, and live stuck notes
+** Requirement: Zero change for zero count, non-tspec checkouts, and live stuck notes
 When ~N == 0~, when the bound checkout has no ~tspec~ planning directory (per ~resolve_planning_dir_with_override~ checking ~TSPEC_DIR~, ~.torcho/tspec~, and ~tspec~), or when the notification reports a live ~blocked~ or ~error~ status, ~torcho-core~ SHALL append zero bytes and leave the return notification identical to existing output. In a non-~tspec~ checkout, ~torcho-core~ SHALL NOT spawn ~tspec~.
 
 *** Scenario: Zero unlocked tasks leaves the notification unchanged
-- *GIVEN* baseline ~B~ and return-time snapshot ~A~ yield ~A \ B == {}~ (~N == 0~)
+- *GIVEN* ~tspec task next --change fix-audio-sync --json~ returns ~"groups": []~ (~N == 0~)
 - *WHEN* ~torcho-core~ formats the return notification
 - *THEN* the output is byte-for-byte identical to the notification without the hint feature (no trailing newline or zero-count text).
 
@@ -60,17 +60,17 @@ When ~N == 0~, when the bound checkout has no ~tspec~ planning directory (per ~r
 - *THEN* no unlocked-task hint line is appended.
 
 ** Requirement: Query errors stay observable without blocking return delivery or fabricating counts
-When a checkout contains a ~tspec~ project and ~tspec task next --json~ fails (non-zero exit, missing binary, timeout, or invalid JSON lacking ~groups~ or non-empty ~change~/~task~ keys), ~torcho-core~ SHALL emit a ~stderr~ diagnostic naming the checkout and failure reason, SHALL omit the unlocked-task hint rather than fabricating ~0~ or a fallback count, and SHALL still deliver the subagent return notification.
+When a checkout contains a ~tspec~ project and a bound ~OpenSpec~ Change, and ~tspec task next --change <change> --json~ fails (non-zero exit, missing binary, timeout, or invalid JSON lacking ~groups~ or non-empty ~task~ keys), ~torcho-core~ SHALL emit a ~stderr~ diagnostic naming the checkout, Change, and failure reason, SHALL omit the unlocked-task hint rather than fabricating ~0~ or a fallback count, and SHALL still deliver the subagent return notification.
 
 *** Scenario: Malformed JSON or CLI failure does not swallow the error or drop the return message
-- *GIVEN* a checkout contains ~.torcho/tspec~ and ~tspec task next --json~ exits non-zero or returns malformed JSON
+- *GIVEN* a checkout contains ~.torcho/tspec~, the subagent is bound to ~fix-audio-sync~, and ~tspec task next --change fix-audio-sync --json~ exits non-zero or returns malformed JSON
 - *WHEN* a subagent completes and reports back
-- *THEN* ~torcho-core~ logs a diagnostic containing the checkout path and error detail to ~stderr~, omits the hint line, and delivers the subagent return notification normally.
+- *THEN* ~torcho-core~ logs a diagnostic containing the checkout path, Change slug, and error detail to ~stderr~, omits the hint line, and delivers the subagent return notification normally.
 
 ** Constraint: Hint stays outside MessageQueue steer facts
 ~torcho-core~ MUST NOT enqueue unlocked-task hints or ~tspec~ task statistics into ~MessageQueue~ as standalone ~steer~ passive facts, preserving the boundary established in ~subagent-auto-return-and-wait~.
 
 *** Scenario: Unlocked-task hint never creates a steer message
-- *GIVEN* a subagent completes with ~N == 2~ newly unlocked tasks
+- *GIVEN* a subagent completes with ~N == 2~ unlocked tasks in its bound Change
 - *WHEN* ~torcho-core~ delivers the return notification
 - *THEN* the hint appears only as the trailing line of that return notification and no separate ~MessageQueue~ ~steer~ item is created for ~tspec~ task counts.
