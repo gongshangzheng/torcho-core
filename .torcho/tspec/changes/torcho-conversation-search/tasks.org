@@ -145,6 +145,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 ** TODO 将普通 dispatch 与恢复接入 Codex app-server 线程绑定
 :PROPERTIES:
 :ID: 6c17f0dc-2c04-4c46-8b5c-3c8c2a0fa444
+:DEPENDS_ON: 5bcf18f6-29ec-4af5-a20a-43219f88c333
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/api/orchestration/delegate.rs,crates/herdr-core/src/api/orchestration/batch_dispatch.rs,crates/herdr-core/src/api/orchestration/handles.rs,crates/herdr-core/src/orchestration/role_adapters.rs
 :RESOURCES: shared-cargo
 :HANDLE: dispatch-codex-app-server
@@ -186,6 +187,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 ** TODO 实现可重建派生索引与来源版本校验
 :PROPERTIES:
 :ID: 8a61d5e2-9082-4aab-bb66-6ee1b2f9c666
+:DEPENDS_ON: 12a0b4bb-2d4d-4d86-8d9a-0db6a95a4b11, 3f56a8a0-9ef2-4b6d-8a8c-4d2a74fd7b22, 5bcf18f6-29ec-4af5-a20a-43219f88c333
 :FILES: crates/herdr-core/src/orchestration/conversation
 :RESOURCES: shared-cargo
 :HANDLE: 8a61d5e2-9082-4aab-bb66-6ee1b2f9c666
@@ -283,6 +285,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 ** TODO 建立真实 group 与 Codex 样例及 provider 支持矩阵验收
 :PROPERTIES:
 :ID: c3e7b2f1-4a09-4c8b-a1e2-7e6f9d5a2aaa
+:DEPENDS_ON: 12a0b4bb-2d4d-4d86-8d9a-0db6a95a4b11, 3f56a8a0-9ef2-4b6d-8a8c-4d2a74fd7b22, 5bcf18f6-29ec-4af5-a20a-43219f88c333, 9bf3e7a4-768c-44cc-a7db-7f34f1f8d777, a0b4f8c6-b8e1-4f6d-b6c1-4d1f2a9e0e88
 :FILES: crates/herdr-core/tests
 :RESOURCES: shared-cargo
 :HANDLE: group-codex-provider
@@ -316,6 +319,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 ** TODO 验证压缩、写入并行与索引重建的一致性
 :PROPERTIES:
 :ID: d4f8c3a2-5b1a-4d9c-b2f3-8f7a0e6b3bbb
+:DEPENDS_ON: 12a0b4bb-2d4d-4d86-8d9a-0db6a95a4b11, 3f56a8a0-9ef2-4b6d-8a8c-4d2a74fd7b22, 5bcf18f6-29ec-4af5-a20a-43219f88c333, 8a61d5e2-9082-4aab-bb66-6ee1b2f9c666, 9bf3e7a4-768c-44cc-a7db-7f34f1f8d777, a0b4f8c6-b8e1-4f6d-b6c1-4d1f2a9e0e88
 :FILES: crates/herdr-core/tests
 :RESOURCES: shared-cargo
 :HANDLE: d4f8c3a2-5b1a-4d9c-b2f3-8f7a0e6b3bbb
