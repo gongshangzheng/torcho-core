@@ -661,15 +661,45 @@ pub(in crate::api) async fn run_accept(core: Ctx<'_>, p: RunAcceptParams) -> Res
                 ),
             ));
         }
-        if let Err(err) = check_revisions(&run, &node, &agent, p.run_revision, p.node_revision, p.agent_revision) {
-            return Err(refuse(&audit, &mut ctx, err));
-        }
-        if let Err(err) = check_active_lifecycle(&node, &agent) {
-            return Err(refuse(&audit, &mut ctx, err));
-        }
         if let Some(record) = &run.acceptance_record {
             ctx.acceptance_id = record.acceptance_id.clone();
             ctx.acceptance_phase = acceptance_phase_label(record.phase).into();
+            let repairs_commit = matches!(
+                record.phase,
+                AcceptancePhase::Accepting | AcceptancePhase::Passed | AcceptancePhase::Rejected
+            );
+            if repairs_commit
+                && run.updated_ms == record.finished_ms.unwrap_or(record.started_ms)
+                && let Ok(binding) = inspect_live_binding(core.core, &st, &run, &agent)
+                && binding.binding_snapshot_digest == record.binding_snapshot_digest
+            {
+                let before =
+                    EntityRevisions { run: run.revision.saturating_sub(1), node: node.revision, agent: agent.revision };
+                let after = EntityRevisions { run: run.revision, node: node.revision, agent: agent.revision };
+                let event = acceptance_audit_event(
+                    "committed",
+                    "",
+                    record,
+                    &binding,
+                    before,
+                    after,
+                    record.finished_ms.unwrap_or(record.started_ms),
+                );
+                match audit.append_once(event) {
+                    Ok(_) => {}
+                    Err(err) if err.kind == "recovery_required" => return Err(err),
+                    Err(err) => {
+                        return Err(RpcError::new(
+                            KIND_AUDIT_UNAVAILABLE,
+                            format!(
+                                "run {} acceptance is recorded but the committed audit could not be repaired: {}",
+                                run.run_id, err.message
+                            ),
+                            "retry the same run.accept request to repair the acceptance audit entry",
+                        ));
+                    }
+                }
+            }
             let kind = if record.phase == AcceptancePhase::Accepting {
                 KIND_ACCEPTANCE_IN_PROGRESS
             } else {
@@ -689,6 +719,12 @@ pub(in crate::api) async fn run_accept(core: Ctx<'_>, p: RunAcceptParams) -> Res
                     "wait for the current acceptance or start a new attempt",
                 ),
             ));
+        }
+        if let Err(err) = check_revisions(&run, &node, &agent, p.run_revision, p.node_revision, p.agent_revision) {
+            return Err(refuse(&audit, &mut ctx, err));
+        }
+        if let Err(err) = check_active_lifecycle(&node, &agent) {
+            return Err(refuse(&audit, &mut ctx, err));
         }
         if run.acceptance.is_empty() {
             return Err(refuse(
@@ -1109,10 +1145,9 @@ pub(in crate::api) async fn run_settle(core: Ctx<'_>, p: RunSettleParams) -> Res
         ctx.head_before = acceptance.head_before.clone().unwrap_or_default();
         ctx.head_after = acceptance.head_after.clone().unwrap_or_default();
     }
-    let acceptance = match check_acceptance_evidence(&run, &node, &p.acceptance_id, None) {
-        Ok(acceptance) => acceptance.clone(),
-        Err(err) => return Err(refuse(&audit, &mut ctx, err)),
-    };
+    if let Err(err) = check_acceptance_evidence(&run, &node, &p.acceptance_id, None) {
+        return Err(refuse(&audit, &mut ctx, err));
+    }
     let binding = {
         let st = core.lock();
         match inspect_live_binding(core.core, &st, &run, &agent) {
@@ -1202,10 +1237,9 @@ pub(in crate::api) async fn run_settle(core: Ctx<'_>, p: RunSettleParams) -> Res
         if let Err(err) = check_active_lifecycle(&node, &agent) {
             return Err(refuse(&audit, &mut ctx, err));
         }
-        let acceptance = match check_acceptance_evidence(&run, &node, &p.acceptance_id, None) {
-            Ok(acceptance) => acceptance.clone(),
-            Err(err) => return Err(refuse(&audit, &mut ctx, err)),
-        };
+        if let Err(err) = check_acceptance_evidence(&run, &node, &p.acceptance_id, None) {
+            return Err(refuse(&audit, &mut ctx, err));
+        }
         let current_binding = match inspect_live_binding(core.core, &st, &run, &agent) {
             Ok(binding) => binding,
             Err(err) => return Err(refuse(&audit, &mut ctx, err)),
@@ -1498,6 +1532,23 @@ mod tests {
 
     fn audit_dir(h: &Harness) -> PathBuf {
         h.core.paths.state.join(crate::orchestration::DIR)
+    }
+
+    #[cfg(unix)]
+    fn chmod_dir(dir: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("set dir mode");
+    }
+
+    #[cfg(unix)]
+    fn block_audit_appends(h: &Harness) -> PathBuf {
+        use std::os::unix::fs::symlink;
+        let path = audit_dir(h).join(crate::orchestration::audit::SETTLE_AUDIT_FILE);
+        if std::fs::symlink_metadata(&path).is_ok() {
+            std::fs::remove_file(&path).expect("remove existing audit");
+        }
+        symlink(h.root.join("missing-audit-dir/settle-audit.jsonl"), &path).expect("dangling audit symlink");
+        path
     }
 
     #[tokio::test]
@@ -1822,6 +1873,192 @@ mod tests {
             let st = h.core.lock();
             assert!(st.orchestration.core.run_by_uuid(&h.run_id).expect("run").acceptance_record.is_none());
         }
+        drop(call);
+        drop(h.core);
+        let _ = std::fs::remove_dir_all(h.root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refusal_audit_failure_returns_audit_unavailable_and_same_request_repairs() {
+        let h = setup("refusal-audit-unavailable", vec!["true".into()]);
+        let call = call(&h.core);
+        let dir = audit_dir(&h);
+        let bad_token = "cd".repeat(32);
+        chmod_dir(&dir, 0o500);
+        let mut params = accept_params(&h, 0);
+        params.coordinator_token = Some(bad_token.clone());
+        let err = run_accept(&call, params).await.expect_err("audit unavailable");
+        assert_eq!(err.kind, KIND_AUDIT_UNAVAILABLE);
+        assert!(err.message.contains("role_denied"), "original refusal survives: {}", err.message);
+        {
+            let st = h.core.lock();
+            let run = st.orchestration.core.run_by_uuid(&h.run_id).expect("run");
+            assert_eq!(run.revision, 0);
+            assert!(run.acceptance_record.is_none());
+        }
+        chmod_dir(&dir, 0o755);
+        let mut params = accept_params(&h, 0);
+        params.coordinator_token = Some(bad_token.clone());
+        assert_eq!(run_accept(&call, params).await.expect_err("retry").kind, "role_denied");
+        let mut params = accept_params(&h, 0);
+        params.coordinator_token = Some(bad_token);
+        assert_eq!(run_accept(&call, params).await.expect_err("repeat").kind, "role_denied");
+        let audit = SettleAudit::new(&dir);
+        let events = audit.read().expect("audit");
+        assert_eq!(events.len(), 1, "the retried refusal appends once: {events:?}");
+        assert_eq!((events[0].operation.as_str(), events[0].outcome.as_str()), ("run.accept", "refused"));
+        assert_eq!(events[0].refusal_code, "role_denied");
+        drop(call);
+        drop(h.core);
+        let _ = std::fs::remove_dir_all(h.root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn accept_audit_failure_returns_audit_unavailable_and_repeated_accept_repairs() {
+        let h = setup("accept-audit-unavailable", vec!["true".into()]);
+        let call = call(&h.core);
+        let audit_path = block_audit_appends(&h);
+        let err = run_accept(&call, accept_params(&h, 0)).await.expect_err("audit unavailable");
+        assert_eq!(err.kind, KIND_AUDIT_UNAVAILABLE);
+        {
+            let st = h.core.lock();
+            let run = st.orchestration.core.run_by_uuid(&h.run_id).expect("run");
+            assert_eq!(run.revision, 2);
+            assert_eq!(run.acceptance_record.as_ref().expect("record").phase, AcceptancePhase::Passed);
+        }
+        let disk = CoreStore::load(&audit_dir(&h)).expect("disk state");
+        assert_eq!(
+            disk.run_by_uuid(&h.run_id).expect("run").acceptance_record.as_ref().expect("record").phase,
+            AcceptancePhase::Passed
+        );
+        std::fs::remove_file(&audit_path).expect("remove dangling symlink");
+        let audit = SettleAudit::new(&audit_dir(&h));
+        assert!(audit.read().expect("no audit yet").is_empty());
+        let repeated = run_accept(&call, accept_params(&h, 0)).await.expect_err("already recorded");
+        assert_eq!(repeated.kind, KIND_ACCEPTANCE_ALREADY_RECORDED);
+        let events = audit.read().expect("audit");
+        assert_eq!(events.len(), 2, "committed repair plus refusal: {events:?}");
+        let committed = events.iter().find(|event| event.outcome == "committed").expect("committed repair");
+        assert_eq!(committed.operation, "run.accept");
+        assert_eq!(committed.acceptance_phase, "passed");
+        assert_eq!((committed.run_before_revision, committed.run_after_revision), (1, 2));
+        assert_eq!(committed.refusal_code, "");
+        let refused = events.iter().find(|event| event.outcome == "refused").expect("refusal");
+        assert_eq!(refused.refusal_code, KIND_ACCEPTANCE_ALREADY_RECORDED);
+        assert_eq!((refused.run_before_revision, refused.run_after_revision), (2, 2));
+        let repeat = run_accept(&call, accept_params(&h, 2)).await.expect_err("repeat");
+        assert_eq!(repeat.kind, KIND_ACCEPTANCE_ALREADY_RECORDED);
+        assert_eq!(audit.read().expect("audit").len(), 2, "repair and refusal deduplicate");
+        {
+            let st = h.core.lock();
+            assert_eq!(st.orchestration.core.run_by_uuid(&h.run_id).expect("run").revision, 2);
+        }
+        drop(call);
+        drop(h.core);
+        let _ = std::fs::remove_dir_all(h.root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settle_audit_failure_returns_audit_unavailable_and_repeat_repairs() {
+        let h = setup("settle-audit-unavailable", vec!["true".into()]);
+        let call = call(&h.core);
+        let accepted = run_accept(&call, accept_params(&h, 0)).await.expect("accept");
+        let acceptance_id = accepted.acceptance.as_ref().expect("acceptance").acceptance_id.clone();
+        let audit_path = block_audit_appends(&h);
+        let err = run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("audit unavailable");
+        assert_eq!(err.kind, KIND_AUDIT_UNAVAILABLE);
+        {
+            let st = h.core.lock();
+            let run = st.orchestration.core.run_by_uuid(&h.run_id).expect("run");
+            assert_eq!(run.revision, 3);
+            assert_eq!(run.settlement.as_ref().expect("settlement").after.run, 3);
+            assert_eq!(st.orchestration.core.state().nodes[&h.node_id].state, NodeState::Completed);
+            assert_eq!(st.orchestration.core.state().agents[&h.agent_id].state, AgentState::Idle);
+        }
+        let disk = CoreStore::load(&audit_dir(&h)).expect("disk state");
+        assert_eq!(disk.run_by_uuid(&h.run_id).expect("run").settlement.as_ref().expect("settlement").after.run, 3);
+        let failed_repair =
+            run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("audit unavailable");
+        assert_eq!(failed_repair.kind, KIND_AUDIT_UNAVAILABLE);
+        std::fs::remove_file(&audit_path).expect("remove dangling symlink");
+        let audit = SettleAudit::new(&audit_dir(&h));
+        let repaired = run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("already settled");
+        assert_eq!(repaired.kind, KIND_ALREADY_SETTLED);
+        let events = audit.read().expect("audit");
+        assert_eq!(events.len(), 1, "one committed settlement event repaired: {events:?}");
+        assert_eq!((events[0].operation.as_str(), events[0].outcome.as_str()), ("run.settle", "committed"));
+        assert_eq!((events[0].run_before_revision, events[0].run_after_revision), (2, 3));
+        let again = run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("already settled");
+        assert_eq!(again.kind, KIND_ALREADY_SETTLED);
+        assert_eq!(audit.read().expect("audit").len(), 1);
+        drop(call);
+        drop(h.core);
+        let _ = std::fs::remove_dir_all(h.root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn accept_directory_sync_failure_returns_commit_unknown_and_audits_it() {
+        let h = setup("accept-commit-unknown", vec!["true".into()]);
+        let call = call(&h.core);
+        let dir = audit_dir(&h);
+        chmod_dir(&dir, 0o300);
+        let err = run_accept(&call, accept_params(&h, 0)).await.expect_err("commit unknown");
+        assert_eq!(err.kind, KIND_COMMIT_UNKNOWN);
+        chmod_dir(&dir, 0o755);
+        {
+            let st = h.core.lock();
+            let run = st.orchestration.core.run_by_uuid(&h.run_id).expect("run");
+            assert_eq!(run.revision, 1);
+            assert_eq!(run.acceptance_record.as_ref().expect("record").phase, AcceptancePhase::Accepting);
+        }
+        let disk = CoreStore::load(&dir).expect("disk state");
+        assert_eq!(
+            disk.run_by_uuid(&h.run_id).expect("run").acceptance_record.as_ref().expect("record").phase,
+            AcceptancePhase::Accepting
+        );
+        let audit = SettleAudit::new(&dir);
+        let events = audit.read().expect("audit");
+        assert_eq!(events.len(), 1, "commit_unknown audit: {events:?}");
+        assert_eq!((events[0].operation.as_str(), events[0].outcome.as_str()), ("run.accept", "commit_unknown"));
+        assert_eq!(events[0].acceptance_phase, "accepting");
+        assert_eq!((events[0].run_before_revision, events[0].run_after_revision), (0, 1));
+        drop(call);
+        drop(h.core);
+        let _ = std::fs::remove_dir_all(h.root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settle_directory_sync_failure_returns_commit_unknown_and_audits_it() {
+        let h = setup("settle-commit-unknown", vec!["true".into()]);
+        let call = call(&h.core);
+        let accepted = run_accept(&call, accept_params(&h, 0)).await.expect("accept");
+        let acceptance_id = accepted.acceptance.as_ref().expect("acceptance").acceptance_id.clone();
+        let dir = audit_dir(&h);
+        chmod_dir(&dir, 0o300);
+        let err = run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("commit unknown");
+        assert_eq!(err.kind, KIND_COMMIT_UNKNOWN);
+        chmod_dir(&dir, 0o755);
+        {
+            let st = h.core.lock();
+            let run = st.orchestration.core.run_by_uuid(&h.run_id).expect("run");
+            assert_eq!(run.revision, 3);
+            assert_eq!(run.settlement.as_ref().expect("settlement").after.run, 3);
+            assert_eq!(st.orchestration.core.state().nodes[&h.node_id].state, NodeState::Completed);
+            assert_eq!(st.orchestration.core.state().agents[&h.agent_id].state, AgentState::Idle);
+        }
+        let disk = CoreStore::load(&dir).expect("disk state");
+        assert_eq!(disk.run_by_uuid(&h.run_id).expect("run").settlement.as_ref().expect("settlement").after.run, 3);
+        let audit = SettleAudit::new(&dir);
+        let events = audit.read().expect("audit");
+        assert_eq!(events.len(), 3, "two acceptance events plus commit_unknown: {events:?}");
+        let unknown = events.iter().find(|event| event.outcome == "commit_unknown").expect("commit_unknown");
+        assert_eq!(unknown.operation, "run.settle");
+        assert_eq!((unknown.run_before_revision, unknown.run_after_revision), (2, 3));
         drop(call);
         drop(h.core);
         let _ = std::fs::remove_dir_all(h.root);

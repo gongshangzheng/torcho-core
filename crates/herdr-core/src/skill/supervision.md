@@ -105,6 +105,33 @@ belong to the program. Use `hc --skill` for ordinary terminals and
 - Report disposition is automatic at settle: non-empty trailing output is
   preserved, reliably empty is absent-confirmed, unreadable stays unknown.
   Final replies follow `Conclusion:` / `Evidence:` / `Uncovered:`.
+- `torcho accept <run_id> --run-revision <n> --node-revision <n>
+  --agent-revision <n> [--attempt <n>]` runs the frozen acceptance commands for
+  a live attempt (`run.accept`). Use a coordinator shell or an independent
+  verifier run terminal: identity comes only from the coordinator token or the
+  verifier capability, and a code writer or the attempt's own run cannot verify
+  itself. Acceptance commits `accepting`, runs commands outside the state lock,
+  then commits `passed` or `rejected`; it does not move the Node. Repeating
+  `run.accept` while a record exists returns `acceptance_in_progress` or
+  `acceptance_already_recorded` without rerunning commands or changing
+  revisions, and repairs a missing committed audit entry while the accepted
+  binding is unchanged.
+- `torcho settle <run_id> --run-revision <n> --node-revision <n>
+  --agent-revision <n> --acceptance-id <id> [--attempt <n>]` settles an accepted
+  live attempt (`run.settle`, coordinator token only): Node becomes `completed`,
+  Agent becomes `idle`, and the Run keeps its terminal and workspace binding.
+  The live terminal and the idle Agent remain separate facts. The attempt needs
+  a `passed` acceptance with matching commands digest, HEAD, clean worktree,
+  and live binding; otherwise it refuses with `acceptance_not_passed`,
+  `workspace_dirty`, `head_changed`, `binding_mismatch`, `terminal_not_live`,
+  `queue_conflict`, or another typed code. Repeating a settled request returns
+  `already_settled` and repairs a missing committed audit entry. Settlement
+  never auto-dispatches or weakens reuse gates.
+- `run.accept` and `run.settle` commit one synchronous snapshot;
+  `audit_unavailable` means state committed but `settle-audit.jsonl` did not,
+  and the same request may append the deterministic audit event;
+  `commit_unknown` means the snapshot was renamed but directory fsync failed,
+  so inspect `core-state.json` before retrying.
 - `torcho file read --worktree <uuid> <path> --caller <agent> [--offset <n>] [--limit <n>]`
   and `torcho file write --worktree <uuid> <path> --caller <agent>` (reads stdin
   bytes) route confined Worktree file I/O through `worktree.file_read` and
