@@ -198,7 +198,7 @@ Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check
 :RECORDER: final-verifier-1462102e
 :END:
 Accepted by final-verifier-1462102e after independent verification.
-* TODO Wire HumanPause and RequirementsChanged through API and CLI with typed owners
+* DONE Wire HumanPause and RequirementsChanged through API and CLI with typed owners
 :PROPERTIES:
 :ID: 979d7d88-5bcd-4e06-9fb9-90874fb5d3ff
 :DEPENDS_ON: 5ba8bd2a-ed58-44d2-9652-5aa6bb407897
@@ -230,3 +230,25 @@ Audited 53e2f59b on origin/master@d0673179. api/orchestration/core_sm_api.rs exp
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): api/orchestration/core_sm_api.rs exposes node.pause, node.requirements_changed, node.confirm_scope, node.record_release, and node.resume with cli/core_sm.rs verbs; core_store tests cover paused nodes surviving restart without auto-resume and malformed wait load recovery_required.
 NOTE (code-only 2026-12-29): Added node_attention_requirements_changed_and_resume_state_are_wired_through_api_and_cli in crates/herdr-core/tests/orchestration_core_sm_e2e.rs. It calls node.requirements_changed over RPC and torcho node requirements-changed over CLI, asserts Waiting(paused_by_human), resume_state active/ready/verifying, append-only PauseKind::RequirementsChanged records, duplicate suppression, human-owner rejection, and restart persistence through a real Core. No production code changed and no Cargo run; task 979d7d88 remains TODO. Cargo filter: cargo test --locked -p herdr-core --test orchestration_core_sm_e2e node_attention_requirements_changed_and_resume_state_are_wired_through_api_and_cli.
+*** [PASS] 2026-12-29T14:46:21.335Z Independent PASS on 31960d7c (orchestration_core_sm_e2e 1/1, --lib 1066/1066, m0 13/13)
+:PROPERTIES:
+:ID: 5d3064e7-8642-43c9-ba07-39e8d3ccbdde
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 11537e725103046ad8b25ff53710847e8f36ca28f2336d508ac0a53422106455
+:RECORDED_AT: 2026-12-29T14:46:21.335Z
+:STAGE: independent
+:RECORDER: final-verifier-31960d7c
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 31960d7c (parent a8002704; cargo check exit 0, --lib 1066 passed/0 failed/1 ignored, HC_UPDATE_SCHEMA=1 m0 13/13, m0 13/13, cli_docs 3/3, skill 25/25, orchestration_core_sm_e2e targeted 1/1). node_attention_requirements_changed_and_resume_state_are_wired_through_api_and_cli covers node.requirements_changed RPC and torcho --json node requirements-changed/pause CLI, Waiting(paused_by_human), resume_state active/ready/verifying, append-only PauseKind::RequirementsChanged records, duplicate suppression, non-human wait_owner invalid_params refusal, and real-Core stop/restart persistence without auto-resume. core_sm_api.rs parses wait_owner once at the boundary; core_store/tests_human_attention.rs covers typed_wait_fields_reject_invalid_shapes_and_parse_wire_owners_at_the_boundary, malformed_persisted_waits_fail_closed_on_load (recovery_required), and full_invalidation_cancels_and_preserves_evidence (Cancelled keeps evidence).
+*** [PASS] 2026-12-29T14:46:32.626Z Accepted by final-verifier-31960d7c
+:PROPERTIES:
+:ID: 2dedf19a-8d42-415a-8ca9-2a5b93ba442b
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 11537e725103046ad8b25ff53710847e8f36ca28f2336d508ac0a53422106455
+:RECORDED_AT: 2026-12-29T14:46:32.626Z
+:RECORDER: final-verifier-31960d7c
+:END:
+Accepted by final-verifier-31960d7c after independent verification.

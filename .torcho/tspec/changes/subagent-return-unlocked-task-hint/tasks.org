@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* DOING Unlocked-task hint implementation
+* DONE Unlocked-task hint implementation
 :PROPERTIES:
 :ID: d811801e-e341-4b6e-b4df-9aa825ba652a
 :HANDLE: unlocked-task-hint-implementation
@@ -60,7 +60,7 @@ Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check
 :END:
 Accepted by final-verifier-1462102e after independent verification.
 
-** TODO Wire on-the-fly hint attachment into return paths
+** DONE Wire on-the-fly hint attachment into return paths
 :PROPERTIES:
 :ID: 0b74ab45-cb80-4092-96b7-ee49c67d440c
 :HANDLE: wire-hint-into-return-paths
@@ -89,3 +89,25 @@ Run targeted ~herdr-core~ tests covering ~notes::tests~, ~api::orchestration::te
 :END:
 Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Wired async out-of-lock ~query_unlocked_task_hint_async~ pre-fetch and trailing-line placement outside ~</hc>~ / ~</torcho>~ in ~crates/herdr-core/src/notes.rs~ (~Core::type_note~, ~Job::NotesAfar~, ~Core::note_for~ with ~MAX_AFAR_NOTE_BYTES~ reservation and live-stuck omission), ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ (~run_send --parent~), and ~crates/herdr-core/src/orchestration/auto_return.rs~ (~wrap_turn_result_with_hint~). No ~MessageQueue~ ~steer~ items are emitted and ~core-state.json~ schema is unchanged. Added unit tests in ~notes::tests~, ~api::orchestration::terminal_io::tests~, and ~orchestration::auto_return::tests~. Serial Cargo filters: ~notes::tests~, ~api::orchestration::terminal_io::tests~, ~orchestration::auto_return::tests~.
 NOTE (code-only 2026-12-29): Added crates/herdr-core/tests/orchestration_unlocked_task_hint.rs with four real-Core and PTY tests. The completion-note case asserts the hint immediately follows the ~</hc>~ envelope, no hint or unlocked schema field appears in ~core-state.json~, and ~swarm.json~ has no ~steer~ message. The ~run.send --parent~ case invokes ~torcho~ from the bound child and asserts the hint immediately follows ~</torcho>~. The CLI-failure case replaces the isolated ~tspec~ executable only after the graph read and asserts ~stderr~ names the checkout, change, and failure detail while the child return still arrives without a hint. The blocked case asserts a live blocked child note omits the hint. Remote-note budget trimming remains covered by ~notes::tests::hint_target_skips_live_stuck_and_direct_runs_and_remote_cap_preserves_trailing_hint~. No production code changed and no Cargo run; task 0b74ab45 remains TODO. Cargo filter: ~cargo test --locked -p herdr-core --test orchestration_unlocked_task_hint~.
+**** [PASS] 2026-12-29T14:46:33.539Z Independent PASS on 31960d7c (orchestration_unlocked_task_hint 4/4, --lib 1066/1066)
+:PROPERTIES:
+:ID: 1c4d287f-f99f-42c2-8f6a-bfd86ae0e62a
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 0527d3b3c2d23d0d3eb72985f655a8c6dfddefe31e84953395a07de6a60afe88
+:RECORDED_AT: 2026-12-29T14:46:33.539Z
+:STAGE: independent
+:RECORDER: final-verifier-31960d7c
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 31960d7c (parent a8002704; cargo check exit 0, --lib 1066 passed/0 failed/1 ignored, orchestration_unlocked_task_hint 4/4). Four real-Core/PTY tests verify: hint immediately follows </hc> with zero core-state.json schema addition and zero swarm.json steer messages; hint immediately follows </torcho> on run.send --parent; failing tspec query logs checkout, change, and failure text to core-stderr.log while delivering child exit return without hint or persistence; live blocked child note omits the hint. Unit coverage in --lib covers notes::tests::hint_target_skips_live_stuck_and_direct_runs_and_remote_cap_preserves_trailing_hint, api::orchestration::terminal_io::tests::parent_return_wraps_and_escapes_untrusted_text_with_the_verified_child_address, and orchestration::auto_return::tests::turn_end_wraps_verified_address_and_rejects_unverified_placeholder (wrap_turn_result_with_hint).
+**** [PASS] 2026-12-29T14:46:33.661Z Accepted by final-verifier-31960d7c
+:PROPERTIES:
+:ID: 6ad4e2d4-9411-4dc5-8d2c-4750d4d4e9ca
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 0527d3b3c2d23d0d3eb72985f655a8c6dfddefe31e84953395a07de6a60afe88
+:RECORDED_AT: 2026-12-29T14:46:33.661Z
+:RECORDER: final-verifier-31960d7c
+:END:
+Accepted by final-verifier-31960d7c after independent verification.

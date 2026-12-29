@@ -179,13 +179,37 @@ Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check
 :RECORDER: final-verifier-1462102e
 :END:
 Accepted by final-verifier-1462102e after independent verification.
-* TODO Verify retarget and ls end to end and update manuals and schema
+* DONE Verify retarget and ls end to end and update manuals and schema
 :PROPERTIES:
 :ID: cceebfc7-9e85-4d7d-9e5a-9f2797e2e974
 :HANDLE: verify-retarget-and-ls-end-to-end-and-update-manuals-and-schema
 :DEPENDS_ON: b3fe8861-ea60-4296-b02f-b0bb0be5ef91, 3b967dc9-a169-4d46-a5ea-10f9588f5550
+:DRIVER: orca
 :END:
 补齐真实 git 仓库与 PTY 的端到端测试，覆盖空闲 subagent 再指派后新 Node 的 ~Verifying~ 验收与证据归属、旧节点记录保留、~ls~ 热信息与候选排序；更新 ~supervision.md~ 手册说明 ~--to~ 用法与必须新开场景，并在 API 变更后按约定重新生成 schema。
 ** Criteria
 集成测试在隔离 ~HC_SESSION~ 下通过并证明再指派不新建 worktree、终端或分支且验收证据归属新 Node；手册与 schema 与实现一致，~just check~ 涉及的文档与 schema 校验通过。
 NOTE (code-only 2026-12-29): Added explicit_retarget_verifying_evidence_stays_on_the_new_node_and_attempt in crates/herdr-core/tests/orchestration_retarget_item215.rs. It holds acceptance on a release file so attempt 2 is observed in ~Verifying~ before completion, asserts the new Node and Run attribution while the seed Node and Run remain unchanged in ~core-state.json~, then checks the completed evidence commit and the ~Verifying -> Completed~ history edge on the retargeted attempt. No production fix was needed: ~report::verify_one~ already records evidence against the retargeted Run/Node attempt. No Cargo run; task cceebfc7 remains TODO. Cargo filter: ~cargo test --locked -p herdr-core --test orchestration_retarget_item215 explicit_retarget_verifying_evidence_stays_on_the_new_node_and_attempt~.
+** Evidences
+*** [PASS] 2026-12-29T14:46:51.149Z Independent PASS on 31960d7c (orchestration_retarget_item215 targeted 1/1, schema/docs green)
+:PROPERTIES:
+:ID: 1acd03a6-85dc-4a5f-a2a6-e4707688016b
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: bf97afdc3b449577a2df5f4409db4dcc2b914ac20acbbb3e6d0f97ace66e69e8
+:RECORDED_AT: 2026-12-29T14:46:51.149Z
+:STAGE: independent
+:RECORDER: final-verifier-31960d7c
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 31960d7c (parent a8002704; cargo check exit 0, --lib 1066 passed/0 failed/1 ignored, HC_UPDATE_SCHEMA=1 m0 13/13, m0 13/13, cli_docs 3/3, skill 25/25, orchestration_retarget_item215 targeted 1/1). explicit_retarget_verifying_evidence_stays_on_the_new_node_and_attempt holds acceptance on a release file, observes attempt 2 in Verifying on the new Node with evidence.recorded=false while SEED_NODE and SEED_RUN stay unchanged, then verifies completed state, evidence.commit == HEAD, Verifying -> Completed verification_passed edge, and intact seed Node/Run. Prior tests in orchestration_retarget_item215.rs verify no new worktree/terminal/branch on retarget and ls hot-info/candidate ranking. crates/herdr-core/src/skill/supervision.md documents --to, --independent-acceptance, torcho ls recommendation flags, and must-open-new scenarios; schema/hc.openrpc.json is regenerated and m0 green. Full just check (clippy/fmt/deny/Windows cross-check) was not run in this docs/tspec-only pass.
+*** [PASS] 2026-12-29T14:46:51.276Z Accepted by final-verifier-31960d7c
+:PROPERTIES:
+:ID: 83963a34-4637-4cbf-88fd-e71913d2bce1
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: bf97afdc3b449577a2df5f4409db4dcc2b914ac20acbbb3e6d0f97ace66e69e8
+:RECORDED_AT: 2026-12-29T14:46:51.276Z
+:RECORDER: final-verifier-31960d7c
+:END:
+Accepted by final-verifier-31960d7c after independent verification.

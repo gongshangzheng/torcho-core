@@ -3,7 +3,7 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Define attempt acceptance evidence and live-settle contract
+* DONE Define attempt acceptance evidence and live-settle contract
 :PROPERTIES:
 :ID: 2b4c4b9a-916c-4006-912f-dbb15ee73733
 :HANDLE: define-attempt-acceptance-evidence-and-live-settle-contract
@@ -12,6 +12,29 @@
 Document the immutable attempt-scoped acceptance record, the credential-to-principal mapping, the Run revision contract, the dedicated live guard, rejection codes, and the redacted audit event without changing runtime behavior.
 ** Criteria
 The accepted and rejected contracts are unambiguous against the scenarios listed under “Contract and state-machine coverage”, including verifier identity, phase requirements, revision conflicts, queue handling, audit retry, and v4 load refusal.
+** Evidences
+*** [PASS] 2026-12-29T14:46:52.197Z Independent PASS on 31960d7c (contract/design/delta specs complete and strict-valid)
+:PROPERTIES:
+:ID: 25fb808f-a325-432a-82d1-99e788e5218c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 275191733933261625d51746fb7753290e5c858501dce285ceac55ff0bca6af5
+:RECORDED_AT: 2026-12-29T14:46:52.197Z
+:STAGE: independent
+:RECORDER: final-verifier-31960d7c
+:VERIFICATION_MODE: manual
+:END:
+Re-verified design.org, proposal.org, and all three delta specs (authorized-settle 51 scenarios, run-lifecycle 12 scenarios, subagent-retarget 6 scenarios = 69 total) on HEAD 31960d7c; tspec change validate --all --strict --no-cache passed 68/68 with zero issues. Contract unambiguously defines credential-to-principal mapping (coordinator.token -> Human("coordinator"), run_capability+run_generation -> Agent(verifier_run_uuid)), AttemptAcceptance phase table and recovery rules, Run/Node/Agent CAS revision contract, queue handling, 29 typed refusal codes, settle-audit.jsonl format/order/retry/torn-tail rules, and legacy format load refusal. Naming drift noted: design.org references format_version = 4 and CoreStore::commit_settlement, whereas current master uses format_version = 6 (supervision.md) and CoreStore::save_settlement (core_store/settle.rs:337).
+*** [PASS] 2026-12-29T14:46:52.319Z Accepted by final-verifier-31960d7c
+:PROPERTIES:
+:ID: f2d7af7c-c93c-431f-80b0-3af68bc8d741
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 275191733933261625d51746fb7753290e5c858501dce285ceac55ff0bca6af5
+:RECORDED_AT: 2026-12-29T14:46:52.319Z
+:RECORDER: final-verifier-31960d7c
+:END:
+Accepted by final-verifier-31960d7c after independent verification.
 * TODO Implement coordinator-only run.settle API and secret-safe audit
 :PROPERTIES:
 :ID: 6e7e750e-24a9-46be-b1fa-7463a04e4c43
@@ -26,7 +49,20 @@ Implemented ~run.accept~ and ~run.settle~ in ~crates/herdr-core/src/api/orchestr
 Code-only boundary: no Cargo build or test has run; generated OpenRPC schema and CLI/manual documentation remain pending; the two ~Run~ struct literals in ~crates/herdr-core/tests/runtime_node_graph.rs~ remain untouched for the post-merge compile-glue pass, and ~crates/herdr-core/src/api/orchestration/delegate/sandbox.rs~ plus the ~22068c9c~/~3b967dc9~ ~tasks.org~ files were not modified. Settlement duplicate retry repairs the missing committed audit entry; acceptance audit repair on a repeated ~run.accept~ is not implemented.
 ** Criteria
 API and state-machine tests cover every acceptance, refusal, persistence, and audit scenario listed under “API and audit coverage”, and no token, capability, terminal text, command output, or session body is persisted.
-* TODO Add guarded live-settle transition and acceptance evidence model
+** Evidences
+*** [PARTIAL] 2026-12-29T14:47:02.013Z Independent PARTIAL on 31960d7c (API/audit unit tests green; 3 audit/failure-path gaps remain)
+:PROPERTIES:
+:ID: d2c8aa46-9b6e-4633-a120-1e80191ff8d7
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 9ca20a8bc1ee22067a9735fc4ee15d02e98e5b4a636c93bbba75556128a3db6b
+:RECORDED_AT: 2026-12-29T14:47:02.013Z
+:STAGE: independent
+:RECORDER: final-verifier-31960d7c
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 31960d7c (cargo check exit 0, --lib 1066 passed/0 failed/1 ignored, m0 13/13 x2). Unit tests in api/orchestration/settle.rs (7 async tests), orchestration/audit.rs (2 settle audit tests), and cli/orch/tests.rs (accept_and_settle_commands_parse_revision_and_attempt_flags) cover happy path, bad/ambiguous credentials, stale revisions, dirty/HEAD-changed/stale acceptance, binding mismatch, queue conflict, self-verification refusal, duplicate settlement and missing committed audit repair, redacted/deterministic/deduplicated audit, torn tail, and CLI parsing. Kept TODO because three API/audit criteria remain open: (1) acceptance audit repair on repeated run.accept is not implemented; (2) no test simulates audit append/fsync failure during refusal or live commit returning audit_unavailable; (3) no test simulates post-rename directory fsync failure returning commit_unknown.
+* DONE Add guarded live-settle transition and acceptance evidence model
 :PROPERTIES:
 :ID: 08bbf9d7-a8eb-4f3f-9516-02526e97c25f
 :DEPENDS_ON: 2b4c4b9a-916c-4006-912f-dbb15ee73733
@@ -38,6 +74,29 @@ Model the explicit ~NodeEvent::SettleLive~ and ~AgentEvent::SettleLive~ transiti
 Code-only boundary: no RPC/CLI wiring, no runtime_node_graph/swarm/conversation edits. Two ~Run~ literals in ~crates/herdr-core/tests/runtime_node_graph.rs~ remain for the post-merge compile-glue pass.
 ** Criteria
 Unit tests cover every transition-closure and revision scenario listed under “State-machine coverage”, including rejected state/event pairs, immutable acceptance evidence, single-revision increments, and rollback before the snapshot rename.
+** Evidences
+*** [PASS] 2026-12-29T14:46:53.259Z Independent PASS on 31960d7c (SettleLive FSM & CoreStore unit tests green in --lib 1066/1066)
+:PROPERTIES:
+:ID: 942f474d-3cf5-43d3-9a23-51085c400f94
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 82e41896365558e5eed18ac60b7c4dbee4000ad2b76491d2c8f5e8e392049973
+:RECORDED_AT: 2026-12-29T14:46:53.259Z
+:STAGE: independent
+:RECORDER: final-verifier-31960d7c
+:VERIFICATION_MODE: manual
+:END:
+Re-verified on HEAD 31960d7c (cargo check exit 0, --lib 1066 passed/0 failed/1 ignored; schema/hc.openrpc.json regenerated with m0 13/13 x2). crates/herdr-core/src/orchestration/core_sm/tests.rs covers NodeEvent::SettleLive and AgentEvent::SettleLive allowed and rejected state/event pairs; crates/herdr-core/src/orchestration/core_store/settle.rs covers settle_live_commits_three_entities_and_persists_without_exit_facts, settle_live_removes_only_the_matching_queue_entry_atomically, settle_live_refusals_leave_the_store_unchanged, settle_live_duplicate_is_refused_without_advancing_revisions, put_run_increments_revision_once_per_change_and_keeps_acceptance_immutable, load_rejects_inconsistent_settlement_with_recovery_required, interrupt_accepting_runs_records_interrupted_once_and_persists, and save_settlement_commits_a_valid_snapshot_and_refuses_invalid_state; run.rs covers settlement_digests_are_deterministic_and_bind_each_input.
+*** [PASS] 2026-12-29T14:46:53.392Z Accepted by final-verifier-31960d7c
+:PROPERTIES:
+:ID: 5772ccaa-f29b-4cd6-9a7b-c123f7bf85fb
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 82e41896365558e5eed18ac60b7c4dbee4000ad2b76491d2c8f5e8e392049973
+:RECORDED_AT: 2026-12-29T14:46:53.392Z
+:RECORDER: final-verifier-31960d7c
+:END:
+Accepted by final-verifier-31960d7c after independent verification.
 * TODO Add isolated live-terminal end-to-end and rejection-matrix tests
 :PROPERTIES:
 :ID: 555850f6-968e-4a25-9041-46b7aba38fea
