@@ -114,6 +114,16 @@ Accepted by core-audit-verifier after independent verification.
 在 crates/herdr-core/src/orchestration/collab/mod.rs 为 CompactAgentSummary 新增 pub handle: String，project_compact_child 从 agent.handle 填充，保留既有 id/role/state/summary 字段不变；同步更新 collab/tests.rs 夹具。不修改 orchestration/run/parking.rs（RELEASE_CONDITION 已使用 <dec-N> 且不含实体 UUID）。
 *** Criteria
 cargo test -p herdr-core --lib orchestration::collab 全部通过：project_compact_child 同时输出 id（主键）与 handle，既有字段名与取值不变，长摘要截断行为不变。
+*** Evidences
+**** [PARTIAL] 2026-12-29T09:43:51.000Z Code-only audit confirms CompactAgentSummary handle field and test
+:PROPERTIES:
+:ID: cd951f9a-90f1-4c0d-8dfe-bf16a70fd661
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:CRITERIA_SHA256: db7a0599ef2992e9f51feb0c398e12646ff97b26bc05ee97d9fb91e1f92d800a
+:RECORDED_AT: 2026-12-29T09:43:51.000Z
+:END:
+Code-only audit (no Cargo run): ~crates/herdr-core/src/orchestration/collab/mod.rs:240~ defines ~pub handle: String~ on ~CompactAgentSummary~, and ~collab/tests.rs:165~ asserts ~child.handle == "worker-1"~. Pending serial Cargo verification: ~cargo test -p herdr-core --lib orchestration::collab~.
 ** TODO 实现 api 层句柄解析模块并接入 delegate.rs 句柄分配
 :PROPERTIES:
 :ID: 52939722-58a7-4807-be31-9393ec9a9cd9
@@ -126,6 +136,16 @@ cargo test -p herdr-core --lib orchestration::collab 全部通过：project_comp
 新建 crates/herdr-core/src/api/orchestration/handles.rs 实现 resolve_agent 与 resolve_node（三步顺序：规范 ID 仅查主键且绝不当作句柄；句柄查 *_uuid_by_handle 零命中/单命中/多命中显式列出全部候选 <handle> (<uuid>)；零命中时仅回查同名测试键否则 not_found）并附单元测试；在 api/orchestration/delegate.rs 第 891-918 行构造 AgentRow/NodeRow 时调用 role_token(work_role.name())? 与 allocate_agent_handle/allocate_node_handle，将原有 let _ = insert_* 改为 ? 显式传播错误。
 *** Criteria
 模块在 Wave 3 叶子 4.1 通过 api/orchestration/mod.rs 导出后，cargo test -p herdr-core --lib api::orchestration::handles 全部通过：规范 32-hex/36-char ID 不命中返回 not_found 且不走句柄；句柄单命中返回主键；未知句柄返回 not_found；多命中返回 invalid_params 并列出全部候选；delegate.rs 角色名非法时显式报错且不写入 AgentRow。
+*** Evidences
+**** [PARTIAL] 2026-12-29T09:43:51.000Z Code-only audit confirms api/orchestration/handles.rs and delegate/run_delegate.rs wiring
+:PROPERTIES:
+:ID: 7d42545b-b3a8-44de-9e9e-1412d4bc8b0b
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:CRITERIA_SHA256: fc0599ea464db39e08525dd182feacdc5d2270ff8544571393f7dbc4061f560c
+:RECORDED_AT: 2026-12-29T09:43:51.000Z
+:END:
+Code-only audit (no Cargo run): ~crates/herdr-core/src/api/orchestration/handles.rs~ implements ~resolve_agent~ and ~resolve_node~ with unit test ~resolves_ids_handles_and_ambiguous_imports~. ~delegate/run_delegate.rs:663-684~ (forbidden file, read-only) allocates handles via ~role_token~, ~allocate_agent_handle~, and ~allocate_node_handle~. Pending serial Cargo verification: ~cargo test -p herdr-core --lib api::orchestration::handles~.
 * TODO Wave 3: 共享 API 接线与 OpenRPC 再生（单叶子）
 :PROPERTIES:
 :ID: 1136432c-b6c8-4176-8659-9870106aed99
@@ -144,6 +164,16 @@ cargo test -p herdr-core --lib orchestration::collab 全部通过：project_comp
 在 api/orchestration/mod.rs 导出 pub(in crate::api) mod handles;；在 api/types/orchestration.rs 为 DecisionView 与 DecisionSubmitResult 新增 pub owner_handle: String（既有字段不变）；在 api/orchestration/core_sm_api.rs 各 agent.*/decision.*/group.* 入口边界调用一次 resolve_agent/resolve_node（resolve_decision_key 逻辑保持不变，仅传入已解析的 actor），并为 DecisionView/DecisionSubmitResult 填充 owner_handle；运行 HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 再生 schema/hc.openrpc.json 并再无环境变量校验一次。
 *** Criteria
 cargo test -p herdr-core --lib api::orchestration::handles && HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 && cargo test -p herdr-core --test m0 全部通过；schema/hc.openrpc.json 与类型一致；api.rs 零改动。
+*** Evidences
+**** [PARTIAL] 2026-12-29T09:43:51.000Z Code-only audit confirms handles module wiring; DecisionView owner_handle superseded
+:PROPERTIES:
+:ID: 8f87b1d0-6efb-477e-882e-fa5998270879
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:CRITERIA_SHA256: 359dfe38c8f77158bcbe8d84ddd125b76447c59ecb1322eb89b6fceec6bcc965
+:RECORDED_AT: 2026-12-29T09:43:51.000Z
+:END:
+Code-only audit (no Cargo run): ~api/orchestration/mod.rs:406~ exports ~pub(in crate::api) mod handles;~, and ~api/orchestration/core_sm_api.rs~ (plus ~batch_dispatch/stage.rs~, ~delegate/fork.rs~, ~delegate/retarget.rs~, ~node_graph.rs~, and ~shared_scope.rs~) calls ~resolve_agent~ / ~resolve_node~. ~DecisionView~, ~DecisionSubmitResult~, and ~owner_handle~ are absent from ~api/types/orchestration.rs~ because ~torcho-decision-tree~ replaced that API with ~decision.start~ / ~answer~ / ~escalate~ / ~tick~ / ~status~; obsolete types were not resurrected. Pending serial Cargo verification: ~cargo test -p herdr-core --lib api::orchestration::handles~ and ~cargo test -p herdr-core --test m0~.
 * TODO Wave 4: CLI 输出、文档与隔离端到端验收（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: 6a4d429d-8d8a-4d42-bcb3-4aae83764b86
@@ -162,6 +192,16 @@ cargo test -p herdr-core --lib api::orchestration::handles && HC_UPDATE_SCHEMA=1
 在 crates/herdr-core/src/cli/core_sm.rs 更新 agent/decision/group/decide 的 human 渲染：默认表格/摘要列显示短句柄，--verbose 时追加 UUID；json 输出保留既有全部字段并并列句柄字段。在 cli/core_sm.rs 内补充单元测试，不触碰 item 126 的 cli/orch.rs 或 cli/tests.rs。
 *** Criteria
 cargo test -p herdr-core --lib cli::core_sm 全部通过：默认 human 输出包含短句柄且不含冗余完整 UUID，--verbose 输出同时包含短句柄与 UUID，json 输出同时包含既有 UUID 字段与新增句柄字段。
+*** Evidences
+**** [PARTIAL] 2026-12-29T09:43:51.000Z Code-only audit confirms cli/core_sm.rs compact and verbose rendering
+:PROPERTIES:
+:ID: 9e6324f9-7191-4e07-b715-eeb689f4eba4
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:CRITERIA_SHA256: 20747d9e2eaa9cb5b9ca1f43b9f37e94ee5e597789cd22952067333e34625451
+:RECORDED_AT: 2026-12-29T09:43:51.000Z
+:END:
+Code-only audit (no Cargo run): ~crates/herdr-core/src/cli/core_sm.rs:321-344~ implements compact vs ~--verbose~ rendering while preserving ~json~ unchanged, covered by ~handles_render_compact_and_verbose_without_changing_json~ at line 568. Pending serial Cargo verification: ~cargo test -p herdr-core --lib cli::core_sm~.
 ** TODO 更新监督手册与技能文档示例并校验文档测试
 :PROPERTIES:
 :ID: 2f0c5c41-e52f-4e08-9a7f-5751068acbc3
@@ -174,6 +214,16 @@ cargo test -p herdr-core --lib cli::core_sm 全部通过：默认 human 输出�
 在 crates/herdr-core/src/skill/supervision.md 与 skills/torcho/SKILL.md 将面向模型的示例改为 <role>-<seq> 与 node-<seq> 句柄形式，保留至少一处完整 UUID/32-hex ID 示例并说明 UUID 永远合法、句柄只在当前 core 内有意义，同时提示 FORMAT_VERSION 2 不自动迁移旧 core-state.json；同步调整 tests/cli_docs.rs 与 tests/skill.rs 断言（注：与 item 126 b1260402 共享写域）。
 *** Criteria
 cargo test -p herdr-core --test cli_docs --test skill 全部通过；torcho --skill 输出包含句柄示例、一处 UUID 示例及作用域与 v2 状态前提说明。
+*** Evidences
+**** [PARTIAL] 2026-12-29T09:43:51.000Z Added semantic handle bullet and format_version=6 scope note to supervision.md and skill.rs
+:PROPERTIES:
+:ID: 02e83f00-4a4f-43fb-ae51-19379624d58b
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:CRITERIA_SHA256: a1dec6c6eacd6391fdf76956ba5b6e72ee49247114b3bbf5826af662491b53d6
+:RECORDED_AT: 2026-12-29T09:43:51.000Z
+:END:
+Code-only edit (no Cargo run): ~crates/herdr-core/src/skill/supervision.md~ lacked ~<role>-<seq>~ / ~node-<seq>~ examples, a canonical 32-hex ID example, and core-local handle scope text; added one bullet under ~## State machine~ citing ~worker-1~, ~node-1~, ~0123456789abcdef0123456789abcdef~, and ~core-state.json~ ~format_version = 6~ (no auto-migration). Added matching assertions in ~crates/herdr-core/tests/skill.rs~ (~supervision_manual_documents_minimal_state_machine_actions~). ~skills/torcho/SKILL.md~ was left as the short install stub per repo convention. Pending serial Cargo verification: ~cargo test -p herdr-core --test cli_docs --test skill~.
 ** TODO 升级 v2 测试夹具并新增隔离 Core 句柄端到端验收
 :PROPERTIES:
 :ID: 015d1998-baba-4e1e-96c9-0eb7b47f5b74
@@ -186,3 +236,13 @@ cargo test -p herdr-core --test cli_docs --test skill 全部通过；torcho --sk
 将 tests/common/orchestration.rs 的 format_version 更新为 2，更新 tests/core_sm_engine.rs 与 tests/orchestration_core_sm_e2e.rs 的 AgentRow/NodeRow 夹具补齐 handle 字段；新增 tests/orchestration_semantic_handles.rs 在隔离 HC_SESSION 与 /var/tmp scratch XDG 下完成端到端验收并清理 scratch，覆盖：句柄创建与独立单调递增、终止/失败后不回收、重启持久化、句柄与规范 ID 双形式解析、不存在规范 ID 返回 not_found、未知句柄返回 not_found、导入重复句柄触发 invalid_params 并列出全部候选、agent.children/parent 与 decision.submit 并列输出句柄与 UUID。
 *** Criteria
 cargo test -p herdr-core --test core_sm_engine --test orchestration_core_sm_e2e --test orchestration_semantic_handles 全部通过，且不触碰生产 core、不在工作树生成 target 目录。
+*** Evidences
+**** [PARTIAL] 2026-12-29T09:43:51.000Z Code-only audit confirms format_version=6 fixture and semantic handles e2e test
+:PROPERTIES:
+:ID: adab7224-fe8b-445e-a5f9-145b34e34f14
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:CRITERIA_SHA256: 120b5e521a50c40786808214f99e1ed15ab17f37010daf269cee4518fbdf120e
+:RECORDED_AT: 2026-12-29T09:43:51.000Z
+:END:
+Code-only audit (no Cargo run): ~crates/herdr-core/tests/common/orchestration.rs:61~ uses ~"format_version": 6~ (matching ~core_store/mod.rs:50~ ~FORMAT_VERSION: u32 = 6~, superseded from v2). ~crates/herdr-core/tests/orchestration_semantic_handles.rs~ implements ~handles_resolve_and_survive_restart~ and ~duplicate_import_reports_all_candidates~. Pending serial Cargo verification: ~cargo test -p herdr-core --test core_sm_engine --test orchestration_core_sm_e2e --test orchestration_semantic_handles~.
