@@ -342,6 +342,7 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
         let st = core.lock();
         batch_run_work_role_from_capability(&st, p.run_capability.as_deref(), p.run_generation)?
     };
+    let run_bound = caller_role.is_some();
     let (caller, caller_work_role) = match caller_role {
         Some(role) => (role, caller_work_role),
         None => (Role::Planner, Some(WorkRole::Architect)),
@@ -520,6 +521,26 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
         _ => Default::default(),
     };
     let batch_scope = parsed_scope.as_ref().map(|scope| BatchScope { scope, change_members });
+    if run_bound {
+        let resolved = match p.caller.as_deref() {
+            Some(caller) => {
+                let st = core.lock();
+                st.orchestration.core.resolve_caller_node(Some(caller))?
+            }
+            None => None,
+        };
+        if resolved.is_none() {
+            let detail = match p.caller.as_deref() {
+                Some(caller) => format!("run-bound caller terminal {caller} does not resolve to an active node"),
+                None => "run-bound batch dispatch requires the calling run's terminal as caller".to_string(),
+            };
+            return Err(RpcError::new(
+                "missing_upstream",
+                detail,
+                "pass the active run terminal as caller, or omit the run capability for a top-level dispatch",
+            ));
+        }
+    }
     let request = orchestration::batch_dispatch::BatchDispatchRequest {
         input,
         checkout,

@@ -31,6 +31,31 @@ impl Drop for VerifierBindingGuard<'_> {
     }
 }
 
+fn require_resolved_caller(core: &Core, caller_role: Option<Role>, caller: Option<&str>) -> Result<(), RpcError> {
+    if caller_role.is_none() {
+        return Ok(());
+    }
+    let resolved = match caller {
+        Some(caller) => {
+            let st = core.lock();
+            st.orchestration.core.resolve_caller_node(Some(caller))?
+        }
+        None => None,
+    };
+    if resolved.is_some() {
+        return Ok(());
+    }
+    let detail = match caller {
+        Some(caller) => format!("run-bound caller terminal {caller} does not resolve to an active node"),
+        None => "run-bound delegate requires the calling run's terminal as caller".to_string(),
+    };
+    Err(RpcError::new(
+        "missing_upstream",
+        detail,
+        "pass the active run terminal as caller, or omit the run capability for a top-level delegate",
+    ))
+}
+
 pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Result<DelegateResult, RpcError> {
     use crate::orchestration::run::{ReclaimPolicy, Survival, TaskRef};
     let caller_role = gate(
@@ -50,6 +75,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         validated;
 
     if p.to.is_some() {
+        require_resolved_caller(core, caller_role, p.caller.as_deref())?;
         return retarget::run_retarget(core, p, parsed, requested_role, caller_role, caller_work_role).await;
     }
     let request_ms = now_ms();
@@ -132,6 +158,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             ));
         }
     }
+    require_resolved_caller(core, caller_role, p.caller.as_deref())?;
     let caller_space = window::caller_space(core, p.caller.as_deref());
     let desktop_space = window::desktop_space(window, work_role, p.caller.as_deref(), caller_space.as_deref())?;
     let task_key = mode.task_key();
