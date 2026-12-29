@@ -911,6 +911,15 @@ pub(super) fn validate_reused_worktree(
     admission_id: &str,
 ) -> Result<(), RpcError> {
     let state = core.state();
+    if let Some(bound) = state.agents.get(agent_uuid).and_then(|agent| agent.worktree_uuid.as_deref())
+        && bound != worktree_uuid
+    {
+        return Err(RpcError::new(
+            "precondition_unmet",
+            format!("to target agent {agent_uuid} is bound to worktree {bound}, not {worktree_uuid}"),
+            "omit worktree_uuid to reuse the agent's bound worktree",
+        ));
+    }
     if let Some(holder) = state.worktree_bindings.get(worktree_uuid)
         && !holder.is_empty()
         && holder != agent_uuid

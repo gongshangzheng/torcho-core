@@ -747,10 +747,12 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         None,
         crate::runtime::now_ms(),
     )?;
+    let (argv, line, prompt, _auto_result) =
+        result_launch(item.effective.program.as_deref(), item.effective.prompt.as_deref(), false);
     let mut run_params = RunParams {
-        argv: Vec::new(),
-        line: item.effective.program.clone(),
-        prompt: item.effective.prompt.clone(),
+        argv,
+        line,
+        prompt,
         size: None,
         display: None,
         name: Some(super::role_mount::terminal_name(work_role, agent_uuid)),
