@@ -331,7 +331,7 @@ NOTE (code-only 2026-12-28 resume): ~conversation/tests.rs~ 与 ~tests/orchestra
 :RECORDED_AT: 2026-12-28T10:41:14.000Z
 :END:
 Audited 3a7edde9 and the supplied 183/183 suite. No concurrent append or compaction test, cross-restart pagination test, between-page authorization revocation test, or index rebuild test exists. The derived index itself is also unimplemented, so this leaf's consistency criteria remain open.
-** VERIFY 完成精简输出、帮助和隔离端到端契约
+** DONE 完成精简输出、帮助和隔离端到端契约
 :PROPERTIES:
 :ID: e5a9d4b3-6c2b-4ead-c304-9a8b1f7c4ccc
 :FILES: crates/herdr-core/src/cli/tests.rs,crates/herdr-core/tests/cli_docs.rs,crates/herdr-core/tests/skill.rs,crates/herdr-core/src/skill
@@ -363,6 +363,28 @@ Audited 3a7edde9 on origin/master@d0673179. Compact summaries and piped JSON are
 :RECORDED_AT: 2026-12-28T18:07:19.156Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): compact human output and piped JSON stay summary-only, cli_docs and skill checks pass with Codex-only v1 provider documentation, and orchestration_conversation.rs runs isolated real-core search/show end to end.
+**** [PASS] 2026-12-29T03:21:33.970Z Independent PASS: compact conversation output, help, manual, and isolated E2E verified at 89d1952a
+:PROPERTIES:
+:ID: ea09e174-2efc-4404-bf4b-3d30dd7ea39f
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 270a5cd6a4671c726f15a8826b0c9a858536625ac9ebd08cbb2defa0c4e93778
+:RECORDED_AT: 2026-12-29T03:21:33.970Z
+:STAGE: independent
+:RECORDER: batch-verify-89d1952a
+:VERIFICATION_MODE: manual
+:END:
+Re-inspected origin/master@b6f59881 with evidence commit 89d1952a. orchestration_conversation.rs group_search_enforces_watermark_permissions_cursors_and_show_bounds asserts pipe and human search output stays snippet-only under 240 characters with no full body and that show returns the authoritative body; conversation/tests.rs summary_and_snippet_respect_unicode_character_limit bounds summaries; cli/orch/tests.rs maps conversation search/show to their RPC methods and the cli_docs help-reference test keeps docs/commands.md current for the generated help; src/skill/swarm.md and supervision.md document conversation search/show with Codex as the v1 subagent provider; orchestration_conversation.rs runs an isolated real-core search/show. No Pre-Change Discussion lifecycle or fallback_summary path is present.
+**** [PASS] 2026-12-29T03:21:39.549Z Accepted by batch-verify-89d1952a
+:PROPERTIES:
+:ID: f9ffa9df-514d-4281-afb2-cf8d3f6c7116
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 270a5cd6a4671c726f15a8826b0c9a858536625ac9ebd08cbb2defa0c4e93778
+:RECORDED_AT: 2026-12-29T03:21:39.549Z
+:RECORDER: batch-verify-89d1952a
+:END:
+Accepted by batch-verify-89d1952a after independent verification.
 * DOING Wave 4: strict 校验与主人审阅
 :PROPERTIES:
 :ID: f6bad5c4-7d3c-4fbe-d415-ab9c2a8d5ddd

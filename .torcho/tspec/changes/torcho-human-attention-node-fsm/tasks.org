@@ -4,7 +4,7 @@
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: Code-only phase. Typed WaitReason, WaitOwner, and ResumeState fields, HumanPause and RequirementsChanged transitions, node pause/resume API and CLI, and wake, release, and pause records are implemented in the working tree. Cargo build/check/test and OpenRPC schema regeneration were intentionally not run, so every task remains TODO until serial Cargo validation and independent review pass.
 
-* VERIFY Replace free-form Node wait fields with typed WaitReason, WaitOwner, and ResumeState
+* DONE Replace free-form Node wait fields with typed WaitReason, WaitOwner, and ResumeState
 :PROPERTIES:
 :ID: 2c0fa187-259a-4ce9-9855-ae1a2f237126
 :FILES: crates/herdr-core/src/orchestration/types.rs,crates/herdr-core/src/orchestration/core_sm/mod.rs
@@ -43,6 +43,28 @@ Code-only pass on 2026-12-28. malformed_persisted_waits_fail_closed_on_load now 
 :RECORDED_AT: 2026-12-28T18:10:11.971Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests assert unknown wait_cause, invalid or missing wait_owner, RecoveryOwner for wake causes, invalid release_event, and missing resume_state are rejected, wire owners parse once at the boundary, and malformed persisted waits fail closed with recovery_required.
+*** [PASS] 2026-12-29T03:21:21.112Z Independent PASS: typed wait fields and fail-closed load verified at 89d1952a
+:PROPERTIES:
+:ID: bb5eeb1f-869f-4a66-9faa-0bf0bfc9e577
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 69d731031e71cf7537cc5089b80e89ad4803f25054d6f42f16f3e6900d8ec8e1
+:RECORDED_AT: 2026-12-29T03:21:21.112Z
+:STAGE: independent
+:RECORDER: batch-verify-89d1952a
+:VERIFICATION_MODE: manual
+:END:
+Re-inspected origin/master@b6f59881 with evidence commit 89d1952a. core_store/tests_human_attention.rs typed_wait_fields_reject_invalid_shapes_and_parse_wire_owners_at_the_boundary and malformed_persisted_waits_fail_closed_on_load assert unknown wait_cause, invalid and explicitly removed wait_owner, RecoveryOwner for wake causes, invalid release_event, missing resume_state, wire owner parsing only at the serde boundary, and recovery_required on malformed persisted waits. Both node-fsm scenarios required by this task are covered.
+*** [PASS] 2026-12-29T03:21:26.090Z Accepted by batch-verify-89d1952a
+:PROPERTIES:
+:ID: b74c342a-e7b1-4115-97e0-e778d45abb46
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 69d731031e71cf7537cc5089b80e89ad4803f25054d6f42f16f3e6900d8ec8e1
+:RECORDED_AT: 2026-12-29T03:21:26.090Z
+:RECORDER: batch-verify-89d1952a
+:END:
+Accepted by batch-verify-89d1952a after independent verification.
 * TODO Convert existing wait writers and gate adjudicator resolution to typed wait records
 :PROPERTIES:
 :ID: a2e893b7-b51b-4afe-9b98-e7201f7303bd

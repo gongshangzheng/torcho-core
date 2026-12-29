@@ -4,7 +4,7 @@
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: Code-only phase. Wake payload persistence in the single core-state.json snapshot, the 32-record-per-Node history/release cap, and explicit expired-confirmation rejection are implemented in the working tree. Cargo build/check/test and OpenRPC schema regeneration were intentionally not run, so every task remains TODO until serial Cargo validation and independent review pass.
 
-* VERIFY Gate rejects undefined actions that have no named adjudicator
+* DONE Gate rejects undefined actions that have no named adjudicator
 :PROPERTIES:
 :ID: f2c5c309-4742-487b-ac26-018939abaf39
 :FILES: crates/herdr-core/src/orchestration/authority.rs,crates/herdr-core/src/orchestration/run/authority_gate.rs
@@ -43,6 +43,28 @@ Code-only pass on 2026-12-28. authority_gate tests now cover named wait_owner, G
 :RECORDED_AT: 2026-12-28T18:10:04.706Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): authority_gate tests cover named wait_owner parking and GateDecision::Ask with no owner returning permission_denied without parking or creating a one-time request, alongside deny immediate permission_denied and revoked-adjudicator rerouting.
+*** [PASS] 2026-12-29T03:21:00.053Z Independent PASS: named and no-adjudicator authority gate branches verified at 89d1952a
+:PROPERTIES:
+:ID: ba3ec2f7-d20b-4ae8-81aa-9eca16362f9d
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 02f352b31292b076caab6601957962baf9dabb571f55f301ea79a8c59861bdf1
+:RECORDED_AT: 2026-12-29T03:21:00.053Z
+:STAGE: independent
+:RECORDER: batch-verify-89d1952a
+:VERIFICATION_MODE: manual
+:END:
+Re-inspected origin/master@b6f59881 with evidence commit 89d1952a. run/authority_gate.rs tests ask_parks_with_agent_wait_owner_and_single_use_grant_never_relaxes_long_term, ask_without_a_named_adjudicator_is_denied_without_parking_or_creating_a_request, deny_returns_permission_denied_immediately_without_parking_or_creating_request, revoke_blocks_new_actions_and_keeps_in_flight_effects_observable, and revocation_blocks_queued_and_executing_actions_while_unrelated_work_continues assert wait_owner equals the named Principal, permission_denied with no parked request or wait for a missing adjudicator, and revocation plus rerouting. Both human-attention scenarios are covered.
+*** [PASS] 2026-12-29T03:21:09.784Z Accepted by batch-verify-89d1952a
+:PROPERTIES:
+:ID: 9988610f-e445-4830-8827-266c1640f573
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 02f352b31292b076caab6601957962baf9dabb571f55f301ea79a8c59861bdf1
+:RECORDED_AT: 2026-12-29T03:21:09.784Z
+:RECORDER: batch-verify-89d1952a
+:END:
+Accepted by batch-verify-89d1952a after independent verification.
 * VERIFY Record wake events with five payload fields
 :PROPERTIES:
 :ID: dcf86067-9d52-42d7-af88-7692406238a3
