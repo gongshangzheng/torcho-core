@@ -20,6 +20,7 @@
 :DRIVER: orca
 :END:
 在 ~torcho-spec~ 仓新建可选子包 ~packages/spec-viz~ 的骨架文件，按 ~design.org~ 固定其职责为消费图快照 JSON 与可选运行时叠加层的通用可视化包。确认最终目录名（默认 ~packages/spec-viz~）与包名，声明公开开源渲染/布局依赖 ~@xyflow/react~、~mermaid~ 与 ~elkjs~，确保核心 CLI 发布清单和依赖树不引用该子包。README 记录输入契约、宿主接口边界与不调用 CLI 的约束；本叶不实现渲染逻辑。
+NOTE (code-only 2026-12-29): 已核对 torcho-spec@2b6784f1 的 ~packages/spec-viz~：~package.json~、~tsconfig.json~、~vitest.config.ts~、~README.md~ 与导出入口 ~src/index.ts~ 均存在；dependencies 仅含 ~@xyflow/react~、~elkjs~、~mermaid~，peerDependencies 为 ~react~ 与 ~react-dom~，未引用 ~tspec~、~torcho~ 或桥接服务；torcho-spec 根 ~package.json~ 的 dependencies 与 files 不含该子包或前端依赖，README 记录只消费布局无关快照 JSON 与可选运行时叠加层。未运行 ~pnpm --dir packages/spec-viz typecheck~ 与 build，因为该子包未安装 node_modules；本叶未修改 Rust 或 Cargo.toml，独立构建验证与验收尚未完成，TODO 保持未完成。
 
 *** Criteria
 在 torcho-spec 仓的 packages/spec-viz 建立可选子包骨架，package.json 只声明 @xyflow/react、mermaid、elkjs 与 React peer 等公开依赖且不含 tspec/torcho CLI 调用或私有路径；核心 CLI 的安装与打包清单不引用该子包；README 写明只消费图快照 JSON 与可选运行时叠加层；包可独立 typecheck 与构建，导出入口存在。
