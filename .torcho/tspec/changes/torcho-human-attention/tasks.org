@@ -196,6 +196,15 @@ Code-only pass on 2026-12-28. Added tests for invalid, duplicate, blank, orphane
 :RECORDED_AT: 2026-12-28T18:10:05.217Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests cover invalidation-set mismatch rejection, persisted inconsistent invalidations failing closed, and expired confirmation blocking resume after scope and invalidation checks.
+*** [PARTIAL] 2026-12-29T03:25:00.000Z Acceptance-dependency and scope-version resume checks now tested (code-only)
+:PROPERTIES:
+:ID: f3c45ba0-bc23-4a33-9022-a26ece8df5ae
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: ce307593e2dfc3d311c5c042bc0e213f52cbfb890a3896f9db7b31794eec5b97
+:RECORDED_AT: 2026-12-29T03:25:00.000Z
+:END:
+Code-only pass on 2026-12-29. core_store resume_paused_node now rejects resume with KIND_ACCEPTANCE_DEPENDENCY_MISSING when a DependsOn target is missing or Failed/Cancelled, and with KIND_SCOPE_VERSION_MISMATCH when the confirmation scope_version differs from the node's TaskWriteClaim; tests assert the node stays Waiting and the confirmation stays Active, then resume succeeds after the dependency completes or a matching confirmation is recorded. Revoked-grant resume validation is still enforced only at the authority gate and is not linked to CoreStore nodes; owner decisions on expiry and retention remain pending; Cargo was not run.
 * TODO Project human acceptance summary from spec scenarios and run records
 :PROPERTIES:
 :ID: e04b8774-e590-4c1d-93f3-865999dc474c
@@ -259,6 +268,15 @@ Code-only pass on 2026-12-28. Tests now cover a matching InfoSupplied release re
 :RECORDED_AT: 2026-12-28T18:10:05.343Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests cover matching release record without revalidation keeping a node waiting, SignoffGranted releasing to Verifying through the existing gate, signoff rejection returning to Verifying, expired/superseded confirmations, and 32-record per-node cap.
+*** [PARTIAL] 2026-12-29T03:25:00.000Z Append-only release record rewrite rejection now tested (code-only)
+:PROPERTIES:
+:ID: 85327daf-3d0c-4661-bce1-e23cb2788e22
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 862e65e228a05638f3256af0f2ba3f74981da73f46903ec36be59649c09ec984
+:RECORDED_AT: 2026-12-29T03:25:00.000Z
+:END:
+Code-only pass on 2026-12-29. A core_store human-attention test records InfoSupplied for the named wait owner, asserts a different principal is rejected with invalid_params and the stored record is unchanged, and asserts re-recording the same event is idempotent without appending or rewriting. Release records still use the 32-record per-node bound pending the owner retention decision; Cargo was not run.
 * TODO Keep agent-facing prompts at minimum needed information with progressive disclosure
 :PROPERTIES:
 :ID: 1fcb4cd4-a573-4f43-9444-972d2e0d589d

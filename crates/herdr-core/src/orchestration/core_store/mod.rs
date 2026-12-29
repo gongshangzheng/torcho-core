@@ -51,6 +51,8 @@ pub const FORMAT_VERSION: u32 = 6;
 pub const NODE_RECORD_LIMIT: usize = 32;
 pub const KIND_CONFIRMATION_EXPIRED: &str = "confirmation_expired";
 pub const KIND_CONFIRMATION_NOT_FOUND: &str = "confirmation_not_found";
+pub const KIND_ACCEPTANCE_DEPENDENCY_MISSING: &str = "acceptance_dependency_missing";
+pub const KIND_SCOPE_VERSION_MISMATCH: &str = "scope_version_mismatch";
 pub const LEGACY_FILES: [&str; 3] = ["runs.json", "leases.json", "workspaces.json"];
 
 pub const KIND_LEGACY_FORMAT_REFUSED: &str = "legacy_format_refused";
@@ -1446,6 +1448,8 @@ impl CoreStore {
                     "use the confirmation issued for this node",
                 ));
             }
+            self.validate_scope_version_matches(node_uuid, &confirmation.scope_version)?;
+            self.validate_acceptance_dependencies(node_uuid)?;
             let invalidated_items = self.state.scope_invalidations.get(token).cloned().unwrap_or_default();
             let acceptance = self.current_acceptance_items(node_uuid);
             if invalidated_items.iter().any(|item| !acceptance.contains(item)) {
@@ -1555,6 +1559,58 @@ impl CoreStore {
             .filter(|run| run.node_uuid == node_uuid)
             .flat_map(|run| run.acceptance.iter().cloned())
             .collect()
+    }
+
+    fn validate_acceptance_dependencies(&self, node_uuid: &str) -> Result<(), RpcError> {
+        for edge in self
+            .state
+            .edges
+            .iter()
+            .filter(|edge| {
+                edge.from_node_uuid == node_uuid
+                    && edge.kind == crate::orchestration::core_sm::RuntimeEdgeKind::DependsOn
+            })
+        {
+            let Some(dependency) = self.state.nodes.get(&edge.to_node_uuid) else {
+                return Err(RpcError::new(
+                    KIND_ACCEPTANCE_DEPENDENCY_MISSING,
+                    format!(
+                        "node {node_uuid} acceptance dependency {} is missing",
+                        edge.to_node_uuid
+                    ),
+                    "keep the node paused and restore the missing acceptance dependency before resuming",
+                ));
+            };
+            if matches!(dependency.state, NodeState::Failed | NodeState::Cancelled) {
+                return Err(RpcError::new(
+                    KIND_ACCEPTANCE_DEPENDENCY_MISSING,
+                    format!(
+                        "node {node_uuid} acceptance dependency {} is {}, so it is no longer satisfiable",
+                        dependency.node_uuid,
+                        dependency.state.name()
+                    ),
+                    "keep the node paused and restore a satisfiable acceptance dependency before resuming",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_scope_version_matches(&self, node_uuid: &str, scope_version: &str) -> Result<(), RpcError> {
+        let Some(claim) = self.state.task_write_claims.get(node_uuid) else {
+            return Ok(());
+        };
+        if claim.scope_version.to_string() != scope_version {
+            return Err(RpcError::new(
+                KIND_SCOPE_VERSION_MISMATCH,
+                format!(
+                    "scope confirmation version {scope_version:?} does not match node {node_uuid}'s current scope version {}",
+                    claim.scope_version
+                ),
+                "keep the node paused and request a fresh confirmation for the current scope version",
+            ));
+        }
+        Ok(())
     }
 
     fn normalized_invalidated_items(
