@@ -35,7 +35,8 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   request (retired `delegate` is gone). Exclusive input forms: single-task
   flags (plus `--to`, `--fork`, `--cmd <shell>`, `--independent-acceptance`,
   `--harness <codex|pi>`, `--model`, `--effort`, argv after `--`), `--items
-  '<json>'`, or `--items-file <path|->`. Invalid mixes/JSON/empty arrays or
+  '<json>'`, or `--items-file <path|->`. Optional `--scope <json>` or
+  `--scope-file <path|->` attaches a frozen dispatch scope. Invalid mixes/JSON/empty arrays or
   multiple targets refuse pre-RPC (exit `12`). `--harness codex` emits
   `-c model_reasoning_effort=<level>` (`none|minimal|low|medium|high|xhigh|max|ultra|persistent`);
   `pi` emits `--thinking <level>` (`off|minimal|low|medium|high|xhigh|max`);
@@ -72,9 +73,9 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   <handle>`; `--independent-acceptance` excludes all candidates. Use a new
   agent for independent acceptance, blind review, dirty/occupied worktrees, or
   fresh context.
-- `torcho get <id...> [--full]` reads run ids via `run.get_batch`, or reads a
-  batch record via `torcho get --batch <batch_id> [--store-id <store>]`
-  (`batch.get`; unknown ids return `not_found`). `torcho get --graph [<node>]`
+- `torcho get <id...> [--full]` reads run ids via `run.get_batch`, or reads
+  batch records via `torcho get --batch <batch_id> [--store-id <store>]`
+  (repeatable `--batch`; `batch.get`; unknown ids return `not_found`). `torcho get --graph [<node>]`
   reads the read-only `node.graph` runtime causal graph, optionally rooted at
   one node id or handle.
 - `torcho agent ls --children` lists direct child agents via `agent.list`:

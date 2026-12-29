@@ -566,7 +566,7 @@ async fn server_restart(core: Ctx<'_>, p: RestartParams) -> Result<StopResult, R
     Ok(StopResult { stopped: true })
 }
 
-mod batch;
+pub(crate) mod batch;
 mod terminal_machine;
 
 use batch::*;

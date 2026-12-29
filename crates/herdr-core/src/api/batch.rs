@@ -108,7 +108,7 @@ pub(super) async fn workspace_preflight_batch(
     Ok(WorkspacePreflightBatchResult { items: result.items })
 }
 
-pub(super) fn batch_dispatch_scope(
+pub(crate) fn batch_dispatch_scope(
     scope: BatchDispatchScopeParams,
 ) -> Result<crate::orchestration::dispatch_scope::DispatchScope, RpcError> {
     use crate::orchestration::dispatch_scope::{DispatchScopeRequest, ScopeEdge};

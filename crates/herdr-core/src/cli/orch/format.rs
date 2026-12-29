@@ -250,12 +250,20 @@ pub(super) fn describe_dispatch_result(result: &Value) -> String {
     }
     let mut lines = vec![head];
     for item in result["items"].as_array().into_iter().flatten() {
-        let mut line = format!("  {} state={}", task_label(&item["task"]), item["state"].as_str().unwrap_or("?"));
+        let label = if item["task"].is_null() {
+            item["target"]["kind"].as_str().or_else(|| item["title"].as_str()).unwrap_or("runtime").to_string()
+        } else {
+            task_label(&item["task"])
+        };
+        let mut line = format!("  {label} state={}", item["state"].as_str().unwrap_or("?"));
         if let Some(node) = item["node_handle"].as_str() {
             line.push_str(&format!(" node={node}"));
         }
         if let Some(agent) = item["agent_handle"].as_str() {
             line.push_str(&format!(" agent={agent}"));
+        }
+        if let Some(stage) = item["stage"].as_str() {
+            line.push_str(&format!(" stage={stage}"));
         }
         if let Some(reason) = item["reason"].as_str() {
             line.push_str(&format!(" reason={reason}"));

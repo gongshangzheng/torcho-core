@@ -26,6 +26,18 @@ fn parse_env_pairs(entries: &[String]) -> Result<serde_json::Map<String, Value>,
     Ok(map)
 }
 
+fn parse_dispatch_scope(text: &str, label: &str) -> Result<Value, RpcError> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| RpcError::invalid_params(format!("invalid {label} JSON: {error}")))?;
+    if !value.is_object() {
+        return Err(RpcError::invalid_params(format!("{label} must hold a JSON object")));
+    }
+    let parsed: crate::api::BatchDispatchScopeParams = serde_json::from_value(value.clone())
+        .map_err(|error| RpcError::invalid_params(format!("invalid {label}: {error}")))?;
+    crate::api::batch::batch_dispatch_scope(parsed)?;
+    Ok(value)
+}
+
 pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     let DispatchArgs {
         checkout,
@@ -58,6 +70,8 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         accept,
         items: inline_items,
         items_file,
+        scope: inline_scope,
+        scope_file,
         program,
         full: _,
     } = p;
@@ -82,6 +96,12 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         || !program.is_empty();
     if inline_items.is_some() && items_file.is_some() {
         return Err(RpcError::invalid_params("dispatch accepts either --items or --items-file, not both"));
+    }
+    if inline_scope.is_some() && scope_file.is_some() {
+        return Err(RpcError::invalid_params("dispatch accepts either --scope or --scope-file, not both"));
+    }
+    if items_file.as_deref() == Some("-") && scope_file.as_deref() == Some("-") {
+        return Err(RpcError::invalid_params("dispatch cannot read both --items-file and --scope-file from stdin"));
     }
     if (inline_items.is_some() || items_file.is_some()) && single_marker {
         return Err(RpcError::invalid_params(
@@ -188,6 +208,19 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         }
         validate_dispatch_items(vec![item], "dispatch single-task flags")?
     };
+    let scope_value = if let Some(raw) = inline_scope {
+        Some(parse_dispatch_scope(&raw, "dispatch --scope")?)
+    } else if let Some(path) = scope_file {
+        let text = if path == "-" {
+            stdin_text()?
+        } else {
+            std::fs::read_to_string(&path)
+                .map_err(|error| RpcError::invalid_params(format!("cannot read dispatch scope file {path}: {error}")))?
+        };
+        Some(parse_dispatch_scope(&text, "dispatch --scope-file")?)
+    } else {
+        None
+    };
     let defaults = json!({
         "role": default_role,
         "program": default_program,
@@ -223,6 +256,9 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         map.insert("defaults".into(), Value::Object(clean));
     }
     map.insert("items".into(), Value::Array(items));
+    if let Some(scope_value) = scope_value {
+        map.insert("scope".into(), scope_value);
+    }
     let mut base = Value::Object(map);
     if !base.get("checkout").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
         return Err(RpcError::invalid_params("dispatch requires a checkout path"));

@@ -265,7 +265,10 @@ fn batch_read_graph_and_dispatch_commands_parse() {
         Cli::try_parse_from(["torcho", "get", "--batch", "req1", "--store-id", "s"]).expect("get --batch parses");
     match batch.cmd {
         Cmd::Get(p) => {
-            assert_eq!((p.batch.as_deref(), p.ids.len(), p.store_id.as_deref()), (Some("req1"), 0, Some("s")))
+            assert_eq!(
+                (p.batch.as_slice(), p.ids.len(), p.store_id.as_deref()),
+                (["req1".to_string()].as_slice(), 0, Some("s"))
+            )
         }
         _ => panic!("expected get --batch"),
     }
@@ -888,4 +891,139 @@ fn authority_list_full_human_prints_grants_and_snapshot() {
     assert!(out.human.contains("active_grant_ids"), "snapshot carries active grant ids: {}", out.human);
     assert!(out.human.contains("g-plan"), "snapshot carries the active grant: {}", out.human);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn get_request_routes_batch_graph_and_run_reads_and_rejects_mixed_flags() {
+    let route = |args: &[&str]| {
+        let cli = Cli::try_parse_from(std::iter::once("torcho").chain(args.iter().copied())).expect("clap parses");
+        let Cmd::Get(p) = cli.cmd else { panic!("expected get") };
+        get_request(p)
+    };
+    assert_eq!(
+        route(&["get", "r1"]).unwrap(),
+        ("run.get_batch", json!({"ids": ["r1"], "full": false}), true)
+    );
+    assert_eq!(
+        route(&["get", "r1", "r2", "--full"]).unwrap(),
+        ("run.get_batch", json!({"ids": ["r1", "r2"], "full": true}), false)
+    );
+    assert_eq!(
+        route(&["get", "--batch", "req1"]).unwrap(),
+        ("batch.get", json!({"ids": ["req1"], "store_id": null}), true)
+    );
+    assert_eq!(
+        route(&["get", "--batch", "req1", "--batch", "req2", "--store-id", "s"]).unwrap(),
+        ("batch.get", json!({"ids": ["req1", "req2"], "store_id": "s"}), false)
+    );
+    assert_eq!(route(&["get", "--graph"]).unwrap(), ("node.graph", json!({}), true));
+    assert_eq!(route(&["get", "--graph", "node-1"]).unwrap(), ("node.graph", json!({"node_id": "node-1"}), true));
+
+    for bad in [
+        ["get"].as_slice(),
+        ["get", "r1", "--store-id", "s"].as_slice(),
+        ["get", "--batch", "req1", "r1"].as_slice(),
+        ["get", "--batch", "req1", "--full"].as_slice(),
+        ["get", "--batch", "  "].as_slice(),
+        ["get", "--graph", "--batch", "req1"].as_slice(),
+        ["get", "--graph", "--store-id", "s"].as_slice(),
+        ["get", "--graph", "--full"].as_slice(),
+        ["get", "--graph", "n1", "n2"].as_slice(),
+    ] {
+        let error = route(bad).expect_err(&format!("expected error for {bad:?}"));
+        assert_eq!(error.kind, "invalid_params", "{bad:?}: {error:?}");
+    }
+}
+
+#[test]
+fn dispatch_scope_flags_parse_validate_and_reject_conflicts_before_rpc() {
+    let build = |args: &[&str]| {
+        let cli = Cli::try_parse_from(std::iter::once("torcho").chain(args.iter().copied())).expect("clap parses");
+        let Cmd::Dispatch(p) = cli.cmd else { panic!("expected dispatch") };
+        dispatch_request(p)
+    };
+    let with_items = build(&[
+        "dispatch",
+        "/repo",
+        "req-scope-items",
+        "--items",
+        r#"[{"task":{"source":"openspec","change":"demo","org_id":"leaf-a"},"overrides":{"program":"cat"}}]"#,
+        "--scope",
+        r#"{"change":"demo"}"#,
+    ])
+    .expect("inline scope with --items parses");
+    assert_eq!(with_items["scope"], json!({"change": "demo"}));
+
+    let single_scope = r#"{"direct":true,"task_id":"t1","claim":{"scope":"proven","files":["src/a.rs"],"resources":[]}}"#;
+    let with_single = build(&[
+        "dispatch",
+        "/repo",
+        "req-scope-single",
+        "--task",
+        "direct:t1",
+        "--default-program",
+        "cat",
+        "--scope",
+        single_scope,
+    ])
+    .expect("inline scope with single-task flags parses");
+    assert_eq!(with_single["scope"], serde_json::from_str::<Value>(single_scope).unwrap());
+
+    let scope_path = std::env::temp_dir().join(format!("hc-dispatch-scope-{}.json", crate::platform::random_hex()));
+    std::fs::write(&scope_path, r#"{"change":"demo"}"#).expect("write scope file");
+    let scope_path_str = scope_path.display().to_string();
+    let from_file = build(&[
+        "dispatch",
+        "/repo",
+        "req-scope-file",
+        "--items",
+        r#"[{"cmd":"true"}]"#,
+        "--scope-file",
+        &scope_path_str,
+    ]);
+    let _ = std::fs::remove_file(&scope_path);
+    assert_eq!(from_file.expect("scope file parses")["scope"], json!({"change": "demo"}));
+
+    let missing_path = scope_path.display().to_string();
+    for bad in [
+        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", r#"{"change":"demo"}"#, "--scope-file", &missing_path],
+        vec!["dispatch", "/repo", "r", "--items-file", "-", "--scope-file", "-"],
+        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", "[]"],
+        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", "not json"],
+        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", r#"{"change":"demo","direct":true}"#],
+        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", "{}"],
+        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope-file", &missing_path],
+    ] {
+        let error = build(&bad).expect_err(&format!("expected error for {bad:?}"));
+        assert_eq!(error.kind, "invalid_params", "{bad:?}: {error:?}");
+    }
+}
+
+#[test]
+fn describe_dispatch_result_labels_runtime_items_and_stages() {
+    let result = json!({
+        "status": "partial",
+        "request_id": "req-rt",
+        "batch_id": "batch-rt",
+        "outcome": "committed",
+        "items": [
+            {
+                "task": null,
+                "target": {"kind": "cmd", "shell": "echo hi"},
+                "state": "failed",
+                "stage": "external_start",
+                "reason": "reserved terminal unavailable"
+            },
+            {
+                "task": null,
+                "state": "started",
+                "node_handle": "node-2",
+                "agent_handle": "worker-2"
+            }
+        ]
+    });
+    let summary = super::describe_dispatch_result(&result);
+    assert!(summary.contains("  cmd state=failed stage=external_start reason=reserved terminal unavailable"), "{summary}");
+    assert!(summary.contains("  runtime state=started node=node-2 agent=worker-2"), "{summary}");
+    assert!(!summary.contains("  null "), "{summary}");
 }

@@ -32,7 +32,7 @@ struct Cli {
 enum Cmd {
     /// List runs (attention states by default; --all shows every state in compact one-line rows).
     Ls(LsArgs),
-    /// Read one or more runs by id, or read one persisted batch audit record with --batch.
+    /// Read one or more runs by id, persisted batch audit records with --batch, or the runtime graph with --graph.
     Get(RunGetArgs),
     /// Read terminal tails for one or more active runs.
     Read(ReadBatchArgs),
@@ -543,9 +543,9 @@ struct RunGetArgs {
     /// Run ids to read, in output order; mutually exclusive with --batch.
     #[arg(value_name = "ID")]
     ids: Vec<String>,
-    /// Read one persisted batch audit record by batch request id instead of run ids.
-    #[arg(long = "batch", value_name = "BATCH_ID")]
-    batch: Option<String>,
+    /// Read one or more persisted batch audit records by request id instead of run ids (repeatable).
+    #[arg(long = "batch", value_name = "BATCH_ID", action = clap::ArgAction::Append)]
+    batch: Vec<String>,
     /// Store identity scoping the --batch record; omitted uses "default".
     #[arg(long = "store-id")]
     store_id: Option<String>,
@@ -665,6 +665,12 @@ struct DispatchArgs {
     /// JSON file holding an array of batch items, or - to read stdin.
     #[arg(long = "items-file", value_name = "PATH")]
     items_file: Option<String>,
+    /// Inline JSON object declaring a frozen dispatch scope.
+    #[arg(long = "scope", value_name = "JSON")]
+    scope: Option<String>,
+    /// JSON file holding a frozen dispatch scope object, or - to read stdin.
+    #[arg(long = "scope-file", value_name = "PATH")]
+    scope_file: Option<String>,
     /// Single-task program argv after --.
     #[arg(last = true, allow_hyphen_values = true)]
     program: Vec<String>,
@@ -835,33 +841,10 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
             }
         }
         Cmd::Get(p) => {
-            if p.graph {
-                if p.batch.is_some() {
-                    return Err(RpcError::invalid_params("torcho get --graph cannot combine with --batch"));
-                }
-                if p.ids.len() > 1 {
-                    return Err(RpcError::invalid_params("torcho get --graph accepts at most one node id or handle"));
-                }
-                let mut params = json!({});
-                if let Some(node_id) = p.ids.into_iter().next() {
-                    params["node_id"] = json!(node_id);
-                }
-                let r = call(&paths, "node.graph", with_caller(&paths, add_auth_keys(params)))?;
-                json_out(r)
-            } else if let Some(batch_id) = p.batch {
-                if !p.ids.is_empty() {
-                    return Err(RpcError::invalid_params("torcho get --batch takes one batch id and no run ids"));
-                }
-                let r = call(&paths, "batch.get", json!({"ids": [batch_id], "store_id": p.store_id}))?;
-                json_out(cli_items_payload(&r, true))
-            } else {
-                if p.ids.is_empty() {
-                    return Err(RpcError::invalid_params("torcho get requires run ids or --batch <batch_id>"));
-                }
-                let single = p.ids.len() == 1;
-                let r = call(&paths, "run.get_batch", json!({"ids": p.ids, "full": p.full}))?;
-                json_out(cli_items_payload(&r, single))
-            }
+            let (method, params, single) = get_request(p)?;
+            let params = if method == "node.graph" { with_caller(&paths, add_auth_keys(params)) } else { params };
+            let r = call(&paths, method, params)?;
+            json_out(if method == "node.graph" { r } else { cli_items_payload(&r, single) })
         }
         Cmd::Read(p) => {
             let single = p.ids.len() == 1;
@@ -1051,6 +1034,49 @@ fn describe_recover(result: &Value) -> String {
         return "ok: nothing to recover".into();
     }
     format!("recover: {} verdict(s), {} anomaly(ies), {} changed", list.len(), anomalies, changed_verdicts)
+}
+
+pub(super) fn get_request(p: RunGetArgs) -> Result<(&'static str, Value, bool), RpcError> {
+    if p.graph {
+        if !p.batch.is_empty() {
+            return Err(RpcError::invalid_params("torcho get --graph cannot combine with --batch"));
+        }
+        if p.store_id.is_some() {
+            return Err(RpcError::invalid_params("torcho get --graph cannot combine with --store-id"));
+        }
+        if p.full {
+            return Err(RpcError::invalid_params("torcho get --graph cannot combine with --full"));
+        }
+        if p.ids.len() > 1 {
+            return Err(RpcError::invalid_params("torcho get --graph accepts at most one node id or handle"));
+        }
+        let mut params = json!({});
+        if let Some(node_id) = p.ids.into_iter().next() {
+            params["node_id"] = json!(node_id);
+        }
+        Ok(("node.graph", params, true))
+    } else if !p.batch.is_empty() {
+        if !p.ids.is_empty() {
+            return Err(RpcError::invalid_params("torcho get --batch cannot combine with run ids"));
+        }
+        if p.full {
+            return Err(RpcError::invalid_params("torcho get --batch cannot combine with --full"));
+        }
+        if p.batch.iter().any(|id| id.trim().is_empty()) {
+            return Err(RpcError::invalid_params("torcho get --batch requires non-empty batch request ids"));
+        }
+        let single = p.batch.len() == 1;
+        Ok(("batch.get", json!({"ids": p.batch, "store_id": p.store_id}), single))
+    } else {
+        if p.store_id.is_some() {
+            return Err(RpcError::invalid_params("torcho get --store-id requires --batch"));
+        }
+        if p.ids.is_empty() {
+            return Err(RpcError::invalid_params("torcho get requires run ids, --batch <batch_id>, or --graph"));
+        }
+        let single = p.ids.len() == 1;
+        Ok(("run.get_batch", json!({"ids": p.ids, "full": p.full}), single))
+    }
 }
 
 pub(super) fn cli_items_payload(result: &Value, single: bool) -> Value {

@@ -161,6 +161,12 @@
 扩展 ~get~、~batch~、~graph~、~read~、~workspace preflight~、~kill~、~close~、~reap~、~send~（遵循 ~Group~ 规则）与批量派发命令；实现单 ID JSON 返回对象、多 ID 返回数组（对齐 ~item 156~）与退出码 ~0/12/13/14~ 映射；保证单次 CLI 调用对应一次 API 调用。
 *** Criteria
 CLI 测试通过，验证参数解析、保序输出、退出码分类与一次调用语义。
+*** Code-only audit (2026-12-29, master 3350573f)
+- 既有实现：~torcho get <id...> [--full]~（~run.get_batch~）、~torcho read <id...>~（~run.read_batch~）、~torcho workspace preflight <worktree_uuid...>~（~workspace.preflight_batch~）与 ~torcho dispatch~（~batch.dispatch~，退出码 ~0/12/13/14~）已接入 ~crates/herdr-core/src/cli/orch.rs~。
+- 已保留边界：~torcho get --graph [<node>]~（~node.graph~）保持不变；~torcho graph~ 按 ~d93a85d6~ 保持退役状态，未恢复（~graph.list~ 仍为 RPC-only）。
+- 本轮代码补齐（未运行 Cargo）：~torcho get --batch~ 改为可重复参数以支持多 ~request_id~ 调用 ~batch.get~ 并拒绝与 run id/~--full~/~--graph~ 混用（及禁止无 ~--batch~ 使用 ~--store-id~），提取 ~get_request~ 便于无 mock 单测；~torcho dispatch~ 新增 ~--scope <JSON>~ 与 ~--scope-file <PATH|->~，复用 ~api::batch::batch_dispatch_scope~ 做提交前校验；~describe_dispatch_result~ 修复无 ~task~ 运行时项显示 ~null~ 的问题并输出 ~stage=~。
+- 尚未实现（本轮不伪造客户端循环或虚构 RPC）：~api.rs~ 中仅有单项 ~run.kill~/~run.send~/~run.wait~/~run.recover~，尚无 ~run.kill_batch~/~close~/~reap~/~send_batch~ RPC；~verifier_bindings~ 按 ~api/types/orchestration.rs~ 约定保持 RPC-only。
+- 验收状态：CODE-ONLY 阶段未执行 Cargo 编译/测试，本项仍保持 TODO 待 Cargo 与隔离 E2E 验证。
 
 ** TODO 同步监督手册、技能入口与契约文档测试
 :PROPERTIES:
@@ -175,6 +181,9 @@ CLI 测试通过，验证参数解析、保序输出、退出码分类与一次�
 指引模型默认采用批量读取（对齐 ~tspec task show <id...> [--full]~ 与 ~torcho get/batch/graph~）与显式批量派发，记录幂等标识、服务端指纹、退出码 ~0/12/13/14~、与 ~item 128~ 范围及 ~item 168~ 双向独占的边界，以及 MCP 能力边界。
 *** Criteria
 ~cli_docs~ 与 ~skill~ 测试通过，手册与实现命令、参数及退出码一致。
+*** Code-only audit (2026-12-29, master 3350573f)
+- 已同步 ~crates/herdr-core/src/skill/supervision.md~ 中 ~torcho dispatch~ 的 ~--scope~/~--scope-file~ 与 ~torcho get --batch~ 可重复说明，保留 ~torcho get --graph~ 与原有长度/关键字断言兼容；~design.org~/~spec.org~ 中旧称 ~torcho graph~ 与 ~torcho batch~ 已与 master（~d93a85d6~）存在文档差异。
+- 验收状态：CODE-ONLY 阶段未执行 ~cli_docs~ 与 ~skill~ Cargo 测试，保持 TODO。
 
 * TODO Wave 5：隔离真实 Core 与 PTY 端到端验收
 :PROPERTIES:
@@ -196,3 +205,6 @@ CLI 测试通过，验证参数解析、保序输出、退出码分类与一次�
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下运行真实 Core 与 PTY 测试并清理 scratch，覆盖：对接真实 ~tspec task show <id...> --full~ 与 ~task graph --full~ 读取 ~sourceSha256~；未选叶不占槽；依赖/写域/容量/范围越界/重复或非法选择器/跨仓导致整批拒绝（退出码 ~12~、无记录、同键可重试）；两个 ~Agent~ 争夺同一 ~worktreeUUID~ 拒绝；单快照提交与重启后同键同内容返回原结果且不重复启动；同键异内容冲突；跨 Core 不命中；处理中重复命中返回 ~14~；提交后单项失败保留兄弟项、记录审计、返回 ~13~、不自动重派；~batch.get~ / ~run.get_batch~ 批量查询；无令牌泄露。
 *** Criteria
 ~batch_dispatch~ 端到端测试与 ~just check~ 通过，不触碰生产 Core 且不生成 ~<worktree>/target~。
+*** Code-only audit (2026-12-29, master 3350573f)
+- 既有仓库中已存在 ~graph.rs~（~--full~/~sourceSha256~）、~orchestration/batch.rs~、~orchestration/admission/batch.rs~、~api/batch.rs~、~api/orchestration/batch_read.rs~、~api/orchestration/batch_dispatch.rs~、~crates/herdr-core/tests/batch_dispatch.rs~ 及对应单元测试模块（此前 ~tasks.org~ 未回填状态）。
+- 验收状态：CODE-ONLY 阶段未运行任何 Cargo 编译/测试/schema 再生，全部项保留 TODO 待统一验证后收口。
