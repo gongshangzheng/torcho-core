@@ -304,7 +304,14 @@ fn retarget_direct(conn: &mut Conn, request_id: u64, checkout: &Path, to: &str, 
     )
 }
 
-fn retarget_openspec(conn: &mut Conn, request_id: u64, checkout: &Path, to: &str, prompt: &str) -> Value {
+fn retarget_openspec_with_accept(
+    conn: &mut Conn,
+    request_id: u64,
+    checkout: &Path,
+    to: &str,
+    prompt: &str,
+    accept: Value,
+) -> Value {
     rpc(
         conn,
         request_id,
@@ -316,10 +323,14 @@ fn retarget_openspec(conn: &mut Conn, request_id: u64, checkout: &Path, to: &str
             "to": to,
             "prompt": prompt,
             "program": [],
-            "accept": ["true"],
+            "accept": accept,
             "coordinator_token": COORDINATOR,
         }),
     )
+}
+
+fn retarget_openspec(conn: &mut Conn, request_id: u64, checkout: &Path, to: &str, prompt: &str) -> Value {
+    retarget_openspec_with_accept(conn, request_id, checkout, to, prompt, json!(["true"]))
 }
 
 fn write_agent_session(s: &Session, agent_uuid: &str, lines: &[Value]) {
@@ -926,6 +937,82 @@ fn recommendation_is_read_only_and_explicit_retarget_returns_a_private_new_gener
     let evidence = &settled["runs"][&accepted_run_id]["evidence"];
     assert_eq!(evidence["recorded"], true);
     assert_eq!(evidence["commit"], git(Path::new(workspace["path"].as_str().unwrap()), &["rev-parse", "HEAD"]).trim());
+    let _ = s.hc(&["server", "stop"]);
+}
+
+#[test]
+fn explicit_retarget_verifying_evidence_stays_on_the_new_node_and_attempt() {
+    let s = started_session();
+    let repo = init_repo(&s.root, "repo");
+    let workspace = workspace_create(&s, &repo, "verifying", "feature/verifying");
+    seed_idle(&s, &workspace);
+    let mut conn = long_conn(&s);
+    start_live_terminal(&mut conn, &workspace);
+    let before = core_state(&s);
+    let acceptance_release = s.root.join("verify-release");
+
+    let accepted = retarget_openspec_with_accept(
+        &mut conn,
+        80,
+        &repo,
+        AGENT_HANDLE,
+        "verify attribution",
+        json!([format!("while [ ! -e '{}' ]; do sleep 1; done", acceptance_release.display())]),
+    )
+    .get("result")
+    .cloned()
+    .unwrap_or_else(|| panic!("retarget failed"));
+    let run_id = accepted["run"]["run_id"].as_str().expect("run id").to_string();
+    let node_uuid = accepted["run"]["node_uuid"].as_str().expect("node uuid").to_string();
+    assert_eq!(accepted["run"]["attempt"], 2, "{accepted}");
+    assert_ne!(node_uuid, SEED_NODE, "{accepted}");
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let verifying = loop {
+        let got = rpc(&mut conn, 81, "run.get", json!({"run_id": run_id, "attempt": 2}));
+        if got["result"]["state"] == "verifying" {
+            break got;
+        }
+        assert!(Instant::now() < deadline, "retargeted run did not enter verifying: {got}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let during = core_state(&s);
+    assert_eq!(verifying["result"]["node_uuid"], node_uuid.as_str(), "{verifying}");
+    assert_eq!(during["nodes"][&node_uuid]["state"], "verifying", "{during}");
+    assert_eq!(during["nodes"][&node_uuid]["attempt"], 2, "{during}");
+    assert_eq!(during["runs"][&run_id]["node_uuid"], node_uuid.as_str(), "{during}");
+    assert_eq!(during["runs"][&run_id]["attempt"], 2, "{during}");
+    assert_eq!(during["runs"][&run_id]["evidence"]["recorded"], false, "{during}");
+    assert_eq!(during["nodes"][SEED_NODE], before["nodes"][SEED_NODE], "the old node is untouched");
+    assert_eq!(during["runs"][SEED_RUN], before["runs"][SEED_RUN], "the old run is untouched");
+    std::fs::write(&acceptance_release, b"release\n").expect("release acceptance");
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let got = rpc(&mut conn, 82, "run.get", json!({"run_id": run_id, "attempt": 2}));
+        if got["result"]["state"] == "completed" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "retargeted run did not complete: {got}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let settled = core_state(&s);
+    assert_eq!(settled["nodes"][&node_uuid]["state"], "completed", "{settled}");
+    assert_eq!(settled["nodes"][&node_uuid]["attempt"], 2, "{settled}");
+    assert_eq!(settled["runs"][&run_id]["node_uuid"], node_uuid.as_str(), "{settled}");
+    assert_eq!(settled["runs"][&run_id]["attempt"], 2, "{settled}");
+    assert_eq!(settled["runs"][&run_id]["evidence"]["recorded"], true, "{settled}");
+    assert_eq!(
+        settled["runs"][&run_id]["evidence"]["commit"],
+        git(Path::new(workspace["path"].as_str().unwrap()), &["rev-parse", "HEAD"]).trim(),
+        "{settled}"
+    );
+    let last_edge = settled["runs"][&run_id]["history"].as_array().and_then(|history| history.last());
+    assert_eq!(last_edge.map(|edge| &edge["event"]), Some(&json!("verification_passed")), "{settled}");
+    assert_eq!(last_edge.map(|edge| &edge["from"]), Some(&json!("verifying")), "{settled}");
+    assert_eq!(last_edge.map(|edge| &edge["to"]), Some(&json!("completed")), "{settled}");
+    assert_eq!(settled["nodes"][SEED_NODE], before["nodes"][SEED_NODE], "the old node keeps its evidence");
+    assert_eq!(settled["runs"][SEED_RUN], before["runs"][SEED_RUN], "the old run keeps its evidence");
     let _ = s.hc(&["server", "stop"]);
 }
 

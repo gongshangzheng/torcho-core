@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, session_stopped, start};
+use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin};
 use common::{Conn, Session};
 use herdr_core::orchestration::core_sm::{AgentState, AgentWindowMode, NodeRow, NodeState};
 use herdr_core::orchestration::core_store::{CORE_STATE_FILE, CoreStore};
@@ -96,7 +96,40 @@ fn seed_core_state(s: &Session) {
             decision_cursor: None,
         })
         .unwrap();
+    store
+        .insert_node(NodeRow {
+            node_uuid: "node-verifying".into(),
+            handle: "node-verifying".into(),
+            node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+            title: "test verifying node".into(),
+            summary: "test verifying node summary".into(),
+            revision: 0,
+            state: NodeState::Verifying,
+            attempt: 1,
+            queue_reservation: None,
+            wait: None,
+            park_cause: None,
+            code_writers: BTreeSet::new(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        })
+        .unwrap();
     store.save(&dir).unwrap();
+}
+
+fn torcho_json(s: &Session, args: &[&str]) -> serde_json::Value {
+    let out = s.program(torcho_bin()).args(args).output().expect("torcho runs");
+    assert!(out.status.success(), "torcho {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("torcho {args:?}: bad json ({error}): {}", String::from_utf8_lossy(&out.stdout)))
+}
+
+fn torcho_error(s: &Session, args: &[&str]) -> serde_json::Value {
+    let out = s.program(torcho_bin()).args(args).output().expect("torcho runs");
+    assert!(!out.status.success(), "torcho {args:?} unexpectedly succeeded");
+    serde_json::from_slice(&out.stderr).unwrap_or_else(|error| {
+        panic!("torcho {args:?}: bad json error ({error}): {}", String::from_utf8_lossy(&out.stderr))
+    })
 }
 
 #[test]
@@ -235,4 +268,139 @@ fn core_sm_rpcs_refuse_legacy_runs_json_closed() {
     let mut conn = long_conn(&s);
     let reply = conn.call(1, "decision.status", json!({"node_uuid": "node-1"}));
     assert_eq!(reply["error"]["data"]["kind"], "legacy_format_refused", "{reply}");
+}
+
+#[test]
+fn node_attention_requirements_changed_and_resume_state_are_wired_through_api_and_cli() {
+    let s = session_stopped();
+    seed_core_state(&s);
+    start(&s);
+    let mut conn = long_conn(&s);
+
+    let api = conn.call(
+        20,
+        "node.requirements_changed",
+        json!({
+            "node_uuid": "node-1",
+            "wait_owner": "human:api-owner",
+            "detail": "scope narrowed",
+            "now_ms": 1000,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(api["result"]["node_state"], "waiting", "{api}");
+    assert_eq!(api["result"]["wait"]["wait_cause"], "paused_by_human", "{api}");
+    assert_eq!(api["result"]["wait"]["wait_owner"], "human:api-owner", "{api}");
+    assert_eq!(api["result"]["wait"]["resume_state"], "active", "{api}");
+    assert_eq!(api["result"]["pause_records"][0]["event"], "requirements_changed", "{api}");
+    assert_eq!(api["result"]["pause_records"][0]["principal"], "human:api-owner", "{api}");
+    assert_eq!(api["result"]["pause_records"][0]["wait_detail"], "scope narrowed", "{api}");
+
+    let repeated = conn.call(
+        21,
+        "node.requirements_changed",
+        json!({
+            "node_uuid": "node-1",
+            "wait_owner": "human:api-owner",
+            "detail": "scope narrowed",
+            "now_ms": 1001,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(repeated["result"]["node_state"], "waiting", "{repeated}");
+    assert_eq!(repeated["result"]["pause_records"].as_array().map(Vec::len), Some(1), "{repeated}");
+
+    let changed = conn.call(
+        22,
+        "node.requirements_changed",
+        json!({
+            "node_uuid": "node-1",
+            "wait_owner": "human:api-owner",
+            "detail": "scope narrowed again",
+            "now_ms": 1002,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(changed["result"]["pause_records"].as_array().map(Vec::len), Some(2), "{changed}");
+    assert_eq!(changed["result"]["pause_records"][0]["wait_detail"], "scope narrowed", "{changed}");
+    assert_eq!(changed["result"]["pause_records"][1]["wait_detail"], "scope narrowed again", "{changed}");
+
+    let cli = torcho_json(
+        &s,
+        &[
+            "--json",
+            "node",
+            "requirements-changed",
+            "--node",
+            "node-ready",
+            "--owner",
+            "human:cli-owner",
+            "--detail",
+            "scope replaced",
+            "--now-ms",
+            "2000",
+        ],
+    );
+    assert_eq!(cli["node_state"], "waiting", "{cli}");
+    assert_eq!(cli["wait"]["wait_cause"], "paused_by_human", "{cli}");
+    assert_eq!(cli["wait"]["wait_owner"], "human:cli-owner", "{cli}");
+    assert_eq!(cli["wait"]["resume_state"], "ready", "{cli}");
+    assert_eq!(cli["pause_records"][0]["event"], "requirements_changed", "{cli}");
+    assert_eq!(cli["pause_records"][0]["resume_state"], "ready", "{cli}");
+
+    let rejected = torcho_error(
+        &s,
+        &[
+            "--json",
+            "node",
+            "requirements-changed",
+            "--node",
+            "node-ready",
+            "--owner",
+            "agent:not-human",
+            "--detail",
+            "invalid owner",
+            "--now-ms",
+            "2001",
+        ],
+    );
+    assert_eq!(rejected["error"]["data"]["kind"], "invalid_params", "{rejected}");
+    assert!(
+        rejected["error"]["message"].as_str().is_some_and(|message| message.contains("human wait_owner")),
+        "{rejected}"
+    );
+
+    let verifying = torcho_json(
+        &s,
+        &[
+            "--json",
+            "node",
+            "pause",
+            "--node",
+            "node-verifying",
+            "--owner",
+            "human:cli-owner",
+            "--reason",
+            "pause before signoff",
+            "--now-ms",
+            "3000",
+        ],
+    );
+    assert_eq!(verifying["node_state"], "waiting", "{verifying}");
+    assert_eq!(verifying["wait"]["resume_state"], "verifying", "{verifying}");
+    assert_eq!(verifying["pause_records"][0]["resume_state"], "verifying", "{verifying}");
+
+    drop(conn);
+    assert!(s.hc(&["server", "stop"]).status.success());
+    start(&s);
+    let state: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state"),
+    )
+    .expect("core-state json");
+    assert_eq!(state["nodes"]["node-1"]["state"], "waiting", "{state}");
+    assert_eq!(state["nodes"]["node-1"]["wait"]["resume_state"], "active", "{state}");
+    assert_eq!(state["nodes"]["node-ready"]["state"], "waiting", "{state}");
+    assert_eq!(state["nodes"]["node-ready"]["wait"]["resume_state"], "ready", "{state}");
+    assert_eq!(state["nodes"]["node-verifying"]["state"], "waiting", "{state}");
+    assert_eq!(state["nodes"]["node-verifying"]["wait"]["resume_state"], "verifying", "{state}");
 }
