@@ -66,6 +66,31 @@ pub fn can_replace(path: &Path) -> bool {
     unsafe { libc::access(dir.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
+/// This session's current 8-hex holder generations (`<prefix><id>.sock`) in
+/// the holder's dir, sorted.
+pub(crate) fn holder_endpoints(legacy: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
+    let dir = legacy.parent().expect("socket has a dir");
+    let mut sockets: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let s = p.display().to_string();
+            s.strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(".sock"))
+                .is_some_and(|id| id.len() == crate::paths::HOLDER_ID && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+        .collect();
+    sockets.sort();
+    Ok(sockets)
+}
+
+/// Any socket path that fits can keep its holders beside it.
+pub fn check_socket(_socket: &Path) -> Result<(), crate::rpc::RpcError> {
+    Ok(())
+}
+
 pub fn may_autostart(_explicit: bool) -> Result<(), crate::rpc::RpcError> {
     Ok(())
 }
