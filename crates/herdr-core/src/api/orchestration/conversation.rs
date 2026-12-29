@@ -270,6 +270,7 @@ fn group_context_item(message: &GroupMessageView, full: bool) -> ConversationIte
 
 fn group_search(
     st: &crate::runtime::State,
+    state: &std::path::Path,
     caller: &Caller,
     p: &ConversationSearchParams,
     scope: Scope,
@@ -294,6 +295,13 @@ fn group_search(
     };
     let all = from_board(&board);
     let visible = filter_by_watermark(all.clone(), access.watermark, false, access.granted)?;
+    crate::orchestration::conversation::index::ensure(
+        state,
+        scope.name(),
+        &canonical_target,
+        &source_version,
+        &visible,
+    );
     let matched = select_group_messages(&visible, query);
     if matched.is_empty() && !access.granted && access.watermark > 0 && explicit_prejoin_query(&all, access.watermark, query, &board) {
         return Err(historical_denied(access.watermark));
@@ -635,7 +643,7 @@ pub(in crate::api) async fn conversation_search(
     )?;
     if scope == Scope::Group {
         let st = core.lock();
-        return group_search(&st, &caller, &p, scope, &query);
+        return group_search(&st, &core.paths.state, &caller, &p, scope, &query);
     }
     let (agent, session) = {
         let st = core.lock();

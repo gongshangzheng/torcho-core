@@ -21,6 +21,7 @@
 :END:
 新增 ~orchestration.conversation.search~ 与 ~orchestration.conversation.show~ 请求和响应类型，以及 ~torcho conversation search~、~torcho conversation show~ 子命令。显式定义 ~scope~、目标解析、关键词、时间、角色、作者或成员、kind、source、limit（默认 20，范围 1..100）、cursor 和稳定定位。为 group、Codex 和 unsupported provider 定义来源、定位句柄、来源版本、240 字符摘要上限、错误形状与展示字段；~show~ 只接受稳定定位，~before~ 与 ~after~ 默认 0、上限 50，~full=true~ 只取消本地摘要截断。默认人类文本与管道 JSON 都不返回完整正文。
 NOTE (code-only 2026-12-28): 已实现 ~orchestration.conversation.search/show~、~torcho conversation search/show~、精简人类文本与管道 JSON、稳定定位与绑定游标（含 ~historical_read_grant~ 隐藏 RPC 标志）。Cargo 未运行，conversation 与 CLI 测试仍待编译验证；新增 RPC 方法后 ~schema/hc.openrpc.json~ 已过期，Cargo 阶段须运行 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 重新生成并审阅。
+NOTE (code-only 2026-12-29): ~tests/orchestration_conversation.rs~ 新增 ~conversation_contract_rejects_bad_scope_cursor_and_locator_before_reads~，覆盖缺失/未知 ~scope~、limit 边界、畸形游标、group 拒绝 ~role~、subagent 拒绝 ~kind~、unsupported ~source~ 与 show 非稳定定位；校验先于目标解析与读取。Cargo 未运行。
 *** Criteria
 缺少或未知 ~scope~、目标歧义、跨查询复用游标、跨来源版本游标、无效定位和未知 provider 均返回类型化错误；关键词、时间、角色与作者过滤只选择原始匹配消息；group 专用过滤在 subagent scope 被拒绝，反之亦然；默认输出只含少量摘要和定位，~show~ 的上下文窗口及 ~full~ 不绕过权限；覆盖 ~Unified read-only conversation API has explicit scope and target~ 的 ~Search requires an explicit scope~ 与 ~Search resolves a stable target without name ambiguity~、~Search filters are local, documented, and deterministic~ 的 ~Keyword, time, role, and author filters select only matching original messages~ 与 ~Scope-specific filters are rejected outside their domain~、~Search results are compact and carry stable locators~ 及 ~Pagination has stable ordering and bound cursors~ 的全部场景。
 
@@ -94,6 +95,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :END:
 按 design 的 Owner decisions 一节回报两个决策：(D1) 无 ~board_id~ 旧 ~GroupRow~ 与孤立旧 ~BoardRecord~ 采用拒绝、兼容读取或离线迁移中的哪一种，是否保留只读兼容；(D2) 是否移除 ~swarm.join~ 与 ~swarm.post~ 的隐式建板，以及是否接受同步更新 ~crates/herdr-core/src/skill/swarm.md~ 与 ~crates/herdr-core/tests/cli_docs.rs~ 等调用者文档。裁定前实现只按方案 A 的拒绝路径推进，不自动迁移、不保留猜测性兼容读取。
 NOTE (code-only 2026-12-28): 调度裁定为 D1 方案 A（旧 Group 缺失 ~board_id~ 与孤立 Board 均拒绝）且 D2 方案 A（移除 ~swarm.join~/~swarm.post~ 隐式建板）；~src/skill/swarm.md~ 与 ~src/skill/supervision.md~ 示例已更新为 ~group.create~ 后使用生成的 ~board_id~。文档检查测试未运行 Cargo。
+NOTE (code-only 2026-12-29): ~design.org~ 的 Owner decisions 已写入 D1 方案 A 与 D2 方案 A 的裁定结果，不再标注“待主人裁定”；离线迁移工具仍作为独立变更，不进入本变更。
 *** Criteria
 主人对 D1 与 D2 给出明确选择并记录在 design 中；实现任务按裁定更新，未裁定的分支不进入实现。
 
@@ -151,6 +153,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 为普通 dispatch、batch 与恢复路径接入受管本地 ~codex app-server --listen unix://<private-socket>~ 的线程创建或恢复握手。新建调用 ~thread/start~，恢复只以 ~SessionRef.native_session_id~ 调用 ~thread/resume~，禁止用 ~path~、~history~、~--last~ 或 cwd 扫描。校验 ~Thread.id~、~historyMode~、~modelProvider~、~model~、cwd、精确 ~CODEX_HOME~ 与协议能力；成功后通过受支持的 ~codex --remote~ / ~codex resume <id> --remote~ 入口把终端关联到同一线程，只有线程握手、身份校验和终端关联全部成功后才写入 ~AgentRow.session~ 与 ~SessionRef~。失败、超时、线程占用或身份不匹配时不写引用；旧记录无引用或 provider 不匹配时返回 ~unresolved~。
 NOTE (code-only 2026-12-28): 已在普通非 fork、非 sandbox 的 ~run_delegate~ 路径接入 ~bind_dispatch_argv~：启动 app-server、~thread/start~、校验线程身份/cwd/model/provider/~CODEX_HOME~，成功后才在终端启动后写入 ~AgentRow.session~。尚未证明 TUI 经 ~--remote~ 实际关联同一线程（仅验证 socket 出现与进程启动），~retarget~ 恢复路径未接入 ~thread/resume~ 校验，fork 路径仍复制源引用；Cargo 未运行。
 NOTE (code-only 2026-12-28 resume): ~bind_thread_with_program~ 现校验恢复路径返回线程的 id/provider/model 与已持久化 ~SessionRef~ 一致，并拒绝身份字段冲突与空 model；~tests/orchestration_conversation.rs~ 增加 group 权限、游标撤销、Codex 搜索/show 失败与绑定相关隔离 core 用例。Cargo 未运行，测试未编译未通过；TUI ~--remote~ 关联、~retarget~ 经 ~thread/resume~ 恢复与 fork 路径仍未验证。
+NOTE (code-only 2026-12-29): ~conversation/tests.rs~ 新增 ~codex_resume_verifies_the_saved_thread_and_reuses_its_reference~、~codex_remote_wrapper_associates_the_terminal_with_the_verified_thread~ 与 ~codex_dispatch_binding_returns_none_for_other_programs_and_fails_without_a_reference~，覆盖恢复校验、~--remote~ 包装脚本与失败握手不产生引用。Cargo 未运行；真实 Codex TUI 经 ~--remote~ 的在线关联仍未验证。
 *** Criteria
 普通 dispatch 创建 Codex subagent 后可检索到该线程；恢复路径通过保存的 ~native_session_id~ 校验并复用同一线程；失败启动或身份不匹配不写引用；无引用历史记录返回 ~unresolved~ 且不读取同目录其他会话或 rollout；线程通过 ~--remote~ 关联的证据与 ~AgentRow.session~ 一致；覆盖 ~Search requires a verifiable native session reference~、~Newly dispatched Codex subagent gets a searchable reference~、~Failed or mismatched thread binding does not save a reference~、~Restored reference must verify the same native thread~ 与 ~Legacy record without session reference is not guessed~ 场景。
 
@@ -190,6 +193,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :END:
 以本地词法和现有依赖实现可重建派生索引，保存来源快照、稳定定位、时间、角色、来源版本和摘要材料；group 校验 ~swarm.json~ 快照或有序 writer 版本，Codex 校验 ~Thread.id~、协议能力、~historyMode~ 与可用 ~itemsRevision~。索引可删除、重建、校验和替换；索引损坏、旧 schema 或来源版本变化时从权威来源重建或返回明确错误，绝不把摘要作为原文；重建不改写 ~swarm.json~ 或 Codex 线程。
 NOTE (code-only 2026-12-28): 本 wave 未实现持久派生索引；查询直接读取权威来源（~swarm.json~ 或 Codex 线程）并以来源摘要/~itemsRevision~ 计算 ~source_version~。索引删除/损坏/重建及真实并发压缩 fixture 尚未实现或验证，Cargo 未运行。
+NOTE (code-only 2026-12-29): 新增 ~orchestration/conversation/index.rs~：只保存摘要与来源版本，~ensure/rebuild/load_matching/remove~ 在索引缺失、损坏、旧 schema 或来源版本变化时从权威来源重建；group 搜索在读取权威 Board 后调用 ~ensure~，索引不提供 ~show~ 正文。新增 ~index/tests.rs~ 覆盖删除后重建一致、损坏/过期不信任与摘要上限。Cargo 未运行。
 *** Criteria
 删除索引后重建得到同一可见集合、定位与排序；损坏、旧 schema 或过期索引不返回陈旧正文；Codex ~itemsRevision~ 变化或原始 item 缺失时报告不可用；索引不作为 ~show~ 正文副本；group 与 Codex 权威来源保持不变；覆盖 ~Derived index is rebuildable and never authoritative~、~Index deletion does not delete authoritative history~ 与 ~Corrupt or stale index is not trusted~ 场景。
 
@@ -286,6 +290,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :END:
 使用真实 group 追加消息样例、真实 Codex app-server 会话样例、provider 能力 fixture 和压缩前后 fixture 验证支持矩阵；记录原生协议版本、线程 ID、turn/item ID、~historyMode~、可空 ~itemsRevision~ 与压缩事件。对 agy、Claude、Pi 与 OpenCode/ACP 断言返回 ~unsupported~，不解析 agy 私有 SQLite payload，不读取终端屏幕、compact 或 ~fallback_summary~。对缺失、损坏、未完成和 legacy Codex 会话记录返回明确错误。
 NOTE (code-only 2026-12-28 resume): 新增 ~tests/fixtures/fake_codex.py~ 作为受限 stdio JSON-RPC 协议夹具（真实子进程，不是 mock 库）及 ~tests/orchestration_conversation.rs~ 中的 group 追加消息/权限/水位/show 与 provider 支持矩阵（agy/Claude/Pi/OpenCode 返回 ~unsupported~）、Codex 缺失/legacy/未完成/协议能力不匹配用例。Cargo 未运行，测试未编译未通过；真实 Codex 会话样例与压缩前后样例仍未验收。
+NOTE (code-only 2026-12-29): ~conversation/tests.rs~ 新增 ~codex_original_item_is_identical_before_and_after_compaction~ 与 ~codex_missing_original_after_compaction_fails_closed~，用 ~fake_codex.py~ 的 ~contextCompaction~ item 验证压缩前后原 item 身份/正文一致且压缩事件不入历史、原 item 缺失时失败关闭。Cargo 未运行；真实 Codex 会话样例仍未验收。
 *** Criteria
 真实 group 样例可搜索且板不变；真实 Codex 样例可定位消息并验证压缩前后同一 item 一致；agy 等 provider 返回 ~unsupported~；缺失、legacy 或未完成的 Codex 记录不被呈现为完整历史；覆盖 ~Real group messages are searchable without changing the board~、~Unsupported providers fail without fallback~、~Unfinished provider session is not presented as complete history~、~Codex capability mismatch fails closed~、~Real Codex sample remains distinct from compressed output~ 与 ~Missing original after provider compaction fails closed~ 场景。
 
@@ -318,6 +323,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :END:
 在隔离 core 与临时 XDG/state 目录中覆盖 group append 与搜索并行、Group/Board 对应版本变化、Codex 写入或压缩与搜索并行、~itemsRevision~ 变化、索引删除/损坏/过期重建、跨重启游标、另一身份提交游标、授权/成员/历史读权限在页间撤销或收窄，以及压缩后原始 item 消失时失败关闭。检查单次查询快照一致性、每页重新鉴权和压缩逻辑未被调用；不在测试中修改 compact 或 run trim 实现。
 NOTE (code-only 2026-12-28 resume): ~conversation/tests.rs~ 与 ~tests/orchestration_conversation.rs~ 补充 ~itemsRevision~ 缺失/变化、重复游标、压缩后原始 item 缺失失败关闭、~outputDeferred~ 拒绝与页间授权状态变化使游标失效的用例；未实现派生索引，也未覆盖真实并发 append/compaction、跨重启游标与索引删除/重建。Cargo 未运行，测试未编译未通过。
+NOTE (code-only 2026-12-29): ~tests/orchestration_conversation.rs~ 新增 ~conversation_cursor_survives_restart_and_concurrent_appends_keep_one_snapshot~，覆盖跨重启游标继续、另一身份拒绝与新增 append 后游标 ~stale_cursor~；派生索引删除/重建覆盖见 2.1 的 ~index/tests.rs~。Cargo 未运行；真实并发 append/compaction 压测仍未覆盖。
 *** Criteria
 单次响应不混合版本或半条消息；Codex 来源修订为空、变化或无法证明一致时拒绝结果；重启后来源版本不变且当前授权仍有效的游标可继续，版本、身份或授权变化时返回类型化拒绝或 ~stale_cursor~；撤权后的分页不包含被撤销范围的条目或计数；索引删除后可重建；压缩后原始 item 缺失时报告缺失且不回退摘要；覆盖 ~Missing, corrupt, incomplete, and concurrent sources are explicit~ 的 ~Concurrent append or compaction yields a consistent snapshot~ 与 ~Codex item reads reject an unverifiable source snapshot~、~Compaction cannot change searchable original records~ 的 ~Search results are identical before and after compaction~ 与 ~Missing original after provider compaction fails closed~、~Pagination has stable ordering and bound cursors~ 的 ~Cursor cannot be continued by another authenticated identity~ 与 ~Revocation invalidates a cursor before the next page~、~Search permissions never exceed existing readers~ 的 ~Captured page state does not preserve revoked access~ 场景。
 
