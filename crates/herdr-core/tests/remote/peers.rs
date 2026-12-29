@@ -64,7 +64,7 @@ fn stale_peer_names_are_available_for_add_and_rename() {
     b.env.push(fake_ssh(&b, &[("new", &a)]));
     std::fs::write(
         b.root.join("state/herdr-core/test/peers.json"),
-        r#"{"old":{"name":"mac","calls_me":"linux"},"older":{"name":"desk","calls_me":"linux"}}"#,
+        r#"{"old":{"name":"mac","calls_me":"linux","outbox":[]},"older":{"name":"desk","calls_me":"linux","outbox":[]}}"#,
     )
     .unwrap();
     assert_eq!(b.json(&["machine", "add", "new", "--name", "mac"])["name"], "mac");

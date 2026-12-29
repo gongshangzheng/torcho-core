@@ -360,8 +360,11 @@ fn mutual_peer_names_track_network_members() {
     let rt = TestRuntime::new();
     let relay = SelfHostedRelay::start(&rt.handle());
     let b = named_core("linux");
-    std::fs::write(b.root.join("state/herdr-core/test/peers.json"), r#"{"old":{"name":"mac","calls_me":"linux"}}"#)
-        .unwrap();
+    std::fs::write(
+        b.root.join("state/herdr-core/test/peers.json"),
+        r#"{"old":{"name":"mac","calls_me":"linux","outbox":[]}}"#,
+    )
+    .unwrap();
     b.json(&[
         "network",
         "new",

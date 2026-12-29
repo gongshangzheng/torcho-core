@@ -120,7 +120,7 @@ fn a_machine_connection_keeps_remote_settings_and_loads_login_exports() {
         root = remote.root.display(),
         bin = remote.bin.parent().unwrap().display(),
     );
-    client.json(&["machine", "add", "--via", &via, "--name", "box", "--session", "test", "--temp"]);
+    client.json(&["machine", "add", "--via", &via, "--name", "box", "--session", "test", "--hidden"]);
     for args in [
         &["run", "--on", "box", "--", "/bin/bash", "-lc", "env"][..],
         &["run", "--on", "box", "--", "/usr/bin/env"],

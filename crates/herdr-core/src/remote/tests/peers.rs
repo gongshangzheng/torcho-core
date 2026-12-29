@@ -38,7 +38,7 @@ async fn children_wait_retries_with_the_same_remote_parent() {
     let root = crate::test_tmp().join(crate::platform::random_hex());
     let core = start(&root);
     let machine: Machine = serde_json::from_value(json!({
-        "name":"away","id":"away-id","target":"away","host":"away","version":"test"
+        "name":"away","id":"away-id","target":"away","host":"away","version":"test","via":false,"temporary":false
     }))
     .unwrap();
     core.lock().machines.push(machine.clone());
@@ -106,7 +106,7 @@ async fn legacy_peer_yields_machine_name_in_either_reconnect_order() {
         let kid = child(&core, "mac/t1");
         core.lock().machines.push(
             serde_json::from_value(json!({
-                "name":"mac","id":"mac-id","target":"mac","host":"mac","version":"test"
+                "name":"mac","id":"mac-id","target":"mac","host":"mac","version":"test","via":false,"temporary":false
             }))
             .unwrap(),
         );
@@ -172,14 +172,14 @@ async fn filtered_peer_snapshot_and_live_events_use_the_same_parent() {
 async fn mutual_peer_names_upgrade_saved_parents_and_keep_routes_distinct() {
     let root = crate::test_tmp().join(format!("hc-peer-{}", crate::platform::random_hex()));
     crate::platform::private_dir(&root).unwrap();
-    std::fs::write(root.join("peers.json"), r#"{"mac-id":{"name":"mac-id","calls_me":"desk"}}"#).unwrap();
+    std::fs::write(root.join("peers.json"), r#"{"mac-id":{"name":"mac-id","calls_me":"desk","outbox":[]}}"#).unwrap();
     let core = start(&root);
     let conn = Arc::new(Conn::default());
     let old = child(&core, "mac-id/t1");
     for (name, id) in [("mac~ab12", "mac-id"), ("other", "other-id")] {
         core.lock().machines.push(
             serde_json::from_value(json!({
-                "name":name,"id":id,"target":name,"host":name,"version":"test"
+                "name":name,"id":id,"target":name,"host":name,"version":"test","via":false,"temporary":false
             }))
             .unwrap(),
         );
