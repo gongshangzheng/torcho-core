@@ -454,10 +454,16 @@ fn resolve(core: &Core, address: &str) -> Result<u32, RpcError> {
     core.lock().reg.resolve(local)
 }
 
-fn record(core: &Core, id: u32) -> Result<Terminal, RpcError> {
-    core.lock().reg.terminals.get(&id).cloned().ok_or_else(|| {
+fn record(core: Ctx<'_>, id: u32) -> Result<Terminal, RpcError> {
+    let afar = from_afar(core);
+    let st = core.lock();
+    let mut t = st.reg.terminals.get(&id).cloned().ok_or_else(|| {
         RpcError::new("not_found", format!("{} was removed", crate::terminals::address(id)), "see `hc ls --all`")
-    })
+    })?;
+    if afar && let Some(p) = &t.parent {
+        t.parent = Some(crate::remote::stable_address(&st, p));
+    }
+    Ok(t)
 }
 
 async fn hello(core: Ctx<'_>, p: HelloParams) -> Result<HelloResult, RpcError> {
