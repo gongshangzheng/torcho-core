@@ -1,7 +1,7 @@
 use super::tests::{node, scratch};
 use super::*;
 use crate::orchestration::core_sm::{
-    KIND_INVALID_TRANSITION, NodeEvent, NodeState, NodeTransitionContext, NodeWaitInfo, ResumeState,
+    KIND_INVALID_TRANSITION, NodeEvent, NodeState, NodeTransitionContext, NodeWaitInfo, ResumeState, RuntimeEdgeKind,
 };
 use crate::orchestration::types::{
     ConfirmationStatus, PauseKind, RecoveryOwner, ReleaseKind, ReleaseRecord, ScopeConfirmation, WaitOwner, WaitReason,
@@ -661,4 +661,96 @@ fn paused_nodes_survive_restart_without_auto_resume() {
     assert_eq!(row.wait.as_ref().unwrap().resume_state, ResumeState::Active);
     assert_eq!(loaded.pause_records_for("n1").len(), 2);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn missing_or_unsatisfiable_acceptance_dependency_blocks_resume() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_node(node("dep", NodeState::Failed)).unwrap();
+    store.append_typed_edge(RuntimeEdgeKind::DependsOn, "n1", "dep", "test:dep").unwrap();
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    store.record_scope_confirmation(confirmation("c-dep", "n1", "v2", 9_000)).unwrap();
+    let err = store.resume_paused_node("n1", Some("c-dep"), 2_000).unwrap_err();
+    assert_eq!(err.kind, KIND_ACCEPTANCE_DEPENDENCY_MISSING);
+    assert!(err.message.contains("dep"), "{}", err.message);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+    assert_eq!(store.scope_confirmation("c-dep").unwrap().status, ConfirmationStatus::Active);
+
+    store.state_mut().nodes.get_mut("dep").unwrap().state = NodeState::Completed;
+    let resumed = store.resume_paused_node("n1", Some("c-dep"), 2_000).unwrap();
+    assert_eq!(resumed.state, NodeState::Active);
+}
+
+#[test]
+fn missing_acceptance_dependency_edge_target_blocks_resume() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_node(node("dep", NodeState::Completed)).unwrap();
+    store.append_typed_edge(RuntimeEdgeKind::DependsOn, "n1", "dep", "test:dep").unwrap();
+    store.state_mut().nodes.remove("dep");
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    store.record_scope_confirmation(confirmation("c-missing", "n1", "v2", 9_000)).unwrap();
+    let err = store.resume_paused_node("n1", Some("c-missing"), 2_000).unwrap_err();
+    assert_eq!(err.kind, KIND_ACCEPTANCE_DEPENDENCY_MISSING);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+}
+
+#[test]
+fn scope_confirmation_version_must_match_the_current_claim_version() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.state_mut().task_write_claims.insert(
+        "n1".into(),
+        TaskWriteClaim {
+            node_uuid: "n1".into(),
+            agent_uuid: "agent-1".into(),
+            visible_handle: "agent-1".into(),
+            worktree_uuid: "wt-1".into(),
+            worktree_generation: 1,
+            scope_version: 3,
+            scopes: Vec::new(),
+            upstream_can_manage: false,
+            scope_state_unknown: false,
+        },
+    );
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    store.record_scope_confirmation(confirmation("c-stale", "n1", "2", 9_000)).unwrap();
+    let err = store.resume_paused_node("n1", Some("c-stale"), 2_000).unwrap_err();
+    assert_eq!(err.kind, KIND_SCOPE_VERSION_MISMATCH);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+    assert_eq!(store.scope_confirmation("c-stale").unwrap().status, ConfirmationStatus::Active);
+
+    store.record_scope_confirmation(confirmation("c-current", "n1", "3", 9_000)).unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-current"), 2_000).unwrap();
+    assert_eq!(resumed.state, NodeState::Active);
+}
+
+#[test]
+fn release_records_cannot_be_rewritten_or_replaced_by_a_different_principal() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store
+        .apply_block(
+            "n1",
+            WaitReason::NeedsInfo,
+            &WaitOwner::Human("alice".into()),
+            "missing info",
+            "execute",
+            None,
+            1_000,
+        )
+        .unwrap();
+    store.record_release_event("n1", ReleaseKind::InfoSupplied, &WaitOwner::Human("alice".into()), 2_000).unwrap();
+    let original = store.release_records_for("n1");
+    assert_eq!(original.len(), 1);
+
+    let err = store
+        .record_release_event("n1", ReleaseKind::InfoSupplied, &WaitOwner::Human("bob".into()), 3_000)
+        .unwrap_err();
+    assert_eq!(err.kind, "invalid_params");
+    assert_eq!(store.release_records_for("n1"), original);
+
+    store.record_release_event("n1", ReleaseKind::InfoSupplied, &WaitOwner::Human("alice".into()), 4_000).unwrap();
+    assert_eq!(store.release_records_for("n1"), original);
 }
