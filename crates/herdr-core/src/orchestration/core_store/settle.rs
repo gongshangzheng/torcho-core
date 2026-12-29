@@ -503,7 +503,7 @@ mod tests {
     #[test]
     fn settle_live_commits_three_entities_and_persists_without_exit_facts() {
         let mut store = accepted_store();
-        let before = serde_json::to_value(&store).unwrap();
+        let before = serde_json::to_value(store.state()).unwrap();
         let receipt = store.tx_settle_live(request()).unwrap();
         assert_eq!(receipt.run_revision, 2);
         assert_eq!(receipt.node_revision, 1);
@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(store.state().agents["agent-live-1"].state, AgentState::Idle);
         assert_eq!(store.state().agents["agent-live-1"].terminal_address.as_deref(), Some("t1"));
         assert_eq!(store.state().agents["agent-live-1"].worktree_uuid.as_deref(), Some("wt-1"));
-        assert_ne!(serde_json::to_value(&store).unwrap(), before);
+        assert_ne!(serde_json::to_value(store.state()).unwrap(), before);
 
         let dir = std::env::temp_dir().join(format!("hc-settle-live-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -555,11 +555,11 @@ mod tests {
     #[test]
     fn settle_live_refusals_leave_the_store_unchanged() {
         let mut store = accepted_store();
-        let before = serde_json::to_value(&store).unwrap();
+        let before = serde_json::to_value(store.state()).unwrap();
         let mut req = request();
         req.expected_run_revision = 0;
         assert_eq!(store.tx_settle_live(req).unwrap_err().kind, KIND_REVISION_CONFLICT);
-        assert_eq!(serde_json::to_value(&store).unwrap(), before);
+        assert_eq!(serde_json::to_value(store.state()).unwrap(), before);
 
         let mut req = request();
         req.acceptance_id = "missing".into();
@@ -567,7 +567,7 @@ mod tests {
             store.tx_settle_live(req).unwrap_err().kind,
             crate::orchestration::run::KIND_ACCEPTANCE_NOT_RECORDED
         );
-        assert_eq!(serde_json::to_value(&store).unwrap(), before);
+        assert_eq!(serde_json::to_value(store.state()).unwrap(), before);
 
         let mut req = request();
         req.binding_snapshot_digest = "binding-stale".into();
@@ -575,38 +575,38 @@ mod tests {
             store.tx_settle_live(req).unwrap_err().kind,
             crate::orchestration::run::KIND_BINDING_MISMATCH
         );
-        assert_eq!(serde_json::to_value(&store).unwrap(), before);
+        assert_eq!(serde_json::to_value(store.state()).unwrap(), before);
 
         let mut queue_store = accepted_store();
         queue_store.state_mut().nodes.get_mut("node-live-1").unwrap().queue_reservation =
             Some(QueueReservation { agent_uuid: "agent-live-1".into(), admission_id: "adm-1".into() });
-        let queue_before = serde_json::to_value(&queue_store).unwrap();
+        let queue_before = serde_json::to_value(queue_store.state()).unwrap();
         assert_eq!(
             queue_store.tx_settle_live(request()).unwrap_err().kind,
             crate::orchestration::run::KIND_QUEUE_CONFLICT
         );
-        assert_eq!(serde_json::to_value(&queue_store).unwrap(), queue_before);
+        assert_eq!(serde_json::to_value(queue_store.state()).unwrap(), queue_before);
 
         let mut terminal_store = accepted_store();
         terminal_store.state_mut().runs.get_mut("run-live-1").unwrap().bound_pid = None;
-        let terminal_before = serde_json::to_value(&terminal_store).unwrap();
+        let terminal_before = serde_json::to_value(terminal_store.state()).unwrap();
         assert_eq!(
             terminal_store.tx_settle_live(request()).unwrap_err().kind,
             crate::orchestration::run::KIND_TERMINAL_NOT_LIVE
         );
-        assert_eq!(serde_json::to_value(&terminal_store).unwrap(), terminal_before);
+        assert_eq!(serde_json::to_value(terminal_store.state()).unwrap(), terminal_before);
     }
 
     #[test]
     fn settle_live_duplicate_is_refused_without_advancing_revisions() {
         let mut store = accepted_store();
         store.tx_settle_live(request()).unwrap();
-        let before = serde_json::to_value(&store).unwrap();
+        let before = serde_json::to_value(store.state()).unwrap();
         assert_eq!(
             store.tx_settle_live(request()).unwrap_err().kind,
             crate::orchestration::run::KIND_ALREADY_SETTLED
         );
-        assert_eq!(serde_json::to_value(&store).unwrap(), before);
+        assert_eq!(serde_json::to_value(store.state()).unwrap(), before);
     }
 
     #[test]

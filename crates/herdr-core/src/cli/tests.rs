@@ -170,6 +170,7 @@ fn every_api_method_has_a_command_or_is_api_only() {
             || method.starts_with("dispatch.")
             || method.starts_with("session.")
             || method.starts_with("worktree.")
+            || method.starts_with("orchestration.conversation.")
             || *method == "graph.list";
         assert!(covered, "{method} has no command and is not marked API-only");
     }

@@ -850,15 +850,13 @@ impl Run {
         if self.settlement.is_some() && self.acceptance_record.is_none() {
             return Err("settlement requires a passed acceptance record".into());
         }
-        if let Some(retained) = &self.retained_attempts {
-            for old in retained {
-                old.validate()?;
-                if old.attempt >= self.attempt || old.run_uuid != self.run_id || old.node_uuid != self.node_uuid {
-                    return Err("retained acceptance does not precede the current Run attempt".into());
-                }
-                if retained.iter().filter(|other| other.attempt == old.attempt).count() > 1 {
-                    return Err("retained acceptance contains duplicate attempts".into());
-                }
+        for old in &self.retained_attempts {
+            old.validate()?;
+            if old.attempt >= self.attempt || old.run_uuid != self.run_id || old.node_uuid != self.node_uuid {
+                return Err("retained acceptance does not precede the current Run attempt".into());
+            }
+            if self.retained_attempts.iter().filter(|other| other.attempt == old.attempt).count() > 1 {
+                return Err("retained acceptance contains duplicate attempts".into());
             }
         }
         if let Some(acceptance) = &self.acceptance_record {

@@ -45,6 +45,32 @@ fn torcho(s: &Session, args: &[&str]) -> Output {
     s.program(torcho_bin()).args(args).output().expect("torcho runs")
 }
 
+fn torcho_tty(s: &Session, args: &[&str]) -> Output {
+    let script = r#"import os, pty, sys
+binary, *args = sys.argv[1:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(binary, [binary, *args])
+out = b""
+while True:
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+_, status = os.waitpid(pid, 0)
+os.write(1, out)
+if os.WIFEXITED(status):
+    raise SystemExit(os.WEXITSTATUS(status))
+raise SystemExit(128 + os.WTERMSIG(status))
+"#;
+    let mut cmd = s.program("python3");
+    cmd.arg("-c").arg(script).arg(torcho_bin()).args(args);
+    cmd.output().expect("torcho TTY run")
+}
+
 fn rpc(conn: &mut Conn, id: u64, method: &str, params: Value) -> Value {
     conn.call(id, method, params)
 }
@@ -525,7 +551,7 @@ fn recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_ret
     let ls_independent_json: Value = serde_json::from_slice(&ls_independent.stdout).expect("ls JSON");
     assert_eq!(ls_independent_json["reuse_candidates"], json!([]), "{ls_independent_json}");
     assert_eq!(ls_independent_json["reuse_target"]["independent_acceptance"], json!(true), "{ls_independent_json}");
-    let ls_independent_human = torcho(
+    let ls_independent_human = torcho_tty(
         &s,
         &[
             "ls",
@@ -538,7 +564,7 @@ fn recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_ret
             "--independent-acceptance",
         ],
     );
-    assert!(ls_independent_human.status.success(), "{}", String::from_utf8_lossy(&ls_independent_human.stderr));
+    assert!(ls_independent_human.status.success(), "{}", String::from_utf8_lossy(&ls_independent_human.stdout));
     let human = String::from_utf8_lossy(&ls_independent_human.stdout);
     assert!(
         human.contains("must open new (independent acceptance or blind review)"),

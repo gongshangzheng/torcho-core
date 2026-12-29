@@ -701,9 +701,9 @@ fn cmd_and_to_write_domain_guards_block_conflicting_writers_and_allow_same_to_qu
         changes: Vec::new(),
         defaults: BatchDefaults { role: Some("executor".into()), program: Some("true".into()), ..Default::default() },
         items: (0..2)
-            .map(|_| BatchCommitItem {
+            .map(|i| BatchCommitItem {
                 task: None,
-                overrides: BatchItemOverride::default(),
+                overrides: BatchItemOverride { prompt: Some(format!("step {i}")), ..Default::default() },
                 claim: Some(shared_claim.clone()),
                 target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
                 node_uuid: None,

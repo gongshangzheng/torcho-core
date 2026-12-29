@@ -1371,7 +1371,7 @@ fn recovery_wait_broken_attempt_and_exit_without_acceptance() {
 
     let mut dup = base;
     let mut dup_run = dup["runs"][&run_uuid].clone();
-    dup_run["run_id"] = json!("dup-run-id");
+    dup_run["run_uuid"] = json!("dup-run-id");
     dup_run["terminal"] = Value::Null;
     dup["runs"]["dup-run-id"] = dup_run;
     let dup_dir = s.root.join("broken-duplicate-attempt");

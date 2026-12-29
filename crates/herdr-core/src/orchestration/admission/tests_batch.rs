@@ -490,7 +490,7 @@ fn write_scope_holds_out_of_scope_candidates_before_conflict_and_window() {
 
 #[test]
 fn write_scope_out_of_scope_candidate_skips_conflict_arbitration() {
-    let mut facts = facts_of(vec![run_fact("run-holder", NodeState::Active, "c", "id-1.1")]);
+    let mut facts = facts_of(vec![run_fact("run-holder", NodeState::Active, "c", "id-holder")]);
     facts.agent_scopes =
         BTreeMap::from([("agent-1".to_string(), WriteScope::Patterns(vec!["crates/**".into()]))]);
     let targets = vec![target("c")];

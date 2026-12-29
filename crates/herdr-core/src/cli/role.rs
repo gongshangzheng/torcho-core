@@ -356,7 +356,7 @@ mod tests {
             "Evidence:",
             "Uncovered:",
             "skills: none",
-            "permitted_operations: delegate, workspace.create, workspace.preflight, run.report (own attempt), swarm.post, swarm.wait",
+            "permitted_operations: delegate, workspace.create, workspace.preflight, run.report (own attempt), swarm.post, swarm.wait, run.read",
             "denied_operations: workspace.merge, workspace.remove",
             "delegation: can_delegate=true can_grant_delegation=true targets=executor, reviewer, explorer, verifier, writer, researcher delegation_targets=architect, planner",
             "delegation_guidance: prefer delegating a planner for planned work; direct delegation of any allowed role is permitted",
@@ -384,7 +384,8 @@ mod tests {
                 "workspace.preflight",
                 "run.report (own attempt)",
                 "swarm.post",
-                "swarm.wait"
+                "swarm.wait",
+                "run.read"
             ])
         );
         assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 13);
@@ -421,7 +422,8 @@ mod tests {
             format!("profile_source: {} (project)", profile.display()),
             "## Profile supplement\n\nline one\nline two".to_string(),
             format!("  review-skill -> {}", skill.display()),
-            "permitted_operations: workspace.preflight, run.report (own attempt), swarm.post, swarm.wait".to_string(),
+            "permitted_operations: workspace.preflight, run.report (own attempt), swarm.post, swarm.wait, run.read"
+                .to_string(),
             "delegation: can_delegate=false can_grant_delegation=false targets=none delegation_targets=none"
                 .to_string(),
         ] {
@@ -442,7 +444,7 @@ mod tests {
         assert_eq!(out.json["profile"]["skills"], json!([skill.display().to_string()]));
         assert_eq!(
             out.json["operations"]["permitted"],
-            json!(["workspace.preflight", "run.report (own attempt)", "swarm.post", "swarm.wait"])
+            json!(["workspace.preflight", "run.report (own attempt)", "swarm.post", "swarm.wait", "run.read"])
         );
         assert_eq!(out.json["operations"]["denied"].as_array().expect("denied").len(), 15);
         assert_eq!(out.json["delegation"]["can_delegate"], false);
@@ -470,7 +472,7 @@ mod tests {
             "Conclusion:",
             "Evidence:",
             "Uncovered:",
-            "permitted_operations: workspace.preflight, run.report (own attempt), swarm.post, swarm.wait",
+            "permitted_operations: workspace.preflight, run.report (own attempt), swarm.post, swarm.wait, run.read",
             "denied_operations: delegate, workspace.create",
             "delegation: can_delegate=false can_grant_delegation=false targets=none delegation_targets=none",
         ] {
@@ -496,7 +498,7 @@ mod tests {
     #[test]
     fn detail_reads_the_user_profile_and_the_project_profile_overrides_it() {
         let root = scratch();
-        let user = write_profile(&root, "xdg/torcho", "executor", "---\n---\nuser body\n");
+        let user = write_profile(&root, "xdg/torcho-core", "executor", "---\n---\nuser body\n");
         let (out, _) = detail(&roots(&root), WorkRole::Executor).expect("user detail");
         let out = out.expect("out");
         assert!(out.human.contains(&format!("profile_source: {} (user)", user.display())), "{}", out.human);

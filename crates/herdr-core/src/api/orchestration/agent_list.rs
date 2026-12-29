@@ -469,7 +469,14 @@ mod tests {
         agents.insert(a.agent_uuid.clone(), a);
         let mut nodes = BTreeMap::new();
         let node: NodeRow = serde_json::from_value(json!({
-            "node_uuid": "run-a", "handle": "node-handle-9", "revision": 0, "state": "active", "attempt": 2
+            "node_uuid": "run-a",
+            "handle": "node-handle-9",
+            "node_kind": "task",
+            "title": "node",
+            "summary": "node",
+            "revision": 0,
+            "state": "active",
+            "attempt": 2
         }))
         .unwrap();
         nodes.insert("run-a".to_string(), node);
