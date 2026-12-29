@@ -333,6 +333,61 @@ impl CoreStore {
             agent_revision: after.agent,
         })
     }
+
+    pub fn save_settlement(&self, dir: &std::path::Path) -> Result<(), RpcError> {
+        self.state.batches.check_integrity()?;
+        self.validate_node_graph()?;
+        self.validate_run_settlements()?;
+        self.validate_verifier_assignments()?;
+        self.validate_human_attention()?;
+        self.validate_sessions()?;
+        self.validate_write_scope_requests()?;
+        self.validate_shared_scope()?;
+        self.validate_repos()?;
+        self.validate_worktrees()?;
+        self.validate_worktree_file_grants()?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| RpcError::internal(format!("cannot create {}: {e}", dir.display())))?;
+        let path = dir.join(CORE_STATE_FILE);
+        let bytes = serde_json::to_vec_pretty(&self.state)
+            .map_err(|e| RpcError::internal(format!("cannot serialize core state: {e}")))?;
+        crate::paths::write_atomic(&path, &bytes)
+            .map_err(|e| RpcError::internal(format!("cannot write {}: {e}", path.display())))?;
+        crate::paths::sync_dir(Some(dir)).map_err(|e| {
+            RpcError::new(
+                crate::orchestration::run::KIND_COMMIT_UNKNOWN,
+                format!("core state {} was renamed but directory sync failed: {e}", path.display()),
+                "inspect core-state.json and restart the core before retrying",
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn interrupt_accepting_runs(&mut self, now_ms: u64) -> Result<usize, RpcError> {
+        let run_uuids: Vec<String> = self
+            .state
+            .runs
+            .iter()
+            .filter(|(_, run)| {
+                run.acceptance_record.as_ref().is_some_and(|record| record.phase == AcceptancePhase::Accepting)
+            })
+            .map(|(run_uuid, _)| run_uuid.clone())
+            .collect();
+        let mut interrupted = 0;
+        for run_uuid in run_uuids {
+            let Some(mut run) = self.state.runs.get(&run_uuid).cloned() else { continue };
+            let Some(mut record) = run.acceptance_record.clone() else { continue };
+            record.phase = AcceptancePhase::Interrupted;
+            record.failure_code = Some("interrupted".into());
+            let finished_ms = now_ms.max(record.started_ms);
+            record.finished_ms = Some(finished_ms);
+            run.acceptance_record = Some(record);
+            run.updated_ms = finished_ms;
+            self.put_run(run)?;
+            interrupted += 1;
+        }
+        Ok(interrupted)
+    }
 }
 
 #[cfg(test)]
@@ -503,7 +558,7 @@ mod tests {
     #[test]
     fn settle_live_commits_three_entities_and_persists_without_exit_facts() {
         let mut store = accepted_store();
-        let before = serde_json::to_value(&store).unwrap();
+        let before = serde_json::to_value(store.state()).unwrap();
         let receipt = store.tx_settle_live(request()).unwrap();
         assert_eq!(receipt.run_revision, 2);
         assert_eq!(receipt.node_revision, 1);
@@ -522,7 +577,7 @@ mod tests {
         assert_eq!(store.state().agents["agent-live-1"].state, AgentState::Idle);
         assert_eq!(store.state().agents["agent-live-1"].terminal_address.as_deref(), Some("t1"));
         assert_eq!(store.state().agents["agent-live-1"].worktree_uuid.as_deref(), Some("wt-1"));
-        assert_ne!(serde_json::to_value(&store).unwrap(), before);
+        assert_ne!(serde_json::to_value(store.state()).unwrap(), before);
 
         let dir = std::env::temp_dir().join(format!("hc-settle-live-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -555,11 +610,11 @@ mod tests {
     #[test]
     fn settle_live_refusals_leave_the_store_unchanged() {
         let mut store = accepted_store();
-        let before = serde_json::to_value(&store).unwrap();
+        let before = serde_json::to_value(store.state()).unwrap();
         let mut req = request();
         req.expected_run_revision = 0;
         assert_eq!(store.tx_settle_live(req).unwrap_err().kind, KIND_REVISION_CONFLICT);
-        assert_eq!(serde_json::to_value(&store).unwrap(), before);
+        assert_eq!(serde_json::to_value(store.state()).unwrap(), before);
 
         let mut req = request();
         req.acceptance_id = "missing".into();
@@ -567,7 +622,7 @@ mod tests {
             store.tx_settle_live(req).unwrap_err().kind,
             crate::orchestration::run::KIND_ACCEPTANCE_NOT_RECORDED
         );
-        assert_eq!(serde_json::to_value(&store).unwrap(), before);
+        assert_eq!(serde_json::to_value(store.state()).unwrap(), before);
 
         let mut req = request();
         req.binding_snapshot_digest = "binding-stale".into();
@@ -575,38 +630,38 @@ mod tests {
             store.tx_settle_live(req).unwrap_err().kind,
             crate::orchestration::run::KIND_BINDING_MISMATCH
         );
-        assert_eq!(serde_json::to_value(&store).unwrap(), before);
+        assert_eq!(serde_json::to_value(store.state()).unwrap(), before);
 
         let mut queue_store = accepted_store();
         queue_store.state_mut().nodes.get_mut("node-live-1").unwrap().queue_reservation =
             Some(QueueReservation { agent_uuid: "agent-live-1".into(), admission_id: "adm-1".into() });
-        let queue_before = serde_json::to_value(&queue_store).unwrap();
+        let queue_before = serde_json::to_value(queue_store.state()).unwrap();
         assert_eq!(
             queue_store.tx_settle_live(request()).unwrap_err().kind,
             crate::orchestration::run::KIND_QUEUE_CONFLICT
         );
-        assert_eq!(serde_json::to_value(&queue_store).unwrap(), queue_before);
+        assert_eq!(serde_json::to_value(queue_store.state()).unwrap(), queue_before);
 
         let mut terminal_store = accepted_store();
         terminal_store.state_mut().runs.get_mut("run-live-1").unwrap().bound_pid = None;
-        let terminal_before = serde_json::to_value(&terminal_store).unwrap();
+        let terminal_before = serde_json::to_value(terminal_store.state()).unwrap();
         assert_eq!(
             terminal_store.tx_settle_live(request()).unwrap_err().kind,
             crate::orchestration::run::KIND_TERMINAL_NOT_LIVE
         );
-        assert_eq!(serde_json::to_value(&terminal_store).unwrap(), terminal_before);
+        assert_eq!(serde_json::to_value(terminal_store.state()).unwrap(), terminal_before);
     }
 
     #[test]
     fn settle_live_duplicate_is_refused_without_advancing_revisions() {
         let mut store = accepted_store();
         store.tx_settle_live(request()).unwrap();
-        let before = serde_json::to_value(&store).unwrap();
+        let before = serde_json::to_value(store.state()).unwrap();
         assert_eq!(
             store.tx_settle_live(request()).unwrap_err().kind,
             crate::orchestration::run::KIND_ALREADY_SETTLED
         );
-        assert_eq!(serde_json::to_value(&store).unwrap(), before);
+        assert_eq!(serde_json::to_value(store.state()).unwrap(), before);
     }
 
     #[test]
@@ -671,6 +726,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupt_accepting_runs_records_interrupted_once_and_persists() {
+        let mut store = active_store();
+        let mut run = store.run_by_uuid("run-live-1").unwrap().clone();
+        let mut record = passed_acceptance(&run);
+        record.phase = AcceptancePhase::Accepting;
+        record.outcomes.clear();
+        record.failure_code = None;
+        record.head_before = None;
+        record.head_after = None;
+        record.clean_before = None;
+        record.clean_after = None;
+        record.finished_ms = None;
+        run.acceptance_record = Some(record);
+        let accepting = store.put_run(run).unwrap();
+        assert_eq!(accepting.revision, 1);
+
+        assert_eq!(store.interrupt_accepting_runs(5000).unwrap(), 1);
+        let interrupted = store.run_by_uuid("run-live-1").unwrap();
+        assert_eq!(interrupted.revision, 2);
+        let record = interrupted.acceptance_record.as_ref().unwrap();
+        assert_eq!(record.phase, AcceptancePhase::Interrupted);
+        assert_eq!(record.failure_code.as_deref(), Some("interrupted"));
+        assert_eq!(record.finished_ms, Some(5000));
+        assert_eq!(store.interrupt_accepting_runs(6000).unwrap(), 0);
+
+        let dir = std::env::temp_dir().join(format!("hc-settle-interrupt-{}", crate::platform::random_hex()));
+        store.save_settlement(&dir).unwrap();
+        let reloaded = CoreStore::load(&dir).unwrap();
+        assert_eq!(
+            reloaded.run_by_uuid("run-live-1").unwrap().acceptance_record.as_ref().unwrap().phase,
+            AcceptancePhase::Interrupted
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_settlement_commits_a_valid_snapshot_and_refuses_invalid_state() {
+        let mut store = accepted_store();
+        store.tx_settle_live(request()).unwrap();
+        let dir = std::env::temp_dir().join(format!("hc-settle-save-{}", crate::platform::random_hex()));
+        store.save_settlement(&dir).unwrap();
+        let reloaded = CoreStore::load(&dir).unwrap();
+        assert_eq!(reloaded.run_by_uuid("run-live-1"), store.run_by_uuid("run-live-1"));
+
+        let mut inconsistent = store.clone();
+        inconsistent.state_mut().runs.get_mut("run-live-1").unwrap().settlement.as_mut().unwrap().after.run += 1;
+        assert_eq!(inconsistent.save_settlement(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

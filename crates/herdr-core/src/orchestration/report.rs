@@ -646,6 +646,103 @@ pub async fn run_all(
     Ok(outcomes)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptanceRun {
+    pub outcomes: Vec<crate::orchestration::run::AcceptanceOutcomeRecord>,
+    pub failure_code: Option<String>,
+}
+
+pub async fn run_acceptance_records(
+    core: &std::sync::Arc<crate::runtime::Core>,
+    commands: &[String],
+    workspace_path: &str,
+    timeout: Option<f64>,
+) -> Result<AcceptanceRun, RpcError> {
+    use crate::orchestration::run::{AcceptanceOutcomeRecord, acceptance_command_digest};
+
+    let mut outcomes = Vec::new();
+    let mut failure_code: Option<String> = None;
+    for (index, command) in commands.iter().enumerate() {
+        let params = crate::api::ExecParams {
+            line: Some(command.clone()),
+            argv: Vec::new(),
+            on: None,
+            cwd: Some(workspace_path.to_string()),
+            env: Vec::new(),
+            timeout: Some(timeout.unwrap_or(ACCEPTANCE_TIMEOUT_SECONDS)),
+            input: None,
+            stdin: false,
+        };
+        let record = match crate::exec::run(core, params, false).await {
+            Ok(result) if result.timed_out => {
+                failure_code.get_or_insert_with(|| "command_timed_out".into());
+                AcceptanceOutcomeRecord {
+                    command_index: index as u32,
+                    command_digest: acceptance_command_digest(command),
+                    exit_code: None,
+                    timed_out: true,
+                    signal: None,
+                    could_not_run: false,
+                }
+            }
+            Ok(result) => match (result.code, result.signal) {
+                (Some(code), _) => {
+                    if code != 0 {
+                        failure_code.get_or_insert_with(|| "command_failed".into());
+                    }
+                    AcceptanceOutcomeRecord {
+                        command_index: index as u32,
+                        command_digest: acceptance_command_digest(command),
+                        exit_code: Some(code),
+                        timed_out: false,
+                        signal: None,
+                        could_not_run: false,
+                    }
+                }
+                (None, Some(signal)) => {
+                    failure_code.get_or_insert_with(|| "command_signaled".into());
+                    AcceptanceOutcomeRecord {
+                        command_index: index as u32,
+                        command_digest: acceptance_command_digest(command),
+                        exit_code: None,
+                        timed_out: false,
+                        signal: Some(signal),
+                        could_not_run: false,
+                    }
+                }
+                (None, None) => {
+                    failure_code.get_or_insert_with(|| "command_could_not_run".into());
+                    AcceptanceOutcomeRecord {
+                        command_index: index as u32,
+                        command_digest: acceptance_command_digest(command),
+                        exit_code: None,
+                        timed_out: false,
+                        signal: None,
+                        could_not_run: true,
+                    }
+                }
+            },
+            Err(_) => {
+                failure_code.get_or_insert_with(|| "command_could_not_run".into());
+                AcceptanceOutcomeRecord {
+                    command_index: index as u32,
+                    command_digest: acceptance_command_digest(command),
+                    exit_code: None,
+                    timed_out: false,
+                    signal: None,
+                    could_not_run: true,
+                }
+            }
+        };
+        let failed = record.exit_code != Some(0) || record.timed_out || record.signal.is_some() || record.could_not_run;
+        outcomes.push(record);
+        if failed {
+            break;
+        }
+    }
+    Ok(AcceptanceRun { outcomes, failure_code })
+}
+
 /// Record the attempt's acceptance: the outcomes and the workspace branch head
 /// the evidence names, through child 2's shipped `record_evidence`. The verify
 /// edge stays child 2's; this is the write the edge reads.

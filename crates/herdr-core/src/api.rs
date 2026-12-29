@@ -281,6 +281,12 @@ methods! { Ctx<'_>;
     "run.kill" => orchestration::run_kill, RunIdParams => RunView,
         "Kill the terminal bound to a run; its exit arrives through the finish observation.",
         errors ["not_found", "role_denied", "invalid_params", "unavailable", "internal"];
+    "run.accept" => orchestration::run_accept, RunAcceptParams => RunAcceptResult,
+        "Run the frozen acceptance commands for a live attempt through daemon exec and record the attempt-scoped acceptance result without touching Node or Agent lifecycle.",
+        errors ["invalid_params", "role_denied", "permission_denied", "needs_authority", "self_verification_denied", "not_found", "run_not_active", "node_not_active", "agent_not_active", "revision_conflict", "node_binding_missing", "acceptance_not_recorded", "acceptance_in_progress", "acceptance_already_recorded", "terminal_not_live", "binding_mismatch", "commit_unknown", "audit_unavailable", "recovery_required", "internal"];
+    "run.settle" => orchestration::run_settle, RunSettleParams => RunSettleResult,
+        "As coordinator, settle an accepted live attempt: complete the Node, idle the Agent, record the Run settlement, and keep the terminal and worktree binding alive.",
+        errors ["invalid_params", "role_denied", "permission_denied", "needs_authority", "self_verification_denied", "not_found", "run_not_active", "node_not_active", "agent_not_active", "revision_conflict", "node_binding_missing", "acceptance_not_recorded", "acceptance_not_passed", "acceptance_rejected", "acceptance_interrupted", "acceptance_stale", "acceptance_in_progress", "acceptance_already_recorded", "terminal_not_live", "binding_mismatch", "workspace_dirty", "head_changed", "queue_conflict", "decision_pending", "already_settled", "audit_unavailable", "commit_unknown", "recovery_required", "internal"];
     "run.report" => orchestration::run_report, RunReportParams => RunView,
         "Record a report disposition for one attempt; recording verifies nothing.",
         errors ["not_found", "report_not_disposed", "role_denied", "invalid_params", "internal"];

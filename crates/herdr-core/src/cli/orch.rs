@@ -6,8 +6,9 @@
 use super::role::RoleArgs;
 use super::{Out, call, print, to, usage_message};
 use crate::api::{
-    HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunIdParams, RunListParams,
-    RunRecoverParams, RunSendParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams, WorkspaceRemoveParams,
+    HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunAcceptParams, RunIdParams,
+    RunListParams, RunRecoverParams, RunSendParams, RunSettleParams, RunWaitParams, WorkspaceCreateParams,
+    WorkspaceMergeParams, WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -47,6 +48,10 @@ enum Cmd {
     Wait(RunWaitParams),
     /// Kill the terminal bound to a run.
     Kill(RunIdParams),
+    /// Run the frozen acceptance commands for a live attempt and record the result.
+    Accept(RunAcceptParams),
+    /// Settle an accepted live attempt as coordinator, keeping its terminal alive.
+    Settle(RunSettleParams),
     /// Reconcile the whole layer: prints a plan by default, --apply acts.
     Recover(RecoverArgs),
     /// Repository workspaces.
@@ -903,6 +908,8 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
         }
         Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,
         Cmd::Kill(p) => one(&paths, "run.kill", to(&p))?,
+        Cmd::Accept(p) => one(&paths, "run.accept", to(&p))?,
+        Cmd::Settle(p) => one(&paths, "run.settle", to(&p))?,
         Cmd::Recover(args) => {
             let r = call(&paths, "run.recover", with_caller(&paths, to(&args.params)))?;
             let human = if args.full { pretty_json(&r) } else { describe_recover(&r) };

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "recovery-audit.jsonl";
 pub const AUTHORITY_AUDIT_FILE: &str = "authority-audit.jsonl";
+pub const SETTLE_AUDIT_FILE: &str = "settle-audit.jsonl";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -247,6 +248,144 @@ impl Audit {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SettleAuditEvent {
+    pub event_id: String,
+    pub operation: String,
+    pub outcome: String,
+    pub refusal_code: String,
+    pub run_uuid: String,
+    pub attempt: u32,
+    pub node_uuid: String,
+    pub agent_uuid: String,
+    pub principal: String,
+    pub credential_kind: String,
+    pub grant_id: String,
+    pub acceptance_id: String,
+    pub acceptance_phase: String,
+    pub run_before_revision: u64,
+    pub run_after_revision: u64,
+    pub node_before_revision: u64,
+    pub node_after_revision: u64,
+    pub agent_before_revision: u64,
+    pub agent_after_revision: u64,
+    pub terminal_address: String,
+    pub workspace_id: String,
+    pub workspace_generation: u64,
+    pub session_digest: String,
+    pub commands_digest: String,
+    pub command_count: u32,
+    pub head_before: String,
+    pub head_after: String,
+    pub ms: u64,
+}
+
+impl SettleAuditEvent {
+    pub fn compute_event_id(&self) -> String {
+        let identity = (
+            self.operation.as_str(),
+            self.outcome.as_str(),
+            self.run_uuid.as_str(),
+            self.attempt,
+            self.acceptance_id.as_str(),
+            self.run_before_revision,
+            self.node_before_revision,
+            self.agent_before_revision,
+            self.refusal_code.as_str(),
+            self.terminal_address.as_str(),
+            self.workspace_id.as_str(),
+            self.workspace_generation,
+        );
+        let bytes = serde_json::to_vec(&identity).expect("settle audit identity serializes");
+        crate::orchestration::identity::hex_digest(&bytes)
+    }
+
+    pub fn seal(mut self) -> Self {
+        self.event_id = self.compute_event_id();
+        self
+    }
+}
+
+#[derive(Clone)]
+pub struct SettleAudit {
+    path: PathBuf,
+}
+
+impl SettleAudit {
+    pub fn new(dir: &Path) -> SettleAudit {
+        SettleAudit { path: dir.join(SETTLE_AUDIT_FILE) }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn append(&self, event: &SettleAuditEvent) -> io::Result<()> {
+        let mut line = serde_json::to_vec(event)?;
+        line.push(b'\n');
+        let mut file = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        file.write_all(&line)?;
+        file.sync_all()
+    }
+
+    pub fn read(&self) -> Result<Vec<SettleAuditEvent>, RpcError> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(RpcError::internal(format!("cannot read {}: {e}", self.path.display()))),
+        };
+        if bytes.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !bytes.ends_with(b"\n") {
+            return Err(RpcError::new(
+                "recovery_required",
+                format!("settle audit log {} has a torn tail without a trailing newline", self.path.display()),
+                format!("inspect {} before continuing live settlement", self.path.display()),
+            ));
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|e| {
+            RpcError::new(
+                "recovery_required",
+                format!("settle audit log {} is not valid UTF-8: {e}", self.path.display()),
+                format!("inspect {} before continuing live settlement", self.path.display()),
+            )
+        })?;
+        let mut events = Vec::new();
+        for (index, line) in text.lines().enumerate() {
+            let Ok(event) = serde_json::from_str::<SettleAuditEvent>(line) else {
+                return Err(RpcError::new(
+                    "recovery_required",
+                    format!(
+                        "settle audit log {} line {} is not a whole settle audit event",
+                        self.path.display(),
+                        index + 1
+                    ),
+                    format!("inspect {} before continuing live settlement", self.path.display()),
+                ));
+            };
+            events.push(event);
+        }
+        Ok(events)
+    }
+
+    pub fn append_once(&self, event: SettleAuditEvent) -> Result<String, RpcError> {
+        let event = event.seal();
+        let existing = self.read()?;
+        if !existing.iter().any(|entry| entry.event_id == event.event_id) {
+            self.append(&event).map_err(|e| {
+                RpcError::new(
+                    crate::orchestration::run::KIND_AUDIT_UNAVAILABLE,
+                    format!("cannot append settle audit {}: {e}", self.path.display()),
+                    format!("inspect {} and retry the request", self.path.display()),
+                )
+            })?;
+        }
+        Ok(event.event_id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,6 +530,77 @@ mod tests {
         file.write_all(b"{\"event\":\"grant_issued\"").expect("torn");
         drop(file);
         assert_eq!(audit.read().expect_err("torn tail").kind, "recovery_required");
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    fn settle_event(outcome: &str, refusal_code: &str, ms: u64) -> SettleAuditEvent {
+        SettleAuditEvent {
+            operation: "run.settle".into(),
+            outcome: outcome.into(),
+            refusal_code: refusal_code.into(),
+            run_uuid: "run-1".into(),
+            attempt: 1,
+            node_uuid: "node-1".into(),
+            agent_uuid: "agent-1".into(),
+            principal: "human:coordinator".into(),
+            credential_kind: "coordinator_token".into(),
+            grant_id: "grant-1".into(),
+            acceptance_id: "acceptance-1".into(),
+            acceptance_phase: "passed".into(),
+            run_before_revision: 2,
+            run_after_revision: 3,
+            node_before_revision: 0,
+            node_after_revision: 1,
+            agent_before_revision: 0,
+            agent_after_revision: 1,
+            terminal_address: "t1".into(),
+            workspace_id: "wt-1".into(),
+            workspace_generation: 1,
+            session_digest: "session-digest".into(),
+            commands_digest: "commands-digest".into(),
+            command_count: 1,
+            head_before: "abc123".into(),
+            head_after: "abc123".into(),
+            ms,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn settle_audit_events_are_deterministic_redacted_and_deduplicated() {
+        let dir = scratch("settle-audit");
+        let audit = SettleAudit::new(&dir);
+        let first = settle_event("committed", "", 100).seal();
+        let same_fact = settle_event("committed", "", 999).seal();
+        assert_eq!(first.event_id, same_fact.event_id, "time is not part of the event identity");
+        let refused = settle_event("refused", "workspace_dirty", 100).seal();
+        assert_ne!(first.event_id, refused.event_id, "refusal reason separates events");
+
+        let serialized = serde_json::to_string(&first).expect("serializes");
+        for forbidden in ["capability", "secret", "stdout", "stderr", "terminal_text", "raw_token"] {
+            assert!(!serialized.to_ascii_lowercase().contains(forbidden), "audit leaked {forbidden}: {serialized}");
+        }
+
+        assert_eq!(audit.append_once(settle_event("committed", "", 100)).expect("append"), first.event_id);
+        assert_eq!(audit.append_once(settle_event("committed", "", 100)).expect("dedup"), first.event_id);
+        assert_eq!(audit.read().expect("read").len(), 1, "the same fact is written once");
+        audit.append_once(settle_event("refused", "workspace_dirty", 100)).expect("second fact");
+        assert_eq!(audit.read().expect("read").len(), 2);
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn settle_audit_torn_tail_blocks_appends_without_rewriting() {
+        let dir = scratch("settle-torn");
+        let audit = SettleAudit::new(&dir);
+        let torn = b"{\"event_id\":\"cut-off\"";
+        std::fs::write(audit.path(), torn).expect("torn file");
+        assert_eq!(audit.read().expect_err("torn tail").kind, "recovery_required");
+        assert_eq!(
+            audit.append_once(settle_event("committed", "", 100)).expect_err("torn tail blocks append").kind,
+            "recovery_required"
+        );
+        assert_eq!(std::fs::read(audit.path()).expect("still readable"), torn);
         std::fs::remove_dir_all(dir).expect("clean up");
     }
 }

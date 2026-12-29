@@ -164,6 +164,18 @@ impl State {
     pub fn current(&self) -> Option<&Link> {
         self.holders.iter().find(|l| l.current)
     }
+
+    #[cfg(test)]
+    pub(crate) fn attach_test_holder(&mut self, instance: &str, terminal_ids: &[u32]) {
+        let (writer, _writer_rx) = mpsc::channel::<Vec<u8>>(1);
+        let (bye, _bye_rx) = mpsc::channel::<()>(1);
+        self.holders.push(Link { writer, pid: 1, instance: instance.to_string(), current: true, bye, bye_rx: None });
+        for &id in terminal_ids {
+            if let Some(terminal) = self.reg.terminals.get_mut(&id) {
+                terminal.holder = Some(instance.to_string());
+            }
+        }
+    }
 }
 
 impl Link {
@@ -385,6 +397,8 @@ impl Core {
             let state = &mut *st;
             if state.orchestration.is_reconciled() {
                 Ok(None)
+            } else if let Err(err) = state.orchestration.core.interrupt_accepting_runs(now) {
+                Err(err)
             } else {
                 let lines = line_states(state);
                 let facts = crate::orchestration::run::recover::Facts {

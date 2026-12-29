@@ -538,6 +538,43 @@ async fn every_command_must_pass_in_order() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[tokio::test]
+async fn acceptance_records_keep_failure_facts_without_command_output() {
+    let (core, root) = core_for("records");
+    let dir = workspace("ws", &root);
+    let path = dir.to_str().expect("utf8");
+
+    let passed = run_acceptance_records(&core, &["true".into()], path, None).await.expect("ran");
+    assert_eq!(passed.failure_code, None);
+    assert_eq!(passed.outcomes.len(), 1);
+    assert_eq!(passed.outcomes[0].exit_code, Some(0));
+    assert!(!passed.outcomes[0].timed_out && passed.outcomes[0].signal.is_none());
+
+    let failed =
+        run_acceptance_records(&core, &["sh -c 'echo secret-output; exit 3'".into(), "true".into()], path, None)
+            .await
+            .expect("ran");
+    assert_eq!(failed.failure_code.as_deref(), Some("command_failed"));
+    assert_eq!(failed.outcomes.len(), 1, "the first failure stops the set");
+    assert_eq!(failed.outcomes[0].exit_code, Some(3));
+    let serialized = serde_json::to_string(&failed.outcomes).expect("serializes");
+    assert!(!serialized.contains("secret-output"), "command output is never recorded: {serialized}");
+
+    let timed_out = run_acceptance_records(&core, &["sleep 30".into()], path, Some(0.05)).await.expect("ran");
+    assert_eq!(timed_out.failure_code.as_deref(), Some("command_timed_out"));
+    assert!(timed_out.outcomes[0].timed_out);
+    assert_eq!(timed_out.outcomes[0].exit_code, None);
+
+    let missing = root.join("no-such-workspace-records");
+    let unavailable =
+        run_acceptance_records(&core, &["true".into()], missing.to_str().unwrap(), None).await.expect("answer");
+    assert_eq!(unavailable.failure_code.as_deref(), Some("command_could_not_run"));
+    assert!(unavailable.outcomes[0].could_not_run);
+
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn an_empty_acceptance_set_is_not_a_pass() {
     assert!(!acceptance_passed(&[]), "no command ran, no evidence");

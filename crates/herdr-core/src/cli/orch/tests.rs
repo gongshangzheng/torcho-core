@@ -107,6 +107,8 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("send".into(), "run.send"),
         ("wait".into(), "run.wait"),
         ("kill".into(), "run.kill"),
+        ("accept".into(), "run.accept"),
+        ("settle".into(), "run.settle"),
         ("recover".into(), "run.recover"),
         ("workspace create".into(), "workspace.create"),
         ("workspace ls".into(), "workspace.list"),
@@ -325,6 +327,63 @@ fn batch_read_graph_and_dispatch_commands_parse() {
     assert_eq!(params["request_id"], json!("req-1"));
     assert_eq!(params["defaults"]["worktree_uuid"], json!("w1"));
     assert_eq!(params["items"][0]["task"]["task_key"], json!("task-1"));
+}
+
+#[test]
+fn accept_and_settle_commands_parse_revision_and_attempt_flags() {
+    let accept = Cli::try_parse_from([
+        "torcho",
+        "accept",
+        "run-live-1",
+        "--run-revision",
+        "2",
+        "--node-revision",
+        "1",
+        "--agent-revision",
+        "1",
+    ])
+    .expect("accept parses");
+    match accept.cmd {
+        Cmd::Accept(p) => {
+            assert_eq!(p.run_uuid, "run-live-1");
+            assert_eq!(p.attempt, 1);
+            assert_eq!((p.run_revision, p.node_revision, p.agent_revision), (2, 1, 1));
+        }
+        _ => panic!("expected run accept"),
+    }
+    let settle = Cli::try_parse_from([
+        "torcho",
+        "settle",
+        "run-live-1",
+        "--attempt",
+        "2",
+        "--run-revision",
+        "3",
+        "--node-revision",
+        "1",
+        "--agent-revision",
+        "1",
+        "--acceptance-id",
+        "acceptance-1",
+    ])
+    .expect("settle parses");
+    match settle.cmd {
+        Cmd::Settle(p) => {
+            assert_eq!(p.run_uuid, "run-live-1");
+            assert_eq!(p.attempt, 2);
+            assert_eq!((p.run_revision, p.node_revision, p.agent_revision), (3, 1, 1));
+            assert_eq!(p.acceptance_id, "acceptance-1");
+        }
+        _ => panic!("expected run settle"),
+    }
+    assert!(
+        Cli::try_parse_from(["torcho", "accept", "run-live-1", "--run-revision", "1"]).is_err(),
+        "node and agent revisions are required"
+    );
+    assert!(
+        Cli::try_parse_from(["torcho", "settle", "run-live-1", "--run-revision", "1"]).is_err(),
+        "settle requires all revisions and acceptance id"
+    );
 }
 
 #[test]

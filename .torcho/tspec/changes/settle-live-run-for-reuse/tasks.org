@@ -20,6 +20,10 @@ The accepted and rejected contracts are unambiguous against the scenarios listed
 :DRIVER: orca
 :END:
 Add the synchronous three-entity Core transaction, Run revision persistence, live-terminal and binding guards, coordinator authorization, attempt acceptance verification, typed refusal paths, and append-only redacted audit events. Keep report, kill, normal finish hooks, and default dispatch unchanged.
+*** [PARTIAL] 2026-12-29T00:00:00Z Slice 2 code-only: run.accept/run.settle RPC, CLI, synchronous snapshot persistence, audit, and unmocked unit tests implemented; Cargo not run
+Implemented ~run.accept~ and ~run.settle~ in ~crates/herdr-core/src/api/orchestration/settle.rs~ with typed params/results in ~crates/herdr-core/src/api/types/orchestration/settle.rs~, method-table and ~torcho accept~/~torcho settle~ CLI wiring, synchronous ~CoreStore::save_settlement~ and startup ~interrupt_accepting_runs~ persistence, and append-only redacted ~settle-audit.jsonl~ events. Added unmocked unit tests for acceptance execution without command output, settlement guards and CAS, duplicate settlement audit repair, audit redaction/dedup/torn-tail refusal, startup interruption, and CLI parsing.
+
+Code-only boundary: no Cargo build or test has run; generated OpenRPC schema and CLI/manual documentation remain pending; the two ~Run~ struct literals in ~crates/herdr-core/tests/runtime_node_graph.rs~ remain untouched for the post-merge compile-glue pass, and ~crates/herdr-core/src/api/orchestration/delegate/sandbox.rs~ plus the ~22068c9c~/~3b967dc9~ ~tasks.org~ files were not modified. Settlement duplicate retry repairs the missing committed audit entry; acceptance audit repair on a repeated ~run.accept~ is not implemented.
 ** Criteria
 API and state-machine tests cover every acceptance, refusal, persistence, and audit scenario listed under “API and audit coverage”, and no token, capability, terminal text, command output, or session body is persisted.
 * TODO Add guarded live-settle transition and acceptance evidence model
@@ -42,6 +46,8 @@ Unit tests cover every transition-closure and revision scenario listed under “
 :DRIVER: orca
 :END:
 Run a real isolated Core with a real temporary Git repository and a controllable live terminal. After independent acceptance, invoke coordinator settle and assert Node completed, Agent idle, live terminal, unchanged worktree/session bindings, and a following Item 215 recommendation hit. Cover every refusal and race scenario listed under “End-to-end coverage”.
+*** [PARTIAL] 2026-12-29T00:00:00Z Slice 2 code-only: unit tests only; live-terminal E2E and rejection-matrix tests remain pending
+The Slice 2 tests use an isolated Core and temporary Git repository for unit-level acceptance and settlement coverage, but they do not exercise a controllable live terminal process or the full 69-scenario rejection matrix. This task remains TODO; Cargo has not been run.
 ** Criteria
 Integration tests are reproducible under an isolated ~HC_SESSION~ with synthetic authorization data, cover all 69 scenarios named in the three coverage matrices, and do not count preset-state tests as live-transition evidence.
 * TODO Document schema, CLI, and lifecycle boundaries for explicit live settlement
@@ -52,6 +58,8 @@ Integration tests are reproducible under an isolated ~HC_SESSION~ with synthetic
 :DRIVER: orca
 :END:
 Update the RPC/CLI types and schema for ~run.accept~ and ~run.settle~, document that a live terminal and an idle Agent are distinct facts, preserve report/kill/normal finish behavior, and state that settlement does not auto-dispatch or weaken Item 215 reuse gates. Do not mix the unrelated launchd tspec bridge timeout and descendant-process issue into this change.
+*** [PARTIAL] 2026-12-29T00:00:00Z Slice 2 code-only: RPC/CLI params, methods, and help strings added; generated schema and supervision docs remain pending
+~run.accept~ and ~run.settle~ method descriptions, typed params/results, and CLI subcommands are present in code. The generated OpenRPC schema (~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~), CLI help snapshot, and ~torcho --skill~ supervision manual updates have not been regenerated or validated because Cargo was not run.
 ** Criteria
 Generated schema, CLI help, supervision documentation, and contract tests describe the coordinator-only settle API and its refusal semantics without changing default dispatch or role permissions.
 * TODO Independent verifier review of live settlement design and evidence
