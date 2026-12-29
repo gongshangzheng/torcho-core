@@ -89,6 +89,15 @@ records ~last_failure_ms~. Added unit tests for policy validation, failure
 without alert increment, and revive planning, plus CLI integration tests for
 the alert cap, work clearing cadence, and invalid-policy rejections. Cargo not
 run; task remains TODO.
+Code-only gap fix (not verified): ~swarm.monitor~ now returns the typed
+~not_found~ error for an unknown board instead of an empty roster, and
+~inspect~ requires a real ~Board~. Added an integration test in
+~orchestration_swarm.rs~ asserting both read-only and ~--wake~ monitor calls
+reject an unknown board with ~not_found~ and leave ~swarm.json~ unchanged.
+Strengthened the pure unit test ~monitor_policy_validation_rejects_zero_values~
+in ~orchestration/swarm/tests.rs~ to assert ~MonitorPolicy::validate~ directly
+for each invalid field's error kind and message. Cargo not run; task remains
+TODO until serial verification.
 ** Evidences
 *** [PASS] 2026-12-28T18:00:51.504Z 89d1952a serial 160/160 and m0 13/13 green; monitor cadence persisted and validated
 :PROPERTIES:

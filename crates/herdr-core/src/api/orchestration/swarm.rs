@@ -536,11 +536,16 @@ pub(in crate::api) async fn swarm_monitor(
     let now = now_ms();
     let (board, observed) = {
         let st = core.lock();
-        let board = st.orchestration.swarm.board(&p.board_id)?.cloned();
-        let observed = if p.probe { probe_board(&st, &core.info, board.as_ref()).0 } else { BTreeMap::new() };
+        let board = st
+            .orchestration
+            .swarm
+            .board(&p.board_id)?
+            .cloned()
+            .ok_or_else(|| swarm::group_not_found(&p.board_id))?;
+        let observed = if p.probe { probe_board(&st, &core.info, Some(&board)).0 } else { BTreeMap::new() };
         (board, observed)
     };
-    let mut facts = swarm::inspect(board.as_ref(), now, idle_seconds, &observed);
+    let mut facts = swarm::inspect(&board, now, idle_seconds, &observed);
     facts.board_id = p.board_id.clone();
     let mut result = SwarmMonitorResult { report: facts, nudge: None, revives: Vec::new(), turn_nudges: Vec::new(), cadence: None };
     let writer = if p.wake || p.revive || p.nudge || p.cadence { Some(swarm_writer(core)?) } else { None };
