@@ -42,6 +42,15 @@ Audited design-principles-runtime-boundary/dpr00001 on origin/master 72a37b1b wi
 :RECORDED_AT: 2026-12-27T10:44:16.054Z
 :END:
 Docs/spec-only alignment on branch gongshangzheng/docs-specs-only at HEAD d7934d2a. Updated docs/design-principles.org, design-principles-runtime-boundary/proposal.org, design.org, spec.org, and fsms/runtime-decision.mmd to make the canonical request classes FactQuery, ComplexJudgment, ExternalInfoRequired, AuthorizedDefault, AuthorityRequested, and GateOrShapeFailed. Recovery is a state-owner transition reached from AuthorityRequested after an approved plan. No Rust source, runtime_node_graph.rs, retarget.rs, workspace/provisioning, or torcho-core-state-machine-impl/tasks.org was edited. Remaining cross-Change gaps: no successor Change explicitly declares the six-class taxonomy; run-recovery-acceptance-separation rra00001 and task-submit-verifier-runtime 501dbca2 remain TODO; torcho-cli-entity-discovery task fe252b1a remains TODO and its e67938bb Criterion slug is guidance-worktree-file-route, while pinned Agent-facing hc mentions remain at crates/herdr-core/src/skill/supervision.md:14,87 and skills/torcho/SKILL.md:8. unify-run-node-agent-state leaf 461f6e4b is DONE.
+*** [PARTIAL] 2026-12-29T09:55:00.000Z Code-only bare-hc audit after c4265f38: no stale edits needed in supervision.md or SKILL.md
+:PROPERTIES:
+:ID: b09e20a5-2e8d-40f8-a6ff-b304677d161b
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 430f0adcc0341715658b830c798e198699398a04b5e0a28f788fa0b4599c115a
+:RECORDED_AT: 2026-12-29T09:55:00.000Z
+:END:
+Code-only audit (no Cargo run) at HEAD ~c4265f38~: the stale remote ~hc exec --on~ / ~hc file --on~ recommendation in ~crates/herdr-core/src/skill/boundaries.org:26~ was already replaced with ~torcho file read/write --worktree~ in ~c4265f38~. Remaining mentions in ~supervision.md~ and ~skills/torcho/SKILL.md~ were left unchanged because they are either required by ~tests/skill.rs~ (~supervision.md:14~ and ~skills/torcho/SKILL.md:8~ cross-reference ~hc --skill~ per ~tests/skill.rs:66,131-132,160~) or factual compatibility text (~supervision.md:94~ notes the ~hc~ transport has no ~agent~ command while directing callers to ~torcho agent ls~). ~lifecycle-and-rounds.md:58-60~ (~<hc>~ note tag) and ~swarm.md:14~ (terminal address format) are protocol/format facts and were left untouched. Pending maintainer agreement before changing the tested ~hc --skill~ split contract, plus serial Cargo verification (~cargo test -p herdr-core --test skill --test cli_docs~).
 * TODO Verify guidance and authority surfaces
 :PROPERTIES:
 :ID: dpr00002-0000-4000-8000-000000000002
