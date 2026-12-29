@@ -132,18 +132,18 @@ pub(super) fn unread_mentions_for(member: &Member, messages: &[Message]) -> Vec<
 /// One-shot, stateless stall inspection. Only reads the board and the optional
 /// observation map; no member state is rewritten.
 pub fn inspect(
-    board: Option<&Board>,
+    board: &Board,
     now_ms: u64,
     idle_seconds: f64,
     observed: &BTreeMap<String, ObservedStatus>,
 ) -> MonitorFacts {
-    let members: &[Member] = board.map(|board| board.members.as_slice()).unwrap_or(&[]);
-    let messages: &[Message] = board.map(|board| board.messages.as_slice()).unwrap_or(&[]);
+    let members: &[Member] = board.members.as_slice();
+    let messages: &[Message] = board.messages.as_slice();
     let head_seq = messages.last().map_or(0, |message| message.seq);
     let last_activity_ms = messages
         .last()
         .map(|message| message.ts_ms)
-        .or_else(|| board.filter(|board| !board.members.is_empty()).map(|board| board.updated_ms));
+        .or_else(|| (!board.members.is_empty()).then_some(board.updated_ms));
     let idle_for_seconds = last_activity_ms.map(|ts| now_ms.saturating_sub(ts) as f64 / 1000.0);
 
     let mut active_names = Vec::new();
@@ -203,7 +203,7 @@ pub fn inspect(
     };
     let stalled = matches!(reason, StallReason::UnreadMention | StallReason::IdleTimeout);
     MonitorFacts {
-        board_id: board.map(|board| board.board_id.as_str().to_string()).unwrap_or_default(),
+        board_id: board.board_id.as_str().to_string(),
         head_seq,
         last_activity_ms,
         idle_seconds,

@@ -277,7 +277,7 @@ fn monitor_is_read_only_and_picks_one_deterministic_target() {
     table.set_state("b", "coordinator", MemberState::Waiting, 6).unwrap();
     post(&mut table, "b", "coordinator", "@verifier review #1", 100);
     let before = table.board("b").unwrap().unwrap().clone();
-    let facts = inspect(Some(&before), 200_000, 300.0, &BTreeMap::new());
+    let facts = inspect(&before, 200_000, 300.0, &BTreeMap::new());
     assert!(facts.stalled);
     assert_eq!(facts.reason, StallReason::UnreadMention);
     assert_eq!(facts.suggested_target.as_deref(), Some("verifier"));
@@ -298,20 +298,23 @@ fn monitor_is_read_only_and_picks_one_deterministic_target() {
     quiet.set_state("q", "coordinator", MemberState::Waiting, 3).unwrap();
     quiet.begin_wait("q", "verifier", 0, true, 4).unwrap();
     let fresh_board = quiet.board("q").unwrap().unwrap();
-    let fresh = inspect(Some(fresh_board), 300_000, 3600.0, &BTreeMap::new());
+    let fresh = inspect(fresh_board, 300_000, 3600.0, &BTreeMap::new());
     assert!(!fresh.stalled);
     assert_eq!(fresh.reason, StallReason::WaitingOnIdleBoard);
 
     table.begin_wait("b", "verifier", 1, true, 150).unwrap();
     let stale_board = table.board("b").unwrap().unwrap();
-    let stale = inspect(Some(stale_board), 5_000_000, 600.0, &BTreeMap::new());
+    let stale = inspect(stale_board, 5_000_000, 600.0, &BTreeMap::new());
     assert!(stale.stalled);
     assert_eq!(stale.reason, StallReason::IdleTimeout);
     assert_eq!(stale.suggested_target.as_deref(), Some("verifier"));
 
-    let empty = inspect(None, 1, 300.0, &BTreeMap::new());
+    let mut empty_table = Table::default();
+    empty_table.create_group("empty", &board_id("empty"), "owner", "empty", None, 0).unwrap();
+    let empty = inspect(empty_table.board("empty").unwrap().unwrap(), 1, 300.0, &BTreeMap::new());
     assert!(!empty.stalled);
     assert_eq!(empty.reason, StallReason::EmptyRoster);
+    assert_eq!(empty.board_id, "empty");
     assert_eq!(empty.idle_for_seconds, None);
 }
 
@@ -328,7 +331,7 @@ fn monitor_observation_corrects_declared_liveness_without_rewriting_members() {
     observed.insert("writer".into(), ObservedStatus::Live);
     observed.insert("verifier".into(), ObservedStatus::Stopped);
     observed.insert("gone".into(), ObservedStatus::Unknown);
-    let facts = inspect(Some(&board), 20, 300.0, &observed);
+    let facts = inspect(&board, 20, 300.0, &observed);
     assert!(!facts.stalled);
     assert_eq!(facts.reason, StallReason::ActiveMembers);
     assert_eq!(facts.active_members, vec!["gone", "writer"]);
@@ -455,11 +458,17 @@ fn monitor_cadence_defaults_quiet_repeat_and_alert_cap() {
 #[test]
 fn monitor_policy_validation_rejects_zero_values() {
     let quiet = MonitorPolicy { quiet_ms: 0, ..MonitorPolicy::default() };
-    assert_eq!(quiet.validate().unwrap_err().kind, "invalid_params");
+    let quiet_error = quiet.validate().unwrap_err();
+    assert_eq!(quiet_error.kind, "invalid_params");
+    assert!(quiet_error.message.contains("quiet_ms"), "{quiet_error:?}");
     let repeat = MonitorPolicy { repeat_ms: 0, ..MonitorPolicy::default() };
-    assert_eq!(repeat.validate().unwrap_err().kind, "invalid_params");
+    let repeat_error = repeat.validate().unwrap_err();
+    assert_eq!(repeat_error.kind, "invalid_params");
+    assert!(repeat_error.message.contains("repeat_ms"), "{repeat_error:?}");
     let alerts = MonitorPolicy { max_alerts: 0, ..MonitorPolicy::default() };
-    assert_eq!(alerts.validate().unwrap_err().kind, "invalid_params");
+    let alerts_error = alerts.validate().unwrap_err();
+    assert_eq!(alerts_error.kind, "invalid_params");
+    assert!(alerts_error.message.contains("max_alerts"), "{alerts_error:?}");
     assert!(MonitorPolicy::default().validate().is_ok());
     assert!(MonitorPolicy { quiet_ms: 1, repeat_ms: 1, max_alerts: 1 }.validate().is_ok());
 }
@@ -474,7 +483,7 @@ fn cadence_failure_records_timestamp_without_advancing_alert_count() {
     table.set_state("b", "writer", MemberState::Waiting, 4).unwrap();
     post(&mut table, "b", "writer", "@worker stalled", 10);
     let policy = MonitorPolicy::default();
-    let facts = inspect(table.board("b").unwrap(), 1_000, 300.0, &BTreeMap::new());
+    let facts = inspect(table.board("b").unwrap().unwrap(), 1_000, 300.0, &BTreeMap::new());
     assert_eq!(facts.reason, StallReason::UnreadMention);
     let (cadence, alert) = table.observe_monitor_cadence("b", &facts, &policy, 1_000).unwrap();
     assert!(!alert);

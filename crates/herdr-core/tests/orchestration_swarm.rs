@@ -622,12 +622,12 @@ fn monitor_is_read_only_unless_wake_and_wakes_only_one_target() {
     });
     assert!(!read_text(&s, &verifier_term).contains("#3 from swarm-monitor"));
 
-    let empty = torcho_json(&s, &["group", "monitor", "empty"]);
-    assert_eq!(empty["board_id"], "empty");
-    assert_eq!(empty["stalled"], false);
-    assert_eq!(empty["reason"], "empty_roster");
-    assert_eq!(empty["head_seq"], 0);
-    assert!(empty["idle_for_seconds"].is_null());
+    let before_unknown = stored_swarm(&s);
+    let unknown = torcho_error(&s, &["group", "monitor", "empty"]);
+    assert_eq!(unknown["kind"], "not_found", "{unknown}");
+    let unknown_wake = torcho_error(&s, &["group", "monitor", "empty", "--wake"]);
+    assert_eq!(unknown_wake["kind"], "not_found", "{unknown_wake}");
+    assert_eq!(stored_swarm(&s), before_unknown, "unknown board monitor must not create a Board");
 
     let finished = s.json(&["run", "--bg", "true"])["address"].as_str().unwrap().to_string();
     wait_until("short terminal finishes", || s.json(&["get", &finished])["state"] == "finished");
@@ -799,6 +799,10 @@ fn group_create_is_the_only_board_creation_entry_point() {
     let again =
         torcho_json(&s, &["group", "create", "--group", "team", "--mode", "hierarchical", "--owner", "owner"]);
     assert_eq!(again["group"]["board_id"], board);
+    let empty = torcho_json(&s, &["group", "monitor", &board]);
+    assert_eq!(empty["board_id"], board);
+    assert_eq!(empty["reason"], "empty_roster");
+    assert_eq!(empty["head_seq"], 0);
     let stored = stored_swarm(&s);
     assert_eq!(stored["boards"].as_object().unwrap().len(), 1);
     assert_eq!(stored_board(&stored, "team")["group_uuid"], "team");
