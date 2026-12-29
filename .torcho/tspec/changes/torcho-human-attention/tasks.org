@@ -257,6 +257,15 @@ Code-only pass on 2026-12-29. core_store resume_paused_node now rejects resume w
 :RECORDED_AT: 2026-12-28T10:41:24.000Z
 :END:
 Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. No human acceptance summary projection from approved spec scenarios and run records exists in batch_read.rs or cli/orch.rs, and human_attention 12/12 contains no summary-projection test.
+*** [PARTIAL] 2026-12-29T09:37:06.000Z Code-only read-only human acceptance summary projection and CLI rendering
+:PROPERTIES:
+:ID: a0e43d27-17e9-49d3-ac22-6db59b47b4af
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 35c19e416e3b44f6863b59bb7b0bb0236a505b7d33a358cf57e703d906871f8a
+:RECORDED_AT: 2026-12-29T09:37:06.000Z
+:END:
+Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Added pure read-only projection ~HumanAcceptanceSummary~, ~project_human_acceptance_summary~, and ~format_human_acceptance_summary~ in ~crates/herdr-core/src/api/orchestration/batch_read.rs~ (no new files, no copied Spec prose, references ~.torcho/tspec/changes/<change>/tasks.org#<leaf>~, keeps OpenRPC schema unchanged). Added ~project_run_acceptance_lines~ in ~crates/herdr-core/src/cli/orch.rs~ wired into ~Cmd::Get~ ~Out.human~ for ~torcho get <id...> --full~ while leaving ~Out.json~ identical. Added unmocked unit tests ~human_acceptance_summary_projects_existing_records_and_references_spec~ (~batch_read/tests.rs~) and ~get_full_human_projection_renders_acceptance_summary_without_copying_spec~ (~cli/orch/tests.rs~). Live ~spec.org~ scenario-title lookup from disk and serial Cargo verification remain pending.
 * TODO Record information and sign-off events that gate wait release
 :PROPERTIES:
 :ID: bf059b2a-7d51-4964-af35-80a1d9341e48

@@ -841,10 +841,19 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
             }
         }
         Cmd::Get(p) => {
+            let full = p.full;
             let (method, params, single) = get_request(p)?;
             let params = if method == "node.graph" { with_caller(&paths, add_auth_keys(params)) } else { params };
             let r = call(&paths, method, params)?;
-            json_out(if method == "node.graph" { r } else { cli_items_payload(&r, single) })
+            let payload = if method == "node.graph" { r } else { cli_items_payload(&r, single) };
+            let mut out = json_out(payload.clone());
+            if method == "run.get_batch"
+                && full
+                && let Some(summary) = project_run_acceptance_lines(&payload)
+            {
+                out.human = format!("{summary}\n\n{}", out.human);
+            }
+            out
         }
         Cmd::Read(p) => {
             let single = p.ids.len() == 1;
@@ -1086,6 +1095,58 @@ pub(super) fn cli_items_payload(result: &Value, single: bool) -> Value {
     } else {
         Value::Array(items.cloned().unwrap_or_default())
     }
+}
+
+pub(super) fn project_run_acceptance_lines(payload: &Value) -> Option<String> {
+    let entries: Vec<&Value> = match payload.as_array() {
+        Some(items) => items.iter().collect(),
+        None => vec![payload],
+    };
+    let mut blocks = Vec::new();
+    for entry in entries {
+        let Some(full) = entry.get("full").filter(|value| value.is_object()) else { continue };
+        let run_id = full["run_uuid"].as_str().or_else(|| full["run_id"].as_str()).unwrap_or("-");
+        let state = full["state"].as_str().unwrap_or("unknown");
+        let change = full["change"].as_str().filter(|value| !value.trim().is_empty());
+        let leaf = full["leaf"].as_str().filter(|value| !value.trim().is_empty());
+        let source = full["source"].as_str();
+        let criteria: Vec<&str> = full["acceptance"]
+            .as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let mut failed_items = Vec::new();
+        if let Some(code) = full["exit_code"].as_i64().filter(|code| *code != 0) {
+            failed_items.push(format!("exit_code={code}"));
+        }
+        if let Some(reason) = full["failure_reason"].as_str().filter(|value| !value.trim().is_empty()) {
+            failed_items.push(reason.to_string());
+        }
+        if criteria.is_empty() {
+            failed_items.push("no_acceptance_commands_declared".into());
+        }
+        let outcome = full["outcome"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| match state {
+                "completed" => "completed",
+                "failed" | "cancelled" => "failed",
+                _ => "pending",
+            });
+        let mut lines = vec![format!("acceptance: run={run_id} state={state} outcome={outcome}")];
+        if source != Some("direct")
+            && let (Some(change), Some(leaf)) = (change, leaf)
+        {
+            lines.push(format!("spec_ref: .torcho/tspec/changes/{change}/tasks.org#{leaf}"));
+        }
+        if !criteria.is_empty() {
+            lines.push(format!("criteria_commands: {}", criteria.join(" && ")));
+        }
+        if !failed_items.is_empty() {
+            lines.push(format!("failed_items: {}", failed_items.join(", ")));
+        }
+        blocks.push(lines.join("\n"));
+    }
+    (!blocks.is_empty()).then(|| blocks.join("\n---\n"))
 }
 
 pub(super) fn batch_exit_code(result: &Value) -> i32 {

@@ -1027,3 +1027,46 @@ fn describe_dispatch_result_labels_runtime_items_and_stages() {
     assert!(summary.contains("  runtime state=started node=node-2 agent=worker-2"), "{summary}");
     assert!(!summary.contains("  null "), "{summary}");
 }
+
+#[test]
+fn get_full_human_projection_renders_acceptance_summary_without_copying_spec() {
+    let single = json!({
+        "run_uuid": "run-1",
+        "full": {
+            "run_uuid": "run-1",
+            "state": "failed",
+            "change": "torcho-human-attention",
+            "leaf": "leaf-1",
+            "acceptance": ["cargo test --lib"],
+            "exit_code": 1,
+            "failure_reason": "nonzero_exit"
+        }
+    });
+    let text = super::project_run_acceptance_lines(&single).expect("summary projected");
+    assert!(text.contains("acceptance: run=run-1 state=failed outcome=failed"), "{text}");
+    assert!(text.contains("spec_ref: .torcho/tspec/changes/torcho-human-attention/tasks.org#leaf-1"), "{text}");
+    assert!(text.contains("criteria_commands: cargo test --lib"), "{text}");
+    assert!(text.contains("failed_items: exit_code=1, nonzero_exit"), "{text}");
+
+    let minimal = json!({"run_uuid": "run-1", "state": "active"});
+    assert_eq!(super::project_run_acceptance_lines(&minimal), None);
+
+    let batch = json!([
+        single,
+        {
+            "run_uuid": "run-2",
+            "full": {
+                "run_uuid": "run-2",
+                "state": "completed",
+                "source": "direct",
+                "change": "",
+                "leaf": "direct-1",
+                "acceptance": ["echo ok"]
+            }
+        }
+    ]);
+    let multi = super::project_run_acceptance_lines(&batch).expect("multi summary");
+    assert!(multi.contains("---"), "{multi}");
+    assert!(multi.contains("run=run-2 state=completed outcome=completed"), "{multi}");
+    assert!(!multi.contains("direct-1"), "direct task emits no tasks.org spec_ref: {multi}");
+}

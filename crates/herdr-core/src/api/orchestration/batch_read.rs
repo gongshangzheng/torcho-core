@@ -706,6 +706,98 @@ fn run_snapshots(st: &State) -> BTreeMap<String, RunSnapshot> {
     snapshots
 }
 
+/// Read-only projection combining a run record's recorded verification facts
+/// with its declared Spec / Acceptance Criteria references. Holds no second
+/// copy of Spec text and writes no files on disk.
+#[allow(dead_code)]
+#[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct HumanAcceptanceSummary {
+    pub run_uuid: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_ref: Option<String>,
+    pub criteria_commands: Vec<String>,
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_commit: Option<String>,
+    pub failed_items: Vec<String>,
+}
+
+#[allow(dead_code)]
+pub fn project_human_acceptance_summary(record: &Run, node_state: &str) -> HumanAcceptanceSummary {
+    let change = (record.task.source == crate::orchestration::run::TaskSource::OpenSpec
+        && !record.task.change.trim().is_empty())
+    .then(|| record.task.change.trim().to_string());
+    let leaf = (!record.task.leaf.trim().is_empty()).then(|| record.task.leaf.trim().to_string());
+    let spec_ref = change.as_deref().zip(leaf.as_deref()).map(|(c, l)| format!(".torcho/tspec/changes/{c}/tasks.org#{l}"));
+    let verification_commit = record.evidence.commit.clone().or_else(|| {
+        record.verify.as_ref().map(|verify| verify.commit.clone()).filter(|commit| !commit.trim().is_empty())
+    });
+    let mut failed_items = Vec::new();
+    if let Some(code) = record.last_exit.code.filter(|code| *code != 0) {
+        failed_items.push(format!("exit_code={code}"));
+    } else if let Some(sig) = record.last_exit.signal {
+        failed_items.push(format!("signal={sig}"));
+    }
+    if node_state == "failed" && failed_items.is_empty() {
+        failed_items.push("node_failed".into());
+    } else if node_state == "cancelled" {
+        failed_items.push("node_cancelled".into());
+    }
+    if record.evidence.recorded_ms.is_some() && !record.evidence.recorded {
+        failed_items.push("acceptance_not_passed".into());
+    }
+    if record.acceptance.is_empty() {
+        failed_items.push("no_acceptance_commands_declared".into());
+    }
+    let outcome = if record.evidence.recorded && node_state == "completed" {
+        "passed"
+    } else if (!failed_items.is_empty() && matches!(node_state, "failed" | "cancelled"))
+        || (record.evidence.recorded_ms.is_some() && !record.evidence.recorded)
+    {
+        "failed"
+    } else {
+        "pending"
+    }
+    .to_string();
+    HumanAcceptanceSummary {
+        run_uuid: record.run_id.clone(),
+        state: node_state.to_string(),
+        change,
+        leaf,
+        spec_ref,
+        criteria_commands: record.acceptance.clone(),
+        outcome,
+        verification_commit,
+        failed_items,
+    }
+}
+
+#[allow(dead_code)]
+pub fn format_human_acceptance_summary(summary: &HumanAcceptanceSummary) -> String {
+    let mut lines = vec![format!(
+        "acceptance: run={} state={} outcome={}",
+        summary.run_uuid, summary.state, summary.outcome
+    )];
+    if let Some(spec_ref) = &summary.spec_ref {
+        lines.push(format!("spec_ref: {spec_ref}"));
+    }
+    if !summary.criteria_commands.is_empty() {
+        lines.push(format!("criteria_commands: {}", summary.criteria_commands.join(" && ")));
+    }
+    if let Some(commit) = &summary.verification_commit {
+        lines.push(format!("verification_commit: {commit}"));
+    }
+    if !summary.failed_items.is_empty() {
+        lines.push(format!("failed_items: {}", summary.failed_items.join(", ")));
+    }
+    lines.join("\n")
+}
+
 #[allow(dead_code)]
 pub fn run_get_batch_from_core(core: Ctx<'_>, ids: &[String], full: bool) -> Result<Items<RunItem>, RpcError> {
     super::hydrate_runs(core)?;
