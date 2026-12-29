@@ -191,7 +191,11 @@ async fn mutual_peer_names_upgrade_saved_parents_and_keep_routes_distinct() {
         assert_eq!(peer_address(&core, &format!("{prefix}/t1")).as_deref(), Some("mac-id/t1"));
     }
     let other = Arc::new(Conn::default());
-    assert!(peer_joined(&core, &other, &json!({"core":{"id":"visitor","name":"other"},"features":crate::api::FEATURES})));
+    assert!(peer_joined(
+        &core,
+        &other,
+        &json!({"core":{"id":"visitor","name":"other"},"features":crate::api::FEATURES})
+    ));
     assert_eq!(core.lock().peers["visitor"].name, "visitor");
     let forged = from_peer(&core, Some(&other), json!({"caller":"mac-id/t1"}));
     assert!(forged["caller"].is_null(), "a different peer cannot claim mac's caller");

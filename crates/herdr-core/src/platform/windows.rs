@@ -305,7 +305,9 @@ pub(crate) fn holder_endpoints(legacy: &Path, prefix: &str) -> io::Result<Vec<Pa
         let path = dir.join(name);
         let text = path.to_string_lossy();
         let generation = text.strip_prefix(prefix).and_then(|rest| rest.strip_suffix(".sock"));
-        if generation.is_some_and(|id| id.len() == crate::paths::HOLDER_ID && id.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+        if generation
+            .is_some_and(|id| id.len() == crate::paths::HOLDER_ID && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
             sockets.push(path);
         }
     }
