@@ -64,14 +64,14 @@ Add a read-only lower-layer helper in ~crates/herdr-core/src/orchestration/graph
 - ~N == 0~: omit hint silently, zero bytes appended.
 
 ** 4. Exact 1-Line Agent-Facing Format
-Pure formatter ~format_unlocked_task_hint(change: &str, unlocked_count: usize) -> Option<String>~:
+Pure formatter ~format_unlocked_task_hint(change: &str, startable_count: usize) -> Option<String>~:
 - ~0~ or blank ~change~ -> ~None~ (zero bytes appended, no extra newline).
-- ~1~ -> ~Some(format!("1 task unlocked. Inspect: tspec task next --change {change}"))~.
-- ~n >= 2~ -> ~Some(format!("{n} tasks unlocked. Inspect: tspec task next --change {change}"))~.
+- ~1~ -> ~Some(format!("{change}: 1 startable task — run: tspec task next --change {change}"))~.
+- ~n >= 2~ -> ~Some(format!("{change}: {n} startable tasks — run: tspec task next --change {change}"))~.
 
 Placement rules:
 - Always a single line containing no embedded newline, no task slugs, no titles, and no list items.
-- Names ~N~ and the exact scoped inspection command ~tspec task next --change <change>~.
+- Explicitly names the Change slug, ~N~ startable tasks under that Change, and the exact verified CLI command ~tspec task next --change <change>~.
 - Always placed *outside* the escaped child envelope (~</torcho>~ or ~</hc>~) as a trailing ~\n{hint}~ line so trusted Core metadata stays distinct from untrusted child prose and existing XML-escaping tests stay unchanged.
 - In ~notes.rs~, ~Core::note_for~ receives ~unlocked_hint: Option<&str>~ computed before entering ~self.type_in~ (local parents) or before locking to send ~Job::NotesAfar~ (remote parents). Live ~blocked~ and ~error~ stuck notes pass ~None~.
 - For remote notes capped by ~remote::MAX_AFAR_NOTE_BYTES~ (~4096~ bytes), ~note_for~ subtracts ~1 + hint.len()~ from the ~last_lines~ budget before calling ~fit_tail_lines~, keeping the identity header, trailing diagnostic, ~Read:~ pointer, and unlocked-task hint intact.

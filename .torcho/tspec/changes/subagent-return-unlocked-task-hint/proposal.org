@@ -6,9 +6,9 @@ When a subagent dispatched by ~torcho-core~ finishes a task or reports back, the
 * What Changes
 - Whenever a subagent dispatched by ~torcho-core~ completes a turn, finishes a run, or sends a return report via ~torcho send --parent~, ~torcho-core~ computes ~N~ on the fly through a read-only lower-layer helper that runs ~tspec task next --change <change> --json~ against the run's bound checkout. No baseline is stored on ~Run~ or in memory, and ~core-state.json~ schema does not change.
 - ~N~ is scoped strictly to the reporting subagent's own bound ~OpenSpec~ Change (~record.task.change~). Cross-change tasks are excluded.
-- When ~N >= 1~, ~torcho-core~ appends one plain trailing line outside the escaped child body:
-  - ~1 task unlocked. Inspect: tspec task next --change <change>~ (for ~N == 1~)
-  - ~{N} tasks unlocked. Inspect: tspec task next --change <change>~ (for ~N >= 2~)
+- When ~N >= 1~, ~torcho-core~ appends one plain trailing line outside the escaped child body that explicitly names the Change slug, the startable task count, and the verified CLI command:
+  - ~<change>: 1 startable task — run: tspec task next --change <change>~ (for ~N == 1~)
+  - ~<change>: {N} startable tasks — run: tspec task next --change <change>~ (for ~N >= 2~)
 - When ~N == 0~, when the run has no bound ~OpenSpec~ Change (for example ~TaskSource::Direct~ or blank ~change~), when the bound checkout contains no ~tspec~ project, or when the query fails, the return notification stays byte-for-byte unchanged.
 - Existing ~tspec task next --change <change>~ CLI is reused as the inspection command. No new CLI command, flag, or inline task dump is introduced.
 - Boundary relative to ~subagent-auto-return-and-wait~: passive ~tspec~ task statistics remain excluded from ~MessageQueue~ ~steer~ messages. The hint is appended directly to the subagent completion or return notification itself.
