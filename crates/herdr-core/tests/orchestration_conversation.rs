@@ -1254,3 +1254,148 @@ fn conversation_cursor_survives_restart_and_concurrent_appends_keep_one_snapshot
     assert_kind(&mutated, "stale_cursor", "a new append changes the source version");
     assert!(!mutated.to_string().contains("message 5"), "stale cursor leaks no new content");
 }
+
+#[test]
+fn conversation_credentials_missing_and_invalid_are_indistinguishable() {
+    let s = session();
+    seed(&s, "executing", &[]);
+    stop_core(&s);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(&mut core, "owner", "owner", None, None);
+    write_json(&core_path, &core);
+    start(&s);
+
+    let board = torcho_json(
+        &s,
+        &["group", "create", "--group", "team", "--mode", "hierarchical", "--owner", "owner", "--member", "agent-run1"],
+    )["group"]["board_id"]
+        .as_str()
+        .expect("team board")
+        .to_string();
+    torcho_json(&s, &["group", "send", &board, "--author", "owner", "--body", "credential probe", "--no-wake"]);
+    let locator = format!("group:{board}:1");
+    let mut conn = s.connect();
+    let mut id = 1;
+    for (method, missing_params) in [
+        (
+            "orchestration.conversation.search",
+            json!({"scope": "group", "target": &board, "query": "credential"}),
+        ),
+        (
+            "orchestration.conversation.show",
+            json!({"scope": "group", "target": &board, "locator": &locator}),
+        ),
+    ] {
+        let missing = rpc_error(&mut conn, id, method, missing_params.clone());
+        id += 1;
+        assert_kind(&missing, "role_denied", method);
+        assert!(!missing.to_string().contains("credential probe"), "{missing}");
+        for credential in [
+            json!({"coordinator_token": "ff".repeat(32)}),
+            json!({"coordinator_token": "short"}),
+            json!({"run_capability": "ee".repeat(32), "run_generation": 1}),
+        ] {
+            let mut invalid_params = missing_params.clone();
+            merge_params(&mut invalid_params, credential);
+            let invalid = rpc_error(&mut conn, id, method, invalid_params);
+            id += 1;
+            assert_eq!(invalid, missing, "{method} exposed whether credentials were missing or invalid");
+        }
+    }
+
+    let found = rpc_result(
+        &mut conn,
+        id,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"query": "credential"})),
+    );
+    assert_eq!(seqs(&found["items"]), vec![1]);
+    let shown = rpc_result(
+        &mut conn,
+        id + 1,
+        "orchestration.conversation.show",
+        coordinator_params("group", &board, json!({"locator": &locator})),
+    );
+    assert_eq!(shown["item"]["body"], "credential probe");
+}
+
+#[test]
+fn conversation_search_keyword_time_author_selects_message_for_show() {
+    let s = session();
+    seed(&s, "executing", &[]);
+    stop_core(&s);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(&mut core, "owner", "owner", None, None);
+    write_json(&core_path, &core);
+    start(&s);
+
+    let board = torcho_json(
+        &s,
+        &["group", "create", "--group", "team", "--mode", "hierarchical", "--owner", "owner", "--member", "agent-run1"],
+    )["group"]["board_id"]
+        .as_str()
+        .expect("team board")
+        .to_string();
+    torcho_json(&s, &["group", "join", &board, "--name", "reader", "--terminal", "t1"]);
+    for (author, body) in [
+        ("owner", "needle before window"),
+        ("owner", "needle selected target"),
+        ("reader", "needle wrong author"),
+        ("owner", "needle after window"),
+        ("owner", "other keyword in window"),
+    ] {
+        torcho_json(&s, &["group", "send", &board, "--author", author, "--body", body, "--no-wake"]);
+    }
+
+    stop_core(&s);
+    let swarm_path = state_file(&s, "swarm.json");
+    let mut swarm = stored_swarm(&s);
+    for (message, ts_ms) in swarm["boards"][board.as_str()]["messages"]
+        .as_array_mut()
+        .expect("messages")
+        .iter_mut()
+        .zip([1_000, 2_000, 2_000, 3_000, 2_000])
+    {
+        message["ts_ms"] = json!(ts_ms);
+    }
+    write_json(&swarm_path, &swarm);
+    start(&s);
+
+    let mut conn = s.connect();
+    let found = rpc_result(
+        &mut conn,
+        1,
+        "orchestration.conversation.search",
+        coordinator_params(
+            "group",
+            &board,
+            json!({
+                "query": "needle",
+                "time_start_ms": 2_000,
+                "time_end_ms": 2_000,
+                "author": "owner",
+                "order": "asc",
+            }),
+        ),
+    );
+    assert_eq!(seqs(&found["items"]), vec![2]);
+    assert_eq!(found["items"][0]["author"], "owner");
+    assert_eq!(found["items"][0]["ts_ms"], 2_000);
+    assert_eq!(found["has_more"], false);
+    let locator = found["items"][0]["locator"].as_str().expect("selected locator");
+    assert_eq!(locator, format!("group:{board}:2"));
+
+    let shown = rpc_result(
+        &mut conn,
+        2,
+        "orchestration.conversation.show",
+        coordinator_params("group", &board, json!({"locator": locator})),
+    );
+    assert_eq!(shown["item"]["locator"], locator);
+    assert_eq!(shown["item"]["seq"], 2);
+    assert_eq!(shown["item"]["author"], "owner");
+    assert_eq!(shown["item"]["ts_ms"], 2_000);
+    assert_eq!(shown["item"]["body"], "needle selected target");
+}
