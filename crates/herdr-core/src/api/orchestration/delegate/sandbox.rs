@@ -81,10 +81,6 @@ pub(super) async fn prepare_sandbox_plan(
     role_file: Option<&Path>,
     options: &crate::orchestration::sandbox::SandboxOptions,
 ) -> Result<(crate::orchestration::sandbox::SandboxPlan, PathBuf), RpcError> {
-    use crate::orchestration::authority::{AuthorityStore, Principal};
-    use crate::orchestration::sandbox::{SandboxPlan, SandboxRuntimePaths, sandbox_policy_invalid};
-    use crate::orchestration::types::ReadOnlyPermissionSnapshot;
-
     prepare_sandbox_plan_inner(core, run_id, caller, workspace_path, common_dir, role_file, options, None).await
 }
 

@@ -113,6 +113,16 @@ pub struct VerifierSignoff<'a> {
     pub upstream_authorized: bool,
 }
 
+fn check_signoff_identity(driver: &str, signer: &str, signer_run_id: &str) -> Result<(), RpcError> {
+    if driver.trim().is_empty() {
+        return Err(RpcError::invalid_params("verification signoff requires a nonempty driver principal"));
+    }
+    if signer.trim().is_empty() || signer_run_id.trim().is_empty() {
+        return Err(RpcError::invalid_params("verification signoff requires a nonempty signer principal and Run"));
+    }
+    Ok(())
+}
+
 pub fn guard_verifier_signoff(
     signer_agent_uuid: &str,
     signer_run_id: &str,
@@ -120,11 +130,9 @@ pub fn guard_verifier_signoff(
     dirty: &[String],
     bound: &VerifierSignoff<'_>,
 ) -> Result<(), RpcError> {
-    let signer = signer_agent_uuid.trim();
-    if signer.is_empty() || signer_run_id.trim().is_empty() {
-        return Err(RpcError::invalid_params("verification signoff requires a nonempty signer principal and Run"));
-    }
+    check_signoff_identity(bound.driver_agent_uuid, signer_agent_uuid, signer_run_id)?;
     check_clean(dirty)?;
+    let signer = signer_agent_uuid.trim();
     if signer == bound.driver_agent_uuid.trim() || bound.writer_agent_uuids.contains(signer) {
         return Err(RpcError::new(
             KIND_SELF_VERIFICATION_DENIED,
@@ -176,9 +184,7 @@ impl VerifierSignoffBinding {
         dirty: &[String],
         upstream_authorized: bool,
     ) -> Result<(), RpcError> {
-        if signer_agent_uuid.trim().is_empty() || signer_run_id.trim().is_empty() {
-            return Err(RpcError::invalid_params("verification signoff requires a nonempty signer principal and Run"));
-        }
+        check_signoff_identity(&self.driver_agent_uuid, signer_agent_uuid, signer_run_id)?;
         let Some(snapshot) = snapshot_sha256.map(str::trim).filter(|value| !value.is_empty()) else {
             return Err(RpcError::new(
                 crate::orchestration::verifier_assignment::KIND_SNAPSHOT_MISMATCH,
@@ -344,6 +350,30 @@ mod tests {
                 .kind,
             KIND_DIRTY_WORKTREE
         );
+    }
+
+    #[test]
+    fn verifier_signoff_rejects_missing_driver_for_assigned_and_upstream_signers() {
+        let mut binding = VerifierSignoffBinding {
+            verify_run_id: "verify-run".into(),
+            verify_agent_uuid: "verify-agent".into(),
+            execution_run_id: "exec-run".into(),
+            driver_agent_uuid: String::new(),
+            writer_agent_uuids: BTreeSet::new(),
+            snapshot_sha256: "a".repeat(64),
+        };
+        for driver in ["", "   "] {
+            binding.driver_agent_uuid = driver.into();
+            for (signer, run, role, upstream) in [
+                ("verify-agent", "verify-run", "verifier", false),
+                ("upstream", "exec-run", "architect", true),
+            ] {
+                for snapshot in [Some(binding.snapshot_sha256.as_str()), None] {
+                    let error = binding.verify(signer, run, Some(role), snapshot, &[], upstream).unwrap_err();
+                    assert_eq!(error.kind, "invalid_params");
+                }
+            }
+        }
     }
 
     #[test]
