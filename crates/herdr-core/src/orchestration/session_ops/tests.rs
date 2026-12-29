@@ -100,6 +100,13 @@ fn strip_reasoning_keeps_ordinary_code_fences() {
 }
 
 #[test]
+fn strip_reasoning_handles_unclosed_and_inline_thinking() {
+    assert_eq!(strip_reasoning("keep <thinking>drop"), "keep \n");
+    assert_eq!(strip_reasoning("keep <thinking>drop</thinking> tail"), "keep  tail\n");
+    assert_eq!(strip_reasoning("keep <thinking>\ndrop\nstill drop"), "keep \n");
+}
+
+#[test]
 fn fallback_summary_is_bounded_prefixed_and_reasoning_free() {
     let mut run = sample_record(NodeState::Active);
     run.rounds = vec![
@@ -132,6 +139,56 @@ fn fallback_summary_is_bounded_prefixed_and_reasoning_free() {
     assert!(text.contains("Report: report body"));
     assert!(text.contains("Commit: abc123"));
     assert!(text.len() <= 64_000);
+}
+
+#[test]
+fn fallback_summary_orders_rounds_by_end_time_not_vector_order() {
+    let mut run = sample_record(NodeState::Active);
+    run.rounds = vec![
+        Round {
+            round: 1,
+            state: "completed".into(),
+            ended_ms: 30,
+            final_text: "later".into(),
+            delivered_ms: None,
+        },
+        Round {
+            round: 2,
+            state: "completed".into(),
+            ended_ms: 10,
+            final_text: "earlier".into(),
+            delivered_ms: None,
+        },
+    ];
+    run.report = Report::default();
+    run.evidence = Evidence::default();
+    let text = fallback_summary(&run, Budget::new(None)).expect("summary");
+    let later = text.find("later").expect("later round present");
+    let earlier = text.find("earlier").expect("earlier round present");
+    assert!(later < earlier, "newest end time comes first: {text}");
+}
+
+#[test]
+fn fallback_summary_enforces_the_token_cap_even_when_bytes_allow_more() {
+    let mut run = sample_record(NodeState::Active);
+    run.rounds = vec![Round {
+        round: 1,
+        state: "completed".into(),
+        ended_ms: 10,
+        final_text: "x".repeat(4_000),
+        delivered_ms: None,
+    }];
+    run.report = Report::default();
+    run.evidence = Evidence::default();
+
+    let token_capped = fallback_summary(&run, Budget { tokens: 100, bytes: 64_000 }).expect("summary");
+    assert!(token_capped.len() <= 400, "token cap is 4*100 bytes, got {}", token_capped.len());
+    assert!(token_capped.len() > DECLARATION.len());
+
+    let mut huge = run;
+    huge.rounds[0].final_text = "y".repeat(100_000);
+    let byte_capped = fallback_summary(&huge, Budget::new(Some(50_000))).expect("summary");
+    assert!(byte_capped.len() <= 64_000, "byte cap is 64_000, got {}", byte_capped.len());
 }
 
 #[test]

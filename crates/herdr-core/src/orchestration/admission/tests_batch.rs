@@ -489,6 +489,21 @@ fn write_scope_holds_out_of_scope_candidates_before_conflict_and_window() {
 }
 
 #[test]
+fn write_scope_out_of_scope_candidate_skips_conflict_arbitration() {
+    let mut facts = facts_of(vec![run_fact("run-holder", NodeState::Active, "c", "id-1.1")]);
+    facts.agent_scopes =
+        BTreeMap::from([("agent-1".to_string(), WriteScope::Patterns(vec!["crates/**".into()]))]);
+    let targets = vec![target("c")];
+    let graphs =
+        BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &["docs/readme.md"], &[])]))]);
+
+    let plan = derive(&targets, &facts, &graphs, &roomy());
+    let held = &plan.targets[0].not_admitted[0];
+    assert_eq!(held.reason, HeldReason::WriteScopeOutOfScope);
+    assert!(held.conflict.is_none(), "an out-of-scope candidate never reaches first_conflict");
+}
+
+#[test]
 fn write_scope_unscoped_tasks_need_whole_repository_and_read_only_agents_do_not_check() {
     let targets = vec![target("c")];
     let graphs = BTreeMap::from([("c".to_string(), source(vec![leaf("1.1", &[], &[])]))]);
