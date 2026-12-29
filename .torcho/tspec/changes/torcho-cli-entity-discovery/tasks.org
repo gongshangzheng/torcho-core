@@ -717,6 +717,15 @@ Settlement: machine；manifest SHA-256 检查缺、篡改与多出受管文件�
 对应 Scenario: Guidance routes worktree files only through torcho file
 Settlement: verifier；Agent 指引不推荐裸 ~hc~，hc 指引面向人类。
 ~instructions~ 不得读取 ~.torcho/tspec~、连接 socket 或写配置；安装验收只写隔离 home/目录，逐文件比对 SHA-256，篡改、缺文件和多出的受管文件均须被检查拒绝；测试断言 Torcho 指引不推荐裸 ~hc~ 而 ~hc instructions~ 标注人类运维。
+** Evidences
+*** [PARTIAL] 2026-12-29T09:53:00.000Z Removed bare hc file/exec recommendation from boundaries.org and added skill.rs assertions
+:PROPERTIES:
+:ID: ce2033e5-d2d2-4c9a-96f0-913d3bf68486
+:SLUG: code-only-audit-2026-12-29
+:RESULT: partial
+:RECORDED_AT: 2026-12-29T09:53:00.000Z
+:END:
+Code-only audit and edit (no Cargo run) for ~fe252b1a~ / ~e67938bb~ (~guidance-worktree-file-route~): ~crates/herdr-core/src/skill/boundaries.org:26~ previously recommended ~hc exec --on~ and ~hc file --on~ for remote execution; updated it to route managed Worktree files through ~torcho file read/write --worktree <uuid> <path>~ and explicitly avoid recommending bare ~hc~ or ~child file~. Added matching assertions in ~crates/herdr-core/tests/skill.rs~ (~the_migrated_boundaries_reference_names_torcho_and_tspec_as_authority~). ~supervision.md:107-110~, ~skills/torcho/SKILL.md:18~, and ~cli/orch/file.rs~ already route Worktree files through ~torcho file read/write --worktree~ (~worktree.file_read~ / ~worktree.file_write~), and none of the other ~src/skill/*.md~ references mention ~hc file~, ~hc exec~, or ~child file~. Still open under ~fe252b1a~: ~torcho instructions~ / ~hc instructions~ CLI and ~src/skill/templates/~ do not exist yet on master, ~skills/torcho/SKILL.md~ has not been minimized to the ~skill-drafts/~ template, ~config enable tspec~ remains blocked on the release contract, and serial Cargo verification is pending for ~cargo test -p herdr-core --test skill --test cli_docs~.
 
 * TODO Make plain, JSON, and truncated output non-misleading
 :PROPERTIES:

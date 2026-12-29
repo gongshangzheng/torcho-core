@@ -23,7 +23,7 @@
 | 同工作区只读探索 | ~direct~ | 用 ~hc --skill~ 了解终端操作，按需用 ~tspec~ 读取变更规划 | 不调用 ~torcho dispatch~；不创建 worktree；不另起跨区 worker | 不改工作树，不写 tspec 证据 |
 | 同工作区写任务 | ~direct~（单写者串行） | ~tspec~ 写规划与证据；需要隔离工作区检查时用 ~torcho workspace ls~ | 同一目录不并发多个写者；不绕过 ~torcho workspace~ 执行裸 ~git worktree~ 变更 | 单写者完成改动；写前确认不在受保护主分支或他人写租约内 |
 | 跨 worktree 并行写 | ~torcho dispatch~（每次派发一个 tspec 叶子） | ~tspec~ CLI 提供任务图、状态与证据；~graph.list~ RPC 供 torcho-viewer 与调度预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
-| 远端执行 | 宿主原生通道：~hc exec --on~、~hc file --on~、~orca-cli~ 的远端通道 | 远端主机上的 torcho 运行由对应宿主终端承载 | 不自研 SSH 包装脚本或远端 Python helper；缺失通道即报不可用 | 只走当前会话携带环境变量对应的原生通道，不扫描 ~PATH~ 猜测能力 |
+| 远端执行 | 受管 Worktree 文件用 ~torcho file read/write --worktree <uuid> <path>~；远端运行由对应宿主终端承载（如 ~orca-cli~ 远端通道） | 远端主机上的 torcho 运行由对应宿主终端承载 | 不推荐受管 Agent 用裸 ~hc~ 或 ~child file~ 访问受管 Worktree 文件；不自研 SSH 包装脚本或远端 Python helper；缺失通道即报不可用 | 只走当前会话携带环境变量对应的原生通道，不扫描 ~PATH~ 猜测能力 |
 | torcho 运行面切换 | ~torcho config skill install~ / ~torcho config skill check~ | 安装脚本刷新与自查 | 不手工维护第二份可编辑副本；不创建多端目录软链 | 全局只写 ~$HOME/.agents/skills/torcho/~ 实体目录 |
 
 上表给出默认路由。若用户明确点名使用某工具或宿主界面，按用户指定执行，
