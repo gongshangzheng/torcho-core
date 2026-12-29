@@ -40,6 +40,7 @@ fn parse_dispatch_scope(text: &str, label: &str) -> Result<Value, RpcError> {
 
 pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     let DispatchArgs {
+        on: _,
         checkout,
         request_id,
         store_id,

@@ -3,77 +3,49 @@
 
 * ADDED Requirements
 
-** Requirement: CLI accepts --on <machine> for single-task and batch dispatch
+** Requirement: CLI accepts --on <machine> on dispatch, ls, get, and read
 
-~torcho dispatch~ SHALL accept an optional ~--on <machine>~ flag that selects the target core for both single-task mode and batch mode (~--items~ / ~--items-file~). Blank or whitespace-only ~--on~ values SHALL be rejected locally before RPC with ~invalid_params~. Positional ~<checkout>~ and single-task ~--cwd~ SHALL be forwarded untouched and resolved on the target machine without local path validation when ~--on~ names another machine.
+~torcho dispatch~, ~torcho ls~, ~torcho get~, and ~torcho read~ SHALL accept an optional ~--on <machine>~ flag (in both ~--on <machine>~ and ~--on=<machine>~ forms). Blank or whitespace-only ~--on~ values SHALL be rejected locally before any RPC with ~invalid_params~. Other ~torcho~ subcommands SHALL continue to reject ~--on~.
 
-*** Scenario: Single-task dispatch forwards checkout and cwd untouched
+*** Scenario: Supported subcommands accept --on and --on=
 
-- *WHEN* a caller runs ~torcho dispatch --on worker-1 /remote/repo req-1 --cmd "pwd" --cwd subdir~
-- *THEN* the ingress core does not validate ~/remote/repo~ or ~subdir~ locally and forwards ~batch.dispatch~ with ~checkout="/remote/repo"~ and ~cwd="subdir"~ to ~worker-1~
+- *WHEN* a caller invokes ~torcho ls --on worker-1~, ~torcho get --on=worker-1 run-1~, ~torcho read --on worker-1 run-1~, or ~torcho dispatch --on worker-1 /remote/repo req-1 --cmd "echo hi"~
+- *THEN* the CLI accepts ~--on~ without modifying API parameter structs or the OpenRPC schema
 
-*** Scenario: Batch mode dispatch shares one target machine
+*** Scenario: Blank --on fails locally before RPC
 
-- *WHEN* a caller runs ~torcho dispatch --on worker-1 /remote/repo req-2 --items-file batch.json~
-- *THEN* all items in the batch are forwarded in one ~batch.dispatch~ RPC to ~worker-1~ and admitted under ~worker-1~'s core id
+- *WHEN* a caller passes ~--on "   "~ to a supported subcommand
+- *THEN* the CLI returns ~invalid_params~ locally and sends no ~machine.exec~ RPC
 
-*** Scenario: Blank --on fails before RPC
+*** Scenario: Unsupported subcommands reject --on
 
-- *WHEN* a caller runs ~torcho dispatch --on "   " /remote/repo req-3 --cmd "true"~
-- *THEN* the CLI rejects the call locally with ~invalid_params~ and sends no RPC
+- *WHEN* a caller passes ~--on worker-1~ to ~torcho send~
+- *THEN* clap rejects the unknown flag locally
 
-** Requirement: Routing reuses remote/ forwarding and strips local credentials
+** Requirement: Forwarding reuses machine.exec with clean --on stripping and no local credentials
 
-~batch.dispatch~ SHALL be routed through ~crates/herdr-core/src/remote/route.rs~ and ~crates/herdr-core/src/remote/forward_to~. The router SHALL remove ~on~ and SHALL strip ~coordinator_token~, ~run_capability~, and ~run_generation~ before forwarding to another machine. Self-targeting (~on~ matching local core id or name) SHALL execute locally without forwarding or prefixing. Incoming network lines SHALL NOT multi-hop forward ~batch.dispatch~.
+When ~--on <machine>~ is set, the CLI SHALL invoke ~machine.exec~ with ~on: <machine>~ and ~argv: ["torcho", ...forwarded]~ without a shell line. It SHALL strip ~--on~ / ~--on=~ before ~--~ only, omit local ~coordinator_token~ and run-lease credentials, and forward stdin only for ~--items-file -~ or ~--scope-file -~.
 
-*** Scenario: Self-targeting runs locally without prefix
+*** Scenario: Arguments after -- and embedded --on values stay verbatim
 
-- *WHEN* ~--on~ matches the local core's id or name
-- *THEN* ~remote::route~ returns ~Ok(None)~, execution stays local, and returned handles have no ~<machine>/~ prefix
+- *WHEN* a caller runs ~torcho dispatch /remote/repo req-1 --on=worker-2 --title=--on --cmd "echo --on inner" -- prog --on nested --on=nested2 --json~
+- *THEN* ~strip_on_arg~ extracts ~worker-2~ and keeps ~--title=--on~, ~--cmd "echo --on inner"~, and everything from ~--~ onward unchanged
 
-*** Scenario: Local credentials are stripped before forwarding
+*** Scenario: Special characters are passed via argv without local credentials
 
-- *WHEN* ~batch.dispatch~ is forwarded to a remote machine
-- *THEN* the outbound JSON-RPC params omit ~on~, ~coordinator_token~, ~run_capability~, and ~run_generation~
+- *WHEN* ~remote_exec_params~ constructs the ~machine.exec~ request with arguments containing spaces, quotes, shell metacharacters, or empty strings
+- *THEN* ~argv~ preserves every argument verbatim, ~line~ is omitted, and ~coordinator_token~, ~run_capability~, ~run_generation~, and ~caller~ are absent
 
-*** Scenario: Multi-hop forwarding over network lines is denied
+** Requirement: Output, errors, and exit codes pass through verbatim and fail closed
 
-- *WHEN* a forwarded ~batch.dispatch~ carrying ~on~ arrives on a network line
-- *THEN* the server refuses the call with ~denied~ and does not forward it to a third core
+Forwarded calls SHALL write remote ~stdout~ and ~stderr~ bytes verbatim and exit with the remote exit code (or ~128 + signal~ on signal termination, ~124~ on timeout, with truncation/timeout notices matching ~hc exec~). Unknown, unreachable, incompatible machines, or missing remote ~torcho~ binaries SHALL return the typed RPC refusal with zero silent local fallback.
 
-** Requirement: Remote machine failures fail closed with no silent local fallback
+*** Scenario: Remote stdout, stderr, and exit codes are preserved verbatim
 
-When ~--on <machine>~ targets an unknown machine, an inbound-only dialing peer, an unreachable or unauthenticated machine, or a core with an incompatible protocol or missing remote-dispatch capability, the call SHALL return the typed error (~machine_unknown~, ~unavailable~, or ~needs_update~) with an actionable hint and SHALL NOT execute locally.
+- *WHEN* ~machine.exec~ returns decoded stdout, stderr, and a non-zero exit code such as ~12~, a signal, or a timeout
+- *THEN* ~exec_output_parts~ preserves the exact bytes, appends ~[hc]~ notices when truncated or timed out, and returns the exact exit code (~12~, ~128 + signal~, or ~124~)
 
-*** Scenario: Unknown machine refuses with machine_unknown
+*** Scenario: Missing remote torcho and unreachable machines fail closed
 
-- *WHEN* ~--on does-not-exist~ is passed
-- *THEN* the call returns ~machine_unknown~ listing known machines (or ~hc machine add <ssh-target>~) and creates no local batch, node, agent, worktree, or terminal
-
-*** Scenario: Unreachable machine refuses with unavailable
-
-- *WHEN* the target machine's line is ~Unreachable~ or ~NeedsLogin~
-- *THEN* the call returns ~unavailable~ with ~hc machine ls~ or ~hc machine login <name>~ guidance and does not fall back to the local core
-
-*** Scenario: Protocol mismatch or missing feature refuses with needs_update
-
-- *WHEN* the target machine is in ~NeedsUpdate~ or lacks remote ~batch.dispatch~ support
-- *THEN* the call returns ~needs_update~ with the update hint and does not fall back to the local core
-
-** Requirement: Remote dispatch replies qualify handles with <machine>/
-
-Forwarded ~batch.dispatch~ replies SHALL qualify display handles (~terminal~, ~node_handle~, ~agent_handle~) with ~<machine>/~ using the target machine's local name, while keeping ~run_uuid~ as the canonical UUID in JSON output.
-
-*** Scenario: Forwarded reply displays machine-qualified handles
-
-- *WHEN* ~worker-1~ starts an item with terminal ~t7~, node handle ~n-alpha~, and agent handle ~a-beta~
-- *THEN* the localized reply reports ~worker-1/t7~, ~worker-1/n-alpha~, and ~worker-1/a-beta~, and retains the canonical ~run_uuid~
-
-** Requirement: Remote dispatch fails closed until remote authorization is explicitly authorized
-
-The remote core SHALL retain sole ownership of its state, workspaces, authority grants, and ~coordinator.token~. A forwarded ~batch.dispatch~ call SHALL NOT bypass ~batch_gate~ on the remote core solely because it arrived over a machine line; until an explicit remote-authorization contract is approved, stripped remote calls fail closed with ~role_denied~.
-
-*** Scenario: Stripped remote call does not inherit local coordinator authority
-
-- *WHEN* a forwarded ~batch.dispatch~ arrives at a remote core without an approved remote authorization grant
-- *THEN* the remote core refuses the call with ~role_denied~ and creates no local batch, node, agent, worktree, or terminal
+- *WHEN* ~machine.exec~ returns ~spawn_failed~ (empty hint) or ~machine_unknown~
+- *THEN* ~format_exec_error~ preserves ~kind~ and ~message~, adds a ~PATH~ hint for ~spawn_failed~, and never executes locally

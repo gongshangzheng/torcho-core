@@ -536,6 +536,9 @@ struct BarrierClearArgs {
 
 #[derive(clap::Args)]
 struct LsArgs {
+    /// Run on another connected machine via `machine.exec` (see `hc machine ls`).
+    #[arg(long = "on", value_name = "MACHINE")]
+    on: Option<String>,
     #[command(flatten)]
     params: RunListParams,
     /// Include every state, including pending, ready, completed, and cancelled history.
@@ -545,6 +548,9 @@ struct LsArgs {
 
 #[derive(clap::Args)]
 struct RunGetArgs {
+    /// Run on another connected machine via `machine.exec` (see `hc machine ls`).
+    #[arg(long = "on", value_name = "MACHINE")]
+    on: Option<String>,
     /// Run ids to read, in output order; mutually exclusive with --batch.
     #[arg(value_name = "ID")]
     ids: Vec<String>,
@@ -564,6 +570,9 @@ struct RunGetArgs {
 
 #[derive(clap::Args)]
 struct ReadBatchArgs {
+    /// Run on another connected machine via `machine.exec` (see `hc machine ls`).
+    #[arg(long = "on", value_name = "MACHINE")]
+    on: Option<String>,
     /// Run ids whose bound terminal tails are read, in output order.
     #[arg(required = true, value_name = "ID")]
     ids: Vec<String>,
@@ -587,6 +596,9 @@ struct WorkspacePreflightBatchArgs {
 
 #[derive(clap::Args)]
 struct DispatchArgs {
+    /// Run on another connected machine via `machine.exec` (see `hc machine ls`).
+    #[arg(long = "on", value_name = "MACHINE")]
+    on: Option<String>,
     /// Repository checkout holding the selected changes and worktrees (single-task form).
     checkout: Option<String>,
     /// Persistent idempotency key for this dispatch request (single-task form).
@@ -704,7 +716,7 @@ pub fn main() -> i32 {
     };
     let output_json = cli.json || piped;
     let error_json = cli.json;
-    match run(cli.cmd, output_json, error_json) {
+    match run(cli.cmd, &args, output_json, error_json) {
         Ok((Some(out), code)) => {
             print(&out, output_json);
             code
@@ -780,7 +792,7 @@ fn env_token() -> Option<String> {
     std::env::var("TORCHO_LEASE_TOKEN").ok().filter(|v| !v.is_empty())
 }
 
-fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), RpcError> {
+fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let cmd = match cmd {
         Cmd::Authority { action: AuthorityCmd::Roles(args) } => return super::role::run(args, json),
         Cmd::Role { action } => return run_role(action),
@@ -788,6 +800,17 @@ fn run(cmd: Cmd, json: bool, error_json: bool) -> Result<(Option<Out>, i32), Rpc
         other => other,
     };
     let paths = Paths::from_env()?;
+    let remote_machine = match &cmd {
+        Cmd::Ls(args) => args.on.as_deref(),
+        Cmd::Get(args) => args.on.as_deref(),
+        Cmd::Read(args) => args.on.as_deref(),
+        Cmd::Dispatch(args) => args.on.as_deref(),
+        _ => None,
+    };
+    if let Some(machine) = remote_machine {
+        let result = run_remote_on_machine(&paths, machine, raw_args)?;
+        return Ok((None, emit_exec_result(&result)));
+    }
     let out = match cmd {
         Cmd::Role { .. } => unreachable!("role returns before resolving paths"),
         Cmd::Ls(args) => {
@@ -1291,6 +1314,129 @@ fn shell_quote_word(arg: &str) -> String {
         return arg.to_string();
     }
     format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
+fn utf8_args(raw: &[std::ffi::OsString]) -> Result<Vec<String>, RpcError> {
+    raw.iter()
+        .map(|arg| {
+            arg.to_str()
+                .map(str::to_string)
+                .ok_or_else(|| RpcError::invalid_params("--on requires UTF-8 arguments"))
+        })
+        .collect()
+}
+
+fn strip_on_arg(args: &[String]) -> Result<(Option<String>, Vec<String>), RpcError> {
+    let mut machine = None;
+    let mut forwarded = Vec::with_capacity(args.len());
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            forwarded.push(arg.clone());
+            forwarded.extend(iter.cloned());
+            break;
+        }
+        if arg == "--on" {
+            let value = iter.next().ok_or_else(|| RpcError::invalid_params("--on requires a machine name"))?;
+            if machine.replace(value.clone()).is_some() {
+                return Err(RpcError::invalid_params("--on may only be passed once"));
+            }
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--on=") {
+            if machine.replace(value.to_string()).is_some() {
+                return Err(RpcError::invalid_params("--on may only be passed once"));
+            }
+            continue;
+        }
+        forwarded.push(arg.clone());
+    }
+    Ok((machine, forwarded))
+}
+
+fn reads_stdin(args: &[String]) -> bool {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            break;
+        }
+        if matches!(arg.as_str(), "--items-file" | "--scope-file") {
+            if iter.next().is_some_and(|value| value == "-") {
+                return true;
+            }
+            continue;
+        }
+        if matches!(arg.as_str(), "--items-file=-" | "--scope-file=-") {
+            return true;
+        }
+    }
+    false
+}
+
+fn remote_exec_params(machine: &str, args: &[String], input: Option<String>) -> Result<Value, RpcError> {
+    if machine.trim().is_empty() {
+        return Err(RpcError::invalid_params("--on requires a non-empty machine name"));
+    }
+    let mut argv = Vec::with_capacity(args.len() + 1);
+    argv.push("torcho".to_string());
+    argv.extend(args.iter().cloned());
+    let mut params = json!({
+        "on": machine,
+        "argv": argv,
+    });
+    if let Some(input) = input {
+        params["input"] = Value::String(input);
+    }
+    Ok(params)
+}
+
+fn format_exec_error(machine: &str, mut err: RpcError) -> RpcError {
+    if err.kind == "spawn_failed" && err.hint.is_empty() {
+        err.hint = format!("install torcho on {machine} or ensure it is on PATH");
+    }
+    err
+}
+
+fn exec_output_parts(result: &Value) -> (Vec<u8>, Vec<u8>, i32) {
+    let stdout = crate::put::decode(result["stdout"].as_str().unwrap_or_default()).unwrap_or_default();
+    let mut stderr = crate::put::decode(result["stderr"].as_str().unwrap_or_default()).unwrap_or_default();
+    if result["truncated"] == true {
+        stderr.extend_from_slice(b"[hc] output cut: kept the first 8 MB of stdout, 1 MB of stderr\n");
+    }
+    let code = match (result["timed_out"].as_bool(), result["code"].as_i64(), result["signal"].as_i64()) {
+        (Some(true), _, _) => {
+            let ms = result["ms"].as_u64().unwrap_or_default();
+            stderr.extend_from_slice(format!("[hc] timed out after {ms} ms: ended\n").as_bytes());
+            124
+        }
+        (_, Some(code), _) => code as i32,
+        (_, _, Some(signal)) => 128 + signal as i32,
+        _ => 1,
+    };
+    (stdout, stderr, code)
+}
+
+fn emit_exec_result(result: &Value) -> i32 {
+    use std::io::Write;
+    let (stdout, stderr, code) = exec_output_parts(result);
+    let _ = std::io::stdout().write_all(&stdout).and_then(|_| std::io::stdout().flush());
+    let _ = std::io::stderr().write_all(&stderr).and_then(|_| std::io::stderr().flush());
+    code
+}
+
+fn run_remote_on_machine(paths: &Paths, machine: &str, raw_args: &[std::ffi::OsString]) -> Result<Value, RpcError> {
+    if machine.trim().is_empty() {
+        return Err(RpcError::invalid_params("--on requires a non-empty machine name"));
+    }
+    let args = utf8_args(raw_args)?;
+    let (_, forwarded) = strip_on_arg(&args)?;
+    let input = if reads_stdin(&forwarded) {
+        Some(crate::put::encode(&super::file::piped(crate::exec::MAX_STDIN)?))
+    } else {
+        None
+    };
+    let params = remote_exec_params(machine, &forwarded, input)?;
+    call(paths, "machine.exec", params).map_err(|err| format_exec_error(machine, err))
 }
 
 mod authority;

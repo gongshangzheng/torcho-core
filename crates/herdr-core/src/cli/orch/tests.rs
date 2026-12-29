@@ -1129,3 +1129,175 @@ fn get_full_human_projection_renders_acceptance_summary_without_copying_spec() {
     assert!(multi.contains("run=run-2 state=completed outcome=completed"), "{multi}");
     assert!(!multi.contains("direct-1"), "direct task emits no tasks.org spec_ref: {multi}");
 }
+
+#[test]
+fn on_flag_parses_on_remote_forwarding_subcommands_only() {
+    let ls = Cli::try_parse_from(["torcho", "--json", "ls", "--on", "worker-1", "--all"]).unwrap();
+    assert!(matches!(ls.cmd, Cmd::Ls(ref a) if a.on.as_deref() == Some("worker-1") && a.all));
+
+    let get = Cli::try_parse_from(["torcho", "get", "--on=worker-1", "run-1"]).unwrap();
+    assert!(matches!(get.cmd, Cmd::Get(ref a) if a.on.as_deref() == Some("worker-1")));
+
+    let read = Cli::try_parse_from(["torcho", "read", "--on", "worker-1", "run-1", "--lines", "10"]).unwrap();
+    assert!(matches!(read.cmd, Cmd::Read(ref a) if a.on.as_deref() == Some("worker-1")));
+
+    let dispatch = Cli::try_parse_from([
+        "torcho",
+        "dispatch",
+        "--on",
+        "worker-1",
+        "/remote/repo",
+        "req-1",
+        "--cmd",
+        "echo hi",
+        "--",
+        "my-prog",
+        "--on",
+        "inner",
+    ])
+    .unwrap();
+    match dispatch.cmd {
+        Cmd::Dispatch(args) => {
+            assert_eq!(args.on.as_deref(), Some("worker-1"));
+            assert_eq!(args.program, vec!["my-prog", "--on", "inner"]);
+        }
+        _ => panic!("expected dispatch"),
+    }
+
+    assert!(Cli::try_parse_from(["torcho", "send", "--on", "worker-1", "run-1", "hi"]).is_err());
+}
+
+#[test]
+fn strip_on_arg_removes_flag_before_double_dash_and_keeps_tail_verbatim() {
+    let to_vec = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+    let (machine, rest) =
+        strip_on_arg(&to_vec(&["--json", "ls", "--on", "worker-1", "--all"])).unwrap();
+    assert_eq!(machine.as_deref(), Some("worker-1"));
+    assert_eq!(rest, to_vec(&["--json", "ls", "--all"]));
+
+    let (machine, rest) = strip_on_arg(&to_vec(&[
+        "dispatch",
+        "/remote/repo",
+        "req-1",
+        "--on=worker-2",
+        "--title=--on",
+        "--cmd",
+        "echo --on inner",
+        "--",
+        "prog",
+        "--on",
+        "nested",
+        "--on=nested2",
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(machine.as_deref(), Some("worker-2"));
+    assert_eq!(
+        rest,
+        to_vec(&[
+            "dispatch",
+            "/remote/repo",
+            "req-1",
+            "--title=--on",
+            "--cmd",
+            "echo --on inner",
+            "--",
+            "prog",
+            "--on",
+            "nested",
+            "--on=nested2",
+            "--json",
+        ])
+    );
+
+    let (machine, rest) = strip_on_arg(&to_vec(&["ls", "--", "--on", "not-a-flag"])).unwrap();
+    assert_eq!(machine, None);
+    assert_eq!(rest, to_vec(&["ls", "--", "--on", "not-a-flag"]));
+
+    assert_eq!(strip_on_arg(&to_vec(&["ls", "--on"])).unwrap_err().kind, "invalid_params");
+    assert_eq!(strip_on_arg(&to_vec(&["ls", "--on", "a", "--on=b"])).unwrap_err().kind, "invalid_params");
+}
+
+#[test]
+fn remote_exec_params_and_shell_quoting_preserve_special_characters_without_local_tokens() {
+    let args = vec![
+        "dispatch".to_string(),
+        "/remote/repo with spaces".to_string(),
+        "req-1".to_string(),
+        "--title".to_string(),
+        "it's a $(test); `cmd`".to_string(),
+        "--cmd".to_string(),
+        "echo \"hi\"".to_string(),
+        "".to_string(),
+        "--".to_string(),
+        "prog".to_string(),
+        "--on".to_string(),
+        "inner".to_string(),
+    ];
+    let params = remote_exec_params("worker-1", &args, None).unwrap();
+    assert_eq!(params["on"], "worker-1");
+    assert_eq!(params["argv"][0], "torcho");
+    let expected_tail: Vec<Value> = args.iter().map(|s| Value::String(s.clone())).collect();
+    assert_eq!(params["argv"].as_array().unwrap()[1..], expected_tail[..]);
+    for secret in ["coordinator_token", "run_capability", "run_generation", "caller", "line"] {
+        assert!(params.get(secret).is_none(), "unexpected field {secret}: {params}");
+    }
+    assert_eq!(remote_exec_params("   ", &args, None).unwrap_err().kind, "invalid_params");
+
+    assert_eq!(shell_quote_word("torcho"), "torcho");
+    assert_eq!(shell_quote_word(""), "''");
+    assert_eq!(shell_quote_word("a b"), "'a b'");
+    assert_eq!(shell_quote_word("it's"), "'it'\\''s'");
+    assert_eq!(shell_quote_word("$(id);true"), "'$(id);true'");
+
+    assert!(reads_stdin(&["dispatch".into(), "--items-file".into(), "-".into()]));
+    assert!(reads_stdin(&["dispatch".into(), "--scope-file=-".into()]));
+    assert!(!reads_stdin(&["dispatch".into(), "--".into(), "prog".into(), "--items-file".into(), "-".into()]));
+}
+
+#[test]
+fn exec_output_parts_and_format_exec_error_preserve_streams_codes_and_refusals() {
+    let ok = json!({
+        "code": 0,
+        "signal": null,
+        "stdout": crate::put::encode(b"{\"runs\":[]}\n"),
+        "stderr": crate::put::encode(b""),
+        "truncated": false,
+        "timed_out": false,
+        "ms": 12
+    });
+    assert_eq!(exec_output_parts(&ok), (b"{\"runs\":[]}\n".to_vec(), Vec::new(), 0));
+
+    let failed = json!({
+        "code": 12,
+        "signal": null,
+        "stdout": crate::put::encode(b""),
+        "stderr": crate::put::encode(b"error: role_denied\n"),
+        "truncated": true,
+        "timed_out": false,
+        "ms": 19
+    });
+    let (stdout, stderr, code) = exec_output_parts(&failed);
+    assert!(stdout.is_empty());
+    assert!(String::from_utf8_lossy(&stderr).starts_with("error: role_denied\n"));
+    assert!(String::from_utf8_lossy(&stderr).contains("[hc] output cut"));
+    assert_eq!(code, 12);
+
+    let signalled = json!({"code": null, "signal": 15, "stdout": "", "stderr": "", "truncated": false, "timed_out": false, "ms": 3});
+    assert_eq!(exec_output_parts(&signalled).2, 143);
+
+    let timed_out = json!({"code": null, "signal": 9, "stdout": "", "stderr": "", "truncated": false, "timed_out": true, "ms": 60000});
+    let (_, timeout_err, timeout_code) = exec_output_parts(&timed_out);
+    assert_eq!(timeout_code, 124);
+    assert!(String::from_utf8_lossy(&timeout_err).contains("timed out after 60000 ms"));
+
+    let missing_bin = format_exec_error("worker-1", RpcError::new("spawn_failed", "cannot start torcho: ENOENT", ""));
+    assert_eq!(missing_bin.kind, "spawn_failed");
+    assert_eq!(missing_bin.message, "cannot start torcho: ENOENT");
+    assert!(missing_bin.hint.contains("worker-1") && missing_bin.hint.contains("PATH"));
+
+    let unknown = format_exec_error("worker-1", RpcError::new("machine_unknown", "unknown machine worker-1", "see `hc machine ls`"));
+    assert_eq!(unknown.kind, "machine_unknown");
+    assert_eq!(unknown.hint, "see `hc machine ls`");
+}

@@ -3,41 +3,41 @@
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
-* TODO Resolve remote authorization, feature-gate, and exit-code decisions
+* DONE Update ~tspec change~ to minimal CLI-forwarding design
 :PROPERTIES:
 :ID: ddca35a8-e16f-4f30-9974-23bece537e4e
 :HANDLE: resolve-remote-authorization-and-gate-decisions
 :END:
-Confirm the open decisions in ~proposal.org~ before writing Rust code: remote ~batch.dispatch~ authorization policy, feature-gate mechanism (global ~FEATURES~ vs per-capability hello check), ~Cmd::Dispatch~ exit codes (~12~ vs ~DiagnosticCode~), and whether ~BatchView~ adds ~machine: Option<String>~.
+Replace the expanded core RPC/protocol/auth proposal with minimal ~machine.exec~ CLI forwarding across ~dispatch~, ~ls~, ~get~, and ~read~ without touching ~api/batch.rs~, ~api/orchestration/~, ~core_sm/~, ~core_store/~, ~remote/localize~, ~FEATURES~, or ~schema/hc.openrpc.json~.
 *** Criteria
-Owner decision recorded for each open question in ~proposal.org~ with no silent fallback or credential forwarding.
+~tspec change validate dispatch-remote-on-machine --strict --no-cache -C .torcho~ passes.
 
-* TODO Add --on flag and BatchDispatchParams.on field
+* DONE Add --on flag and machine.exec forwarding in cli/orch
 :PROPERTIES:
 :ID: 913de8f6-d097-42d2-95f7-78369d169563
 :HANDLE: add-on-flag-and-batch-dispatch-params-field
 :DEPENDS_ON: ddca35a8-e16f-4f30-9974-23bece537e4e
 :END:
-Add ~--on <machine>~ to ~DispatchArgs~ (~cli/orch.rs~), reject blank values pre-RPC in ~dispatch_request~ (~cli/orch/dispatch.rs~), keep ~--on~ valid for both single-task and batch mode, add ~on: Option<String>~ to ~BatchDispatchParams~ (~api/types/orchestration.rs~), and regenerate the RPC schema.
+Add ~--on <machine>~ to ~LsArgs~, ~RunGetArgs~, ~ReadBatchArgs~, and ~DispatchArgs~; strip ~--on~ / ~--on=~ before ~--~; forward ~argv: ["torcho", ...]~ (plus stdin only for ~--items-file -~ / ~--scope-file -~) via ~call(&paths, "machine.exec", ...)~ with no local ~coordinator_token~; emit stdout/stderr/exit code verbatim and fail closed with ~PATH~ hint on ~spawn_failed~.
 *** Criteria
-Covers scenarios: Single-task dispatch forwards checkout and cwd untouched, Batch mode dispatch shares one target machine, Blank --on fails before RPC.
+Covers scenarios: Supported subcommands accept --on and --on=, Blank --on fails locally before RPC, Unsupported subcommands reject --on, Arguments after -- and embedded --on values stay verbatim, Special characters are passed via argv without local credentials, Remote stdout, stderr, and exit codes are preserved verbatim, Missing remote torcho and unreachable machines fail closed.
 
-* TODO Route batch.dispatch through remote/ and strip local credentials
+* DONE Add unmocked unit tests for --on stripping, quoting, and passthrough
 :PROPERTIES:
 :ID: 6a02dcfe-c9ec-4cab-875c-d0b8675f8f6a
 :HANDLE: route-batch-dispatch-through-remote-and-strip-creds
 :DEPENDS_ON: 913de8f6-d097-42d2-95f7-78369d169563
 :END:
-Add ~"batch.dispatch"~ to ~remote::route~, strip ~on~, ~coordinator_token~, ~run_capability~, and ~run_generation~ before forwarding, enforce the decided remote-dispatch capability gate and timeout in ~deadline_for~, qualify ~node_handle~ and ~agent_handle~ with ~<machine>/~, and add ~NeedsUpdate~ handling in ~cli/orch/error.rs~.
+Add focused unmocked unit tests in ~crates/herdr-core/src/cli/orch/tests.rs~ covering clap parsing, ~strip_on_arg~ (before vs after ~--~), ~remote_exec_params~, ~shell_quote_word~, ~reads_stdin~, ~exec_output_parts~, and ~format_exec_error~.
 *** Criteria
-Covers scenarios: Self-targeting runs locally without prefix, Local credentials are stripped before forwarding, Multi-hop forwarding over network lines is denied, Unknown machine refuses with machine_unknown, Unreachable machine refuses with unavailable, Protocol mismatch or missing feature refuses with needs_update, Forwarded reply displays machine-qualified handles, Stripped remote call does not inherit local coordinator authority.
+All ~cli::orch::tests~ pass under ~cargo-window-lock~.
 
-* TODO Update help/skill docs and run isolated multi-core verification
+* DONE Validate tspec, doc/skill tests, and commit locally
 :PROPERTIES:
 :ID: bab2d110-7b1f-4c53-ad05-cf11bf75f757
 :HANDLE: update-docs-and-verify-isolated-multi-core
 :DEPENDS_ON: 6a02dcfe-c9ec-4cab-875c-d0b8675f8f6a
 :END:
-Update ~crates/herdr-core/src/skill/supervision.md~, ~skills/torcho/SKILL.md~, and CLI help; run isolated two-core tests verifying forwarding, credential stripping, fail-closed errors, and handle qualification, plus ~just check~.
+Run ~cli_docs~ and ~skill~ tests under ~cargo-window-lock~, run ~git diff --check~, verify only allowed files changed, and commit locally with no push/merge.
 *** Criteria
-Isolated tests and ~just check~ pass; ~torcho ls~ / ~get~ / ~read~ observation scope is documented cleanly in help/skill output.
+~tspec change validate~, ~cli::orch::tests~, ~cli_docs~, ~skill~, and ~git diff --check~ all pass and the local commit is recorded.
