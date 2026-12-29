@@ -531,3 +531,166 @@ fn missing_program_error_carries_single_line_actionable_hint() {
         assert!(err.hint.contains(token), "hint missing {token:?}: {}", err.hint);
     }
 }
+
+#[test]
+fn to_target_reuses_agent_serializes_queue_and_rejects_mismatched_worktree() {
+    let mut store = CoreStore::empty();
+    store
+        .insert_agent(AgentRow {
+            agent_uuid: "a-target".into(),
+            handle: "worker-1".into(),
+            display_name: "worker-1".into(),
+            revision: 0,
+            state: AgentState::Idle,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("w1".into()),
+            node_queue: vec![],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    let input = BatchCommitInput {
+        batch_id: "batch-to".into(),
+        scope: BatchScopeKey::new("core", "store", "req-to"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some("executor".into()), program: Some("true".into()), ..Default::default() },
+        items: (1..=2)
+            .map(|i| BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride { prompt: Some(format!("step {i}")), ..Default::default() },
+                claim: None,
+                target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+                node_uuid: None,
+                agent_uuid: None,
+                worktree_uuid: None,
+                attempt: None,
+            })
+            .collect(),
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+    let mut snapshot = DispatchSnapshot { core: store };
+    let (items, transactions) =
+        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), None, &BTreeMap::new())
+            .unwrap();
+    assert!(items.is_empty());
+    assert_eq!(transactions.len(), 2);
+    assert_eq!(snapshot.core.state().agents.len(), 1, "to must not create new agents");
+
+    let facts = Facts { now_ms: 1000, startup_reconciled: true, ..Default::default() };
+    let sample = Ok(Sample {
+        host: None,
+        load1: 0.1,
+        load5: 0.1,
+        cpus: 8,
+        available_bytes: 16 << 30,
+        cpu_free_percent: 100,
+        live_run_terminals: Some(0),
+        sampled_ms: 1000,
+    });
+    let context = AdmissionContext {
+        targets: &[],
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items,
+        transactions: &transactions,
+    };
+    with_lock(|| admit(&mut snapshot, &prepared, &context, |_| Ok(()))).unwrap();
+
+    let queued = &snapshot.core.state().agents["a-target"].node_queue;
+    assert_eq!(queued.len(), 2);
+    assert_eq!(queued[0].admission_id, "batch:batch-to:0");
+    assert_eq!(queued[1].admission_id, "batch:batch-to:1");
+    assert!(snapshot.core.state().nodes[&queued[0].node_uuid].queue_reservation.is_some());
+    assert!(snapshot.core.state().nodes[&queued[1].node_uuid].queue_reservation.is_some());
+
+    let mismatch = validate_reused_worktree(&snapshot.core, "a-target", "w2", "adm-mismatch").unwrap_err();
+    assert_eq!(mismatch.kind, "precondition_unmet");
+    assert!(mismatch.message.contains("w1") && mismatch.message.contains("w2"));
+}
+
+#[test]
+fn cmd_and_to_write_domain_guards_block_conflicting_writers_and_allow_same_to_queue() {
+    let mut st = crate::runtime::State::default();
+    st.orchestration.core = CoreStore::empty();
+    for (uuid, handle, state, wt) in [
+        ("a1", "worker-1", AgentState::Idle, "w1"),
+        ("a2", "worker-2", AgentState::Active, "w2"),
+    ] {
+        st.orchestration
+            .core
+            .insert_agent(AgentRow {
+                agent_uuid: uuid.into(),
+                handle: handle.into(),
+                display_name: handle.into(),
+                revision: 0,
+                state,
+                parent_agent_uuid: None,
+                worktree_uuid: Some(wt.into()),
+                node_queue: vec![],
+                inbox: vec![],
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: EnforcementState::Disabled,
+                window_mode: AgentWindowMode::Visible,
+                terminal_address: None,
+                session: None,
+            })
+            .unwrap();
+    }
+    st.orchestration.core.state_mut().worktree_bindings.insert("w2".into(), "a2".into());
+    assert_eq!(validate_cmd_target(&st.orchestration.core, Some("w2"), None, "adm-cmd").unwrap_err().kind, "precondition_unmet");
+    assert_eq!(
+        validate_reused_worktree(&st.orchestration.core, "a1", "w2", "adm-other").unwrap_err().kind,
+        "precondition_unmet"
+    );
+
+    let shared_claim = ClaimSnapshot {
+        scope: crate::orchestration::run::ClaimScope::Proven,
+        files: vec!["src/a.rs".into()],
+        resources: Vec::new(),
+        position: None,
+    };
+    let same_to_input = BatchCommitInput {
+        batch_id: "batch-same-to".into(),
+        scope: BatchScopeKey::new("core", "store", "req-same-to"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some("executor".into()), program: Some("true".into()), ..Default::default() },
+        items: (0..2)
+            .map(|_| BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride::default(),
+                claim: Some(shared_claim.clone()),
+                target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+                node_uuid: None,
+                agent_uuid: None,
+                worktree_uuid: None,
+                attempt: None,
+            })
+            .collect(),
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let norm_same = batch::compute_content_fingerprint(&same_to_input.fingerprint_input()).unwrap();
+    validate_target_write_domains(&st, &norm_same, &same_to_input).unwrap();
+
+    let mut diff_targets = same_to_input;
+    diff_targets.items[1].target = batch::BatchExecutionTarget::To { handle: "worker-2".into() };
+    let norm_diff = batch::compute_content_fingerprint(&diff_targets.fingerprint_input()).unwrap();
+    assert_eq!(
+        validate_target_write_domains(&st, &norm_diff, &diff_targets).unwrap_err().kind,
+        "precondition_unmet"
+    );
+}

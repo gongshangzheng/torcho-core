@@ -91,6 +91,15 @@ Accepted by batch1-final-verifier after independent verification.
 执行目标路径：省略目标保留新建 Agent 与 worktree；~to~ 通过现有句柄解析复用已有 Agent 与 worktree，多个项指向同一 ~to~ 时按输入顺序使用 ~queue_reservation~ 串行执行且不并发写同一 worktree；~fork~ 派生新 Agent 与新 worktree、保留上下文并只允许权限收窄；~cmd~ 不创建 Agent，复用底层 ~hc~ 终端启动确定性命令并走完整 Node 生命周期，观察到退出码 ~0~ 时记录非空回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~，非零退出/超时/启动失败按 ~Failed~ 记录原因，取消进入 ~Cancelled~，同时持久化可查询的结束状态、退出码、耗时与受限脱敏输出摘要。纯决策校验与 IO 分离，队列、绑定与准入在同一次提交中完成。
 ** Criteria
 测试覆盖：~to~ 成功复用现有 Agent/worktree 且不新增绑定，多个同目标项按输入顺序排队且无并发写；未知或歧义句柄、写域冲突与权限越界失败关闭；~fork~ 新建 Agent/worktree 并保留上下文，权限扩大或适配器不支持分叉被拒绝；~cmd~ 退出码 ~0~ 进入 ~Verifying~，非零退出/超时/取消不产生 ~DeterministicCompleted~ 且记录对应结果，结束状态、退出码、耗时与输出摘要可通过 ~torcho get~、~torcho get --batch~ 与后续视图查询；同一 worktree 不存在并发写入。
+** Evidences
+*** [PARTIAL] 2026-12-29T09:35:37.000Z Code-only audit and targeted fixes for to promotion, worktree mismatch, and tests
+:PROPERTIES:
+:ID: 17d7b67e-f8ef-4374-ac1c-08e65e54b3b9
+:SLUG: record-1
+:RESULT: partial
+:RECORDED_AT: 2026-12-29T09:35:37.000Z
+:END:
+Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Audited ~api/orchestration/batch_dispatch.rs~, ~batch_dispatch/stage.rs~, ~batch_dispatch/fork.rs~, ~delegate/fork.rs~, ~orchestration/batch_finish.rs~, and ~batch_dispatch/tests.rs~. Already implemented on master: ~BatchExecutionTarget::{New, To, Fork, Cmd}~, ~to~ queue serialization via ~tx_admission~ and ~node_queue~, ~fork~ worktree creation and attenuated grant derivation (~derive_fork_grant~), and ~cmd~ stdout/stderr redirection, ~timeout_batch_cmd~, and ~batch_finish::observe_terminal_finish_with_secrets~. Fixed two gaps outside forbidden files: (1) ~batch_dispatch.rs::promote_queued_node_in~ now calls ~result_launch~ so promoted queued ~to~ nodes retain the managed ~pi-result~ extension and fallback return hint; (2) ~batch_dispatch/stage.rs::validate_reused_worktree~ now rejects a ~to~ request whose explicit ~worktree_uuid~ differs from the target agent's bound ~worktree_uuid~. Added unmocked unit tests in ~batch_dispatch/tests.rs~ covering ~to~ reuse/input-order queue reservation, mismatched/held worktree refusal, ~validate_cmd_target~ held-worktree refusal, and ~validate_target_write_domains~ same-~to~ vs cross-target conflict handling. Remaining gaps not changed in this code-only pass: ~stage.rs:365-406~ still inserts a synthetic ~AgentRow~ (~cmd~ handle) for ~Cmd~ targets because ~Run~/~BatchItem~/~launch_batch_item~ require an ~agent_uuid~; ~promote_queued_node_in~ sets ~parent: None~ because ~BatchItem~ does not persist ~caller_terminal~; ~To~ items are omitted from ~admission::BatchItem~ ~items~ so ~admit~'s ~write_scope_covers~ loop skips them; and isolated PTY E2E verification plus serial Cargo runs remain pending.
 
 * TODO Update manuals, CLI docs and regenerated schema for the converged surface
 :PROPERTIES:
