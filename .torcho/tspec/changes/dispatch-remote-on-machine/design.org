@@ -1,0 +1,135 @@
+#+TITLE: Design: torcho dispatch --on <machine>
+#+LANGUAGE: en
+
+* Context
+
+~herdr-core~ already supports routing selected RPC methods to another connected machine via ~--on <machine>~ (~crates/herdr-core/src/api/types/mod.rs:260,270,345,417,811,863~, ~crates/herdr-core/src/server.rs:738-785~, ~crates/herdr-core/src/remote/route.rs:349-396~). ~torcho~ shares the same daemon, RPC client, and framed peer connections, but ~batch.dispatch~ is not currently in the ~remote::route~ allowlist and ~DispatchArgs~ / ~BatchDispatchParams~ do not accept ~--on~.
+
+This design documents the minimal extension required to dispatch tasks to a checkout on another connected machine by reusing ~crates/herdr-core/src/remote/~ with fail-closed errors, zero silent fallback, and explicit security boundaries.
+
+Per ~docs/design-principles.org~, this document describes the proposed approach and boundaries; formal behavioral requirements live in ~specs/orchestration/dispatch-remote-on-machine/spec.org~.
+
+* Approach
+
+** Exact CLI surface
+
+Add one optional flag to ~DispatchArgs~ (~crates/herdr-core/src/cli/orch.rs:584~):
+
+#+BEGIN_SRC rust
+/// Dispatch to another connected machine (see `hc machine ls`).
+#[arg(long = "on", value_name = "MACHINE")]
+on: Option<String>,
+#+END_SRC
+
+Add the matching optional field to ~BatchDispatchParams~ (~crates/herdr-core/src/api/types/orchestration.rs:1342~), which carries ~#[serde(deny_unknown_fields)]~:
+
+#+BEGIN_SRC rust
+/// Optional target machine name or core id; stripped by remote::route before forwarding.
+#[arg(skip)]
+#[serde(default, skip_serializing_if = "Option::is_none")]
+pub on: Option<String>,
+#+END_SRC
+
+Because ~remote::route~ removes ~"on"~ from ~params~ before forwarding (~crates/herdr-core/src/remote/route.rs:362~), the target core receives ~BatchDispatchParams~ without ~on~. Adding the field on ~BatchDispatchParams~ allows local deserialization on the ingress core (and explicit self-targeting when ~on~ matches the local core's ~id~ or ~name~) without relaxing ~deny_unknown_fields~.
+
+*** Single-task and batch mode interaction
+
+- ~--on <machine>~ is a batch-level routing flag, valid in both single-task mode and batch mode (~--items~ / ~--items-file~). It MUST NOT be included in ~single_marker~ in ~crates/herdr-core/src/cli/orch/dispatch.rs:60-78~.
+- Reject blank or whitespace-only ~--on~ values locally before RPC with ~invalid_params~.
+- Per-item routing is out of scope: one ~batch.dispatch~ call targets exactly one core, so all items in a batch share the same target machine, ~repo_id~, ~BatchScopeKey~, and single-snapshot admission on that core.
+- Single-task ~--harness~ / ~--model~ / ~--effort~ compilation (~dispatch.rs:118-135~) remains pure and local, emitting ~items[0].overrides.program~ before forwarding; the remote core receives the compiled program string.
+- Single-task ~--to <handle>~ and ~--fork <handle>~ are resolved against the target core's agent handles, not the local core's.
+
+*** Positional checkout vs --checkout and --cwd
+
+- Current CLI state: ~DispatchArgs~ (~crates/herdr-core/src/cli/orch.rs:584-588~) takes ~checkout~ as the first positional argument (~torcho dispatch <checkout> <request_id>~). There is no ~--checkout~ flag in ~torcho dispatch~ today.
+- This design preserves positional ~<checkout>~ and does not introduce a competing ~--checkout~ flag. Callers referencing a remote repository pass the remote path positionally: ~torcho dispatch --on <machine> <remote-checkout> <request_id> ...~.
+- When ~--on <machine>~ specifies another machine, the ingress core MUST NOT canonicalize, stat, or validate ~checkout~ locally. The target core resolves ~PathBuf::from(&p.checkout)~ (~crates/herdr-core/src/api/batch.rs:486~) and reads OpenSpec graph snapshots from its own filesystem.
+- ~--cwd~ remains a single-task ~--cmd~ flag (~cli/orch.rs:630~, ~api/batch.rs:451-458~). When ~--on <machine>~ targets another machine, ~--cwd~ is forwarded untouched and resolved by ~resolve_cmd_cwd~ (~api/batch.rs:141-180~) on the remote machine against the remote worktree or remote absolute path.
+
+*** run_id and handle display: <machine>/<handle>
+
+Current ~remote::localize~ / ~map_addresses~ (~crates/herdr-core/src/remote/route.rs:568-606~) rewrites only string fields named ~address~, ~parent~, ~terminal~, ~from~, and ~removed~. In ~BatchView~ / ~BatchItemView~ (~crates/herdr-core/src/api/orchestration/batch_read.rs:163-209~ and ~crates/herdr-core/src/api/batch.rs:185-296~):
+
+- ~terminal~ is automatically prefixed by ~map_addresses~ (for example ~rohan/t7~).
+- ~node_handle~, ~agent_handle~, and ~run_uuid~ are NOT touched by ~map_addresses~.
+
+To display remote dispatches unambiguously as ~<machine>/<handle>~ without conflating remote UUIDs or handles with local ones:
+
+- For forwarded ~batch.dispatch~ replies, qualify display fields with the target machine's local name (~m.name~):
+  - ~terminal~: already ~<machine>/<tN>~ via ~map_addresses~
+  - ~node_handle~: ~<machine>/<node_handle>~
+  - ~agent_handle~: ~<machine>/<agent_handle>~
+  - ~run_uuid~: keep canonical UUID intact in JSON ~run_uuid~ (UUIDs are global identities per ~docs/design-principles.org~), and render ~<machine>/<short-run-id>~ or ~<machine>/<node_handle>~ in human output and ~describe_dispatch_result~ (~crates/herdr-core/src/cli/orch/format.rs:236-263~).
+- If ~BatchView~ adds an optional ~machine: Option<String>~ field (open question in ~proposal.org~), set it at the ingress core to ~m.name~ so ~--json~ callers have an explicit machine label without string splitting.
+- When ~--on~ resolves to the local core itself (~on == core.info.id || on == core.info.name~), ~remote::route~ returns ~Ok(None)~ and no ~<machine>/~ prefix is added.
+
+** Reusing crates/herdr-core/src/remote/
+
+Dispatch forwarding plugs directly into the existing daemon routing pipeline rather than opening SSH processes or adding a parallel transport:
+
+1. ~torcho dispatch~ sends one ~batch.dispatch~ RPC to the local core using ~call(&paths, "batch.dispatch", ...)~ (~crates/herdr-core/src/cli/orch.rs:891~).
+2. ~server::handle~ (~crates/herdr-core/src/server.rs:738-785~) runs ~remote::from_peer~ and then ~remote::route(core, method, &params)~.
+3. Add ~"batch.dispatch"~ to the ~on~-routed method match in ~remote::route~ (~crates/herdr-core/src/remote/route.rs:352-360~), alongside ~terminal.run~, ~terminal.list~, ~machine.exec~, ~file.read~, ~file.write~, ~file.edit~, ~doc.get~, and ~doc.set~.
+4. ~remote::route~ removes ~"on"~ and resolves the target via ~named(core, &st, &on)?~ (~crates/herdr-core/src/remote/route.rs:329-344~):
+   - Local core (~core.info.id~ or ~core.info.name~): returns ~Ok(None)~ and executes locally.
+   - Known outbound machine (~st.machines~ matched by ~name~ or ~id~): returns ~Ok(Some(To::Machine(m)))~.
+   - Inbound-only dialing peer (~st.peers~): returns ~Err(machines::unknown(&st.machines, &name))~, matching the existing rule for ~on~-routed methods (~route.rs:363-366~).
+   - Unknown name: returns ~Err(machines::unknown(&st.machines, prefix))~ (~kind: "machine_unknown"~).
+5. ~server::handle~ rejects forwarding when the incoming connection is a network line (~conn.network~ at ~server.rs:754~) with ~denied: "a network line can only reach this core"~, preserving the single-hop invariant.
+6. ~remote::forward_to~ calls ~remote::forward~ -> ~forward_once~ (~crates/herdr-core/src/remote/run.rs:89-101~), which obtains the connected framed line via ~remote::line~ (~route.rs:410-440~), sends the JSON-RPC request over the existing multiplexed connection, and localizes the reply.
+7. ~remote::deadline_for~ (~route.rs:446-463~) currently returns only ~machine_timeout~ for non-waiting methods. Because ~batch.dispatch~ can read OpenSpec graphs, provision worktrees, and start terminals, ~deadline_for~ must allow a bounded dispatch timeout (at least ~machine_timeout~ plus launch/template readiness allowance) rather than timing out prematurely while the remote core may have already admitted the batch.
+8. On a dropped line after sending ~batch.dispatch~, do NOT automatically retry with a fresh ~request_id~. Either report the transport loss clearly (with the hint to inspect ~request_id~ on the target machine) or re-send the exact same ~request_id~ only if the owner explicitly enables idempotent replay, since ~BatchScopeKey::new(core.info.id.clone(), store_id, p.request_id)~ (~api/batch.rs:500~) scopes idempotency on the executing core.
+
+** Error handling (fail closed, no silent local fallback)
+
+Every error path returns a typed RPC refusal and never executes ~batch.dispatch~ locally when ~--on~ named a remote machine:
+
+| Condition | Source | RPC error kind | Behavior and hint |
+|---|---|---|---|
+| Blank / whitespace ~--on~ | ~cli/orch/dispatch.rs~ pre-RPC | ~invalid_params~ | Refused locally before RPC; zero side effects. |
+| Unknown machine or inbound-only peer | ~remote::route~ / ~machines::unknown~ (~machines.rs:94-103~) | ~machine_unknown~ | Lists known machine names, or hints ~hc machine add <ssh-target>~. |
+| Machine unreachable or still connecting | ~remote::line~ (~route.rs:429-439~) | ~unavailable~ | Reports exact ~why~ and hints ~hc machine ls~ (or retry when connecting). |
+| Machine needs SSH login / keys | ~remote::line~ (~route.rs:415-424~) | ~unavailable~ | Hints ~hc machine login <name>~. |
+| Protocol generation mismatch or missing feature | ~features_are_current~ (~remote.rs:31-34,413-421,466~) and ~remote::line~ (~route.rs:425-429~) | ~needs_update~ | Hints ~hc machine update <name>~ (SSH) or ~run `hc update` on that machine~ (network). |
+| Remote core answers ~unknown_method~ or lacks ~batch_dispatch_remote~ feature | Pre-send feature check or reply mapping | ~needs_update~ | Fail closed with update hint; never fall back locally. |
+| Network-line multi-hop attempt | ~server.rs:754~ | ~denied~ | Refused with ~"a network line can only reach this core"~. |
+| Remote core refuses dispatch (auth, missing checkout, role, idempotency conflict) | Remote ~batch.dispatch~ | Remote error kind verbatim | Passed back through ~report_dispatch_refusal~ without masking. |
+
+Important existing feature-gate gap: ~"orchestration"~ is already present in ~FEATURES~ (~crates/herdr-core/src/api.rs:28~), so an older remote core can pass ~features_are_current~ without supporting forwarded ~batch.dispatch~. Therefore, the implementation MUST advertise a dedicated feature token (for example ~"batch_dispatch_remote"~) or verify remote support in the handshake before forwarding; a missing token MUST fail closed with ~needs_update~. Note that adding a token to ~crate::api::FEATURES~ causes ~features_are_current~ to treat all older cores as ~NeedsUpdate~ on dial, so the implementation must confirm whether a global ~FEATURES~ entry or a per-capability negotiation check is preferred.
+
+Important CLI diagnostic gap: ~DiagnosticCode~ (~crates/herdr-core/src/cli/orch/error.rs:150-248~) maps ~MachineUnknown~ to exit ~4~ and ~Unavailable~ to exit ~5~, has no ~NeedsUpdate~ variant (currently falling through to ~InternalError~ = ~1~), and ~Cmd::Dispatch~ (~cli/orch.rs:887,895~) currently collapses every error other than ~unknown_harness~ to exit code ~12~. Implementation must explicitly add ~NeedsUpdate~ to ~DiagnosticCode~ and settle whether ~Cmd::Dispatch~ preserves exit ~12~ or propagates ~error.exit_code()~.
+
+** Security and scope boundaries
+
+*** Local caller auth vs remote core ownership
+
+- Today ~with_caller~ (~crates/herdr-core/src/cli/orch.rs:711-734~) attaches the local core's ~coordinator_token~ (from ~TORCHO_COORDINATOR_TOKEN~ or local ~paths.coordinator_token_path~) and any local run lease (~run_capability~, ~run_generation~).
+- Forwarding local ~coordinator_token~ or run lease tokens over ~remote::forward~ is unsafe and broken: it leaks local credentials to another machine, and the remote core validates against its own ~core.coordinator_digest~ (~crates/herdr-core/src/orchestration/identity.rs:68-71~).
+- Before forwarding ~batch.dispatch~, ~remote::route~ MUST strip ~coordinator_token~, ~run_capability~, and ~run_generation~ from the forwarded params. ~caller~ continues to be rewritten to ~<local-core-id>/<caller>~ (~remote/route.rs:391-393~) so remote terminals can identify their parent address.
+- The remote core retains sole ownership of its ~core-state.json~, ~workspaces~, ~worktree_root~, ~authority~, ~coordinator.token~, and ~BatchScopeKey~ (~core.info.id~). A remote caller does not inherit local coordinator privileges on the remote core by presenting a local token.
+- Because ~batch_gate~ (~crates/herdr-core/src/api/batch.rs:21-41~) currently accepts only a valid ~coordinator_token~ or a bound local run capability, a stripped forwarded call arriving with ~from_afar(core) == true~ (~crates/herdr-core/src/api/terminal_machine.rs:264-266~) will fail closed with ~role_denied~ until an explicit remote-authorization contract is approved (see Open Questions in ~proposal.org~). Do NOT bypass ~batch_gate~ silently.
+- ~RunGrant::start~ (~crates/herdr-core/src/remote/run.rs:25-44~) currently applies only to ~terminal.run~. It must remain scoped so a remote machine only receives callback access (~t.afar~) to the specific parent terminal that initiated work there, never to unrelated local terminals.
+- Remote ~CALLS_BACK~ restrictions (~crates/herdr-core/src/remote.rs:929,980~) remain unchanged.
+
+*** How torcho ls, torcho get, and torcho read observe remote runs
+
+Current observation behavior in the codebase:
+
+- ~torcho ls~ (~run.list~, ~crates/herdr-core/src/api/orchestration/run.rs:5~): reads only the local core's ~core.lock().orchestration.core~ records. ~RunListParams~ (~api/types/orchestration.rs:796-841~) has no ~on~ field and does not fan out to remote cores.
+- ~torcho get~ (~run.get_batch~ / ~batch.get~, ~crates/herdr-core/src/api/batch.rs:43-46,74-78~): reads only local core state. ~RunGetBatchParams~ (~api/types/orchestration.rs:1165-1174~) and ~BatchGetParams~ have no ~on~ field.
+- ~torcho read~ (~run.read_batch~, ~crates/herdr-core/src/api/batch.rs:48-72~ and ~crates/herdr-core/src/api/orchestration/batch_read.rs:956-1006,1132-1190~): refuses incoming remote callers (~core.peer.is_some() || from_afar(core)~), but for a *local* run record whose ~run.machine = Some(machine_ref)~, it already resolves ~TargetLocation::Remote { machine_id, terminal_address, bound_pid, bound_started_ms }~ and forwards ~terminal.read_bound~ via ~crate::remote::forward(core.core, &machine, "terminal.read_bound", params)~.
+- ~run.read~ and ~run.send~ (~crates/herdr-core/src/api/orchestration/terminal_io.rs:5-9,37-39~): explicitly refuse both ~from_afar(core)~ and ~run.machine.is_some()~.
+
+Resulting scope boundary for this change:
+
+- A batch dispatched via ~torcho dispatch --on <machine>~ lives and is owned on the target core. It is NOT automatically federated into local ~torcho ls~ or local ~torcho get~ unless a follow-up change adds either (a) ~--on <machine>~ to ~ls~ / ~get~ / ~read~ (reusing ~remote::route~), or (b) local shadow run records carrying ~run.machine = Some(m.id)~ (which would unlock the existing ~TargetLocation::Remote~ path in ~run.read_batch~).
+- ~torcho dispatch --on <machine>~ output MUST state the target machine name (~<machine>/<handle>~ and ~<machine>/<tN>~) so operators know which machine owns the resulting run, batch, and terminal.
+- Observation commands MUST NOT silently query a different machine or report local "not found" as if a remote run did not exist when a caller specifies a machine prefix.
+
+* Risks / Trade-offs
+
+- *Global ~FEATURES~ compatibility*: Adding a feature string directly to ~crate::api::FEATURES~ marks every existing older peer as ~NeedsUpdate~ on dial, including peers used only for ~hc run --on~. Checking a dedicated capability flag inside the hello payload or handling ~unknown_method~ as ~needs_update~ avoids disrupting unrelated ~hc~ terminal routes.
+- *Timeout vs idempotency*: ~batch.dispatch~ can take longer than ~machine_timeout~ when creating worktrees or waiting for template readiness. A premature timeout leaves ambiguity over whether the remote core committed the batch; preserving the caller's ~request_id~ and refusing automatic re-dispatch with a new key avoids duplicate work.
+- *Auth model gap*: Stripping ~coordinator_token~ prevents credential leakage, which means forwarded ~batch.dispatch~ stays blocked by ~batch_gate~ until the owner selects a remote authorization policy. Documenting this honestly keeps the design fail-closed rather than smuggling a token or bypassing authorization.
+- *Unprefixed handles*: Failing to qualify ~node_handle~ / ~agent_handle~ in ~BatchItemView~ would produce ambiguous handles that look local. Handling them explicitly at the ingress core prevents operator confusion when running across multiple machines.
