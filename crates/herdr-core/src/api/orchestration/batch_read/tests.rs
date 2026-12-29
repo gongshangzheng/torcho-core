@@ -963,3 +963,48 @@ async fn workspace_preflight_batch_rejects_remote_connection_before_state_probe(
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn human_acceptance_summary_projects_existing_records_and_references_spec() {
+    let mut passed = sample_record(NodeState::Completed);
+    passed.run_id = "run-pass".into();
+    passed.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-1");
+    passed.acceptance = vec!["cargo test --lib".into()];
+    passed.evidence = crate::orchestration::run::Evidence {
+        recorded: true,
+        commit: Some("abc1234".into()),
+        recorded_ms: Some(100),
+    };
+    let summary = project_human_acceptance_summary(&passed, "completed");
+    assert_eq!(summary.outcome, "passed");
+    assert_eq!(summary.spec_ref.as_deref(), Some(".torcho/tspec/changes/torcho-human-attention/tasks.org#leaf-1"));
+    assert_eq!(summary.criteria_commands, vec!["cargo test --lib"]);
+    assert_eq!(summary.verification_commit.as_deref(), Some("abc1234"));
+    assert!(summary.failed_items.is_empty());
+    let rendered = format_human_acceptance_summary(&summary);
+    assert!(rendered.contains("outcome=passed") && rendered.contains("spec_ref: .torcho/tspec/changes/torcho-human-attention/tasks.org#leaf-1"));
+    assert!(rendered.contains("verification_commit: abc1234"));
+
+    let mut failed = sample_record(NodeState::Failed);
+    failed.run_id = "run-fail".into();
+    failed.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-2");
+    failed.acceptance = vec!["cargo test --lib".into()];
+    failed.last_exit.code = Some(2);
+    failed.evidence = crate::orchestration::run::Evidence {
+        recorded: false,
+        commit: None,
+        recorded_ms: Some(200),
+    };
+    let failed_summary = project_human_acceptance_summary(&failed, "failed");
+    assert_eq!(failed_summary.outcome, "failed");
+    assert_eq!(failed_summary.failed_items, vec!["exit_code=2", "acceptance_not_passed"]);
+
+    let mut direct = sample_record(NodeState::Active);
+    direct.run_id = "run-direct".into();
+    direct.task = crate::orchestration::run::TaskRef::direct("direct-1", None);
+    direct.acceptance.clear();
+    let direct_summary = project_human_acceptance_summary(&direct, "active");
+    assert_eq!(direct_summary.outcome, "pending");
+    assert!(direct_summary.spec_ref.is_none());
+    assert_eq!(direct_summary.failed_items, vec!["no_acceptance_commands_declared"]);
+}
