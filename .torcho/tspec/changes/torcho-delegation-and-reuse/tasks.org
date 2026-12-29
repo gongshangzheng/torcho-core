@@ -139,6 +139,7 @@ Accepted by core-audit-verifier after independent verification.
 :DRIVER: orca
 :END:
 新建 ~orchestration/session_ops.rs~ 模块并在 ~orchestration/mod.rs~ 导出，实现 ~compact_control~ 的纯决策部分（~decide_compact~、~compact_command~、~Budget~、~strip_reasoning~、~fallback_summary~），可见性限制为 handoff 处理器可达。
+NOTE (code-only 2026-12-29): ~orchestration/session_ops.rs~ 已包含 ~CompactOutcome~、~compact_command~、~Budget~、~strip_reasoning~、~fallback_summary~ 与 ~decide_compact~，并在 ~orchestration/mod.rs~ 导出。本次将模块可见性从 ~pub mod~ 收窄为 ~pub(crate) mod~：~orchestration/core_store/handoff.rs~ 仍需记录 ~CompactOutcome~，因此未采用 ~pub(in crate::api::orchestration)~；~api.rs~ 与 ~cli/orch.rs~ 均未挂载 compact 方法。~fallback_summary~ 现同时按 ~budget.tokens~、~budget.bytes~ 与 64_000 byte 上限裁剪，并按 ~ended_ms~ 倒序排列 rounds；~session_ops/tests.rs~ 增加 token/byte 双上限、时间排序与未闭合/行内 thinking 剥离的未使用 mock 单元测试。Cargo 未运行，任务保持 TODO 等待串行验证。
 ** Criteria
 四个 agent 返回 ~/compact~，其余返回空；缺省预算为 ~16_000 token / 64_000 byte~；摘要以声明行开头且不含 thinking 段；材料为空返回 ~None~；超长材料按 token 与 byte 双上限裁剪。
 
@@ -153,6 +154,7 @@ Accepted by core-audit-verifier after independent verification.
 :DRIVER: orca
 :END:
 在 ~admission/mod.rs~ 把写域包含检查前移到入窗前并新增 ~HeldReason::WriteScopeOutOfScope~，在 ~graph.rs~ 新增 ~claimable_by~、~out_of_scope~ 与独立计数，在 ~batch_dispatch.rs~ 的事务外复算。
+NOTE (code-only 2026-12-29): 写域入窗前检查已存在于 ~admission/mod.rs~：~Facts::gather~ 通过 ~gather_agent_scopes~ 收集非终止 Run 的有效写域，~plan~ 与 ~plan_batch~ 在 startup/refusal 检查之后、窗口之前调用 ~write_scope_covers~，以 ~HeldReason::WriteScopeOutOfScope~（~write_scope_out_of_scope~）挂起；~graph::report~ 已输出 ~claimable_by~、~out_of_scope~ 与独立 ~Counts.out_of_scope~；~api/orchestration/batch_dispatch.rs~ 在 ~tx_admission~ 之前复算并以 ~write_scope_out_of_scope~ 拒绝。本次补充未使用 mock 的单元覆盖：越界候选即使存在相交的活动 Run 也不进入 ~first_conflict~，以及 batch dispatch 越界拒绝时 snapshot 不变、无 Run 创建。Cargo 未运行，任务保持 TODO 等待串行验证。
 ** Criteria
 越界候选不占用窗口槽位也不进入 ~first_conflict~；~graph.list~ 的 ~ready~ 与 ~out_of_scope~ 分开计数；直传认领越界时不创建 Run。
 

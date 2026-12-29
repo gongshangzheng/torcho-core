@@ -37,7 +37,7 @@ pub mod role_defaults;
 pub mod roles;
 pub mod run;
 pub mod sandbox;
-pub mod session_ops;
+pub(crate) mod session_ops;
 pub mod session_root;
 pub mod swarm;
 pub mod tspec_decision;

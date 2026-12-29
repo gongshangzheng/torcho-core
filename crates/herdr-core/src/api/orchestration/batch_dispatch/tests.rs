@@ -173,6 +173,39 @@ fn refusal_and_persist_failure_leave_snapshot_unchanged() {
 }
 
 #[test]
+fn write_scope_out_of_scope_refuses_before_tx_admission_and_creates_no_run() {
+    let (prepared, mut snapshot, items, transactions, targets, mut facts, sample) = fixture();
+    facts.agent_scopes = items
+        .iter()
+        .map(|item| {
+            (
+                item.agent_uuid.clone(),
+                crate::orchestration::authority::WriteScope::Patterns(vec!["crates/**".into()]),
+            )
+        })
+        .collect();
+    let before = snapshot.core.state().clone();
+    let context = AdmissionContext {
+        targets: &targets,
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items,
+        transactions: &transactions,
+    };
+    let err = with_lock(|| {
+        admit(&mut snapshot, &prepared, &context, |_| panic!("write-scope refusal must not persist"))
+    })
+    .expect_err("an out-of-scope batch claim is refused");
+    assert_eq!(err.kind, "write_scope_out_of_scope");
+    assert!(err.message.contains("1.rs"), "{}", err.message);
+    assert_eq!(snapshot.core.state(), &before);
+    assert!(snapshot.core.state().batches.is_empty());
+    assert!(snapshot.core.runs().is_empty());
+}
+
+#[test]
 fn concurrent_same_key_commits_once_and_reports_in_progress() {
     let (prepared, snapshot, items, transactions, targets, facts, sample) = fixture();
     let snapshot = Arc::new(Mutex::new(snapshot));

@@ -153,7 +153,9 @@ pub fn fallback_summary(run: &Run, budget: Budget) -> Option<String> {
         body.push_str(": ");
         body.push_str(text.trim_end());
     };
-    for round in run.rounds.iter().rev() {
+    let mut rounds: Vec<_> = run.rounds.iter().collect();
+    rounds.sort_by_key(|round| (std::cmp::Reverse(round.ended_ms), std::cmp::Reverse(round.round)));
+    for round in rounds {
         push(&format!("Round {}", round.round), &round.final_text);
     }
     if let Some(location) = run.report.location.as_deref() {
@@ -165,7 +167,11 @@ pub fn fallback_summary(run: &Run, budget: Budget) -> Option<String> {
     if body.trim().is_empty() {
         return None;
     }
-    let room = budget.bytes.saturating_sub(DECLARATION.len() + 2);
+    let max_bytes = budget
+        .bytes
+        .min((budget.tokens as usize).saturating_mul(BYTES_PER_TOKEN))
+        .min(BUDGET_BYTE_CAP);
+    let room = max_bytes.saturating_sub(DECLARATION.len() + 2);
     if room == 0 {
         return None;
     }
