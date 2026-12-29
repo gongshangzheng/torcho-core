@@ -36,6 +36,7 @@ Core ~gongshangzheng/agent-list-cli~（~a12d407~）未合入 ~master~。旧版 ~
 * TODO Items 210 / 213：验收侧边栏子代理状态与终端 ID
 :PROPERTIES:
 :ID: bec5cde7-b073-4960-8708-7f1fbfa9bb26
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
 :HANDLE: items-210-213-id
 :DRIVER: orca
 :END:
@@ -45,6 +46,7 @@ App ~gongshangzheng/sidebar-subagents~（~57c019f~）未合入 ~master~，两个
 * TODO Item 201：验收 tspec automation-v1 候选
 :PROPERTIES:
 :ID: 27a37368-b757-48ca-9fd3-2c19b50284bc
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
 :HANDLE: item-201-tspec-automation-v1
 :DRIVER: orca
 :END:
@@ -134,6 +136,7 @@ Core ~gongshangzheng/role-badge-authority~ 的 ~734bebd~ 已是 ~master~ 祖先�
 * TODO Item 222：跟踪新终端代码阶段
 :PROPERTIES:
 :ID: 79bda23e-c0f1-4253-a9bf-c37d3c067e34
+:DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
 :HANDLE: item-222
 :DRIVER: orca
 :END:
