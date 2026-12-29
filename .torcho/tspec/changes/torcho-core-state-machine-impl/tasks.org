@@ -198,6 +198,16 @@ Owner decision (2026-12-27): existing unified agent.list replaces separate agent
 Reconciliation note (code-only wave, no Cargo run): ~restore_lease_credential~ remains live in ~crates/herdr-core/src/orchestration/retarget.rs:329~; ~crates/herdr-core/src/api/orchestration/delegate/retarget.rs:383~ writes the credential, ~crates/herdr-core/src/cli/orch.rs:716~ reads it for retargeted sessions, and rollback restores it at ~crates/herdr-core/src/api/orchestration/delegate/retarget.rs:44,397,490~. Removed only stale lease wording from ~crates/herdr-core/src/orchestration/run/provision.rs:2~ and ~crates/herdr-core/src/skill/roles-and-profiles.md:92~; retarget credential behavior is unchanged.
 ** Criteria
 无新旧双写或兼容 shim；~herdr-core~ lib 编译零告警；统一 ~agent.list~、Agent 选择器契约与 ~Group~ 模式验收门禁全部经后端强制校验。
+** Evidences
+*** [PARTIAL] 2026-12-29T10:24:20.000Z Partial at 3350573f: unified agent.list and Group gates landed; selector contract, legacy shim removal, and zero-warning proof remain open
+:PROPERTIES:
+:ID: bae2e6f8-50e6-4601-8c97-ee2d7e2579d6
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 74366dcdd3dde604537d0e5999bc0a28830aebe8f133fc198919996839d12cab
+:RECORDED_AT: 2026-12-29T10:24:20.000Z
+:END:
+Docs-only audit at 3350573f; no Cargo run. Unified agent.list is present (api.rs:260; tests/agent_ls.rs) with no agent.children, agent.parent, or lease.* RPCs in api.rs or schema; Group creation enforces objective acceptance gates (core_sm/mod.rs:1029; core_sm_api.rs) and invalid decision options return unknown_decision_option without state change (core_store/tests_decision_tree.rs:244). f62e26d2 removed only stale lease comments and 4e54cf11 records that restore_lease_credential remains live in retarget.rs:329, so the lease layer is not retired. 89d1952a resolved compile glue and regenerated schema; b3a0acaa fixed the verifier fixture terminal and snapshot debug after merge. Criteria remain PARTIAL: the Agent selector initial unknown option and second-stage forward_parent/post_group/needs_authority routing are absent from decision_tree.rs and core_sm_api.rs; sync_from_legacy_table (core_store/worktree.rs:125) is still called by sync_workspaces_to_core (orchestration/mod.rs:157), and no recorded zero-warning cargo check exists. 22068c9c stays TODO.
 
 * TODO Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
 :PROPERTIES:
