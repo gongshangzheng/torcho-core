@@ -1072,3 +1072,185 @@ fn codex_subagent_search_and_show_fail_closed_on_protocol_gaps() {
         assert_kind(&error, expected, name);
     }
 }
+
+#[test]
+fn conversation_contract_rejects_bad_scope_cursor_and_locator_before_reads() {
+    let s = session();
+    seed(&s, "executing", &[]);
+    stop_core(&s);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(&mut core, "owner", "owner", None, None);
+    write_json(&core_path, &core);
+    start(&s);
+    let board = torcho_json(
+        &s,
+        &["group", "create", "--group", "team", "--mode", "hierarchical", "--owner", "owner", "--member", "agent-run1"],
+    )["group"]["board_id"]
+        .as_str()
+        .expect("team board")
+        .to_string();
+    let mut conn = s.connect();
+
+    let missing_scope = rpc_error(
+        &mut conn,
+        1,
+        "orchestration.conversation.search",
+        json!({"target": "team", "coordinator_token": COORDINATOR}),
+    );
+    assert_kind(&missing_scope, "invalid_params", "missing scope");
+    let unknown_scope = rpc_error(
+        &mut conn,
+        2,
+        "orchestration.conversation.search",
+        json!({"scope": "all", "target": "team", "coordinator_token": COORDINATOR}),
+    );
+    assert_kind(&unknown_scope, "invalid_params", "unknown scope");
+    let show_unknown_scope = rpc_error(
+        &mut conn,
+        3,
+        "orchestration.conversation.show",
+        json!({
+            "scope": "all",
+            "target": "team",
+            "locator": "group:board-1:1",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_kind(&show_unknown_scope, "invalid_params", "unknown show scope");
+
+    let bad_limit = rpc_error(
+        &mut conn,
+        4,
+        "orchestration.conversation.search",
+        coordinator_params("group", "team", json!({"limit": 0})),
+    );
+    assert_kind(&bad_limit, "invalid_params", "limit below range");
+    let too_many = rpc_error(
+        &mut conn,
+        5,
+        "orchestration.conversation.search",
+        coordinator_params("group", "team", json!({"limit": 101})),
+    );
+    assert_kind(&too_many, "invalid_params", "limit above range");
+
+    let bad_cursor = rpc_error(
+        &mut conn,
+        6,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"cursor": "not-a-cursor"})),
+    );
+    assert_kind(&bad_cursor, "invalid_params", "malformed cursor");
+
+    let group_role = rpc_error(
+        &mut conn,
+        7,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"role": "assistant"})),
+    );
+    assert_kind(&group_role, "invalid_params", "group rejects role");
+    let subagent_kind = rpc_error(
+        &mut conn,
+        8,
+        "orchestration.conversation.search",
+        coordinator_params("subagent", "some-agent", json!({"kind": "note"})),
+    );
+    assert_kind(&subagent_kind, "invalid_params", "subagent rejects kind");
+
+    let unsupported_source = rpc_error(
+        &mut conn,
+        9,
+        "orchestration.conversation.search",
+        coordinator_params("subagent", "some-agent", json!({"source": "agy"})),
+    );
+    assert_kind(&unsupported_source, "unsupported", "unsupported provider source");
+
+    let malformed_locator = rpc_error(
+        &mut conn,
+        10,
+        "orchestration.conversation.show",
+        coordinator_params("group", &board, json!({"locator": "team-name"})),
+    );
+    assert_kind(&malformed_locator, "invalid_locator", "show needs a stable locator");
+}
+
+#[test]
+fn conversation_cursor_survives_restart_and_concurrent_appends_keep_one_snapshot() {
+    let s = session();
+    seed(&s, "executing", &[]);
+    stop_core(&s);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(&mut core, "owner", "owner", None, None);
+    write_json(&core_path, &core);
+    start(&s);
+
+    let board = torcho_json(
+        &s,
+        &["group", "create", "--group", "team", "--mode", "hierarchical", "--owner", "owner", "--member", "agent-run1"],
+    )["group"]["board_id"]
+        .as_str()
+        .expect("team board")
+        .to_string();
+    for index in 1..=3 {
+        torcho_json(
+            &s,
+            &["group", "send", &board, "--author", "owner", "--body", &format!("message {index}"), "--no-wake"],
+        );
+    }
+    torcho_json(&s, &["group", "join", &board, "--name", "reader", "--terminal", "t1"]);
+    torcho_json(
+        &s,
+        &["group", "send", &board, "--author", "reader", "--body", "message 4", "--no-wake"],
+    );
+
+    let mut conn = s.connect();
+    let first = rpc_result(
+        &mut conn,
+        1,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"limit": 2, "order": "asc"})),
+    );
+    assert_eq!(seqs(&first["items"]), vec![1, 2]);
+    let cursor = first["next_cursor"].as_str().expect("cursor").to_string();
+
+    let second = rpc_result(
+        &mut conn,
+        2,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"limit": 2, "order": "asc", "cursor": &cursor})),
+    );
+    assert_eq!(seqs(&second["items"]), vec![3, 4]);
+
+    let other_identity = rpc_error(
+        &mut conn,
+        3,
+        "orchestration.conversation.search",
+        run_params("group", &board, json!({"limit": 2, "order": "asc", "cursor": &cursor})),
+    );
+    assert_kind(&other_identity, "invalid_params", "cursor is bound to the authenticated caller");
+
+    stop_core(&s);
+    start(&s);
+    let mut conn = s.connect();
+    let after_restart = rpc_result(
+        &mut conn,
+        4,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"limit": 2, "order": "asc", "cursor": &cursor})),
+    );
+    assert_eq!(seqs(&after_restart["items"]), vec![3, 4], "an unchanged source version continues after restart");
+
+    torcho_json(
+        &s,
+        &["group", "send", &board, "--author", "owner", "--body", "message 5", "--no-wake"],
+    );
+    let mutated = rpc_error(
+        &mut conn,
+        5,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"limit": 2, "order": "asc", "cursor": &cursor})),
+    );
+    assert_kind(&mutated, "stale_cursor", "a new append changes the source version");
+    assert!(!mutated.to_string().contains("message 5"), "stale cursor leaks no new content");
+}

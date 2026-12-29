@@ -1,5 +1,7 @@
 #[cfg(unix)]
 use super::codex::{CodexServer, bind_thread_with_program, read_thread_messages};
+use super::codex::remote_wrapper_script;
+use super::codex::bind_dispatch_argv;
 use super::codex::{admitted_items, parse_codex_locator, verify_session_ref, verify_thread};
 use super::*;
 use crate::orchestration::role_adapters::SessionRef;
@@ -741,5 +743,158 @@ fn codex_bind_thread_merges_response_identity_and_rejects_mismatches() {
         bind_thread_with_program(script.to_str().unwrap(), &home, &work, Some("gpt-5"), Some("openai"), None)
             .unwrap_err();
     assert_eq!(missing_home.kind, KIND_UNRESOLVED);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_resume_verifies_the_saved_thread_and_reuses_its_reference() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-resume-{}", crate::platform::random_hex()));
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let work_text = work.display().to_string();
+    let resume_response = json!({
+        "thread": {
+            "id": CODEX_THREAD_ID,
+            "historyMode": "paginated",
+            "model": "gpt-5",
+            "modelProvider": "openai",
+            "cwd": work_text.clone(),
+        }
+    });
+    let script = fake_codex(&root, json!({"resume_response": resume_response}));
+    let home = script.parent().unwrap().join("home");
+    let saved = SessionRef::codex(CODEX_THREAD_ID, "openai", "gpt-5", home.display().to_string());
+
+    let restored = bind_thread_with_program(
+        script.to_str().unwrap(),
+        &home,
+        &work,
+        None,
+        None,
+        Some(&saved),
+    )
+    .expect("resume verifies the same thread");
+    assert_eq!(restored, saved, "a verified restore keeps the same native thread reference");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn codex_remote_wrapper_associates_the_terminal_with_the_verified_thread() {
+    let script = remote_wrapper_script(
+        "codex",
+        std::path::Path::new("/home/tester/.codex"),
+        std::path::Path::new("/run/torcho/codex/abc.sock"),
+        CODEX_THREAD_ID,
+        std::path::Path::new("/repo/checkout"),
+        &["--model".to_string(), "gpt-5".to_string()],
+    );
+    assert!(script.contains("export CODEX_HOME='/home/tester/.codex'"), "{script}");
+    assert!(script.contains("cd '/repo/checkout'"), "{script}");
+    assert!(script.contains("app-server --listen unix://'/run/torcho/codex/abc.sock'"), "{script}");
+    assert!(script.contains(&format!("resume '{CODEX_THREAD_ID}' '--model' 'gpt-5' --remote unix://'/run/torcho/codex/abc.sock'")), "{script}");
+    assert!(script.contains("trap 'kill $srv 2>/dev/null' EXIT INT TERM"), "{script}");
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_dispatch_binding_returns_none_for_other_programs_and_fails_without_a_reference() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-dispatch-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+
+    let pi = vec!["pi".to_string(), "--model".to_string(), "x".to_string()];
+    assert!(bind_dispatch_argv(&pi, &work, &root).unwrap().is_none(), "only codex is bound");
+
+    let work_text = work.display().to_string();
+    let script = fake_codex(
+        &root,
+        json!({"start_response": {"thread": {
+            "id": CODEX_THREAD_ID,
+            "historyMode": "paginated",
+            "model": "gpt-4",
+            "modelProvider": "openai",
+            "cwd": work_text,
+        }}}),
+    );
+    let requested_model = vec![script.display().to_string(), "--model".to_string(), "gpt-5".to_string()];
+    let error = bind_dispatch_argv(&requested_model, &work, &root).unwrap_err();
+    assert_eq!(
+        error.kind, KIND_UNRESOLVED,
+        "a failed or mismatched dispatch handshake yields no session reference: {error:?}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_original_item_is_identical_before_and_after_compaction() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-compact-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let base = json!({
+        "thread": valid_codex_thread(),
+        "turn_pages": [{
+            "data": [{"id": "turn-1", "status": "completed", "startedAt": 10, "completedAt": 11}],
+            "itemsRevision": "rev-1",
+            "nextCursor": null,
+        }],
+        "item_pages": [{
+            "data": [
+                {"turnId": "turn-1", "item": {"id": "item-1"}},
+                {"turnId": "turn-1", "item": {"id": "item-4"}},
+            ],
+            "nextCursor": null,
+        }],
+        "item_reads": {
+            "turn-1/item-1": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "userMessage", "id": "item-1", "content": [{"type": "text", "text": "hello needle"}]}
+            }]},
+            "turn-1/item-4": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "contextCompaction", "id": "item-4"}
+            }]}
+        },
+    });
+    let script = fake_codex(&root, base.clone());
+    let home = script.parent().unwrap().join("home");
+    let session = verified_codex_session(&home);
+
+    let read_once = |script: &std::path::Path| {
+        let mut server = CodexServer::start_program(script.to_str().unwrap(), &home).unwrap();
+        server.initialize().unwrap();
+        read_thread_messages(&mut server, &session).unwrap().1
+    };
+    let before = read_once(&script);
+    let original = before.iter().find(|message| message.item_id == "item-1").cloned().expect("item-1");
+
+    let mut compacted = base;
+    compacted["item_reads"]["turn-1/item-4"] = json!({"data": [{
+        "turnId": "turn-1",
+        "item": {"type": "contextCompaction", "id": "item-4", "summary": "compressed needle"}
+    }]});
+    write_codex_config(&script, &compacted);
+    let after = read_once(&script);
+    let same = after.iter().find(|message| message.item_id == "item-1").cloned().expect("item-1 still present");
+    assert_eq!(same, original, "compaction must not change the original item identity or body");
+    assert!(after.iter().all(|message| message.item_id != "item-4"), "compaction event is never history");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_missing_original_after_compaction_fails_closed() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-compact-gone-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut config = codex_config();
+    config["item_reads"]["turn-1/item-1"] = json!({"data": []});
+    let script = fake_codex(&root, config);
+    let home = script.parent().unwrap().join("home");
+    let session = verified_codex_session(&home);
+    let mut server = CodexServer::start_program(script.to_str().unwrap(), &home).unwrap();
+    server.initialize().unwrap();
+    let error = read_thread_messages(&mut server, &session).unwrap_err();
+    assert_eq!(error.kind, KIND_UNAVAILABLE, "missing original must not fall back to a summary: {error:?}");
     std::fs::remove_dir_all(root).unwrap();
 }

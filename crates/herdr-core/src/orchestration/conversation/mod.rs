@@ -2,6 +2,7 @@
 //! locators, and cursors bound to query, caller, and source version.
 
 pub mod codex;
+pub mod index;
 
 use crate::orchestration::swarm::Board;
 use crate::rpc::RpcError;
