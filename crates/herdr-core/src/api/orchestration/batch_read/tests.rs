@@ -975,7 +975,7 @@ fn human_acceptance_summary_projects_existing_records_and_references_spec() {
         commit: Some("abc1234".into()),
         recorded_ms: Some(100),
     };
-    let summary = project_human_acceptance_summary(&passed, "completed");
+    let summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&passed, "completed"));
     assert_eq!(summary.outcome, "passed");
     assert_eq!(summary.spec_ref.as_deref(), Some(".torcho/tspec/changes/torcho-human-attention/tasks.org#leaf-1"));
     assert_eq!(summary.criteria_commands, vec!["cargo test --lib"]);
@@ -995,7 +995,7 @@ fn human_acceptance_summary_projects_existing_records_and_references_spec() {
         commit: None,
         recorded_ms: Some(200),
     };
-    let failed_summary = project_human_acceptance_summary(&failed, "failed");
+    let failed_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&failed, "failed"));
     assert_eq!(failed_summary.outcome, "failed");
     assert_eq!(failed_summary.failed_items, vec!["exit_code=2", "acceptance_not_passed"]);
 
@@ -1003,8 +1003,52 @@ fn human_acceptance_summary_projects_existing_records_and_references_spec() {
     direct.run_id = "run-direct".into();
     direct.task = crate::orchestration::run::TaskRef::direct("direct-1", None);
     direct.acceptance.clear();
-    let direct_summary = project_human_acceptance_summary(&direct, "active");
+    let direct_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&direct, "active"));
     assert_eq!(direct_summary.outcome, "pending");
     assert!(direct_summary.spec_ref.is_none());
     assert_eq!(direct_summary.failed_items, vec!["no_acceptance_commands_declared"]);
+}
+
+#[test]
+fn human_acceptance_summary_references_spec_without_copying_spec_text_or_writing_files() {
+    let root = std::env::temp_dir().join(format!("hc-acceptance-summary-{}", crate::platform::random_hex()));
+    let spec_dir = root.join(".torcho/tspec/changes/torcho-human-attention/specs/orchestration/human-attention");
+    std::fs::create_dir_all(&spec_dir).unwrap();
+    std::fs::write(
+        spec_dir.join("spec.org"),
+        "* Requirement: Acceptance\n*** Scenario: SPEC_TEXT_SENTINEL\n- *WHEN* a\n- *THEN* b\n",
+    )
+    .unwrap();
+    let before: Vec<_> = std::fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+
+    let mut record = sample_record(NodeState::Completed);
+    record.run_id = "run-summary".into();
+    record.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-1");
+    record.acceptance = vec!["cargo test --lib".into()];
+    let summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&record, "completed"));
+    let rendered = format_human_acceptance_summary(&summary);
+    assert!(rendered.contains("spec_ref: .torcho/tspec/changes/torcho-human-attention/tasks.org#leaf-1"));
+    assert!(!rendered.contains("SPEC_TEXT_SENTINEL"), "summary must not copy spec prose: {rendered}");
+    let after: Vec<_> = std::fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(before, after, "projection must not create files");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn human_acceptance_facts_from_view_matches_run_record_projection() {
+    let mut record = sample_record(NodeState::Completed);
+    record.run_id = "run-view".into();
+    record.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-1");
+    record.acceptance = vec!["cargo test --lib".into()];
+    let from_run = project_human_acceptance_summary(&human_acceptance_facts_from_run(&record, "completed"));
+
+    let view = serde_json::json!({
+        "run_uuid": "run-view",
+        "state": "completed",
+        "change": "torcho-human-attention",
+        "leaf": "leaf-1",
+        "acceptance": ["cargo test --lib"],
+    });
+    let from_view = project_human_acceptance_summary(&human_acceptance_facts_from_view(&view));
+    assert_eq!(from_run, from_view);
 }

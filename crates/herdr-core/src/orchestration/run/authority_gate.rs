@@ -1,13 +1,15 @@
 //! Run-side wiring for the three-tier authority gate: `Ask` parks a `Node` in
 //! `Waiting` (`waitReason = needs_authority`, `waitOwner = Principal`,
 //! `releaseEvent = SignalReady`, `returnPoint`, request digest), `Deny` rejects
-//! immediately with `permission_denied` without parking or waking any principal,
-//! one-time approvals are consumed once, and cascade revocations preserve
-//! uncertain in-flight effects as observable reconciliation items.
+//! immediately with `permission_denied` without parking or waking any principal
+//! unless a named adjudicator still holds an active allow grant for the
+//! uncovered action, one-time approvals are consumed once, and cascade
+//! revocations preserve uncertain in-flight effects as observable
+//! reconciliation items.
 
 use crate::orchestration::authority::{
-    AuthorityDomain, AuthorityStore, GateDecision, KIND_NEEDS_AUTHORITY, OneTimeGrantRequest, Principal,
-    RevocationOutcome, permission_denied_error,
+    AuthorityDomain, AuthorityStore, GateDecision, KIND_NEEDS_AUTHORITY, OneTimeGrantRequest, PermissionTier,
+    Principal, RevocationOutcome, normalize_scope, permission_denied_error, scope_covers,
 };
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -70,7 +72,10 @@ pub struct GateCheckInput<'a> {
 ///   digest-bound `OneTimeGrantRequest` and `waitOwner` pointing to any matching
 ///   `Principal` (human or explicitly authorized agent).
 /// - `Deny`: returns `permission_denied` immediately without parking, without
-///   creating a request, and without waking any `Principal`.
+///   creating a request, and without waking any `Principal`. A revoked or
+///   otherwise uncovered action parks with a named adjudicator when one still
+///   holds an active allow grant; an explicit deny rule remains an immediate
+///   refusal.
 pub fn evaluate_and_park(
     store: &mut AuthorityStore,
     input: &GateCheckInput<'_>,
@@ -105,35 +110,99 @@ pub fn evaluate_and_park(
                     error: permission_denied_error(format!("request parent grant {parent_id:?} is no longer active")),
                 });
             }
-            let req = OneTimeGrantRequest::new(
-                input.request_id,
-                input.requester.clone(),
-                action.clone(),
-                scope.clone(),
-                domain,
-                input.params_digest,
-                input.policy_revision,
-                input.request_expires_at_ms,
-                Some(wait_owner.clone()),
-                input.parent_grant_id.map(str::to_string),
-            )?;
-            let request_digest = req.request_digest.clone();
-            store.submit_request(req)?;
-            Ok(GateActionOutcome::WaitingAuthority(AuthorityWaitState {
-                node_id: input.node_id.into(),
-                wait_reason: KIND_NEEDS_AUTHORITY.into(),
-                wait_owner: Some(wait_owner),
-                release_event: RELEASE_EVENT_SIGNAL_READY.into(),
-                return_point: input.return_point.into(),
-                request_id: input.request_id.into(),
-                request_digest,
+            park_authority_wait(
+                store,
+                input,
+                wait_owner,
                 domain,
                 action,
                 scope,
-            }))
+                input.parent_grant_id.map(str::to_string),
+            )
         }
-        GateDecision::Deny { reason, .. } => Ok(GateActionOutcome::Denied { error: permission_denied_error(reason) }),
+        GateDecision::Deny { reason, .. } => {
+            let Some((wait_owner, scope)) = uncovered_action_adjudicator(store, input) else {
+                return Ok(GateActionOutcome::Denied { error: permission_denied_error(reason) });
+            };
+            let parent_grant_id = input
+                .parent_grant_id
+                .filter(|id| store.grant_is_effective(id, input.now_ms))
+                .map(str::to_string)
+                .or_else(|| adjudicator_grant_id(store, &wait_owner, input.domain, input.action, &scope, input.now_ms));
+            park_authority_wait(store, input, wait_owner, input.domain, input.action.into(), scope, parent_grant_id)
+        }
     }
+}
+
+fn park_authority_wait(
+    store: &mut AuthorityStore,
+    input: &GateCheckInput<'_>,
+    wait_owner: Principal,
+    domain: AuthorityDomain,
+    action: String,
+    scope: String,
+    parent_grant_id: Option<String>,
+) -> Result<GateActionOutcome, RpcError> {
+    let req = OneTimeGrantRequest::new(
+        input.request_id,
+        input.requester.clone(),
+        action.clone(),
+        scope.clone(),
+        domain,
+        input.params_digest,
+        input.policy_revision,
+        input.request_expires_at_ms,
+        Some(wait_owner.clone()),
+        parent_grant_id,
+    )?;
+    let request_digest = req.request_digest.clone();
+    store.submit_request(req)?;
+    Ok(GateActionOutcome::WaitingAuthority(AuthorityWaitState {
+        node_id: input.node_id.into(),
+        wait_reason: KIND_NEEDS_AUTHORITY.into(),
+        wait_owner: Some(wait_owner),
+        release_event: RELEASE_EVENT_SIGNAL_READY.into(),
+        return_point: input.return_point.into(),
+        request_id: input.request_id.into(),
+        request_digest,
+        domain,
+        action,
+        scope,
+    }))
+}
+
+/// A revoked or otherwise uncovered action still parks with a named adjudicator
+/// when one holds an active allow grant. An explicit deny rule for the
+/// requester remains an immediate refusal.
+fn uncovered_action_adjudicator(store: &AuthorityStore, input: &GateCheckInput<'_>) -> Option<(Principal, String)> {
+    let scope = normalize_scope(input.scope).ok()?;
+    let hard_denied = store.snapshot_for(input.requester, input.now_ms).effective_rules.iter().any(|rule| {
+        rule.action == input.action && rule.tier == PermissionTier::Deny && scope_covers(&rule.scope, &scope)
+    });
+    if hard_denied {
+        return None;
+    }
+    let wait_owner = store.find_adjudicator(input.domain, input.action, &scope, input.now_ms)?;
+    Some((wait_owner, scope))
+}
+
+fn adjudicator_grant_id(
+    store: &AuthorityStore,
+    owner: &Principal,
+    domain: AuthorityDomain,
+    action: &str,
+    scope: &str,
+    now_ms: u64,
+) -> Option<String> {
+    store.snapshot_for(owner, now_ms).active_grant_ids.into_iter().find(|grant_id| {
+        store.grant(grant_id).is_some_and(|grant| {
+            !grant.one_time
+                && grant.domain >= domain
+                && grant.rules.iter().any(|rule| {
+                    rule.action == action && rule.tier == PermissionTier::Allow && scope_covers(&rule.scope, scope)
+                })
+        })
+    })
 }
 
 /// Cascade-revokes a grant and keeps any active in-flight effects explicitly
@@ -466,8 +535,16 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(matches!(queued, GateActionOutcome::Denied { .. }));
-        assert!(store.request("req-queued").is_none());
+        let wait = match queued {
+            GateActionOutcome::WaitingAuthority(wait) => wait,
+            other => panic!("expected WaitingAuthority for queued action, got {other:?}"),
+        };
+        assert_eq!(wait.wait_reason, KIND_NEEDS_AUTHORITY);
+        assert_eq!(wait.wait_owner, Some(agent("other-1")));
+        assert_eq!(wait.release_event, RELEASE_EVENT_SIGNAL_READY);
+        let request = store.request("req-queued").expect("queued action parks a request");
+        assert_eq!(request.status, RequestStatus::Pending);
+        assert_eq!(request.parent_grant_id.as_deref(), Some("g-other"));
 
         let safe_boundary = evaluate_and_park(
             &mut store,
@@ -512,6 +589,99 @@ mod tests {
             .unwrap(),
             GateActionOutcome::Allowed { grant_id: "g-other".into(), one_time_consumed: false }
         );
+    }
+
+    #[test]
+    fn revoked_grant_parks_for_a_named_adjudicator_and_denies_when_none_remains() {
+        let mut store = setup_store();
+        store.revoke_grant("g-plan").unwrap();
+        let plan = agent("plan-1");
+
+        let wait = match evaluate_and_park(
+            &mut store,
+            &GateCheckInput {
+                node_id: "node-revoked-read",
+                return_point: "read_step",
+                requester: &plan,
+                action: "repo:read",
+                scope: "crates",
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: "params-read",
+                policy_revision: 1,
+                request_id: "req-revoked-read",
+                request_expires_at_ms: 5_000,
+                parent_grant_id: Some("g-plan"),
+                now_ms: 1_500,
+            },
+        )
+        .unwrap()
+        {
+            GateActionOutcome::WaitingAuthority(wait) => wait,
+            other => panic!("expected WaitingAuthority, got {other:?}"),
+        };
+        assert_eq!(wait.wait_reason, KIND_NEEDS_AUTHORITY);
+        assert_eq!(wait.wait_owner, Some(agent("arch-1")));
+        assert_eq!(wait.return_point, "read_step");
+        let request = store.request("req-revoked-read").expect("request parked for the named adjudicator");
+        assert_eq!(request.status, RequestStatus::Pending);
+        assert_eq!(request.parent_grant_id.as_deref(), Some("g-arch"));
+
+        store
+            .approve_request(
+                "req-revoked-read",
+                &agent("arch-1"),
+                "g-arch",
+                &wait.request_digest,
+                "g-tmp-revoked",
+                1_550,
+            )
+            .unwrap();
+        assert_eq!(
+            evaluate_and_park(
+                &mut store,
+                &GateCheckInput {
+                    node_id: "node-revoked-read",
+                    return_point: "read_step",
+                    requester: &plan,
+                    action: "repo:read",
+                    scope: "crates",
+                    domain: AuthorityDomain::ProjectAuthority,
+                    params_digest: "params-read",
+                    policy_revision: 1,
+                    request_id: "req-revoked-read-retry",
+                    request_expires_at_ms: 5_000,
+                    parent_grant_id: Some("g-plan"),
+                    now_ms: 1_560,
+                },
+            )
+            .unwrap(),
+            GateActionOutcome::Allowed { grant_id: "g-tmp-revoked".into(), one_time_consumed: true }
+        );
+
+        store.revoke_grant("g-arch").unwrap();
+        match evaluate_and_park(
+            &mut store,
+            &GateCheckInput {
+                node_id: "node-revoked-merge",
+                return_point: "merge_step",
+                requester: &plan,
+                action: "worktree:merge_remove",
+                scope: "*",
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: "params-merge",
+                policy_revision: 1,
+                request_id: "req-revoked-merge",
+                request_expires_at_ms: 5_000,
+                parent_grant_id: Some("g-plan"),
+                now_ms: 1_600,
+            },
+        )
+        .unwrap()
+        {
+            GateActionOutcome::Denied { error } => assert_eq!(error.kind, KIND_PERMISSION_DENIED),
+            other => panic!("expected Denied when no adjudicator remains, got {other:?}"),
+        }
+        assert!(store.request("req-revoked-merge").is_none());
     }
 
     #[test]
