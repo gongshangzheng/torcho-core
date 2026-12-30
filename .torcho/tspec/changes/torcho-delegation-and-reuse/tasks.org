@@ -246,6 +246,18 @@ Verified on torcho-core HEAD b37aade9 (incorporates 3447761c via cd05b215 and b8
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Confirmed 248ff3bd and de6ba6eb in HEAD: DelegateParams.{fork, fork_through} present (api/types/orchestration.rs:517,521), HandoffRequest and HandoffAuditRecord carry mode and source_session (orchestration/handoff.rs:30,35,254-255), Requested->Compacting phase order recorded (core_store/handoff.rs:394-397), mode_a_compatible requires exact match on agent/model/provider/account_home with omitted fields rejected as handoff_mode_unsupported (orchestration/handoff.rs:61-86), Mode A launch uses delegate::prepare_fork_launch and RoleCarrier.fork (api/orchestration/handoff.rs:523-531,623-628,769-772) while copying parent_agent_uuid and SessionRef (core_store/handoff.rs:647-661), compact_control IO and TORCHO_HANDOFF_MODE/TORCHO_HANDOFF_SESSION env are wired, and api.rs/cli mount no compact method. Supplied green evidence on f201fb94 covers core_store::tests::handoff 5/5, orchestration_handoff 7/7, and m0 13/13. Kept TODO because orchestration_delegate (updated by de6ba6eb), api::orchestration::delegate::tests, and orchestration::handoff::tests are not in the supplied f201fb94 green test list.
+*** [PARTIAL] 2026-12-30T21:11:50.390Z TODO kept open on 6f17ada6: 857d586b touched delegate/ and no Cargo rerun is recorded for delegate/handoff suites
+:PROPERTIES:
+:ID: cad36099-98a9-4663-8813-dca9684f3e43
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 021ecf6c42d92a4159b055216d5bae5465377f13a29f673a37b27e634de6d1a1
+:RECORDED_AT: 2026-12-30T21:11:50.390Z
+:STAGE: independent
+:RECORDER: verifier-6f17ada6
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 857d586b (merged at 2038a428) modified crates/herdr-core/src/api/orchestration/delegate/mode.rs and delegate/run_delegate.rs (removing the Pi result extension fallback). Kept TODO because no Cargo test rerun is recorded on 6f17ada6 for orchestration_delegate, api::orchestration::delegate::tests, orchestration::handoff::tests, or orchestration_handoff after 857d586b. Not accepted.
 
 * DONE Add the experimental idle-agent reuse switch
 :PROPERTIES:
@@ -310,6 +322,18 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且�
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core 9bae9b61 (docs/tspec-only; no Cargo). cli/role.rs exposes can_delegate and can_grant_delegation, cli/orch.rs exposes handoff --mode/--source-session, and skills/torcho/SKILL.md documents --fork and handoff --mode. Kept TODO because DEPENDS_ON 74f80aa0 remains TODO (orchestration_delegate, api::orchestration::delegate::tests, and orchestration::handoff::tests absent from supplied 9bae9b61 green evidence), docs/commands.md has no matches for --fork, can_grant_delegation, reuse_idle_agent_by_write_scope, or --mode, crates/herdr-core/src/cli has no claimable_by/out_of_scope graph output (graph CLI verb retired), and supervision.md lacks can_grant_delegation and the daily send "/compact" note.
+*** [PARTIAL] 2026-12-30T21:11:51.042Z TODO kept open on 6f17ada6: schema refreshed in 6c8aed7b/857d586b, but docs/commands.md, supervision.md, and DEPENDS_ON 74f80aa0 remain open
+:PROPERTIES:
+:ID: 8c1c0e9e-254a-47bf-b7ef-313522818d60
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 30f8cba8d8aae9f8df96a980fe577b3b4ccc1140c8e6073cba66db4fbed68db7
+:RECORDED_AT: 2026-12-30T21:11:51.042Z
+:STAGE: independent
+:RECORDER: verifier-6f17ada6
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). schema/hc.openrpc.json was refreshed in 6c8aed7b and 857d586b (including run.log). Kept TODO because: (1) docs/commands.md still has zero matches for --fork, can_grant_delegation, reuse_idle_agent_by_write_scope, or --mode; (2) crates/herdr-core/src/skill/supervision.md still has zero matches for can_grant_delegation or send "/compact"; (3) DEPENDS_ON 74f80aa0 remains TODO. Not accepted.
 
 * TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:
