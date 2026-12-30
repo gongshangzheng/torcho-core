@@ -128,7 +128,7 @@ fn active_group_for_owner(state: &CoreStateFile, node: &NodeRow) -> Option<Strin
     };
     let mut groups = state.groups.values().filter(|group| {
         group.state == GroupState::Active
-            && (group.owner_agent_uuid == owner || group.member_agent_uuids.contains(owner))
+            && (group.owner_agent_uuid == *owner || group.member_agent_uuids.contains(owner))
     });
     let group_uuid = groups.next()?.group_uuid.clone();
     groups.next().is_none().then_some(group_uuid)

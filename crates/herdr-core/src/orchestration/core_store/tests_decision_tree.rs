@@ -66,7 +66,7 @@ fn active_group(group_uuid: &str, owner_agent_uuid: &str, members: &[&str]) -> G
         state: GroupState::Active,
         mode: GroupMode::ClaimBoard,
         owner_agent_uuid: owner_agent_uuid.into(),
-        member_agent_uuids: members.iter().map(str::to_string).collect(),
+        member_agent_uuids: members.iter().copied().map(str::to_string).collect(),
         joined_seq: BTreeMap::new(),
         acceptance_gate: Some("cargo test".into()),
         history_ref: None,
