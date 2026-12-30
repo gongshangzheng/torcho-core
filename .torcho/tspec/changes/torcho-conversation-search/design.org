@@ -68,7 +68,7 @@ group 只读查询直接读取已加载的 ~swarm.json~ 权威消息，不建立
 
 孤立 Board 的规则只有一条：无论按 group UUID 还是按 ~board_id~，无论读取还是写入，只要不能唯一证明 ~GroupRow.board_id == board_id~，就以 ~unresolved~ 或 ~invalid_binding~ 拒绝，不返回任何消息、摘要、成员或计数。首版不提供任何可查询孤立 Board 内容的“诊断例外”；未来若需要诊断元数据，必须作为独立、显式授权、只返回结构信息不返回内容的入口另行设计。
 
-旧记录不会自动迁移或猜测：缺少 ~GroupRow.board_id~、~board_id~ 指向不存在 Board、多个 Group 指向同一 board、存在孤立 Board、或 Board 成员/水位与 GroupRow 不一致时，统一按上述规则拒绝。首版不改写既有文件，不进行名称、标题、~history_ref~ 或成员集合匹配，也不创建替代 Board。~swarm.json~ 缺失时当前按空表加载、损坏时保留并报告（~swarm.rs:182-204~、~docs/run-store.md~）；检索沿用这一语义。旧记录迁移与隐式建板行为属于待主人裁定的决策，见 * Owner decisions 一节。
+旧记录不会自动迁移或猜测：缺少 ~GroupRow.board_id~、~board_id~ 指向不存在 Board、多个 Group 指向同一 board、存在孤立 Board、或 Board 成员/水位与 GroupRow 不一致时，统一按上述规则拒绝。首版不改写既有文件，不进行名称、标题、~history_ref~ 或成员集合匹配，也不创建替代 Board。~swarm.json~ 缺失时当前按空表加载、损坏时保留并报告（~swarm.rs:182-204~、~docs/run-store.md~）；检索沿用这一语义。旧记录迁移与隐式建板行为已由主人于 2026-12-30 裁定，见 * Owner decisions 一节。
 
 创建 Group/Board 的权限沿用现有 ~coordinator.token~ 路径（~require_coordinator~，~api/orchestration/core_sm_api.rs:22-31~；~gate()~，~api/orchestration/mod.rs:264-289~）和角色边界，不再引入独立的“绑定”操作，也不要求额外的群级 ~PermissionGrant~ 编码。~group.create~ 当前没有可传入的 board 参数，这也是 ~GroupRow.board_id~ 必须由 core 生成的依据（~api/types/orchestration.rs:1558-1570~）。读取看板沿用现有 Group 成员、成员水位和 ~historical_read_denied~ 语义（~swarm.rs:629-663~ 的 ~read_history_for_member~ 对 ~since < member.joined_seq~ 返回 ~KIND_HISTORICAL_READ_DENIED~）；读取权限不能因为 Board 是独立文件而扩大，普通成员对看板的可见性以其在所属 Group 的有效读取授权为准。分页游标的来源版本包含 Group/Board 关联及对应 Board 的修订；关联被删除、替换或出现无法验证的版本时，旧游标失效，不能在下一页泄露旧归属或计数。
 
@@ -166,15 +166,15 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 
 * Owner decisions
 
-以下两项已由调度裁定并记录（2026-12-28）：D1 采用方案 A，D2 采用方案 A。实现按“拒绝而非猜测”的保守路径执行，不自动迁移、不保留猜测性兼容读取。
+以下两项已由调度裁定并记录（2026-12-28），并由主人于 2026-12-30 最终确认：D1 采用方案 A 且不提供旧记录迁移层，D2 采用方案 A 且不保留隐式建板；只有 ~group.create~ 创建 Board，与当前 master 一致。实现按“拒绝而非猜测”的保守路径执行，不自动迁移、不保留猜测性兼容读取。
 
 ** D1. 无 ~board_id~ 的旧 GroupRow 与无对应 Group 的旧 BoardRecord 如何处理
 
 - 现状：~core-state.json~ 中的 ~GroupRow~ 当前没有 ~board_id~（~core_sm/mod.rs:661-675~），~swarm.json~ 中的 ~BoardRecord~ 与 Group 没有存储关联（~swarm.rs:144-163~），且 ~swarm.join~ / ~swarm.post~ 可独立建板（~swarm.rs:245-249~、~342-346~）。
-- 方案 A（建议，保守）：不自动迁移；旧 ~GroupRow~ 缺失 ~board_id~ 时按 ~unresolved~ 拒绝检索与写入，孤立 Board 按 ~invalid_binding~ 拒绝，只提供明确的离线迁移工具（先备份、可审计、失败可回滚、需协调者授权）供主人按需执行。影响：旧数据在迁移前不可检索，但不会产生错误归属或内容泄露。
+- 方案 A（建议，保守）：不自动迁移；旧 ~GroupRow~ 缺失 ~board_id~ 时按 ~unresolved~ 拒绝检索与写入，孤立 Board 按 ~invalid_binding~ 拒绝。影响：旧数据不可检索，但不会产生错误归属或内容泄露。原建议中的离线迁移工具已由主人于 2026-12-30 确认不提供。
 - 方案 B（兼容读取）：在检索时按 ~group_uuid == board_id~ 或 ~history_ref~ 等规则推断旧关联。风险：~group_uuid~ 与 ~board_id~ 当前是两套标识（~group.create~ 用户可任填 ~group_uuid~，~swarm.join~ 可任填 ~board_id~），~history_ref~ 可任意写入，推断会制造不可验证的权威映射，与“不猜测”原则冲突。本设计建议不采纳。
 - 方案 C（自动迁移）：启动时写回 ~board_id~。风险：需要跨文件事务与失败回滚，且无法判定孤立 Board 归属；建议只在独立变更中评估。
-- 已裁定：采用方案 A。不自动迁移、不猜测关联；旧 ~GroupRow~ 缺失 ~board_id~ 与孤立 ~BoardRecord~ 均按 ~unresolved~ / ~invalid_binding~ 拒绝。离线迁移工具作为独立变更评估，不进入本变更；本变更不覆盖 ~BoardRecord~ 的孤立数据写入路径之外的迁移。
+- 已裁定：采用方案 A。不自动迁移、不猜测关联；旧 ~GroupRow~ 缺失 ~board_id~ 与孤立 ~BoardRecord~ 均按 ~unresolved~ / ~invalid_binding~ 拒绝。主人于 2026-12-30 确认不提供旧记录迁移层，也不再以独立变更规划离线迁移工具；本变更不覆盖迁移。
 
 ** D2. 是否移除 ~swarm.join~ / ~swarm.post~ 对未知 Board 的隐式建板行为
 
@@ -183,7 +183,7 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 - 方案 A（建议）：移除 ~swarm.join~（含 ~create_group~ 调用与 ~or_insert_with~）和 ~swarm.post~ 的隐式建板，未知 board 一律拒绝；建板只能经 ~group.create~。影响：~swarm.md~ 示例与任何依赖“join 顺带建板”的调用者会失败并得到类型化错误，需要改为两步（~group.create~ 再 ~swarm.join~）；同时需更新 ~crates/herdr-core/src/skill/swarm.md~ 与 ~crates/herdr-core/tests/cli_docs.rs:581~ 等文档和测试。~swarm.post~ 的隐式建板必须封堵，否则 Worker 可凭 ~swarm.post~ 权限创建 ~BoardRecord~。
 - 方案 B：保留 ~swarm.join~ 的协调者建板入口但移除 ~swarm.post~ 的隐式插入，并要求 ~swarm.join~ 的建板分支同时写入唯一 ~GroupRow.board_id~。影响：存在 ~group.create~ 与 ~swarm.join~ 两条建板入口，需要两处都维护唯一绑定与并发控制；接口语义更复杂，建议不采纳。
 - 先查既有调用者：实现前须扫描仓库内对 ~swarm.join~ 携带 ~owner_agent_uuid~/~title~/~description~ 的调用与文档示例，列成迁移清单；本轮只做文档，未改任何调用方。
-- 已裁定：采用方案 A。移除 ~swarm.join~ 与 ~swarm.post~ 的隐式建板，未知 board 一律拒绝；建板只能经 ~group.create~。同步更新 ~crates/herdr-core/src/skill/swarm.md~、~crates/herdr-core/src/skill/supervision.md~ 与相关测试作为该变更的一部分。
+- 已裁定：采用方案 A。移除 ~swarm.join~ 与 ~swarm.post~ 的隐式建板，未知 board 一律拒绝；建板只能经 ~group.create~。主人于 2026-12-30 确认不保留任何隐式建板，只有 ~group.create~ 创建 Board，与当前 master 一致。同步更新 ~crates/herdr-core/src/skill/swarm.md~、~crates/herdr-core/src/skill/supervision.md~ 与相关测试作为该变更的一部分。
 
 * Risks / Trade-offs
 
