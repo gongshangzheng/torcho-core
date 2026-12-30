@@ -471,3 +471,175 @@ fn write_scope_merges_code_write_allow_rules() {
         WriteScope::Patterns(vec!["crates/herdr-core".into()])
     );
 }
+
+fn command_rule(name: &str, prefixes: &[&str], effect: PolicyEffect, reason: &str) -> PolicyRule {
+    PolicyRule {
+        name: name.into(),
+        when: PolicySelector { command_prefix: prefixes.iter().map(|s| (*s).into()).collect() },
+        effect,
+        reason: reason.into(),
+    }
+}
+
+#[test]
+fn command_prefix_matches_whole_leading_tokens_for_shell_line_and_tokens() {
+    let rule = command_rule("pr-requires-owner", &["gh pr create", "gh pr merge"], PolicyEffect::AskHuman, "owner ok");
+    let matched =
+        evaluate_policy_rules(std::slice::from_ref(&rule), &[], &CommandInput::ShellLine("gh pr create --draft"))
+            .unwrap()
+            .unwrap();
+    assert_eq!(matched.name, "pr-requires-owner");
+    assert_eq!(matched.layer, PolicyLayer::Global);
+    assert_eq!(matched.effect, PolicyEffect::AskHuman);
+    assert_eq!(matched.reason, "owner ok");
+
+    assert!(
+        evaluate_policy_rules(std::slice::from_ref(&rule), &[], &CommandInput::ShellLine("gh  pr   merge  42"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        evaluate_policy_rules(
+            std::slice::from_ref(&rule),
+            &[],
+            &CommandInput::Tokens(&["gh", "pr", "create", "--draft"]),
+        )
+        .unwrap()
+        .is_some()
+    );
+    for non_match in [
+        CommandInput::ShellLine("gh pr create-preview"),
+        CommandInput::ShellLine("gh pr view"),
+        CommandInput::ShellLine("   "),
+        CommandInput::Tokens(&["gh pr create"]),
+        CommandInput::Tokens(&[]),
+    ] {
+        assert!(evaluate_policy_rules(std::slice::from_ref(&rule), &[], &non_match).unwrap().is_none());
+    }
+}
+
+#[test]
+fn policy_rule_validation_rejects_invalid_rules_before_matching() {
+    let valid_global_deny = command_rule("block-all", &["gh"], PolicyEffect::Deny, "global deny");
+    for bad in [
+        command_rule("  ", &["gh"], PolicyEffect::Deny, "reason"),
+        command_rule("ok", &["gh"], PolicyEffect::Deny, "   "),
+        command_rule("ok", &[], PolicyEffect::Deny, "reason"),
+        command_rule("ok", &["gh", "  "], PolicyEffect::Deny, "reason"),
+    ] {
+        let err = evaluate_policy_rules(
+            std::slice::from_ref(&valid_global_deny),
+            std::slice::from_ref(&bad),
+            &CommandInput::ShellLine("gh pr view"),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, crate::orchestration::config::KIND_INVALID_CONFIG);
+        assert!(err.message.contains("project"));
+    }
+
+    assert!(serde_json::from_str::<PolicyFile>(r#"{"rules":[],"extra":1}"#).is_err());
+    assert!(
+        serde_json::from_str::<PolicyFile>(
+            r#"{"rules":[{"name":"r","when":{"command_prefix":["gh"],"other":true},"effect":"deny","reason":"x"}]}"#
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<PolicyFile>(
+            r#"{"rules":[{"name":"r","when":{"action":"file.write"},"effect":"deny","reason":"x"}]}"#
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<PolicyFile>(
+            r#"{"rules":[{"name":"r","when":{"command_prefix":["gh"]},"effect":"allow","reason":"x"}]}"#
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<PolicyFile>(
+            r#"{"rules":[{"name":"r","when":{"command_prefix":["gh"]},"effect":"deny","reason":"x","extra":1}]}"#
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn policy_layering_strictest_wins_and_project_cannot_weaken_global() {
+    let cmd = CommandInput::ShellLine("gh pr merge 42");
+    assert!(evaluate_policy_rules(&[], &[], &cmd).unwrap().is_none());
+
+    let cases = [
+        (
+            vec![command_rule("shared", &["gh pr"], PolicyEffect::AskHuman, "global ask")],
+            vec![command_rule("shared", &["gh pr merge"], PolicyEffect::EscalateParent, "project escalate")],
+            PolicyLayer::Global,
+            PolicyEffect::AskHuman,
+            "global ask",
+        ),
+        (
+            vec![command_rule("shared", &["gh pr"], PolicyEffect::Deny, "global deny")],
+            vec![command_rule("shared", &["gh pr merge"], PolicyEffect::AskHuman, "project ask")],
+            PolicyLayer::Global,
+            PolicyEffect::Deny,
+            "global deny",
+        ),
+        (
+            vec![command_rule("shared", &["gh pr"], PolicyEffect::AskHuman, "global ask")],
+            vec![command_rule("shared", &["gh pr merge"], PolicyEffect::Deny, "project deny")],
+            PolicyLayer::Project,
+            PolicyEffect::Deny,
+            "project deny",
+        ),
+        (
+            vec![command_rule("g1", &["gh pr"], PolicyEffect::EscalateParent, "global escalate")],
+            vec![command_rule("p1", &["gh pr merge"], PolicyEffect::AskHuman, "project ask")],
+            PolicyLayer::Project,
+            PolicyEffect::AskHuman,
+            "project ask",
+        ),
+        (
+            vec![command_rule("g1", &["gh pr"], PolicyEffect::AskHuman, "global reason")],
+            vec![command_rule("p1", &["gh pr merge"], PolicyEffect::AskHuman, "project reason")],
+            PolicyLayer::Global,
+            PolicyEffect::AskHuman,
+            "global reason",
+        ),
+        (
+            vec![
+                command_rule("first", &["gh"], PolicyEffect::EscalateParent, "first reason"),
+                command_rule("second", &["gh pr"], PolicyEffect::EscalateParent, "second reason"),
+            ],
+            vec![],
+            PolicyLayer::Global,
+            PolicyEffect::EscalateParent,
+            "first reason",
+        ),
+    ];
+
+    for (global, project, layer, effect, reason) in cases {
+        let matched = evaluate_policy_rules(&global, &project, &cmd).unwrap().unwrap();
+        assert_eq!((matched.layer, matched.effect, matched.reason.as_str()), (layer, effect, reason));
+    }
+}
+
+#[test]
+fn policy_effect_ordering_and_bound_digest_isolation() {
+    assert!(PolicyEffect::Deny > PolicyEffect::AskHuman);
+    assert!(PolicyEffect::AskHuman > PolicyEffect::EscalateParent);
+
+    let r1 = command_rule("r1", &["gh pr create"], PolicyEffect::AskHuman, "reason");
+    let r2 = command_rule("r1", &["gh pr merge"], PolicyEffect::AskHuman, "reason");
+    let d1 = policy_rules_digest(std::slice::from_ref(&r1), &[]).unwrap();
+    let d2 = policy_rules_digest(std::slice::from_ref(&r2), &[]).unwrap();
+    assert_ne!(d1, d2);
+
+    let ask_digest = policy_bound_params_digest("params-1", 1, &d1, PolicyEffect::AskHuman);
+    assert!(ask_digest.starts_with(POLICY_ASK_HUMAN_DIGEST_PREFIX));
+    assert_ne!(ask_digest, policy_bound_params_digest("params-2", 1, &d1, PolicyEffect::AskHuman));
+    assert_ne!(ask_digest, policy_bound_params_digest("params-1", 2, &d1, PolicyEffect::AskHuman));
+    assert_ne!(ask_digest, policy_bound_params_digest("params-1", 1, &d2, PolicyEffect::AskHuman));
+    let esc_digest = policy_bound_params_digest("params-1", 1, &d1, PolicyEffect::EscalateParent);
+    assert!(esc_digest.starts_with(POLICY_ESCALATE_PARENT_DIGEST_PREFIX));
+    assert_ne!(ask_digest, esc_digest);
+}

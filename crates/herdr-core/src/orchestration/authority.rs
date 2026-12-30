@@ -686,12 +686,59 @@ impl AuthorityStore {
         scope: &str,
         now_ms: u64,
     ) -> Option<Principal> {
+        self.find_adjudicator_matching(domain, action, scope, now_ms, false, None)
+    }
+
+    pub fn find_human_adjudicator(
+        &self,
+        domain: AuthorityDomain,
+        action: &str,
+        scope: &str,
+        exclude: Option<&Principal>,
+        now_ms: u64,
+    ) -> Option<Principal> {
+        self.find_adjudicator_matching(domain, action, scope, now_ms, true, exclude)
+    }
+
+    pub fn is_eligible_adjudicator(
+        &self,
+        principal: &Principal,
+        domain: AuthorityDomain,
+        action: &str,
+        scope: &str,
+        now_ms: u64,
+    ) -> bool {
+        if is_global_deny_action(action) {
+            return false;
+        }
+        self.grants.values().any(|g| {
+            &g.grantee == principal
+                && self.grant_is_effective(&g.grant_id, now_ms)
+                && !g.one_time
+                && g.domain >= domain
+                && g.rules
+                    .iter()
+                    .any(|r| r.action == action && scope_covers(&r.scope, scope) && r.tier == PermissionTier::Allow)
+        })
+    }
+
+    fn find_adjudicator_matching(
+        &self,
+        domain: AuthorityDomain,
+        action: &str,
+        scope: &str,
+        now_ms: u64,
+        human_only: bool,
+        exclude: Option<&Principal>,
+    ) -> Option<Principal> {
         if is_global_deny_action(action) {
             return None;
         }
         self.grants
             .values()
             .filter(|g| self.grant_is_effective(&g.grant_id, now_ms) && !g.one_time && g.domain >= domain)
+            .filter(|g| !human_only || matches!(g.grantee, Principal::Human(_)))
+            .filter(|g| exclude.is_none_or(|excluded| &g.grantee != excluded))
             .filter(|g| {
                 g.rules
                     .iter()
@@ -834,6 +881,18 @@ impl AuthorityStore {
         }
         if approver == &req.requester {
             return Err(permission_denied_error("requester cannot self-approve a one-time grant"));
+        }
+        if req.params_digest.starts_with(POLICY_ASK_HUMAN_DIGEST_PREFIX)
+            && !matches!(approver, Principal::Human(_))
+        {
+            return Err(permission_denied_error("ask_human policy request requires a human approver"));
+        }
+        if req.params_digest.starts_with(POLICY_ESCALATE_PARENT_DIGEST_PREFIX)
+            && req.wait_owner.as_ref().is_some_and(|owner| owner != approver)
+        {
+            return Err(permission_denied_error(
+                "escalate_parent policy request requires approval from the bound direct parent",
+            ));
         }
         if let Some(parent_id) = req.parent_grant_id.as_deref()
             && !self.grant_is_effective(parent_id, now_ms)
@@ -984,6 +1043,272 @@ impl AuthorityStore {
             max_revocation_epoch,
             effective_rules,
         }
+    }
+
+    pub fn find_effective_policy_one_time_grant(&self, check: &PolicyApprovalMatch<'_>) -> Option<String> {
+        let norm_scope = normalize_scope(check.scope).ok()?;
+        if is_global_deny_action(check.action) || check.effect == PolicyEffect::Deny {
+            return None;
+        }
+        self.grants
+            .values()
+            .find(|g| {
+                let issuer_ok = match check.effect {
+                    PolicyEffect::AskHuman => matches!(g.issuer, Principal::Human(_)) && &g.issuer != check.grantee,
+                    PolicyEffect::EscalateParent => {
+                        check.verified_parent.is_some_and(|parent| &g.issuer == parent && parent != check.grantee)
+                    }
+                    PolicyEffect::Deny => false,
+                };
+                issuer_ok
+                    && g.one_time
+                    && self.grant_is_effective(&g.grant_id, check.now_ms)
+                    && &g.grantee == check.grantee
+                    && g.domain >= check.domain
+                    && g.bound_params_digest.as_deref() == Some(check.bound_params_digest)
+                    && g.rules.iter().any(|r| {
+                        r.action == check.action
+                            && normalize_scope(&r.scope).ok().as_deref() == Some(norm_scope.as_str())
+                            && r.tier == PermissionTier::Allow
+                    })
+            })
+            .map(|g| g.grant_id.clone())
+    }
+}
+
+pub const POLICY_ASK_HUMAN_DIGEST_PREFIX: &str = "policy:ask_human:";
+pub const POLICY_ESCALATE_PARENT_DIGEST_PREFIX: &str = "policy:escalate_parent:";
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyLayer {
+    Global,
+    Project,
+}
+
+impl PolicyLayer {
+    pub fn name(self) -> &'static str {
+        match self {
+            PolicyLayer::Global => "global",
+            PolicyLayer::Project => "project",
+        }
+    }
+}
+
+/// Strictness ordering: `Deny > AskHuman > EscalateParent`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyEffect {
+    EscalateParent,
+    AskHuman,
+    Deny,
+}
+
+impl PolicyEffect {
+    pub fn name(self) -> &'static str {
+        match self {
+            PolicyEffect::EscalateParent => "escalate_parent",
+            PolicyEffect::AskHuman => "ask_human",
+            PolicyEffect::Deny => "deny",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandInput<'a> {
+    Tokens(&'a [&'a str]),
+    ShellLine(&'a str),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PolicySelector {
+    pub command_prefix: Vec<String>,
+}
+
+impl PolicySelector {
+    pub fn validate(&self, layer: PolicyLayer, rule_name: &str) -> Result<(), RpcError> {
+        if self.command_prefix.is_empty() {
+            return Err(invalid_policy_error(
+                layer,
+                format!("rule {rule_name:?} must specify a nonempty when.command_prefix list"),
+            ));
+        }
+        for prefix in &self.command_prefix {
+            if prefix.split_whitespace().next().is_none() {
+                return Err(invalid_policy_error(
+                    layer,
+                    format!("rule {rule_name:?} contains a blank when.command_prefix alternative"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn matches_command(&self, command: &CommandInput<'_>) -> bool {
+        self.command_prefix.iter().any(|prefix| {
+            let mut expected = prefix.split_whitespace().peekable();
+            if expected.peek().is_none() {
+                return false;
+            }
+            match command {
+                CommandInput::Tokens(tokens) => {
+                    let mut actual = tokens.iter().copied();
+                    expected.all(|token| actual.next() == Some(token))
+                }
+                CommandInput::ShellLine(line) => {
+                    let mut actual = line.split_whitespace();
+                    expected.all(|token| actual.next() == Some(token))
+                }
+            }
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyRule {
+    pub name: String,
+    pub when: PolicySelector,
+    pub effect: PolicyEffect,
+    pub reason: String,
+}
+
+impl PolicyRule {
+    pub fn validate(&self, layer: PolicyLayer) -> Result<(), RpcError> {
+        if self.name.trim().is_empty() {
+            return Err(invalid_policy_error(layer, "policy rule name must be non-blank".into()));
+        }
+        if self.reason.trim().is_empty() {
+            return Err(invalid_policy_error(layer, format!("policy rule {:?} reason must be non-blank", self.name)));
+        }
+        self.when.validate(layer, &self.name)
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyFile {
+    #[serde(default)]
+    pub rules: Vec<PolicyRule>,
+}
+
+impl PolicyFile {
+    pub fn validate(&self, layer: PolicyLayer) -> Result<(), RpcError> {
+        validate_policy_rules(layer, &self.rules)
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct PolicyRuleMatch {
+    pub layer: PolicyLayer,
+    pub name: String,
+    pub effect: PolicyEffect,
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PolicyApprovalMatch<'a> {
+    pub grantee: &'a Principal,
+    pub action: &'a str,
+    pub scope: &'a str,
+    pub domain: AuthorityDomain,
+    pub bound_params_digest: &'a str,
+    pub effect: PolicyEffect,
+    pub verified_parent: Option<&'a Principal>,
+    pub now_ms: u64,
+}
+
+fn invalid_policy_error(layer: PolicyLayer, message: String) -> RpcError {
+    RpcError::new(
+        crate::orchestration::config::KIND_INVALID_CONFIG,
+        format!("{} policy: {message}", layer.name()),
+        "fix the declarative authority policy rules (name, reason, when.command_prefix, and effect)",
+    )
+}
+
+fn hash_part(hasher: &mut Sha256, part: &str) {
+    hasher.update((part.len() as u64).to_be_bytes());
+    hasher.update(part.as_bytes());
+}
+
+pub fn validate_policy_rules(layer: PolicyLayer, rules: &[PolicyRule]) -> Result<(), RpcError> {
+    for rule in rules {
+        rule.validate(layer)?;
+    }
+    Ok(())
+}
+
+/// Validates both layers before evaluating any match, then folds across every
+/// match with `Deny > AskHuman > EscalateParent`. On equal effect, global wins
+/// over project, and earlier declaration order wins within a layer.
+pub fn evaluate_policy_rules(
+    global_rules: &[PolicyRule],
+    project_rules: &[PolicyRule],
+    command: &CommandInput<'_>,
+) -> Result<Option<PolicyRuleMatch>, RpcError> {
+    validate_policy_rules(PolicyLayer::Global, global_rules)?;
+    validate_policy_rules(PolicyLayer::Project, project_rules)?;
+    let mut winner: Option<PolicyRuleMatch> = None;
+    for (layer, rules) in [(PolicyLayer::Global, global_rules), (PolicyLayer::Project, project_rules)] {
+        for rule in rules {
+            if !rule.when.matches_command(command) {
+                continue;
+            }
+            if winner.as_ref().is_none_or(|current| rule.effect > current.effect) {
+                winner = Some(PolicyRuleMatch {
+                    layer,
+                    name: rule.name.clone(),
+                    effect: rule.effect,
+                    reason: rule.reason.clone(),
+                });
+            }
+        }
+    }
+    Ok(winner)
+}
+
+pub fn policy_rules_digest(global_rules: &[PolicyRule], project_rules: &[PolicyRule]) -> Result<String, RpcError> {
+    validate_policy_rules(PolicyLayer::Global, global_rules)?;
+    validate_policy_rules(PolicyLayer::Project, project_rules)?;
+    let mut hasher = Sha256::new();
+    for (layer, rules) in [(PolicyLayer::Global, global_rules), (PolicyLayer::Project, project_rules)] {
+        hash_part(&mut hasher, layer.name());
+        hash_part(&mut hasher, &rules.len().to_string());
+        for rule in rules {
+            hash_part(&mut hasher, &rule.name);
+            hash_part(&mut hasher, rule.effect.name());
+            hash_part(&mut hasher, &rule.reason);
+            hash_part(&mut hasher, &rule.when.command_prefix.len().to_string());
+            for prefix in &rule.when.command_prefix {
+                let tokens: Vec<&str> = prefix.split_whitespace().collect();
+                hash_part(&mut hasher, &tokens.len().to_string());
+                for token in tokens {
+                    hash_part(&mut hasher, token);
+                }
+            }
+        }
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+// Prefix the digest with the winning route so approve_request and gate retries
+// enforce ask_human/escalate_parent without changing persisted grant schemas.
+pub fn policy_bound_params_digest(
+    params_digest: &str,
+    policy_revision: u64,
+    rules_digest: &str,
+    effect: PolicyEffect,
+) -> String {
+    let mut hasher = Sha256::new();
+    for part in [params_digest, &policy_revision.to_string(), rules_digest, effect.name()] {
+        hash_part(&mut hasher, part);
+    }
+    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    match effect {
+        PolicyEffect::AskHuman => format!("{POLICY_ASK_HUMAN_DIGEST_PREFIX}{hex}"),
+        PolicyEffect::EscalateParent => format!("{POLICY_ESCALATE_PARENT_DIGEST_PREFIX}{hex}"),
+        PolicyEffect::Deny => format!("policy:deny:{hex}"),
     }
 }
 
