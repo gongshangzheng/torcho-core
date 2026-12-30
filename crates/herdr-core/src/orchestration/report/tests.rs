@@ -230,6 +230,15 @@ mod acceptance_tests {
         assert_eq!(current.report.status, ReportStatus::Unknown);
         assert!(!crate::orchestration::run::verdict::report_disposed(current));
         drop(st);
+        let body_written = persist_captured(&core, &run_id, 2, &Captured::Body("attempt 2 output\n".into())).await;
+        assert!(matches!(body_written, CaptureOutcome::Stored { attempt: 2, .. }), "{body_written:?}");
+        let meta = load_result_file_record(&core.paths.state, &run_id, 2)
+            .expect("meta loads")
+            .expect("persist_captured writes ResultFileRecord metadata");
+        assert_eq!(meta.run_id, run_id);
+        assert_eq!(meta.attempt, 2);
+        assert_eq!(meta.state, ResultFileState::Complete);
+        assert!(!meta.incomplete);
         drop(core);
         let _ = std::fs::remove_dir_all(root);
     }
