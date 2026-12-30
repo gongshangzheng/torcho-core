@@ -392,7 +392,7 @@ async fn supervise(core: Arc<Core>, machine: Machine) {
                 "needs_update" => LineState::NeedsUpdate { since_ms },
                 _ => LineState::Unreachable { since_ms, why },
             };
-            st.lines.insert(id, state);
+            st.lines.insert(id.clone(), state);
             if !unchanged {
                 core.reconcile_runs(st, Some(&id));
                 core.changed.notify_waiters();

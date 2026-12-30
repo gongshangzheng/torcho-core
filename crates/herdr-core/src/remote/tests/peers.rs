@@ -58,7 +58,7 @@ async fn routes_follow_the_network_key_through_first_dial_and_rename() {
         _ = tokio::task::yield_now() => {}
     }
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let connected = Line::new(tx, &json!({}), None);
+    let connected = Line::new(tx, None);
     {
         let mut st = core.lock();
         st.machines[0].id = "learned".into();

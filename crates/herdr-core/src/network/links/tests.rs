@@ -333,6 +333,7 @@ async fn remote_invite_rpc_allows_live_admin_and_denies_non_admin_and_demoted() 
         holder_socket: tmp.join("h.sock"),
         state: tmp.join("state"),
         config: tmp.join("config"),
+        coordinator_token_path: tmp.join("torcho/coordinator.token"),
     };
     let core = Core::start(paths, crate::api::CoreInfo { id: "1".repeat(32), name: "desktop".into() }).unwrap();
     let network = Arc::new(Network {
@@ -574,6 +575,7 @@ async fn client_only_network_member_connects_and_keeps_line_after_stream_attempt
         holder_socket: tmp.join("h.sock"),
         state: tmp.join("state"),
         config: tmp.join("config"),
+        coordinator_token_path: tmp.join("torcho/coordinator.token"),
     };
     let core = Core::start(paths, crate::api::CoreInfo { id: "1".repeat(32), name: "desktop".into() }).unwrap();
     let network = Arc::new(Network {
