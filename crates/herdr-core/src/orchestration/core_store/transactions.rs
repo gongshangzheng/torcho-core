@@ -213,8 +213,12 @@ impl CoreStore {
                 "persist the launch intent before binding its terminal",
             ));
         }
+        let is_command = matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. });
         let Some(run) = self.state.runs.values_mut().find(|run| run.node_uuid == node_uuid && run.attempt == attempt)
         else {
+            if is_command {
+                return Ok(());
+            }
             return Err(not_found("run", &format!("{node_uuid}:{attempt}")));
         };
         if let Some(existing) = run.terminal.as_deref()
