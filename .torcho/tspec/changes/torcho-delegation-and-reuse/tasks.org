@@ -297,6 +297,19 @@ Accepted by final-verifier-1462102e after independent verification.
 同步更新 ~cli/orch.rs~、~cli/tests.rs~、内置手册、~skills/torcho/SKILL.md~ 与 ~docs/commands.md~，并按项目流程重新生成 ~schema/hc.openrpc.json~。
 ** Criteria
 CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且无手改漂移；手册不出现内部状态枚举或 UUID。
+** Evidences
+*** [PARTIAL] 2026-12-30T18:31:04.079Z TODO kept open on 9bae9b61: DEPENDS_ON 74f80aa0 open; docs/commands.md and CLI graph fields incomplete
+:PROPERTIES:
+:ID: b2725023-653a-4d72-9d4d-08726deffbf7
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 30f8cba8d8aae9f8df96a980fe577b3b4ccc1140c8e6073cba66db4fbed68db7
+:RECORDED_AT: 2026-12-30T18:31:04.079Z
+:STAGE: independent
+:RECORDER: verifier-9bae9b61
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core 9bae9b61 (docs/tspec-only; no Cargo). cli/role.rs exposes can_delegate and can_grant_delegation, cli/orch.rs exposes handoff --mode/--source-session, and skills/torcho/SKILL.md documents --fork and handoff --mode. Kept TODO because DEPENDS_ON 74f80aa0 remains TODO (orchestration_delegate, api::orchestration::delegate::tests, and orchestration::handoff::tests absent from supplied 9bae9b61 green evidence), docs/commands.md has no matches for --fork, can_grant_delegation, reuse_idle_agent_by_write_scope, or --mode, crates/herdr-core/src/cli has no claimable_by/out_of_scope graph output (graph CLI verb retired), and supervision.md lacks can_grant_delegation and the daily send "/compact" note.
 
 * TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:

@@ -55,6 +55,18 @@ Wave 0 核验完成于基线 ~f201fb94~。item 156：主线提交 ~1df5c998~ 将
 :RECORDED_AT: 2026-12-30T17:19:04Z
 :END:
 Target mainline is origin/master f201fb94; local b2ac562c advances only Wave 0 docs. torcho-core-state-machine-impl 22068c9c remains TODO with PARTIAL records, and 54c21b5f remains TODO blocked by 4163898c and 24d2db70. The Node/Agent/Group/Worktree maps and unified agent.list exist, with no lease.*, agent.children, or agent.parent RPCs, but post_group claiming, decision (owner_agent_uuid, seq) identities, forward_parent reason persistence, legacy sync removal, and serial zero-warning/E2E acceptance are still open. b1260002 stays TODO and Wave 1-5 remain blocked; no Cargo command was run under cargo-window-lock.
+**** [PARTIAL] 2026-12-30T18:31:02.826Z Gate stays open on 9bae9b61: 0ceb4187 landed post_group/forward_parent; upstream core-wiring leaves remain TODO
+:PROPERTIES:
+:ID: 74940b96-8ff8-4515-8da6-b2ffe70d82e4
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: e3208e4a67bddfe912a4797dc9d3fb22b6c1e94b8f8766a2bce4d7a5cb159b8e
+:RECORDED_AT: 2026-12-30T18:31:02.826Z
+:STAGE: independent
+:RECORDER: verifier-9bae9b61
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core 9bae9b61 (docs/tspec-only; no Cargo). Commit 0ceb4187 landed post_group CAS claiming and forward_parent reason persistence (core_store/tests_decision_tree.rs:434,464; supplied green evidence decision_tree 19/19 and tests_decision_tree 23/23). Kept TODO because torcho-core-state-machine-impl leaves 22068c9c, 4163898c, 24d2db70, and 54c21b5f remain TODO with no accepted upstream evidence, sync_from_legacy_table remains live (core_store/worktree.rs:97 called by orchestration/mod.rs:157), and restore_lease_credential remains live (api/orchestration/delegate/retarget.rs:74,450,563). Waves 1-5 remain blocked.
 
 * TODO Wave 1：核心底座并行实施（3 路文件互斥）
 :PROPERTIES:
