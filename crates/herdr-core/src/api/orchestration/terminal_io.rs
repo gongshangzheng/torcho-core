@@ -2,6 +2,25 @@ use super::*;
 use crate::api::terminal_io as terminal;
 use crate::runtime::{State, TerminalCheck};
 
+pub(in crate::api) const NOTICE_UNACKNOWLEDGED: &str =
+    "the send landed but the terminal did not report a new turn or working status";
+
+pub(in crate::api) enum NoticeDelivery {
+    Delivered,
+    Unacknowledged,
+    TerminalFinished(RpcError),
+    Failed(RpcError),
+}
+
+pub(in crate::api) async fn send_notice(core: &crate::runtime::Core, terminal_id: u32, notice: &str) -> NoticeDelivery {
+    match core.send(terminal_id, notice, false, None).await {
+        Ok(sent) if sent.started == Some(false) => NoticeDelivery::Unacknowledged,
+        Ok(_) => NoticeDelivery::Delivered,
+        Err(error) if error.kind == "finished" => NoticeDelivery::TerminalFinished(error),
+        Err(error) => NoticeDelivery::Failed(error),
+    }
+}
+
 fn local(core: Ctx<'_>) -> Result<(), RpcError> {
     if core.peer.is_some() || from_afar(core) {
         return Err(RpcError::new("denied", "run terminal I/O requires a local control connection", ""));
@@ -349,11 +368,9 @@ mod tests {
             config: root.join("config.toml"),
         };
         paths.create_dirs().unwrap();
-        let core = crate::runtime::Core::start(
-            paths,
-            crate::api::types::CoreInfo { id: "test".into(), name: "test".into() },
-        )
-        .unwrap();
+        let core =
+            crate::runtime::Core::start(paths, crate::api::types::CoreInfo { id: "test".into(), name: "test".into() })
+                .unwrap();
         let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: false };
         let token = "ab".repeat(32);
         let digest = crate::orchestration::identity::digest(&token).unwrap();

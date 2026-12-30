@@ -77,6 +77,7 @@ pub(super) fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
         Ok(value) => (Some(value), None),
         Err(err) => (None, Some(format!("{}: {}", err.kind, err.message))),
     };
+    // workspace.list exposes paths and common_dir, but no git_locks paths or git_lock_holders facts.
     let mut git_locks = Vec::new();
     if let Some(workspaces) = &workspace_result {
         for workspace in workspaces["workspaces"].as_array().cloned().unwrap_or_default() {
@@ -120,7 +121,9 @@ pub(super) fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
                     .as_str()
                     .map(|e| format!("torcho_startup_reconciled=false: {e}"))
                     .unwrap_or_else(|| "torcho_startup_reconciled=false".into()),
-                recommendation: Some("inspect unreadable tables and restart core after resolving startup errors".into()),
+                recommendation: Some(
+                    "inspect unreadable tables and restart core after resolving startup errors".into(),
+                ),
             },
             None => CheckFact {
                 name: "startup_reconciled".into(),
