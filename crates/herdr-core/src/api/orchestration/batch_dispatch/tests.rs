@@ -1135,3 +1135,208 @@ fn queued_parent_terminal_reads_latest_non_blank_parent_from_staged_runs() {
     let node_none = prepared_none.input.items[0].node_uuid.as_deref().unwrap();
     assert_eq!(queued_parent_terminal(snapshot_none.core.runs(), node_none), None);
 }
+
+#[tokio::test]
+async fn timeout_batch_cmd_preserves_observed_exit_code_and_marks_terminal_killing() {
+    let (core, root) = test_core();
+    let scope = BatchScopeKey::new("core", "store", "req-cmd-timeout-unit");
+    let term_id = {
+        let mut st = core.lock();
+        let term_id = st
+            .reg
+            .create(
+                crate::terminals::NewTerminal {
+                    argv: vec!["sleep".into(), "5".into()],
+                    cwd: "/var/tmp".into(),
+                    identity: "test".into(),
+                    ..Default::default()
+                },
+                1000,
+            )
+            .unwrap();
+        let address = crate::terminals::address(term_id);
+        st.orchestration
+            .core
+            .insert_node(NodeRow {
+                node_uuid: "n-cmd-to".into(),
+                handle: "node-cmd-to".into(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Command,
+                title: "sleep 5".into(),
+                summary: "sleep 5".into(),
+                revision: 0,
+                state: NodeState::Active,
+                attempt: 1,
+                queue_reservation: None,
+                wait: None,
+                park_cause: None,
+                code_writers: BTreeSet::new(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })
+            .unwrap();
+        st.orchestration
+            .core
+            .state_mut()
+            .batches
+            .commit(&BatchCommitInput {
+                batch_id: "batch-cmd-to".into(),
+                scope: scope.clone(),
+                repo_id: "repo".into(),
+                changes: Vec::new(),
+                defaults: BatchDefaults::default(),
+                items: vec![BatchCommitItem {
+                    task: None,
+                    overrides: BatchItemOverride {
+                        worktree_uuid: Some("w1".into()),
+                        timeout_ms: Some(250),
+                        ..Default::default()
+                    },
+                    claim: None,
+                    target: batch::BatchExecutionTarget::Cmd { shell: "sleep 5".into() },
+                    node_uuid: Some("n-cmd-to".into()),
+                    agent_uuid: None,
+                    worktree_uuid: Some("w1".into()),
+                    attempt: Some(1),
+                }],
+                source_sha256: BTreeMap::new(),
+                scope_digest: None,
+                now_ms: 1000,
+            })
+            .unwrap();
+        st.orchestration.core.state_mut().batches.get_mut(&scope).unwrap().items[0].reserved_terminal_id =
+            Some(address);
+        st.reg.terminals.get_mut(&term_id).unwrap().exit_code = Some(17);
+        term_id
+    };
+
+    timeout_batch_cmd(&core, &scope, "n-cmd-to").await;
+
+    let st = core.lock();
+    let result = st.orchestration.core.deterministic_result("n-cmd-to").expect("timeout result");
+    assert!(result.ended);
+    assert_eq!(result.outcome, "failed");
+    assert_eq!(result.termination_reason.as_deref(), Some("timeout"));
+    assert_eq!(result.failure_reason.as_deref(), Some("timeout"));
+    assert_eq!(result.exit_code, Some(17));
+    assert_eq!(result.duration_ms, Some(250));
+    assert_eq!(st.orchestration.core.state().nodes["n-cmd-to"].state, NodeState::Failed);
+    assert!(st.killing.contains(&term_id));
+    assert_eq!(st.reg.terminals[&term_id].reason.as_deref(), Some("killed"));
+    drop(st);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn fast_cmd_finish_before_launch_settlement_activates_node_and_classifies_signal_exit() {
+    let (core, root) = test_core();
+    let mut st = core.lock();
+
+    let setup_cmd = |st: &mut crate::runtime::State, req_id: &str, node_uuid: &str, shell: &str| {
+        let scope = BatchScopeKey::new("core", "store", req_id);
+        let term_id = st
+            .reg
+            .create(
+                crate::terminals::NewTerminal {
+                    argv: vec!["sh".into(), "-c".into(), shell.into()],
+                    cwd: "/var/tmp".into(),
+                    identity: "test".into(),
+                    ..Default::default()
+                },
+                1000,
+            )
+            .unwrap();
+        let addr = crate::terminals::address(term_id);
+        st.orchestration
+            .core
+            .insert_node(NodeRow {
+                node_uuid: node_uuid.into(),
+                handle: format!("handle-{node_uuid}"),
+                node_kind: crate::orchestration::core_sm::NodeKind::Command,
+                title: shell.into(),
+                summary: shell.into(),
+                revision: 0,
+                state: NodeState::Ready,
+                attempt: 0,
+                queue_reservation: None,
+                wait: None,
+                park_cause: None,
+                code_writers: BTreeSet::new(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })
+            .unwrap();
+        st.orchestration
+            .core
+            .state_mut()
+            .batches
+            .commit(&BatchCommitInput {
+                batch_id: format!("batch-{req_id}"),
+                scope: scope.clone(),
+                repo_id: "repo".into(),
+                changes: Vec::new(),
+                defaults: BatchDefaults::default(),
+                items: vec![BatchCommitItem {
+                    task: None,
+                    overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+                    claim: None,
+                    target: batch::BatchExecutionTarget::Cmd { shell: shell.into() },
+                    node_uuid: Some(node_uuid.into()),
+                    agent_uuid: None,
+                    worktree_uuid: Some("w1".into()),
+                    attempt: Some(0),
+                }],
+                source_sha256: BTreeMap::new(),
+                scope_digest: None,
+                now_ms: 1000,
+            })
+            .unwrap();
+        st.orchestration.core.tx_batch_launch_intent(&scope, node_uuid, None, 0, &addr, 1001).unwrap();
+        (scope, term_id)
+    };
+
+    let (ok_scope, ok_term) = setup_cmd(&mut st, "req-fast-ok", "n-fast-ok", "true");
+    st.reg.finish(ok_term, Some(0), None, "exited", 1010);
+    let ok_terminal = st.reg.terminals[&ok_term].clone();
+    crate::orchestration::batch_finish::observe_terminal_finish_with_secrets(&mut st, &ok_terminal, None, 1010, &[]);
+    let ok_node = &st.orchestration.core.state().nodes["n-fast-ok"];
+    assert_eq!(ok_node.state, NodeState::Verifying);
+    assert_eq!(ok_node.attempt, 1);
+    assert_eq!(ok_node.deterministic_receipt.as_deref(), Some("exit_code=0 duration_ms=10"));
+    let ok_res = st.orchestration.core.deterministic_result("n-fast-ok").expect("ok result");
+    assert_eq!(ok_res.termination_reason.as_deref(), Some("succeeded"));
+    assert_eq!(ok_res.exit_code, Some(0));
+    let settled = st
+        .orchestration
+        .core
+        .tx_batch_launch_finish(&ok_scope, "n-fast-ok", BatchItemState::Started, Some(0), None, 1011)
+        .unwrap();
+    assert_eq!(settled.items[0].state, BatchItemState::Started);
+    assert_eq!(settled.items[0].attempt, Some(1));
+
+    let (_sig_scope, sig_term) = setup_cmd(&mut st, "req-fast-sig", "n-fast-sig", "kill -TERM $$");
+    st.reg.finish(sig_term, None, Some(15), "exited", 1020);
+    let sig_terminal = st.reg.terminals[&sig_term].clone();
+    crate::orchestration::batch_finish::observe_terminal_finish_with_secrets(&mut st, &sig_terminal, None, 1020, &[]);
+    let sig_node = &st.orchestration.core.state().nodes["n-fast-sig"];
+    assert_eq!(sig_node.state, NodeState::Failed);
+    assert_eq!(sig_node.attempt, 1);
+    let sig_res = st.orchestration.core.deterministic_result("n-fast-sig").expect("sig result");
+    assert_eq!(sig_res.termination_reason.as_deref(), Some("failed"));
+    assert!(sig_res.exit_code.is_none());
+    assert_eq!(sig_res.failure_reason.as_deref(), Some("signal_15"));
+
+    let (_can_scope, can_term) = setup_cmd(&mut st, "req-fast-can", "n-fast-can", "sleep 5");
+    st.reg.finish(can_term, None, None, "killed", 1030);
+    let can_terminal = st.reg.terminals[&can_term].clone();
+    crate::orchestration::batch_finish::observe_terminal_finish_with_secrets(&mut st, &can_terminal, None, 1030, &[]);
+    let can_node = &st.orchestration.core.state().nodes["n-fast-can"];
+    assert_eq!(can_node.state, NodeState::Cancelled);
+    assert_eq!(can_node.attempt, 0);
+    let can_res = st.orchestration.core.deterministic_result("n-fast-can").expect("cancel result");
+    assert_eq!(can_res.termination_reason.as_deref(), Some("canceled"));
+    assert!(can_res.exit_code.is_none());
+    assert_eq!(can_res.failure_reason.as_deref(), Some("cancelled"));
+
+    drop(st);
+    let _ = std::fs::remove_dir_all(&root);
+}

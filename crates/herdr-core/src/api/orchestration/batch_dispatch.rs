@@ -916,11 +916,18 @@ pub(super) async fn timeout_batch_cmd(
                     .map(|s| crate::orchestration::batch_finish::bounded_redacted_summary_with_secrets(&s, &secrets))
                     .filter(|s| !s.trim().is_empty())
             });
+        let observed_exit_code =
+            terminal_id.and_then(|id| st.reg.terminals.get(&id)).and_then(|terminal| terminal.exit_code);
+        if let Some(id) = terminal_id
+            && st.reg.terminals.get(&id).is_some_and(|t| t.is_live())
+        {
+            st.killing.insert(id);
+        }
         let result = crate::orchestration::run::DeterministicResult {
             ended: true,
             outcome: "failed".into(),
             termination_reason: Some("timeout".into()),
-            exit_code: None,
+            exit_code: observed_exit_code,
             duration_ms: item.effective.timeout_ms,
             output_summary,
             failure_reason: Some("timeout".into()),
