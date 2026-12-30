@@ -32,7 +32,7 @@
 ~Agent~ 行 SHALL 持久化不可变一等字段 ~parent_agent_uuid: Option<UUID>~，作为统一 ~agent.list~ 的父子投影、权限级联撤销与父退出清理的唯一真源。~agent.list~ 取代原拟定的独立 ~agent.children~ 与 ~agent.parent~ RPC；重启对账 MUST 校验无悬空引用与无环。
 
 *** Scenario: Unified agent.list projects parent-child relationships
-- *WHEN* 父 Agent 派出多个 Subagent 且部分已退出，调用 ~agent.list~ 或 ~torcho agent ls~，并按需传入 ~--all~ 或 ~--parent~
+- *WHEN* 父 Agent 派出多个 Subagent 且部分已退出，调用 ~agent.list~ 或 ~torcho child list~，并按需传入 ~--all~ 或 ~--parent~
 - *THEN* 响应按调用者作用域返回直接子 Agent，~--parent~ 返回父 Agent 的句柄或 ~None~，不依赖独立父子 RPC
 
 *** Scenario: Startup reconciliation refuses dangling or cyclic parent pointers
@@ -79,14 +79,14 @@
 系统 SHALL 依据并行叶子数、验收门、依赖强度与探索分歧评估选型转移点，仅在 3 处精准时机注入：初始 Decision 仅附 ~unknown~（选后渐进披露，非 ~Group~ 不提 ~Group~）、~graph~/~report~/~decide~ 命中阈值时 1 行提示、角色契约仅留 1 句总入口。
 
 *** Scenario: Ready independent leaves trigger one-line claim_board hint
-- *WHEN* Agent 调用 ~torcho graph~ 且观测到多个无冲突 ~ready~ 叶子并具备客观验收标准
+- *WHEN* Agent 调用 ~graph.list~ RPC（CLI ~torcho graph~ 已退役）且观测到多个无冲突 ~ready~ 叶子并具备客观验收标准
 - *THEN* 返回结果末尾附带一句简短的 ~claim_board~ 建议提示，不倾倒整本协作手册且不强制改变执行模式
 
 ** Requirement: Agent selector enforces explicit decisions with optional reason
 Agent 选择器 SHALL 初始仅列业务选项与唯一内置 ~unknown~（无默认/推荐/阻塞分类），选 ~unknown~ 后才返回当前可用的 ~forward_parent~/~post_group~/~needs_authority~ 二级选项；按 ~(owner_agent_uuid, seq)~ 编 ~dec-<N>~，~--reason~ 可选且仅在需要解释时提供，无效选项直接返回类型化错误且不改变状态。
 
 *** Scenario: Valid choice commits with an optional explanation
-- *WHEN* Agent 以合法 ~--choice~ 提交 ~torcho decide~，并在需要解释时附加 ~--reason~
+- *WHEN* Agent 通过 ~torcho decision answer --node <node> --slug <slug>~（取代已移除的 ~torcho decide~）提交选择，并在需要解释时附加 ~--reason~
 - *THEN* 系统提交对应转移；提供理由时持久化该理由，未提供理由时也允许提交
 
 *** Scenario: Unknown opens second-stage routing with available exits only

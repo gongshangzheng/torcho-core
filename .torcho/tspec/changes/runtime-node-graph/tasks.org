@@ -250,7 +250,7 @@ Audited the 8c189a81 and 95764580 code paths without Rust edits or Cargo: Cmd ad
 :DEPENDS_ON: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
 :DRIVER: orca
 :END:
-在 ~crates/herdr-core/src/api/types/orchestration.rs~ 增加 ~node.graph~ 参数及视图类型。图读取覆盖认证根、可见主父链、后代和两端均可见的关联边；输出稳定且无悬空端点。按 ~torcho-cli-entity-discovery~ 接入获准入口，保留 ~torcho graph~ 的 OpenSpec 语义，命令停止使用既有终端停止入口。实施时按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 更新 RPC schema。
+在 ~crates/herdr-core/src/api/types/orchestration.rs~ 增加 ~node.graph~ 参数及视图类型。图读取覆盖认证根、可见主父链、后代和两端均可见的关联边；输出稳定且无悬空端点。按 ~torcho-cli-entity-discovery~ 接入获准入口，保留 ~graph.list~ RPC 的 OpenSpec 语义（CLI ~torcho graph~ 已退役），命令停止使用既有终端停止入口。实施时按仓库约定用 ~HC_UPDATE_SCHEMA=1~ 更新 RPC schema。
 ** Criteria
 测试覆盖授权图切片、完整端点、稳定排序、只读及未观察字段缺失；图和日志权限分别验收。帮助、技能文档及 schema 契约符合 235 Core 的唯一入口映射。
 ** Evidences

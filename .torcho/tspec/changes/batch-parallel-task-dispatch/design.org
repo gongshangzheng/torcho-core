@@ -66,8 +66,8 @@ OpenSpec 任务层直接复用 ~item 156~（~dcc631c8~），不重复实现：
 Torcho 侧批量读取入口全部保持零副作用与默认最小载荷：
 
 - ~torcho get <id...> [--full]~（RPC ~run.get_batch~，保留单项 ~run.get~）：按输入顺序返回 ~nodeUUID~、~agentUUID~、~worktreeUUID~、~attempt~、状态、revision 与 ~Verifying~/阻塞/终态摘要；~--full~ 展开完整属性、验收证据与回合记录。CLI 单 ID JSON 返回对象、多 ID 返回数组（对齐 ~task show~）；RPC 层统一返回 ~items~ 数组；存在任一未知 ID 时整批原子报错并列出全部缺失 ID。
-- ~torcho batch <request-id...>~（RPC ~batch.get~）：支持一个或多个 ~request_id~，按输入顺序返回批次状态、服务端 ~fingerprint~、~sourceSha256~、逐项结果与绑定实体身份。跨 Core 或不存在的 ~request_id~ 返回类型化 ~not_found~，不泄露凭证或持有者令牌。
-- ~torcho graph <change...> [--full]~（RPC ~graph.list~）：支持多 ~change~ 一次读取；底层逐 ~change~ 通过内部只读桥接读取投影图，OpenSpec CLI 路径必须显式传入 ~--full~。默认返回轻量汇总与波次，~--full~ 展开逐叶写域、独占资源与冲突持有者。
+- ~torcho get --batch <request-id...>~（RPC ~batch.get~，可重复 ~--batch~）：支持一个或多个 ~request_id~，按输入顺序返回批次状态、服务端 ~fingerprint~、~sourceSha256~、逐项结果与绑定实体身份。跨 Core 或不存在的 ~request_id~ 返回类型化 ~not_found~，不泄露凭证或持有者令牌。
+- ~graph.list~（RPC-only；原 ~torcho graph~ CLI 已退役，运行时图经 ~torcho get --graph [<node>]~ 读取）：支持多 ~change~ 一次读取；底层逐 ~change~ 通过内部只读桥接读取投影图，OpenSpec CLI 路径必须显式传入 ~--full~。默认返回轻量汇总与波次，~--full~ 展开逐叶写域、独占资源与冲突持有者。
 - ~torcho read <id...> [--tail <n>]~（RPC ~run.read_batch~）：并行读取多个活跃 ~Agent~ 终端尾部，每项带独立长度上限与截断标记。
 - ~torcho workspace preflight <worktreeUUID...>~（RPC ~workspace.preflight_batch~）：批量执行六门预检，按 ~item 168~ 以 ~Worktree~ 状态、唯一键 ~(agentUUID, worktreeUUID)~ 的 retention 意图状态及活跃 ~Agent~ 绑定替代原 ~lease~ 门。
 
@@ -115,10 +115,9 @@ OpenSpec 任务状态批量变更复用 ~tspec task batch --action start|done --
 
 *** 其他核心执行入口的批量控制
 
-- ~torcho kill <id...>~：逐项执行 ~Cancel~ / ~Agent exit~ 事务，保留唯一键 ~(agentUUID, worktreeUUID)~ 的 retention 意图与 ~(nodeUUID, attempt)~ 的 ~ExecutorLost~ 回执，逐项返回观测结果。
-- ~torcho close <id...>~：仅关闭已收割/终态条目，不删除物理 worktree，逐项报告结果。
-- ~torcho reap [id...]~：保留无参收割全部 ~Settled~ 行为，增加指定 ID 列表模式。
-- ~torcho send~ 多目标投递：若投递目标为 ~Group~，严格遵守 ~item 168~（~Waiting~ 期间仅落历史不自动唤醒、~Wake~ 仅由唯一群主 ~ownerAgentUUID~ 触发且为单实体提交、~Active~ 广播经有序幂等 ~DeliverMessage~ 意图投递并排除发信人）。
+- ~torcho run cancel <run-id>~（注：早期草案写为批量 ~torcho kill <id...>~；当前 CLI 只接受单个 ~run_id~ 并经 ~run.kill~ 取消运行，不退役 ~Agent~）。
+- 早期草案中的 ~torcho close~ 与 ~torcho reap~ 已退役，当前 CLI 不暴露这两个命令；物理工作树清理仍经 ~torcho workspace preflight~ 与 ~torcho workspace remove~。
+- ~torcho child send~（针对直属子代理）与 ~torcho group send~（针对 ~Group~ 看板，替代已移除的顶层 ~torcho send~）：若投递目标为 ~Group~，严格遵守 ~item 168~（~Waiting~ 期间仅落历史不自动唤醒、~Wake~ 仅由唯一群主 ~ownerAgentUUID~ 触发且为单实体提交、~Active~ 广播经有序幂等 ~DeliverMessage~ 意图投递并排除发信人）。
 
 *** CLI 退出码与 JSON 输出
 

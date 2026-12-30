@@ -71,7 +71,7 @@ Agent 与客户端只能提交领域操作（验证、重试、替代、依赖�
 
 新增只读 RPC ~node.graph~。Core 先解析授权 Session 或 Worktree 根再读取；指定 Node 时在该范围选择祖先链及下游子树。ACL 过滤后不返回私有端点或悬空边；若隐藏的中间主父阻断可见树，只保留从授权视图根可达的部分，不补假边。Worktree 视图按需取得临时服务资源，读取结束回收，持久图和 Session 绑定保持不变。节点与边稳定排序，读取不写状态、不推导边、不读终端屏幕。
 
-CLI 暴露归 Core 235；现有 ~torcho graph <change...>~ 保持 OpenSpec 任务图专用。Command 节点只投影调用者有权读取的执行事实；日志路径只随 command 结果返回，普通图投影不泄露私有命令正文或日志路径。
+CLI 暴露归 Core 235；~graph.list~ RPC 保持 OpenSpec 任务图专用（CLI ~torcho graph~ 已退役，运行时图经 ~torcho get --graph [<node>]~ 读取）。Command 节点只投影调用者有权读取的执行事实；日志路径只随 command 结果返回，普通图投影不泄露私有命令正文或日志路径。
 
 ** ~--cmd~ 命令 Node 执行模型（~api/orchestration/batch_dispatch.rs~、~launch.rs~、~api/run.rs~、~terminals.rs~、~runtime/holders.rs~）
 

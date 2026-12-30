@@ -27,7 +27,7 @@
 
 ** Fork 与 Compact 拆为两种独立命令（评论 e4313）
 
-- Fork 与 Compact 不共享一个操作枚举或一条命令。Fork 是 ~torcho delegate~ 的显式参数 ~--fork <source-handle-or-id>~（RPC ~run.delegate~ 的 ~fork~ 字段），复用同一套准入、独立 worktree、~write_scope~ 收窄与委派权衰减流程；传输通道是进程启动参数或 SDK 调用（Claude ~--resume <id> --fork-session~、Codex ~thread/fork~、Pi ~--fork <file>~、OpenCode ~POST /session/{id}/fork~、ACP ~session/fork~），结果是派生一个新 ~AgentRow~（~parent_agent_uuid~ 指向源）。
+- Fork 与 Compact 不共享一个操作枚举或一条命令。Fork 是 ~torcho dispatch~ 的显式参数 ~--fork <source-handle-or-id>~（RPC ~run.delegate~ 的 ~fork~ 字段），复用同一套准入、独立 worktree、~write_scope~ 收窄与委派权衰减流程；传输通道是进程启动参数或 SDK 调用（Claude ~--resume <id> --fork-session~、Codex ~thread/fork~、Pi ~--fork <file>~、OpenCode ~POST /session/{id}/fork~、ACP ~session/fork~），结果是派生一个新 ~AgentRow~（~parent_agent_uuid~ 指向源）。
 - Compact 不做成顶层命令：它是对已有运行中会话的原地操作而非派发新 Agent，用户与模型日常直接用既有 ~send "~/compact"~。它严格保留为供 ~handoff --mode compact~ 内部调用的私有 helper ~compact_control~（发 ~/compact~ 或 RPC、等待完成、提取摘要、~16_000 token / 64_000 byte~ 离线兜底），不挂载 RPC 方法或 CLI 子命令，不创建任何 Agent 或 worktree。
 - Handoff 的 Mode A 内部走 ~--fork~ 派发路径，Mode B 内部调用 ~compact_control~；Handoff 自身只负责阶段、审计与权限，不再定义第三种会话操作。
 
@@ -106,7 +106,7 @@
 - 复用仍须通过 ~check_worktree_exclusivity~ 的 ~SoleHolderMatched~ 分支与写冲突检查，任一失败则退回新建路径并记录原因。
 - 开关的收益（是否减少 token 花费）与代价（调度自由度下降）在实施阶段以 A/B 度量后再决定是否转为默认开启；本 Change 不承诺收益。
 
-** Fork 参数：~torcho delegate --fork <source-handle-or-id>~
+** Fork 参数：~torcho dispatch --fork <source-handle-or-id>~
 
 - ~DelegateParams~ 新增可选 ~fork~（源 Agent 的 handle 或 UUID）与 ~fork_through~（源最后一个已结算 turn 的切点，缺省为源当前 tip）。给出时派发流程不变：两键委派检查、~task.files ⊆ agent.write_scope~、写冲突、Worktree 独占、独立 worktree 新建、~write_scope~ 收窄与委派权衰减全部沿用；新增的只有启动参数由 fork 适配器生成、新 Agent 的 ~parent_agent_uuid~ 指向源、~session~ 复制源的 ~SessionRef~。
 - 传输通道是进程启动参数或 SDK 调用：适配层按 agent 种类把 fork 意图变换为启动参数，每个 agent 一个纯函数。Claude 为 ~--resume <id> --fork-session~（或 SDK 等价的 ~resume + resumeSessionAt + forkSession~），Codex 为 ~thread/fork~（带 ~lastTurnId~），Pi 为 ~--fork <sessionFile>~，OpenCode 为 ~POST /session/{id}/fork~，ACP 为 ~session/fork~，未广告时失败关闭。
@@ -118,7 +118,7 @@
 
 ** Compact 私有 helper：~compact_control~
 
-- 不新增顶层 ~torcho compact~ 命令或 ~session.compact~ RPC；用户与模型日常直接用既有 ~torcho send <terminal> "/compact"~。
+- 不新增顶层 ~torcho compact~ 命令或 ~session.compact~ RPC；用户与模型日常直接用既有 ~torcho child send <child-handle> "/compact"~。
 - ~compact_control~ 只被 ~handoff --mode compact~ 调用：入参为源 Agent、源 Run 与可选 ~budget_tokens~（缺省 ~16_000~，上限 ~64_000 byte~）；出参为 ~native~、~fallback_summary~ 或 ~unavailable~，以及摘要文本（仅 ~fallback_summary~）。
 - 传输通道是对运行中会话终端发送控制消息：通过 ~run.send~ 的既有 PTY 通道向源 Agent 终端粘贴 ~~/compact~ 并回车，以 OSC 7501 的 ~working → idle~ 判定压缩完成并提取摘要；不创建 Agent 或 worktree。
 - 仅当 agent 种类广告 compact 时发送；未广告的 agent 直接进入离线兜底。

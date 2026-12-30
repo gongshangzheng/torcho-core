@@ -33,7 +33,7 @@
 
 *** 1. 统一入口与命名
 
-固定 CLI 为 ~torcho conversation search~ 与 ~torcho conversation show~；固定 RPC 为 ~orchestration.conversation.search~ 与 ~orchestration.conversation.show~。这两个 RPC 都是只读方法，不调用任何写入路径。
+固定 RPC 为 ~orchestration.conversation.search~ 与 ~orchestration.conversation.show~；Group Board 检索 CLI 已迁至 ~torcho group search <group-handle>~，顶层 ~torcho conversation~ 已在 ~88a0281a~ 移除。这两个 RPC 都是只读方法，不调用任何写入路径。
 
 ~search~ 请求至少包含：
 
@@ -148,7 +148,7 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 - 角色、作者/成员、时间、kind、短摘要和匹配片段。
 - 用于 ~show~ 读取完整上下文的定位句柄或参数，不默认返回完整正文。
 
-~show~ 使用 ~orchestration.conversation.show~ / ~torcho conversation show~ 按定位读取完整正文和可选上下文窗口。group 读取来自同一 ~swarm.json~ 权威消息；Codex 读取来自 ~thread/items/read~ 的完整 item。上下文若跨越多个 turn 或 group 消息，按同一 scope 的过滤与权限规则读取，不能从其他目标补齐；被截断的上下文明示、不静默省略。两者都不得把搜索结果中的摘要当作完整内容，也不得从压缩摘要补全。
+~show~ 使用 ~orchestration.conversation.show~ RPC（无顶层 ~torcho conversation show~ 命令）按定位读取完整正文和可选上下文窗口。group 读取来自同一 ~swarm.json~ 权威消息；Codex 读取来自 ~thread/items/read~ 的完整 item。上下文若跨越多个 turn 或 group 消息，按同一 scope 的过滤与权限规则读取，不能从其他目标补齐；被截断的上下文明示、不静默省略。两者都不得把搜索结果中的摘要当作完整内容，也不得从压缩摘要补全。
 
 *** 8. 权限与脱敏
 

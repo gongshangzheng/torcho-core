@@ -75,7 +75,7 @@ layout or a workspace to return to, it does not belong here.
 Every worktree has one responsible owner: the coordinator or session owner that
 dispatched it, never the worker. A worker ends by reporting its branch, commit,
 changed files, report location, and unfinished items; it never removes its own
-worktree. `torcho reap`, `torcho close`, and the `when_done` reclaim policy
+worktree. `torcho run cancel`, `torcho run settle`, and the `when_done` reclaim policy
 settle run records only and never delete a physical worktree or branch.
 
 Remove a worktree only after the branch is merged into the target (or an

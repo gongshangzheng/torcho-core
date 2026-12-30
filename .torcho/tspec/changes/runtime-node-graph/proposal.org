@@ -19,7 +19,7 @@ torcho 的 Node 状态机已经持久化状态、attempt、等待与验收，但
 - 守护进程在创建 Node 时自动建立 ~spawned~ 因果树边：从认证调用者上下文解析创建它的上游 Node，并以 ~spawned~ 边连接上游与新建 Node。每个由上游 Node 衍生的 Node 恰有一条入向 ~spawned~ 边；顶层入口创建树根；上游缺失且不属于顶层入口、或解析出多个上游时失败关闭，不创建孤立节点，不断链，不重挂父节点。
 - 闭合的类型化边集合表达运行时事实：~spawned~、~verifies~、~retry_of~、~supersedes~、~depends_on~、~handed_off_to~。每种边只有一条守护进程侧推导规则：~verifies~ 由验证 Node 对目标的验证关系产生，~retry_of~ 与 ~supersedes~ 由显式重试或替代操作产生，~depends_on~ 由已解析的依赖声明产生，~handed_off_to~ 由已提交的 handoff 及其接管 successor 产生。
 - Agent 与客户端不能提交边类型、边端点或任意图写入；请求只携带领域操作及其标识符，由守护进程解析端点、校验前置条件并决定唯一合法边类型。未知边类型、无法映射到规则的请求或试图由 Agent 猜测的边一律拒绝，不新增未声明类型。
-- 运行时图通过只读接口 ~node.graph~ 呈现，返回授权范围内一致的节点与边快照；现有 ~torcho graph~ 仍只表示 OpenSpec 任务图。图输出包含获准读取的节点元数据和 command 结果，CLI 暴露归 235 Core。
+- 运行时图通过只读接口 ~node.graph~ 呈现，返回授权范围内一致的节点与边快照；~graph.list~ RPC 仍只表示 OpenSpec 任务图（CLI ~torcho graph~ 已退役，运行时图经 ~torcho get --graph [<node>]~ 读取）。图输出包含获准读取的节点元数据和 command 结果，CLI 暴露归 235 Core。
 
 ** Node 轻量字段与确定性兜底
 
@@ -35,7 +35,7 @@ torcho 的 Node 状态机已经持久化状态、attempt、等待与验收，但
 
 * Non-Goals
 
-- 不新增或修改既有 Node 状态名与状态机事件集合，不改变 OpenSpec 任务图、~torcho graph~ 的语义或已有验收流程的判定规则。
+- 不新增或修改既有 Node 状态名与状态机事件集合，不改变 OpenSpec 任务图（~graph.list~ RPC）的语义或已有验收流程的判定规则。
 - 不允许 Agent、客户端或脚本直接写入类型化边或自选 ~node_kind~、边类型；不提供根据文本、标题、摘要或日志推断边或退出事实的路径。
 - 不支持旧 ~core-state.json~ 的隐式迁移、缺字段默认补齐、兼容别名或静默回退；新字段与图记录缺失时按不合法输入失败关闭。
 - 不把命令转发到远程机器，不引入新的远程执行协议；命令复用现有本地终端与 holder 观测路径。
