@@ -376,6 +376,8 @@ impl CoreStore {
                             env_keys: prev_result.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
                         },
                     );
+                } else if node.attempt > 0 && attempt == Some(0) {
+                    recorded_attempt = Some(node.attempt);
                 }
             }
             BatchItemState::Started => {

@@ -229,6 +229,8 @@ pub fn observe_terminal_finish_with_secrets(
             ("succeeded", "succeeded", None)
         } else if reason == "exited" && terminal.exit_code.is_some() {
             ("failed", "failed", Some("nonzero_exit".to_string()))
+        } else if reason == "exited" && let Some(signal) = terminal.signal {
+            ("failed", "failed", Some(format!("signal_{signal}")))
         } else {
             ("failed", "failed", Some("terminal_lost".to_string()))
         };
@@ -252,6 +254,22 @@ pub fn observe_terminal_finish_with_secrets(
                 env_keys: existing.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
             },
         );
+        // A fast command can finish naturally before tx_batch_launch_finish activates
+        // the Ready node; activate first so DeterministicCompleted/Fail stay on the
+        // state machine and record attempt=1.
+        if node.state == NodeState::Ready && result_outcome != "cancelled" {
+            let _ = st.orchestration.core.tx_node_event(
+                &node_uuid,
+                NodeEvent::Activate,
+                &NodeTransitionContext {
+                    queue_head_matches: true,
+                    queue_entry_token_matches: true,
+                    agent_ready_or_idle: true,
+                    queue_membership_count: 1,
+                    ..Default::default()
+                },
+            );
+        }
         let applied = match result_outcome {
             "succeeded" => {
                 let receipt = format!("exit_code=0 duration_ms={duration_ms}");
@@ -533,5 +551,33 @@ mod tests {
         assert!(tail.chars().count() <= CMD_TAIL_MAX_COLS, "{tail}");
         assert!(!tail.contains("sk-1234567890abcdefghijkl"), "secret leaked: {tail}");
         assert!(tail.contains("[REDACTED") || tail.contains("[redacted]"), "{tail}");
+    }
+
+    #[test]
+    fn stream_tail_redacts_longest_secret_first_and_truncates_on_utf8_boundary() {
+        let text = format!("{}prefix secret-val-long secret-val", "é".repeat(40));
+        let (summary, truncated) = bounded_redacted_stream_tail(&text, 48, &["secret-val", "secret-val-long"]);
+        assert!(truncated, "{summary}");
+        assert!(summary.starts_with(TRUNCATED_MARKER), "{summary}");
+        assert!(summary.len() <= 48, "len={}", summary.len());
+        assert!(!summary.contains("secret-val"), "secret leaked: {summary}");
+        assert!(summary.contains("[redacted]"), "{summary}");
+
+        let dir = crate::test_tmp().join(format!("hc-stream-tail-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = dir.join("empty.log");
+        std::fs::write(&empty, b"").unwrap();
+        assert_eq!(read_stream_tail(&empty, 64, &[]), None);
+
+        let large = dir.join("large.log");
+        let payload = format!("{}\nEND secret-token-value\n", "a".repeat(CMD_LOG_READ_WINDOW + 128));
+        std::fs::write(&large, payload.as_bytes()).unwrap();
+        let (file_summary, file_truncated) =
+            read_stream_tail(&large, 64, &["secret-token-value"]).expect("non-empty tail");
+        assert!(file_truncated, "{file_summary}");
+        assert!(file_summary.starts_with(TRUNCATED_MARKER), "{file_summary}");
+        assert!(!file_summary.contains("secret-token-value"), "secret leaked: {file_summary}");
+        assert!(file_summary.contains("END [redacted]"), "{file_summary}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
