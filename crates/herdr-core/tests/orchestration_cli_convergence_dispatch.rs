@@ -216,7 +216,7 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         "{}",
         String::from_utf8_lossy(&blocked.stderr)
     );
-    s.json(&["kill", &terminal]);
+    s.json(&["kill", "--force", &terminal]);
     wait_until("cmd cancel settles", 20, || {
         let out = torcho(&s, &["--json", "get", &cancel_run]);
         out.status.success()
