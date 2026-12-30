@@ -10,16 +10,16 @@
 
 ~torcho read~ 读取终端尾部输出；~fallback_summary~ 从 run 的 rounds、report 和 evidence 生成有界摘要并去除 reasoning；~trim_history~ 与 ~trim_rounds~ 会裁剪运行记录。这些数据只服务执行上下文或显示，不能把它们的副本当作完整对话的权威来源。
 
-* Goals / Non-Goals
+** Goals / Non-Goals
 
-** Goals
+*** Goals
 
 - 提供一个只读、显式作用域、稳定分页的统一检索入口和按定位读取完整上下文的入口，覆盖 group 与首版支持的 Codex subagent。
 - 让检索权限不高于现有读取者，保留 group 的 ~joined_seq~、~historical_read_denied~ 语义，并让查询不能泄露无权目标的正文、元数据、匹配数或存在性。
 - 把索引限定为可重建派生数据；压缩、run 裁剪和摘要重写不能改变同一原始消息的检索结果。
 - 明确普通 dispatch 的会话引用缺口，以及支持矩阵中已验证和未验证 provider 的边界。
 
-** Non-Goals
+*** Non-Goals
 
 - 不实现需求讨论、Plan Mode、讨论摘要、讨论状态机或 Pre-Change Discussion 实体。
 - 不修改 ~session_ops~、compact、handoff 或 run 的裁剪、摘要和生命周期逻辑。
@@ -27,9 +27,11 @@
 - 不引入向量、语义或远程搜索依赖；首版只使用本地词法检索、现有依赖和 Codex 原生协议。
 - 不改变既有读取接口的权限规则、成员水位与消息协议；本变更唯一涉及的 swarm 写入约束是强制每个 ~BoardRecord~ 写入先经 ~GroupRow.board_id~ 归属校验，消息格式、唤醒投递与成员状态语义保持不变。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** 1. 统一入口与命名
+** Decisions
+
+*** 1. 统一入口与命名
 
 固定 CLI 为 ~torcho conversation search~ 与 ~torcho conversation show~；固定 RPC 为 ~orchestration.conversation.search~ 与 ~orchestration.conversation.show~。这两个 RPC 都是只读方法，不调用任何写入路径。
 
@@ -46,7 +48,7 @@
 
 ~show~ 请求至少包含 ~scope~、~target~ 和来自 ~search~ 的稳定消息定位句柄；默认返回该消息正文，~before~ 与 ~after~ 默认为 0、上限各 50，~full=true~ 只取消本地摘要截断并读取该定位的完整正文，不绕过权限或来源校验。~show~ 只接受已解析的唯一目标与稳定定位，不接受模糊名称或重新按关键词寻找目标。完整正文和上下文由权威来源读取，不使用搜索摘要补全；每条上下文仍带定位，超出窗口时返回明确的分页边界。
 
-** 2. group scope 的权威定位与权限
+*** 2. group scope 的权威定位与权限
 
 group 只读查询直接读取已加载的 ~swarm.json~ 权威消息，不建立第二份 group 历史。搜索不扫描不相关的群，不返回其他群的消息数量或存在性。
 
@@ -80,7 +82,7 @@ group 只读查询直接读取已加载的 ~swarm.json~ 权威消息，不建立
 - ~Archived~ 状态保留可读历史，但不允许搜索触发写入。~Waiting~ 状态的消息仍可检索，检索不唤醒成员。
 - board 文件缺失时按现有加载语义视为空记录；文件损坏时按现有 load error / ~unavailable~ 返回，不覆盖损坏文件；并发写入以有序 writer 已提交版本为快照，搜索不读取未提交的 pending 状态。
 
-** 3. subagent scope 的 provider 原生读取
+*** 3. subagent scope 的 provider 原生读取
 
 subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存可验证的定位和权限边界，不复制完整对话正文作为第二权威源。每次查询通过 provider 适配器完成：
 
@@ -91,7 +93,7 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 
 如果会话引用缺失、provider 未获支持、协议版本无法验证或目标已经删除，返回显式 ~unresolved~、~unsupported~、~unavailable~ 或 ~not_found~，不得回退到终端屏幕、compact、~fallback_summary~、run history 或路径猜测。~SessionRef~ 继续承载可验证定位；不新增保存完整对话正文的实体。
 
-** 4. Provider 支持矩阵与首版边界
+*** 4. Provider 支持矩阵与首版边界
 
 调查证据如下：
 
@@ -109,7 +111,7 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 | Pi | ~SessionRef~ 指向会话文件路径，fork 使用 ~--fork~ | 未验证 | ~unsupported~ |
 | OpenCode / ACP | 协议型 fork 与部分通用接口 | 未验证 | ~unsupported~ |
 
-** 5. 普通 dispatch 的会话引用补齐
+*** 5. 普通 dispatch 的会话引用补齐
 
 当前普通 dispatch、普通 batch 与部分 handles 路径写入 ~session: None~，这会让新派发的 subagent 在检索时无法定位。Codex 普通 dispatch 和恢复统一使用以下绑定流程，不增加新的讨论实体或状态机：
 
@@ -123,7 +125,7 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 
 ~SessionRef~ 不新增存储全文或摘要的字段；现有字段继续保存定位与验证元数据。若实现需要缓存 provider 能力版本，只能写入可重建的索引，不写入权威会话记录。
 
-** 6. 索引是可重建派生数据
+*** 6. 索引是可重建派生数据
 
 索引可以保存归一化词法、消息定位、时间、角色、来源、来源版本与有界摘要材料；它不能成为消息正文的永久权威副本，也不能作为 ~show~ 的正文来源。索引条目必须能追溯到权威记录，并携带 provider 的 ~Thread.id~、协议/server capabilities、~historyMode~、可用的 ~itemsRevision~ 或 group 的具体文件快照/有序 writer 版本。
 
@@ -133,7 +135,7 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 
 对 group，索引记录读取时的有序 writer 提交版本或稳定文件快照摘要；查询返回前若有序 writer 已提交新版本，当前查询仍只返回其已验证快照，下一次查询观察新版本。缺失或损坏的索引按派生数据重建，不能只凭索引匹配就返回正文。
 
-** 7. 排序、游标与上下文读取
+*** 7. 排序、游标与上下文读取
 
 结果默认按来源时间降序与来源内稳定定位排序；时间相同使用来源内稳定序号或 provider item ID 排序，保证同一快照下分页无重复、无遗漏。允许显式升序但不改变过滤条件。~cursor~ 是不透明引用，绑定作用域、目标、过滤条件、排序、页大小、来源版本或快照摘要、已认证调用者身份以及建立页时的有效授权状态和权限修订；游标不携带新的权限，也不能替代权限检查。跨参数、跨目标、跨版本或跨调用者使用游标返回 ~invalid_params~、~stale_cursor~ 或与无权目标一致的拒绝，不静默跳过、重排或返回数据。
 
@@ -148,13 +150,13 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 
 ~show~ 使用 ~orchestration.conversation.show~ / ~torcho conversation show~ 按定位读取完整正文和可选上下文窗口。group 读取来自同一 ~swarm.json~ 权威消息；Codex 读取来自 ~thread/items/read~ 的完整 item。上下文若跨越多个 turn 或 group 消息，按同一 scope 的过滤与权限规则读取，不能从其他目标补齐；被截断的上下文明示、不静默省略。两者都不得把搜索结果中的摘要当作完整内容，也不得从压缩摘要补全。
 
-** 8. 权限与脱敏
+*** 8. 权限与脱敏
 
 统一出口先按调用者原有的 group 与 run/agent 读取权限过滤，再生成摘要、匹配片段、游标与统计；翻页时重复同一判定，不能把上一页的授权结果当作当前授权。不得因为搜索接口是只读的就放宽访问控制；搜索结果不能跨无权目标泄露正文、元数据、匹配计数或存在性。~run.read~ 的本地终端权限不替代对话读取权限，对话权限以现有 group 成员/历史水位授权和 run/agent 所有权/能力凭证为边界；无权目标在权限判定阶段即按现有 ~permission_denied~、~role_denied~、~not_found~ 或空结果中的一致形状拒绝。授权撤销、过期或收窄后，旧游标不得返回对应条目或计数；跨调用者使用时也不得复用原调用者的身份、摘要或计数。实现必须先完成权限判定再读取 provider 或 group 数据，禁止通过错误差异、响应耗时、摘要字段或 ~has_more~ 推断目标存在性；无法确定调用者可见性时 fail closed。
 
 脱敏沿用来源记录边界：不新增 reasoning、内部工具输出或隐藏审批数据的检索资格；Codex 适配器只暴露协议定义为可见 user/assistant 消息的内容，并沿用当前读取策略。目标在权限过滤后统一返回调用者原本可用的 ~permission_denied~、~role_denied~ 或与不存在目标相同的 ~not_found~；无权目标与不存在目标在字段形状、计数和延迟上不可区分，不能凭错误或响应差异推断存在性。
 
-** 9. 生命周期、损坏与并发
+*** 9. 生命周期、损坏与并发
 
 本变更不发明新的状态机。以下只是对既有存储状态的只读观察与响应：
 
@@ -164,11 +166,13 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 - 检索与 provider 写入或压缩并行时，读取快照、~itemsRevision~ 或来源版本保持单次查询一致；不能把半写记录、正在生成的摘要或半条消息拼进结果。
 - 压缩期间和压缩完成后，原始消息定位仍可读时，查询返回同一消息 ID、同一来源和同一正文摘要；原始记录不再可读时，查询明确报告缺失，不回退到压缩摘要。
 
-* Owner decisions
+* Approach
+
+** Owner decisions
 
 以下两项已由调度裁定并记录（2026-12-28），并由主人于 2026-12-30 最终确认：D1 采用方案 A 且不提供旧记录迁移层，D2 采用方案 A 且不保留隐式建板；只有 ~group.create~ 创建 Board，与当前 master 一致。实现按“拒绝而非猜测”的保守路径执行，不自动迁移、不保留猜测性兼容读取。
 
-** D1. 无 ~board_id~ 的旧 GroupRow 与无对应 Group 的旧 BoardRecord 如何处理
+*** D1. 无 ~board_id~ 的旧 GroupRow 与无对应 Group 的旧 BoardRecord 如何处理
 
 - 现状：~core-state.json~ 中的 ~GroupRow~ 当前没有 ~board_id~（~core_sm/mod.rs:661-675~），~swarm.json~ 中的 ~BoardRecord~ 与 Group 没有存储关联（~swarm.rs:144-163~），且 ~swarm.join~ / ~swarm.post~ 可独立建板（~swarm.rs:245-249~、~342-346~）。
 - 方案 A（建议，保守）：不自动迁移；旧 ~GroupRow~ 缺失 ~board_id~ 时按 ~unresolved~ 拒绝检索与写入，孤立 Board 按 ~invalid_binding~ 拒绝。影响：旧数据不可检索，但不会产生错误归属或内容泄露。原建议中的离线迁移工具已由主人于 2026-12-30 确认不提供。
@@ -176,7 +180,7 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 - 方案 C（自动迁移）：启动时写回 ~board_id~。风险：需要跨文件事务与失败回滚，且无法判定孤立 Board 归属；建议只在独立变更中评估。
 - 已裁定：采用方案 A。不自动迁移、不猜测关联；旧 ~GroupRow~ 缺失 ~board_id~ 与孤立 ~BoardRecord~ 均按 ~unresolved~ / ~invalid_binding~ 拒绝。主人于 2026-12-30 确认不提供旧记录迁移层，也不再以独立变更规划离线迁移工具；本变更不覆盖迁移。
 
-** D2. 是否移除 ~swarm.join~ / ~swarm.post~ 对未知 Board 的隐式建板行为
+*** D2. 是否移除 ~swarm.join~ / ~swarm.post~ 对未知 Board 的隐式建板行为
 
 - 现状：~swarm_join~ 在 ~board_id~ 不存在且传入 ~owner_agent_uuid~ 或 ~title~ 时调用 ~Table::create_group~ 建板（~api/orchestration/swarm.rs:243-253~、~api/types/orchestration.rs:1183-1203~）；~Table::join~ 与 ~Table::post~ 对未知 ~board_id~ 亦 ~or_insert_with~（~swarm.rs:245-249~、~342-346~）。~crates/herdr-core/src/skill/swarm.md~ 的示例即用 ~torcho group join team ... --owner-agent-uuid owner-1 --title 'Team board'~ 一次完成建板与加入。
 - 鉴权事实：~swarm.join~ 的 ~gate()~ 使用 ~Operation::SwarmJoin~（~api/orchestration/swarm.rs:230-238~），而 ~Operation::SwarmJoin~ 不在 ~holding_role()~ 的任何白名单分支中（~orchestration/roles.rs:216-224~），因此该操作实际要求 ~coordinator.token~ 或匹配授权（~roles.rs:391-395~ 的 ~decide~ 逻辑），并不对普通 Worker 开放；只有 ~swarm.post~ 与 ~swarm.wait~ 对 Worker 开放（~roles.rs:221~）。也就是说，当前“未知 board 顺带建板”在 ~swarm.join~ 与 ~swarm.post~ 上的授权落差不同：~swarm.join~ 已经需要协调者凭证，而 ~swarm.post~ 允许 Worker 触发 ~or_insert_with~（~swarm.rs:342-346~），这是最需要封堵的越权面。
@@ -185,23 +189,25 @@ subagent 检索的权威记录由 provider 原生会话提供。Torcho 只保存
 - 先查既有调用者：实现前须扫描仓库内对 ~swarm.join~ 携带 ~owner_agent_uuid~/~title~/~description~ 的调用与文档示例，列成迁移清单；本轮只做文档，未改任何调用方。
 - 已裁定：采用方案 A。移除 ~swarm.join~ 与 ~swarm.post~ 的隐式建板，未知 board 一律拒绝；建板只能经 ~group.create~。主人于 2026-12-30 确认不保留任何隐式建板，只有 ~group.create~ 创建 Board，与当前 master 一致。同步更新 ~crates/herdr-core/src/skill/swarm.md~、~crates/herdr-core/src/skill/supervision.md~ 与相关测试作为该变更的一部分。
 
-* Risks / Trade-offs
-
-- Codex 自动压缩后原始 item 的保留策略必须由真实 fixture 验证；如果 provider 在压缩后省略原始 item，适配器只能报告缺失或不可用，不能把压缩摘要当作原始记录。这是对支持边界的明确限制，不以 UI 屏幕内容补齐。
-- 普通 dispatch 需要接入 Codex app-server 线程启动、恢复和 TUI 关联；若无法证明终端连接的是同一线程，派发失败而不是写入伪造引用。
-- Codex rollout JSONL 中消息 ID 不完整，因此首版拒绝把 JSONL 解析为公共消息格式；这降低通用性，但避免制造不稳定定位。
-- 索引一致性涉及来源版本与压缩并行，必须用真实 fixture 做压缩前后与并发验证，不能只用纯函数测试证明完整。
-
-* Migration Plan
+** Migration Plan
 
 1. 本提交只写入新 change 目录，运行 =TSPEC_DIR=.torcho/tspec= ~tspec change validate torcho-conversation-search --strict --full --json~。
 2. 实现阶段按 tasks 的 Codex 适配、普通 dispatch 会话绑定、group 权限、索引重建、精简输出和隔离端到端验证分波次完成。
 3. 实现前用真实 group 消息、真实 Codex app-server 会话样例和压缩前后 fixture 验证支持矩阵；未满足的 provider 保持 ~unsupported~，不扩大首版承诺。
 4. 后续如需扩展到新 provider，应新增经过验证的适配器与 fixture，不复用终端屏幕、compact 或 fallback 摘要作为替代来源。
 
-* Verification Conditions
+** Verification Conditions
 
 - Codex 压缩 fixture 必须记录压缩前后的完整 ~ThreadItem~ 定位、turn 状态和内容；同一原始 item 的结果一致，缺失时失败关闭。
 - dispatch fixture 必须证明 ~thread/start~ 或 ~thread/resume~ 的 ~Thread.id~ 与后续终端 ~--remote~ 连接的是同一线程，并在关联失败时不写入 ~SessionRef~。
 - group fixture 必须证明 core 创建 Group 时强制生成唯一从属 Board、普通 join/成员不能创建或改绑 Board、Group/Board 缺失或冲突拒绝、成员 ~joined_seq~ 与历史授权边界。
 - CLI/RPC fixture 必须证明默认摘要上限、~show~ 的 ~before~ / ~after~ / ~full~ 行为、稳定游标、跨身份/跨目标/跨版本拒绝、授权撤销后的无条目无计数、索引重建与 unsupported 错误。
+
+* Risks & Boundaries
+
+** Risks / Trade-offs
+
+- Codex 自动压缩后原始 item 的保留策略必须由真实 fixture 验证；如果 provider 在压缩后省略原始 item，适配器只能报告缺失或不可用，不能把压缩摘要当作原始记录。这是对支持边界的明确限制，不以 UI 屏幕内容补齐。
+- 普通 dispatch 需要接入 Codex app-server 线程启动、恢复和 TUI 关联；若无法证明终端连接的是同一线程，派发失败而不是写入伪造引用。
+- Codex rollout JSONL 中消息 ID 不完整，因此首版拒绝把 JSONL 解析为公共消息格式；这降低通用性，但避免制造不稳定定位。
+- 索引一致性涉及来源版本与压缩并行，必须用真实 fixture 做压缩前后与并发验证，不能只用纯函数测试证明完整。

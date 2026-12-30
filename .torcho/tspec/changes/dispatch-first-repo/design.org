@@ -12,9 +12,11 @@
 因此首次派发被迫额外调用 ~workspace.create~。本次把读取与登记统一到同一
 纯内存入口。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** 静态校验与登记时机
+** Decisions
+
+*** 静态校验与登记时机
 
 批量派发的静态门禁先按每个条目的最终启动配置（含批次默认值）检查角色授权与
 必需 ~program~，再对每条 ~batch.dispatch~ 请求检查 checkout 是否为 bare。
@@ -31,7 +33,7 @@ linked 工作树，以及同一请求中的 new 与 fork 混合目标都走同�
 把登记放在批次准入之前，使同一请求的首次与重放看到同一 ~repo_id~。重复
 请求仍按 ~(core_id, store_id, request_id)~ 返回原批次，不会创建第二个工作区。
 
-** 失败清理
+*** 失败清理
 
 登记通过静态校验之后发生的下游失败，与登记前拒绝分开处理。工作区准备、
 写域准入、资源采样或启动失败均属于登记后的下游失败。批次在提交前失败时，
@@ -40,7 +42,7 @@ linked 工作树，以及同一请求中的 new 与 fork 混合目标都走同�
 恰好保留一条，后续重试按 common directory 复用。启动门禁在登记前返回，
 因此不属于登记后的下游失败，也不产生登记。
 
-** 路径与作用域
+*** 路径与作用域
 
 新建目标的工作区路径仍由 ~workspace_path~ 生成，只包含一个仓库 slot 目录段；
 本变更不改写既有工作区记录，不放开 worktree root 之外的路径，也不改变角色
@@ -56,13 +58,22 @@ common directory 的父目录名或 common directory 末段名计算，名称冲
 ~torcho workspace ls~，手工登记入口为 ~torcho workspace create~；两者的
 仓库记录来自同一张表。
 
-** 不扩大的入口
+*** 不扩大的入口
 
 单条 ~run.delegate~ 的 direct 模式与批量派发的显式工作树目标继续要求仓库
 已登记。direct 的合同场景“未登记返回 ~repo_not_registered~”保持有效。本次
 只消除“普通 dispatch 新建工作区”对额外手工登记的依赖。
 
-* Risks / Trade-offs
+* Approach
+
+** Migration Plan
+
+不迁移旧记录。已登记的仓库与工作区按原路径继续使用；首次登记只新增记录。
+隔离测试只使用 scratch 仓库、临时 XDG 目录与独立 ~HC_SESSION~。
+
+* Risks & Boundaries
+
+** Risks / Trade-offs
 
 失败清理只回滚本次创建、尚未提交的工作区。登记记录不参与失败删除，避免
 在并发请求下误删另一个请求正在使用的仓库身份；重试依赖 common directory
@@ -73,11 +84,6 @@ common directory 的父目录名或 common directory 末段名计算，名称冲
 ~workspace.create~ 在创建工作区失败后的处理边界一致；本次通过提交前失败
 清理覆盖可观测的普通错误，后续请求复用登记，崩溃恢复仍由既有启动对账负责。
 
-* Migration Plan
-
-不迁移旧记录。已登记的仓库与工作区按原路径继续使用；首次登记只新增记录。
-隔离测试只使用 scratch 仓库、临时 XDG 目录与独立 ~HC_SESSION~。
-
-* Open Questions
+** Open Questions
 
 无。

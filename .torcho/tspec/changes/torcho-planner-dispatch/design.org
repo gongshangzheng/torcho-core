@@ -12,7 +12,7 @@
 token；降权的 profile 失去 ~delegate~；工作项 97 的 swarm 权限与工作项 99 的
 ~run.send~ 保持不变。实现阶段不得修改这两个未合入变更的操作或测试。
 
-* Goals / Non-Goals
+** Goals / Non-Goals
 
 目标是让 ~Operation::Delegate~ 由 ~planner~ 持有，使 ~planner~ 与 ~architect~ 的
 记录权限档位真正作用于 RPC 网关，并为所有需要角色判定的请求提供绑定到运行与租约
@@ -24,9 +24,11 @@ token；降权的 profile 失去 ~delegate~；工作项 97 的 swarm 权限与�
 不引入 OS 级隔离；不在 ~torcho role~ 输出中新增结构化字段；不修改生产 core、
 已安装 skill、用户 profile 或其他项目。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** 操作表与权限提示
+** Decisions
+
+*** 操作表与权限提示
 
 在 ~crates/herdr-core/src/orchestration/roles.rs~ 保持四级档位与按秩级比较的
 ~Operation::holds~，只把 ~Operation::Delegate~ 的持有人显式改为 ~Role::Planner~。
@@ -37,7 +39,7 @@ token；降权的 profile 失去 ~delegate~；工作项 97 的 swarm 权限与�
 ~coordinator~ 时保留协调者能力提示。~cli/role.rs~ 继续直接调用同一 ~holds~ 与
 ~Operation::ALL~，因此 ~torcho role~ 与 RPC 判定不再分叉。
 
-** 运行能力证明与网关解析
+*** 运行能力证明与网关解析
 
 在需要角色判定的请求参数上新增隐藏字段 ~run_capability~ 与 ~run_generation~，
 不增加公开 CLI 参数。受影响的参数类型为 ~WorkspaceCreateParams~、
@@ -67,7 +69,7 @@ clear_barrier、run.delegate/kill/reap/close/resume/decide/recover。先复核
 architect 运行在网关失去 ~delegate~；生命周期默认仍取工作角色，不因权限降权改变。
 ~caller~ 地址只用于绑定检查与父终端归因，单独声明永不授予角色。
 
-** 子运行派发边界
+*** 子运行派发边界
 
 ~crates/herdr-core/src/api/orchestration/delegate.rs~ 在通过 ~gate~ 后保留调用者
 有效权限，并在 ~--workspace~ 存在且调用者不是 ~coordinator~ 时于任何写入前返回
@@ -82,7 +84,7 @@ architect 运行在网关失去 ~delegate~；生命周期默认仍取工作角�
 允许的子运行沿用现有独立 worktree、分支、写租约、能力令牌、~parent_terminal~
 与生命周期清理路径。
 
-** CLI 运行上下文隔离
+*** CLI 运行上下文隔离
 
 ~crates/herdr-core/src/cli/orch.rs~ 的 ~with_caller~ 识别运行终端上下文：环境
 存在 ~TORCHO_RUN_ID~ 或非空 ~TORCHO_LEASE_TOKEN~ 即视为运行内。运行内请求：
@@ -98,7 +100,7 @@ architect 运行在网关失去 ~delegate~；生命周期默认仍取工作角�
 0700 目录中 0600 的 ~coordinator.token~ 文件；同用户进程主动读取该文件仍属于
 已声明的信任边界，不伪称为沙箱。
 
-** 交付文件与验证分工
+*** 交付文件与验证分工
 
 实现文件包括 ~roles.rs~、~api/orchestration/mod.rs~、~api/orchestration/delegate.rs~、
 ~api/orchestration/{workspace,lease,run}.rs~、~api/types/orchestration.rs~、
@@ -115,16 +117,9 @@ architect 运行在网关失去 ~delegate~；生命周期默认仍取工作角�
 帮助说明。允许的静态检查包括 ~rustfmt --check~、~tspec validate --strict~、
 ~git diff --check~ 与文本断言；完整 Cargo 套件留待获批共享窗口执行。
 
-* Risks / Trade-offs
+* Approach
 
-运行能力字段出现在 OpenRPC 参数中但不在 CLI 帮助中，与现有 ~coordinator_token~、
-~caller~ 隐藏字段一致；在允许的窗口重新生成 schema 可核验字段名、排序与描述。
-复用租约能力令牌不新增持久化秘密，但令牌在租约释放后立即失效，因此角色身份与
-租约生命周期绑定。运行内 CLI 不自动读取 coordinator token 并不阻止同用户进程主动
-读取 0600 文件；该边界保持显式记录。协调者仍可使用 ~--workspace~ 与全部管理操作，
-planner 子运行树深度最多两层，避免递归派发。
-
-* Migration Plan
+** Migration Plan
 
 不迁移既有 ~Run~、租约或工作区记录；旧记录缺少新请求字段时按原身份解析规则处理。
 工作项 97 与 99 的未合入操作/测试不在本分支改动。合并顺序为：先合入工作项 97
@@ -136,7 +131,18 @@ planner 子运行树深度最多两层，避免递归派发。
 真实 core/PTY 集成测试、Schema 重新生成与文档/skill 契约测试；安装与生产 core
 重启不在本阶段执行。
 
-* Open Questions
+* Risks & Boundaries
+
+** Risks / Trade-offs
+
+运行能力字段出现在 OpenRPC 参数中但不在 CLI 帮助中，与现有 ~coordinator_token~、
+~caller~ 隐藏字段一致；在允许的窗口重新生成 schema 可核验字段名、排序与描述。
+复用租约能力令牌不新增持久化秘密，但令牌在租约释放后立即失效，因此角色身份与
+租约生命周期绑定。运行内 CLI 不自动读取 coordinator token 并不阻止同用户进程主动
+读取 0600 文件；该边界保持显式记录。协调者仍可使用 ~--workspace~ 与全部管理操作，
+planner 子运行树深度最多两层，避免递归派发。
+
+** Open Questions
 
 没有阻塞实现的设计问题。是否需要独立的 OS 级凭据域以阻止同用户进程读取 0600
 coordinator token，留待单独的安全边界提案；~torcho role~ 是否输出结构化“可派发

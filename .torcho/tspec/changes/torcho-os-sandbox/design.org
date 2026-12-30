@@ -7,16 +7,16 @@
 2. ~torcho-core~ 的 ~holder~ 负责启动受管 PTY 终端；OS 沙箱必须包裹目标 PTY 子进程外层，绝不能包裹 ~herdr-core~ 主进程或 ~holder~ 进程。
 3. 2026-12-20 在 macOS ~26.6.2~（~Darwin 25.6.0 arm64~）使用零依赖 crate（R1–R8）以及真实 16 包多依赖 crate（~serde~、~serde_derive~、~syn v2/v3~、~proc-macro2~、~quote~、~serde_json~、~libc~、~thiserror~ + ~build.rs~，M1–M6）完成实测，验证了零 ~mach-lookup~、零默认 ~CARGO_HOME~ 写、PTY ~file-ioctl~、~cargo-window-lock~ 代理链与全部负向安全用例。
 
-* Goals / Non-Goals
+** Goals / Non-Goals
 
-** Goals
+*** Goals
 
 - 定义从 ~ReadOnlyPermissionSnapshot~ 单向投影到不可变 ~SandboxPlan~ 的纯函数层（无 IO、可单测）。
 - 保证沙箱投影永远不会比权限表快照更宽松，并强制叠加系统级不可豁免红线（~GLOBAL_DENY_ACTIONS~、~coordinator.token~、linked worktree ~.git~ 指针、~hooks/~、~config~、~config.worktree~）。
 - 在 macOS 上用最小自研 SBPL 生成器实现 ~readonly~ 与 ~workspace-write-offline~（可选 ~git-commit~）策略，并完整支持多依赖 Rust 编译、proc-macro、~build.rs~ 与交互式 PTY 终端。
 - 在不支持平台（如一期 Windows）、缺失 ~/usr/bin/sandbox-exec~ 或快照非法时立即失败关闭，绝不静默降级为无沙箱执行。
 
-** Non-Goals
+*** Non-Goals
 
 - 不维护第二套授权表，不读取角色名、~rank~、~tasks.org~ 的 ~:ROLE:~ 或短提示词原文。
 - 不默认对未显式传沙箱开关的 ~torcho delegate~ / ~hc run~ 强制开启。
@@ -24,9 +24,11 @@
 - 不在本变更内实现 Linux 后端或 Windows AppContainer 后端。
 - 不把完全不可信代码内核隔离塞进进程沙箱；此类任务继续走远端 ~via~ 机器（如 ~docs/via/vercel-sandbox.py~）。
 
-* Architecture
+* Architecture & Module Breakdown
 
-** 1. 与 ~EffectivePermissionSnapshot~（~8642405~）的只读对齐契约
+** Architecture
+
+*** 1. 与 ~EffectivePermissionSnapshot~（~8642405~）的只读对齐契约
 
 ~torcho-authority-and-permissions~ 在 ~authority.rs:471-476~ 导出如下只读结构：
 
@@ -79,7 +81,7 @@ pub struct SandboxRuntimePaths {
 2. *如实报告强制状态*：终端启动记录须显式区分 ~disabled~ （未请求）、=enforced(backend="macos-seatbelt", epoch=...)=（已强制启动）、=failed_closed(reason=...)=（请求了沙箱但未能强制实施，终端未启动）。禁止将未沙箱运行伪报为已隔离。
 3. *运行期撤销边界*：OS 沙箱在子进程 ~exec~ 时固化策略，无法原地热撤销已启动进程的内层规则；当上游 ~max_revocation_epoch~ 前进或租约/授权被撤销时，由核心层按既有安全边界终止或隔离受影响运行（不伪造热收回）。
 
-** 2. 自研最小 SBPL 生成器 vs 引入 ~nono~ crate（D5 对比）
+*** 2. 自研最小 SBPL 生成器 vs 引入 ~nono~ crate（D5 对比）
 
 | 对比维度 | 自研最小 SBPL 生成模块（推荐，D5 默认） | 引入 ~nono~ crate |
 | :--- | :--- | :--- |
@@ -89,7 +91,7 @@ pub struct SandboxRuntimePaths {
 | Linux 复用性 | 二期独立实现 ~platform/sandbox_linux.rs~（~bwrap + seccomp~ 或 ~landlock~） | 内建 Linux Landlock，但 Codex 实践表明纯 Landlock 难以替代 ~bwrap~ 隔离挂载命名空间与 Unix socket |
 | 推荐结论 | *一期采用自研最小 SBPL 模块* | 保留为二期 Linux ~landlock~ 后端的参考或可选库评估对象 |
 
-** 3. macOS 一期 SBPL 最小放行模板（经 M1–M6 实测收敛）
+*** 3. macOS 一期 SBPL 最小放行模板（经 M1–M6 实测收敛）
 
 所有路径在生成 SBPL 前必须经 ~fs::canonicalize~ 展开（处理 ~/tmp -> /private/tmp~ 与软链 ~registry/~），并对字符串执行严格 SBPL 字面量转义（拒绝含换行、NUL 或非法控制字符的路径）。
 
@@ -176,7 +178,7 @@ pub struct SandboxRuntimePaths {
 - 嵌套沙箱限制：禁止在 SBPL 内启动使用 Entitlements 初始化 App Sandbox 的 GUI 子应用（规避 ~forbidden-sandbox-reinit~）。
 - 已知残余风险：共享 ~/Volumes/LEGION_PSSD/toolchain/target/shared~ 放行写后，单个 worker 理论上可覆写其他仓库编译产物；D3 默认拒绝写 ~packed-refs.lock~ 时，~git 2.52.0_1~ 提交会打印 ~Unable to create '.../packed-refs.lock': Operation not permitted~ 但退出码仍为 ~0~ 且提交成功落盘。
 
-** 4. 平台后端边界（Linux 二期与 Windows 一期）
+*** 4. 平台后端边界（Linux 二期与 Windows 一期）
 
 | 平台 | 一期状态 | 策略与失败关闭行为 |
 | :--- | :--- | :--- |
@@ -184,13 +186,19 @@ pub struct SandboxRuntimePaths {
 | Linux | 二期规划（一期未请求沙箱不受影响；显式请求时失败关闭） | 二期首选 ~bwrap + seccomp~（文档提供 Ubuntu 24.04 AppArmor ~/etc/apparmor.d/bwrap~ profile 方案），无 ~userns~ 环境可选评估显式 ~landlock~ 后端；禁止静默降级 |
 | Windows | *明确不支持*（一期） | 未请求沙箱的普通运行不受影响；显式请求沙箱时在启动前立即返回 ~sandbox_unsupported_platform~ 错误（提示使用 WSL2 或远端 Linux 机器），禁止静默忽略参数 |
 
-* Risks / Trade-offs
+* Approach
+
+实现按上文 Architecture & Module Breakdown 的模块边界与已选路径推进，并以对应 ~specs/~ 场景和既有测试命令验收。
+
+* Risks & Boundaries
+
+** Risks / Trade-offs
 
 - *~sandbox-exec~ 上游弃用风险*：本机 macOS ~26.6.2~ 实测 stderr 无弃用警告且功能完备，但苹果文档仍将其标为弃用。缓解：后端封装在 ~platform/sandbox*~ trait 后，保持上层 ~SandboxPlan~ 与具体 OS 原语解耦。
 - *共享 ~target/shared~ 跨仓覆写*：本机 Rust 全局约束要求共用 ~/Volumes/LEGION_PSSD/toolchain/target/shared~，沙箱写放行无法区分不同仓库产物。缓解：文档显式声明该残余风险，并维持全局串行构建约束。
 - *真实全量 ~torcho-core~ 与 TUI 程序兼容*：16 包多依赖与 ~sh -i~ PTY 已验证，但 ~torcho-core~ 本身（含 ~ghostty-vt~ C/Zig 构建或外部 ~pi~/~claude~ 全屏 TUI）可能触发个别未测到的系统路径或 ~mach-lookup~。缓解：保留显式 opt-in 默认关闭，在独立集成测试叶中以真实 ~torcho-core~ 目标串行验证后再考虑是否扩大默认范围。
 - *~git:commit~ 开放 ~refs/~ 的跨分支风险*：允许写 ~GIT_COMMON_DIR/refs~ 意味着 worker 理论上可更新主仓其他分支的 loose ref。缓解：按 D2 默认完全关闭 ~git-commit~ 写权限，仅在显式开启时放行。
 
-* Open Questions
+** Open Questions
 
 D1–D5 已按推荐默认值定案；仅余一项实施前细节在 E2E 阶段确认：若真实 ~torcho-core~ 依赖（如 ~ring~/~openssl~/~ghostty-vt~ 或系统 framework）需要额外只读目录或 ~.package-cache*~ 单文件写，须通过实测日志收敛最小补充项，不得盲目放开宽泛通配（如 ~(allow mach-lookup)~ 或 ~(subpath "/private/var")~）。

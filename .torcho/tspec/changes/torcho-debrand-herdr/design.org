@@ -7,16 +7,16 @@
 
 本变更不修改任何生产代码、脚本、Schema、已安装应用或系统权限，只交付可审阅的 proposal、design、delta specs 与 workflow-v1 任务图。
 
-* Goals / Non-Goals
+** Goals / Non-Goals
 
-** Goals
+*** Goals
 
 - 在 ~README.md~ 开篇把 Torcho 讲清楚为包裹 ~herdr-core~（~hc~）的外层编排系统，保留 fork 致谢和现有安装技术事实。
 - 把用户可见的产品品牌名从 ~Herdr~ 改为 ~Torcho~，覆盖外层文档、~help.txt~、技能存根与内嵌手册、用户可见错误/帮助/提示语/标题，以及 macOS 权限用途说明；技术标识与历史致谢除外。
 - 明确并验证内层契约不变：crate 与目录、包/库/二进制名、~hc~、~HC_*~、~Herdr Core.app~、~dev.herdr.core~、配置/数据路径、内部协议名、~herdr.space~/~herdr.tab~ 标签、~herdr-app~ 命令与 URL 都不改。
 - 用严格互斥的 ~:FILES:~ 任务叶规划分波次实施和回归验证，避免修改者误动内层核心代码和安装行为。
 
-** Non-Goals
+*** Non-Goals
 
 - 不重命名 ~crates/herdr-core~、~herdr-core~、~hc~ 或 ~torcho~，不把 ~hc~ 改为 ~tc~，不改 ~HC_*~ 或 ~HERDR_*~ 环境变量。
 - 不重命名 ~Herdr Core.app~ 或 ~dev.herdr.core~，不改变签名身份、bundle 布局或安装脚本；不计划 bundle 改名或 TCC 重授权操作。
@@ -24,7 +24,7 @@
 - 不改业务功能、状态机、准入、沙箱、安装/发布脚本行为、~LICENSE~、~THIRD-PARTY-NOTICES~、~distribution/notices/**~、~licenses/~ 与 ~vendor/~。
 - 不追溯重写 ~.torcho/tspec/changes/**~ 历史规划归档，不删除 fork 来源致谢与上游出处链接。
 
-* Approved Brand Boundary
+** Approved Brand Boundary
 
 | 维度 | 保持不变（技术事实/标识） | 改为 Torcho（产品品牌展示文案） |
 | :--- | :--- | :--- |
@@ -37,13 +37,15 @@
 
 品牌替换采用语义限定：仅当 ~Herdr~ 作为本产品的产品名出现时替换为 ~Torcho~；当它出现在 ~Herdr Core.app~、~dev.herdr.core~、~herdr-core~、~herdr-app~、协议常量、路径、URL 或上游来源/历史致谢句子中时保留原样。~herdr-core~ 的小写形式属于技术标识，不因本变更替换。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** 1. README 重新定位为 Torcho 外层编排系统
+** Decisions
+
+*** 1. README 重新定位为 Torcho 外层编排系统
 
 ~README.md~ 顶部及首段改为说明 ~Torcho~ 是包裹 ~herdr-core~（~hc~）的外层编排系统，~herdr-core~ 负责底层终端运行时，~torcho~ 与 ~hc~ 是现有命令。安装、构建、归档、~Herdr Core.app~、~dev.herdr.core~ 与配置路径等技术章节保持原样，只替换叙述中的产品品牌词。README 保留明确的 fork 致谢（本仓库 fork 自 ~herdrdev/herdr~ 的上游来源说明），不删除历史归属链接；可把原本位于 ~AGENTS.md~ 的 fork 归属引用在 README 中以独立来源段落呈现并保留 ~AGENTS.md~ 链接。
 
-** 2. 外层文档与 macOS 权限说明
+*** 2. 外层文档与 macOS 权限说明
 
 更新 ~AGENTS.md~、~CHANGELOG.md~、~docs/machines.md~、~distribution/macos-signing.md~ 与 ~distribution/macos-Info.plist~ 的产品品牌叙述：
 - ~AGENTS.md~：开发规则中作为当前产品名使用的 ~Herdr~ 改为 ~Torcho~；保留 fork 来源 ~[herdrdev/herdr]~ 链接、~Herdr 1~ 历史上游引用与所有技术路径/命令。
@@ -52,11 +54,11 @@
 - ~distribution/macos-signing.md~：产品品牌叙述改为 ~Torcho~；~Herdr Core.app~、~dev.herdr.core~、~herdr-core~ 与旧 ~Herdr.app~ 历史授权说明按制品/历史事实保留。
 - ~distribution/macos-Info.plist~：只把 15 条 ~Programs running in Herdr terminals ...~ 隐私用途说明中的 ~Herdr~ 改为 ~Torcho~；~CFBundleName~、~CFBundleDisplayName~ 保持 ~Herdr Core~，~CFBundleIdentifier~ 保持 ~dev.herdr.core~，~CFBundleExecutable~ 保持 ~herdr-core~。这不构成 bundle 改名、签名身份变化或 TCC 迁移计划。
 
-** 3. 技能存根、help.txt 与内嵌技能手册
+*** 3. 技能存根、help.txt 与内嵌技能手册
 
 ~skills/herdr-core/SKILL.md~ 的描述与正文保留 ~herdr-core~、~hc~、~herdr-app~ 等名称，把 ~Herdr window~、~Herdr mods~ 等产品品牌描述改为 ~Torcho~；~skills/torcho/SKILL.md~ 保留 ~herdr-core~ 技术事实并审计其 Torcho 外层描述，不改变 skill 目录/文件名；~crates/herdr-core/src/help.txt~ 审计并保持技术路径说明，无产品品牌词时不强行改写；~crates/herdr-core/src/skill/boundaries.org~ 把 ~Herdr 桌面宿主~、~Herdr 窗口与布局~、~hc / herdr~ 层级标题中的产品名改为 ~Torcho~，保留 ~herdr-app~、~hc~、~herdr-core~、~herdr.space~ 标签；其余内嵌手册逐文件审计，只替换产品品牌词并保留命令/路径/术语。
 
-** 4. 用户可见源码字符串与标题
+*** 4. 用户可见源码字符串与标题
 
 仅修改用户能看到的 ~Herdr~ 产品品牌展示，保留所有技术常量与行为：
 | 文件 | 变更（示例） | 保持 |
@@ -75,7 +77,7 @@
 
 ~platform/macos_bundle.rs~、~platform/mod.rs~、~machines.rs~、~releases.rs~ 中的 ~Herdr Core.app~ / ~dev.herdr.core~ / ~herdr-core~ 均为不变制品/协议标识，保留原样；~cli.rs~ 中说明本地 ~Herdr Core.app~ 的选项文案也保留制品名。
 
-** 5. 测试与文档生成门禁
+*** 5. 测试与文档生成门禁
 
 - ~tests/environment.rs~ 与 ~tests/windows.rs~ 仅更新对上述提示语新品牌文案的断言；~tests/distribution.rs~、~tests/macos*.rs~、~tests/install_local_token.rs~ 中制品名、签名标识与路径断言保留。
 - 重新生成 ~docs/commands.md~（CLI 帮助文案来自源码）与 ~schema/hc.openrpc.json~，确保生成快照与源码一致且没有手工漂移。
@@ -85,7 +87,7 @@
   3. ~Info.plist~ bundle 名、identifier 与 executable 未变，但 15 条权限说明使用 ~Torcho terminals~。
 - 实施验收运行 ~cargo check --locked -p herdr-core --all-targets~、~HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0~、~HC_UPDATE_DOCS=1 cargo test --locked -p herdr-core --test cli_docs~，以及 ~docs~、~skill~、~environment~、~windows~、~brand_surface~ 测试；不执行任何安装、签名替换或 TCC 操作。
 
-** 6. 任务分波与文件互斥
+*** 6. 任务分波与文件互斥
 
 ~tasks.org~ 用 ~workflow-v1~ 定义 6 个叶子，~:FILES:~ 全局严格互斥：
 - Wave 0（4 个可并行叶子）：叶子 A 负责 ~README.md~；叶子 B 负责 5 个外层文档/权限文案文件；叶子 C 负责 2 个技能存根、~help.txt~ 与 10 个内嵌手册；叶子 D 负责 12 个源码提示语文件。
@@ -94,7 +96,13 @@
 
 不再存在 crate 改名、二进制改名、bundle 改名或 TCC 替换任务的叶子；所有工作仅限上述文档、用户可见品牌文案、断言与生成文件。~torcho-app~ 与跨仓安装/应用包不在本变更范围。
 
-* Risks / Trade-offs
+* Approach
+
+实现按上文 Architecture & Module Breakdown 的模块边界与已选路径推进，并以对应 ~specs/~ 场景和既有测试命令验收。
+
+* Risks & Boundaries
+
+** Risks / Trade-offs
 
 - 文档中同时出现 ~Torcho~ 产品名与 ~herdr-core~/~hc~/~Herdr Core.app~ 技术名称是一种有意的双层展示：用户看到 Torcho 外层产品，但安装命令、包名、bundle 与协议仍指向真实技术契约；文档需在 README 开篇解释清楚，否则读者可能误以为存在两个产品。
 - 旧 ~CHANGELOG~、~AGENTS~ 与 fork 致谢保留历史 ~Herdr~ 来源与 ~herdrdev/herdr~ 链接，品牌检索门禁必须带来源/制品白名单，不能机械全局替换，否则破坏历史归属或协议契约。

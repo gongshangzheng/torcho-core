@@ -7,6 +7,10 @@
 
 Per ~docs/design-principles.org~, formal behavioral requirements live in ~specs/orchestration/dispatch-remote-on-machine/spec.org~.
 
+* Architecture & Module Breakdown
+
+模块边界与文件职责见下文 Approach 与 Risks / Trade-offs 章节。
+
 * Approach
 
 ** Exact CLI surface
@@ -55,7 +59,9 @@ When ~cli::orch::run~ sees ~on: Some(machine)~ on ~Cmd::Ls~, ~Cmd::Get~, ~Cmd::R
   - ~spawn_failed~ with an empty hint (for example missing remote ~torcho~ binary) receives hint ~install torcho on <machine> or ensure it is on PATH~ while preserving ~err.kind~ and ~err.message~.
   - ~machine_unknown~, ~unavailable~, ~needs_update~, ~denied~, and any other RPC error propagate verbatim through ~fail(&err, error_json)~.
 
-* Risks / Trade-offs
+* Risks & Boundaries
+
+** Risks / Trade-offs
 
 - *Remote stdout is piped*: Because ~exec.rs~ captures stdout over a pipe, remote ~torcho~ sees ~is_terminal() == false~ and emits JSON output even when the local caller omitted ~--json~. Passing ~--json~ explicitly also sets ~error_json = true~ on the remote side for structured errors.
 - *Remote ~PATH~ requirement*: ~torcho~ must exist on the remote core's ~PATH~ (~program_env()~). Missing ~torcho~ fails closed with ~spawn_failed~ and an actionable hint.

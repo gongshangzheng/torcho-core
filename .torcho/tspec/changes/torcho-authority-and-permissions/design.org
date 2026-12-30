@@ -9,9 +9,9 @@
 
 本设计不引入第二套任务状态机或资源租约，只收口“谁拥有权限、权限如何向下传递与撤销、角色如何映射权限、门禁如何按三档分级裁定，以及下游模块如何只读消费权限表”。
 
-* Goals / Non-Goals
+** Goals / Non-Goals
 
-** Goals
+*** Goals
 
 - 以统一 ~Principal~ 模型替换所有“硬编码必须是人”的门禁与 ~needs_authority~ 裁定逻辑。
 - 在核心数据模型中强制执行父子单调衰减（只缩不放）与上级撤销级联失效。
@@ -20,16 +20,18 @@
 - 明确与 ~torcho-role-system-overhaul~、~torcho-dispatch-scope~（~6332c0b~）及 ~torcho-os-sandbox~（~item 84~）的消费边界。
 - 给出 ~:FILES:~ 严格互斥、带 ~:DEPENDS_ON:~ 与 ~:ACCEPTANCE:~ 的 ~workflow-v1~ 可并行实施任务图。
 
-** Non-Goals
+*** Non-Goals
 
 - 本阶段不修改任何生产 Rust 代码、CLI、OpenRPC 快照或已安装 skill，不运行 Cargo 构建或测试。
 - 不实现平台原生 OS 沙箱驱动（Seatbelt、Landlock、seccomp、AppContainer），该部分归后续 ~torcho-os-sandbox~（~item 84~）。
 - 不复制 OpenSpec Change 生命周期状态机或 ~DispatchScope~ 展开逻辑。
 - 不提供绕过权限表的“角色名白名单”“提示词授权”或“静默自批”通道。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** 1. 统一 Principal 主体模型
+** Decisions
+
+*** 1. 统一 Principal 主体模型
 
 定义规范主体枚举：
 - ~Principal::Human(human_id)~：认证人类主体标识。
@@ -42,7 +44,7 @@
 - 部署初始化时，业务最高授权默认可登记在 ~Principal::Human~ 名下；一旦显式签发给 ~Principal::Agent(agent_uuid)~（且权限域与撤销条件受约束），运行时不再区别对待“人”或“代理”，只验证授权记录有效性。
 - 角色名、自报 ~caller~、终端地址、提示词正文与 ~Group~ 成员/群主身份均不构成认证 ~Principal~ 权限证据。
 
-** 2. 单调衰减与级联撤销（Monotonic Attenuation & Cascade Revocation）
+*** 2. 单调衰减与级联撤销（Monotonic Attenuation & Cascade Revocation）
 
 每条 ~PermissionGrant~ 记录包含以下核心字段：
 - ~grant_id~：全局唯一授权标识。
@@ -67,7 +69,7 @@
 - 当任一授权发生撤销、过期或 ~revocation_epoch~ 失配时，核心沿派生索引执行广度或深度遍历，立即将所有后代授权（包括未消费的 ~one_time~ 临时授权）标记为 ~Revoked~ 并递增撤销代际。
 - 撤销立即阻断所有新动作启动；在途动作于下一个安全边界停止，未决外部副作用保持显式可观测状态并等待对账，已提交消息与历史审计不可变。
 
-** 3. 角色是权限的抽象层与运行时切换
+*** 3. 角色是权限的抽象层与运行时切换
 
 角色定位：
 - 角色（如 ~Architect~、~Planner~、~Executor~、~Verifier~、~Researcher~ 等）是命名配置对象，内部由一组预设权限模板（preset permission templates）组成。
@@ -154,7 +156,7 @@
 5. 校验通过后，在单一事务提交内将旧授权标记为 ~Revoked~（并级联失效依赖旧授权的派生子授权），写入新授权集，并从新授权集单向重新渲染短提示词；整个切换不修改 ~worktreeUUID~ 绑定、Agent 生命周期或 ~Node~ 的 ~attempt~。
 6. 事务提交成功后（前置校验失败或被拒绝时不发送），系统自动向目标正在运行的 Subagent 投递简洁的角色切换通知与新渲染的 ~derived_prompt~（保留原有上下文）；若目标不可达或已退出，不回滚已提交的权限替换（保持 fail-closed），并在回执中如实记录 ~notification_delivered~、~notification_error~ 与面向调用者的一句确认 ~message~（CLI 与 RPC 均必须显式带回投递结果，不得静默）。
 
-** 4. 三档权限分级（allow / ask / deny）
+*** 4. 三档权限分级（allow / ask / deny）
 
 | 档位 | 默认行为 | Node 状态迁移 | 是否允许申请 | waitOwner | 获批结果与持久影响 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -167,7 +169,7 @@
 - 同一控制者或受其代理的自批请求不得满足职责分离；签批动作必须校验签批者 ~Principal~ 本身持有覆盖该请求作用域的有效授权。
 - 若权限表中不存在匹配规则，门禁一律 fail closed：不隐式放行；仅在策略显式归类为可申请域且存在合法 ~AuthorityDomain~ 时落入 ~ask~，否则直接返回 ~permission_denied~。
 
-** 5. 与既有及后续变更的只读消费边界
+*** 5. 与既有及后续变更的只读消费边界
 
 整个权限架构坚持“权限表为唯一硬约束源”，各相邻变更的职责与消费关系如下：
 
@@ -177,13 +179,9 @@
 | ~torcho-dispatch-scope~（~6332c0b~） | ~DispatchScope~（~change~、~task~、~task_set~）、~Worktree~ 双向一对一独占、~GroupMember.joined_seq~、~Group.title~/~description~、遗留字段拒绝 | 只读消费者；准入阶段与部分范围受阻隔离直接消费权限表裁定。本 Change 将其 ~needs_authority~ 语义收口到统一 ~Principal~（~waitOwner~）与三档分级（~ask~ 挂起 vs ~deny~ 返回 ~permission_denied~） |
 | ~torcho-os-sandbox~（~item 84~，后续） | 平台原生 OS 隔离能力探测与执行投影（Seatbelt、Landlock、seccomp、AppContainer、路径与凭据隔离） | 只读消费者（enforcement projection）；只读取权限表导出的 ~EffectivePermissionSnapshot~ 投影为最小权限沙箱规则，不维护第二套权限表、不读取角色名/提示词、不反向放宽权限；缺失可选原生能力时不得静默伪造已强制隔离 |
 
-* Risks / Trade-offs
+* Approach
 
-- *级联撤销与在途副作用的竞态*：授权撤销虽可立即阻断新动作并失效派生授权，但已发出的外部进程或文件写入可能已完成部分效果。缓解策略是严格维持“安全边界停止、未知结果显式可观测、已提交事实不可变”，不伪造回滚。
-- *单向派生提示词与旧角色文本的迁移期并存*：在实施前，仓库现有 ~role_defaults.rs~ 与 ~roles.rs~ 仍包含静态角色合同文本与四级 ~Role~ 枚举。实施波次 L3 与 L4 必须同步完成切换并补充契约测试，确保运行时不再把旧枚举名作为放行依据。
-- *串行 Cargo 约束*：~tasks.org~ 的 8 个实施叶子在文件写域上严格互斥，支持并发编辑；涉及构建与测试的验收步骤须通过 ~shared-cargo~ 资源串行调度。
-
-* Migration Plan
+** Migration Plan
 
 1. 本提交仅落盘纯 Org 规划文档，并通过 ~openspec validate torcho-authority-and-permissions --strict~ 与 ~git diff --check~。
 2. 实施阶段按 ~tasks.org~ 的 5 个波次推进：
@@ -194,6 +192,14 @@
    - Wave 4（1 叶）：隔离端到端集成测试验收。
 3. 实施完成并经评审合入后，再将与 ~roles-and-reports~、~role-profiles~、~dispatch-scope~、~execution-isolation~ 的交叉引用同步归档。
 
-* Open Questions
+* Risks & Boundaries
+
+** Risks / Trade-offs
+
+- *级联撤销与在途副作用的竞态*：授权撤销虽可立即阻断新动作并失效派生授权，但已发出的外部进程或文件写入可能已完成部分效果。缓解策略是严格维持“安全边界停止、未知结果显式可观测、已提交事实不可变”，不伪造回滚。
+- *单向派生提示词与旧角色文本的迁移期并存*：在实施前，仓库现有 ~role_defaults.rs~ 与 ~roles.rs~ 仍包含静态角色合同文本与四级 ~Role~ 枚举。实施波次 L3 与 L4 必须同步完成切换并补充契约测试，确保运行时不再把旧枚举名作为放行依据。
+- *串行 Cargo 约束*：~tasks.org~ 的 8 个实施叶子在文件写域上严格互斥，支持并发编辑；涉及构建与测试的验收步骤须通过 ~shared-cargo~ 资源串行调度。
+
+** Open Questions
 
 主人已确认全部四项核心决策（统一 ~Principal~、单调衰减与级联撤销、角色作为权限模板抽象与运行时切换、三档权限分级），当前无阻塞本规划 Change 落盘的未决设计问题。后续若需为 ~one_time~ 临时授权配置默认超时时长上限，或定义具体跨机器远端 ~Principal~ 联邦认证格式，可在对应实施叶启动前通过修订本 delta spec 明确。

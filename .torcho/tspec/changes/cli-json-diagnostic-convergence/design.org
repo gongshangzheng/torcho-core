@@ -5,28 +5,34 @@
 
 Machine 与 Human 使用同一业务语义，只允许投影形态不同。错误决策应先产生 typed error，再按模式渲染。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** Typed error model
+** Decisions
+
+*** Typed error model
 
 ~crates/herdr-core/src/cli/orch/error.rs~ 定义闭集 ~DiagnosticCode~ 与 ~CliDiagnostic~。所有 ~torcho~ 错误和 ~dispatch~ 拒绝均先经 ~CliDiagnostic::from_rpc~ 规范化错误码、压平多行消息与提示为单行、并为 ~unknown_harness~ 附带 ~field="harness"~。未知或 ~internal~ 错误统一映射为 ~internal_error~（退出码 ~1~），不将任意结构或堆栈展开到输出中。~unavailable~ 与 ~runtime_unavailable~ 均归一化为 ~kind="unavailable"~（退出码 ~5~），保持现有 Item 229 与 ~cli_output_slimming~ 断言兼容。
 
-** Output channels
+*** Output channels
 
 该能力仅作用于 ~torcho~ 客户端诊断；不修改 ~hc~（~cli.rs~、~help.txt~、管道即 JSON）、~config list~ 紧凑契约或 ~orchestration/host-bridge~ 方法、线字段与权限。显式 ~--json~ 时错误写 stderr 单行 JSON（~{"error": {"kind", "message", "hint", "field"?}}~；~dispatch~ 保留 ~{"status": "refused", "request_id"?: ..., "error": ...}~），stdout 为空，退出码稳定（~unknown_harness~ 为 ~2~，其余 pre-RPC dispatch 拒绝保持 ~12~）。普通模式错误写 stderr 的 ~error:~ 与可选 ~hint:~（至多两行），stdout 为空；~--help~ 只写 stdout 且由调用者显式请求。
 
-** Regression boundary
+*** Regression boundary
 
 每个登记错误码有一条真实 CLI 集成测试；断言 stdout/stderr、退出码、JSON 字段和普通文本行数。不用模拟进程，测试真实 parser 与 renderer。
 
-** Item 229 evidence boundary
+*** Item 229 evidence boundary
 
 229 的未提交候选保留成功输出的 ~cli.json || piped~ 选择，但把错误输出改为显式 ~--json~ 才 JSON；普通 ~torcho~ 错误输出 ~error:~ 与可选 ~hint:~，stdout 为空，退出码不变。其报告观测了 dispatch 预检退出 12、非法 group mode 退出 6 和 core 不可用退出 5，但这些都还不是主分支构建或安装版验收。该候选与本包共用错误投影边界，整合时不得保留隐式“管道即 JSON”的错误路径。
 
-* Risks / Trade-offs
+* Approach
 
-限制 JSON 形状需要迁移旧多形状输出；按无兼容原则直接拒绝旧消费者，不做别名。
-
-* Resolved Decisions
+** Resolved Decisions
 
 229（~torcho-report-auto-disposition~）与 231（~dispatch-harness-options~）均已在主分支落盘。协调者裁决：保留 Item 229 的 stderr ~{"error": {"kind", "message", "hint"}}~ 与普通模式至多两行（~error:~ + 可选 ~hint:~）契约，仅作用于 ~torcho~，并将 ~unknown_harness~ 映射到退出码 ~2~。
+
+* Risks & Boundaries
+
+** Risks / Trade-offs
+
+限制 JSON 形状需要迁移旧多形状输出；按无兼容原则直接拒绝旧消费者，不做别名。

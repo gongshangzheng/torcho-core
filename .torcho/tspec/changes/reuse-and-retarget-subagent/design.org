@@ -4,25 +4,27 @@
 
 本 Change 基于 ~origin/master~ ~c74965e~，在既有派发与复用路径之上补三项能力：显式再指派入口 ~torcho delegate --to <handle> --prompt <text>~、~torcho ls~ 的空闲 subagent 热信息、基于 git 实际改动相似度的复用候选排序。既有复用相邻能力保持原义：~[experimental].reuse_idle_agent_by_write_scope~ 是准入内部的写域回退开关，~--workspace <workspace_id>~ 是继任运行接手工作区的路径，~--fork <source>~ 是从源 Agent 分叉独立 worktree 与上下文并收窄权限。再指派不合并这三者中的任何一个：它原地复用同一 Agent 与同一 worktree，只新建 Node 与验收流程。
 
-* Goals / Non-Goals
+** Goals / Non-Goals
 
-** Goals
+*** Goals
 
 - 提供一条显式命令让协调者把新任务指派给已存在的空闲 subagent，无需人工 ~torcho send~，且新任务进入状态机的 Node、结算与 ~Verifying~ 验收流程。
 - 让 ~torcho ls~ 在不新增持久化事实源的前提下，显示每个空闲 subagent 的最新提交与由 git 实际改动推导的热目录。
 - 用确定性的路径重叠相似度给出可复用空闲 subagent 的排序候选，并明确必须新开 Agent 的场景。
 - 守住边界：不加 ~read_scope~，不强制 subagent 绑定 ~change~，不改 ~--fork~ 语义。
 
-** Non-Goals
+*** Non-Goals
 
 - 不修改任何生产 Rust 代码、CLI 快照或已安装 skill，不执行 Cargo。
 - 不新增持久化的热信息、相似度分数或向量索引，不调用模型。
 - 不把实验开关下的自动准入复用改成自动再指派。
 - 不自动合并分支、不重置或清理工作区、不自动杀死上下文会话。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** 1. 再指派入口与准入（~orchestration/subagent-retarget~）
+** Decisions
+
+*** 1. 再指派入口与准入（~orchestration/subagent-retarget~）
 
 ~api/types/orchestration.rs~ 的 ~DelegateParams~ 新增 ~to: Option<String>~（CLI ~--to~，值名 ~AGENT~）与把 ~prompt~ 在 ~--to~ 模式下设为必填的校验；~--to~ 与 ~fork~ 同时出现时在参数边界以 ~invalid_params~ 拒绝。~api/orchestration/delegate.rs~ 的 ~run_delegate~ 在解析模式前分流：携带 ~to~ 时进入再指派路径，不携带时既有新建与 ~--fork~ 路径不变。
 
@@ -35,11 +37,11 @@
 
 准入决策保持为纯函数（输入为 Agent 状态观察、租约持有者观察、仓库身份与写域），放在 ~orchestration~ 层以便无进程测试；IO 留在 ~api/orchestration/delegate.rs~。租约按既有继任规则递增 ~TORCHO_LEASE_GENERATION~ 并把新能力令牌交付给同一终端会话，不新开终端、不新建 worktree 或分支、不 ~git reset~、不切分支、不清理未提交改动。
 
-** 2. 新 Node 与验收绑定（~orchestration/run-lifecycle~）
+*** 2. 新 Node 与验收绑定（~orchestration/run-lifecycle~）
 
 再指派为复用 Agent 创建新的 ~Node~（新 ~node_uuid~、新 ~attempt~）与独立验收命令集合，仍写入同一 ~Run~ 表与同一 worktree 绑定。结算后的验收走既有 ~NodeState::Verifying~ 流程，验收证据归属于该新 Node 的 attempt，不跨 attempt 复用。旧 Node、旧 attempt 与旧证据保持原状。复用不创建第二个写者。
 
-** 3. ~ls~ 热信息（~orchestration/worktree-similarity~）
+*** 3. ~ls~ 热信息（~orchestration/worktree-similarity~）
 
 热信息在读取时派生，不写入状态存储：
 
@@ -48,7 +50,7 @@
 - 观察失败（worktree 缺失、仓库损坏、git 非零退出）只令热信息字段缺失并附原因，不让 ~ls~ 整体失败。
 - 面向人的 ~torcho ls~ 在 ~cli/orch.rs~ 中保持紧凑：每行显示身份、状态、最新提交短 hash 与 subject、热目录；完整结构走 ~--json~ 或 ~--full~。
 
-** 4. 相似度排序与必须新开场景
+*** 4. 相似度排序与必须新开场景
 
 ~run.list~ 增加可选查询输入（CLI ~ls~ 上的一组路径参数与可选提示词文本，实现时以最小参数集落地）；相似度是纯函数：把目标任务路径集合（~:FILES:~ 模式与提示词中识别出的路径 token）与候选 worktree 的近期改动路径集合归一化为目录/路径前缀，按重叠路径数量与加权深度打分并稳定排序，输出候选、分数与匹配路径。算法不调用模型、不引新依赖、结果可复现。
 
@@ -60,7 +62,7 @@
 
 主人已确认本 Change 不要求检测或标注“上下文过满”，也不新增上下文过满标记或 schema 字段。
 
-** 5. 模块职责与文件布局
+*** 5. 模块职责与文件布局
 
 | 文件 | 职责 |
 |---|---|
@@ -72,17 +74,23 @@
 | ~crates/herdr-core/src/skill/supervision.md~ | 手册更新：~--to~ 用法、必须新开场景 |
 | ~crates/herdr-core/tests/m0.rs~ | 经 ~HC_UPDATE_SCHEMA=1~ 重新生成 schema |
 
-** 6. 任务依赖与验证
+*** 6. 任务依赖与验证
 
 任务按依赖串行推进：先落纯决策与准入（任务 1），再接派发与 Node/VERIFY 绑定（任务 2），然后热信息（任务 3）、相似度推荐（任务 4），最后端到端与手册 schema 收口（任务 5）。决策逻辑与 IO 分离使任务 1 与 3、4 的核心可无进程单测；每个任务的验收证据在该任务自己的测试范围内独立产生，任务 5 用真实 git 仓库与 PTY 集成测试做最终验证。~:FILES:~ 不逐文件穷举，任务描述使用模块级范围。
 
-* Risks
+* Approach
+
+实现按上文 Architecture & Module Breakdown 的模块边界与已选路径推进，并以对应 ~specs/~ 场景和既有测试命令验收。
+
+* Risks & Boundaries
+
+** Risks
 
 - 复用同一终端会话时，Agent 的上下文与旧任务历史持续存在；本变更把独立验收与盲审划为必须新开，不做自动上下文隔离，也不检测或标注上下文过满。
 - ~ls~ 增加 git 调用会带来读取延迟；窗口、目录深度与候选数量设上限，并在失败时降级为缺失字段。
 - ~Verifying~ 证据归属若与新 Node 的 attempt 绑定不严，会污染旧节点审计；任务 2 与任务 5 的验收必须覆盖这一点。
 
-* Open Questions
+** Open Questions
 
 - 热信息窗口的默认提交数、目录聚合深度与最多返回条数在实施前以配置常量确定，还是作为可配置项。
 - 提示词路径 token 的识别规则，以及是否允许调用方只传 ~--files~ 而不传提示词。

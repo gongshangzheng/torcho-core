@@ -1,32 +1,42 @@
 #+TITLE: torcho-semantic-handles 设计（item 179）
 #+LANGUAGE: zh-CN
 
+* Context
+
 本设计定义句柄的存储、解析和投影。~torcho-cli-entity-discovery~ C-01 引用本设计；C-05 与 C-11 分别定义回传等待与 Child 命令如何复用 HC。
 
-* 句柄归属
+* Architecture & Module Breakdown
 
-** 终端支持的 Agent 与 CMD Shell
+** 句柄归属
+
+*** 终端支持的 Agent 与 CMD Shell
 
 HC 的 ~TerminalLabel~ 是这类对象的可寻址名称。创建或确认终端绑定时，执行 Core 在终端注册表中通过 ~terminal.label_assign~ 或同一内部实现原子占用空间内唯一的标签。Agent 标签的绑定可关联现有 ~agent_uuid~；受管 CMD Shell 使用现有 CMD 绑定，无需创建 Agent。对于远端终端，使用 HC 路由在终端所属 Core 上分配和解析。
 
 角色、显示名、列表顺序和同一终端绑定上的新一轮工作不改变标签。目标要求既有绑定可在 Core 重启后恢复且退役名不指向新对象。当前 HC 只解析存活终端，也只检查存活终端之间的标签占用；同一空间内的退役名保护需由终端注册表补齐。没有可用终端绑定的 Agent 不提供可解析的终端句柄；历史记录仍可按授权和内部 UUID 查询。
 
-** 非终端实体
+*** 非终端实体
 
 Node、Run attempt、Group、Worktree 等非终端实体的句柄由相应 CoreStateFile 记录与事务拥有。沿用现有非终端分配与占用机制，按实体域检查唯一性并保留退役名；每个 Run attempt 有独立绑定。两类存储都可采用 UUID 派生的可读词组，在所属存储内处理碰撞。句柄与内部主键分离，实体关系、审计、状态转换和 CAS 均使用原有 UUID。
 
-* 解析与输出
+** 解析与输出
 
 - 先从请求凭证建立 Principal，再将查找限制在调用者获准的实体域、机器和空间。终端支持的 Agent 通过 ~terminal.label_resolve~ 找到当前终端，核对终端绑定及其 ~agent_uuid~；非终端句柄查询相应 CoreStateFile 记录。API 边界解析一次，内部传递已解析的绑定和 UUID。机器接口继续接受完整规范 ID（36 字符 UUID 或 32 位小写十六进制 ID），按原主键查找及鉴权。
 - 对不可见、未知、无有效终端绑定的短句柄返回 ~not_found~。跨可见空间的同名结果只有在调用者范围内才可参与歧义报告，候选不含 UUID。禁止前缀匹配以及回查旧 Agent 序号或测试键。
 - 子对象摘要、派发回执和相关 Agent 视图从终端标签投影短句柄；非终端视图从各自记录投影。保留既有机器字段和 operator 的标识查询；模型默认输出与示例使用短句柄。沿用当前 Decision 接口，不恢复已淘汰的视图类型。
 
-* 实施顺序
+** 历史实现与验收记录
+
+Wave 0/1 记录了旧 CoreStore 序号实现；~02e72d82~ 曾为 Agent 和 Node 增加持久句柄并将存储版本从 1 提升到 2。后续提交已推进存储版本。已完成叶子的证据保留，待办叶子按本设计和当前 checkout 的存储版本验收，旧序号标题与证据不得作为终端支持 Agent 的新实现契约。本次修订未修改运行时或状态文件。
+
+* Approach
+
+** 实施顺序
 
 1. Wave 2 接通终端标签分配、解析和摘要投影。清理终端支持 Agent 的 ~AgentRow.handle~ 取号和查找路径；~CoreStateFile.handle_seq~ 只供非终端实体使用。禁止建立第二份 Agent 标签索引或通用句柄注册表。
 2. Wave 3 将解析接入现有 API 边界，保留已认证授权检查与机器字段；如有公开类型差异，在同一叶子核对 OpenRPC。与 ~batch-parallel-task-dispatch~ 共用的 API、类型及 schema 写域在此波串行处理。
 3. Wave 4 更新模型 CLI 输出、手册及隔离 Core 验收。验证角色切换、重启、退役、跨空间可见性及非终端句柄的持久化；验收通过后再记录任务证据。
 
-* 历史实现与验收记录
+* Risks & Boundaries
 
-Wave 0/1 记录了旧 CoreStore 序号实现；~02e72d82~ 曾为 Agent 和 Node 增加持久句柄并将存储版本从 1 提升到 2。后续提交已推进存储版本。已完成叶子的证据保留，待办叶子按本设计和当前 checkout 的存储版本验收，旧序号标题与证据不得作为终端支持 Agent 的新实现契约。本次修订未修改运行时或状态文件。
+已知风险、非目标与操作边界由 ~proposal.org~、对应 ~specs/~ 与上文设计约束共同限定。

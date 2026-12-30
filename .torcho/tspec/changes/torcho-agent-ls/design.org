@@ -77,28 +77,9 @@
 - ~docs/commands.md~ 经核查由 ~cli_docs.rs~ 限定为仅 ~hc~ 帮助（断言含 ~## hc~ 且不含 ~## torcho~），本变更不挂载 ~hc~ 命令，因此 ~docs/commands.md~ 保持不变且通过 ~cli_docs~ 快照比对。既有 ~cli_docs.rs~ 与 ~skill.rs~ 把 ~"torcho agent"~ 子串列为模型手册禁用词，最小收窄为 ~"torcho agent list"~（继续禁止历史兼容子命令 ~torcho agent list~），并新增对 ~torcho agent ls --children~ 与 schema 无 ~full~ 的测试断言。
 - ~schema/hc.openrpc.json~ 通过 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 重新生成。
 
-* Technical Trade-offs
+* Approach
 
-- *独立 ~agent.list~ 而非给 ~run.list~ 加过滤参数*：~run.list~ 绑定 ~RunView~、终态 ~Run~ + ~Idle~ 的复用观察语义与 ~reuse_candidates~ 评分，且是 Item 199 与 Item 215 共同改动面。独立 RPC 让代理身份（~AgentRow~）与 Run 记录天然解耦，避免把 ~run_id~ 当 Agent 身份，也把写域隔离在全新文件中。
-- *独立文件而非修改 ~api/types/orchestration.rs~*：类型直接放在 ~agent_list.rs~ 并在 ~api.rs~ 局部 re-export，既满足 ~methods!~ 的 ~JsonSchema~ 约束，又避免在 Item 199 正在改动的类型大文件中插入结构体。
-- *凭据授权与 ~caller~ 边界（方案 A）*：~agent.list~ 只接受两类经密码学验证的凭据——经 ~identity::owns~（含代次、工作区、终端与非终态 ~Run~）校验的 ~run_capability~，或经 ~identity::coordinator~ 校验的 ~coordinator_token~；~run_capability~ 非空即必须通过校验，不降级到协调者。~caller~（由 CLI ~with_caller~ 从 ~HC_TERMINAL_ID~ 注入或 RPC 直接传入）仅作归属提示，不能单独或部分决定作用域：没有有效凭据时一律返回 ~role_denied~。
-- *提交标题作为默认 TITLE 列而非任务标题*：任务原文为“默认人读输出表头、代理短句柄、角色、状态、最近提交短哈希和标题”以及“显示真实 HEAD 短哈希加标题”，因此默认 ~COMMIT~ 与 ~TITLE~ 是一对来自同一 HEAD 提交的短哈希与 subject，在无提交时两列同时明确缺失。任务标题不在默认列引入第二个同名 ~title~ 歧义。
-- *~Option<Option<String>>~ 表达可选列键*：避免为 3 个布尔选项手工拼 8 种 JSON map，同时让未选中键完全缺席、选中缺失值为 ~null~，机器消费者可依赖确定的键集合。
-- *5 秒 git 超时*：默认 ~GIT_TIMEOUT~ 为 30 秒，对交互式列表单个损坏/挂载异常 worktree 阻塞过久；~log -1~ 正常在毫秒级完成，5 秒已足够覆盖慢磁盘并严格有界，且复用 ~run_git_with_timeout~ 的全局子进程许可与 ~kill_on_drop~，不新增依赖或配置项。
-- *不修改角色授权表*：任务限定不改角色授权。本只读接口采用与现有查询/派发一致的身份事实核验（能力令牌摘要/代次、协调者令牌、调用者终端归属），只暴露调用者直接子代理的窄字段，不引入新 ~Operation~。
-- *为何歧义角色显示 ~null~ 而不搭桥推断*：复核实测证明 ~authority.role_switch~ 原子替换 ~authorities.json~ 中的授权（撤销旧授权、写入新 ~PermissionGrant~），但不更新 ~Run.work_role~（准入后不可变）、批次 ~effective.role~ 或终端 ~torcho.role~ 标签。新授权只记录权限模板展开后的 ~preset~ 与 ~source~，不记录请求的工作角色名；在无 base 自定义模板下 ~preset~ 甚至为 ~None~。因此本分支的安全只读来源对 ~Verifier~、自定义模板、无 base 模板以及角色授权撤销/过期后的当前工作角色存在信息缺口。显式输出 ~null~ 比把历史 ~reviewer~ 冒充当前角色或从权限集合猜名字更诚实，也避免跨 Item 写域去改授权写入路径。
-
-* Risks & Boundaries
-
-上游接口缺口（留给协调者与后续授权变更裁定，本分支不实现）：要让所有角色切换场景都能投影出精确的工作角色，需要上游在持久化角色指派上显式记录工作角色——例如在 ~PermissionGrant~ 增加可选字段 ~work_role: Option<String>~（或在 Core 角色状态中记录当前 ~work_role~），由 ~authority.role_switch~ / ~switch_agent_role_atomic~ 与准入角色发放处原子写入，~role_name~ 仍保留权限模板名。缺少该上游字段前，本接口对非唯一映射返回 ~null~ 是最终契约而非临时回退。
-
-- *跨基线合并风险（Item 199）*：Item 199 在分支上把 Run/Agent UUID 拆开并在 ~Run~ 上引入显式字段。本设计的父指针与代理主键均直接读 ~AgentRow~，对 ~Run~ 只读现有字段（~run_id~、~terminal~、~work_role~、~role~、~attempt~、~updated_ms~、~state~）；合入含 Item 199 的基线时若存在显式 ~agent_uuid~ 字段可作为额外匹配条件，但当前实现不在 ~AgentListParams~ 或公共类型上耦合 ~Run~ 新字段。若协调者要求本分支立即包含 ~fd88cfb~，rebase 冲突面仅限 ~api.rs~ 方法表相邻行与 ~cli/orch.rs~ 的 ~Cmd~/~verb_methods~，不会涉及业务逻辑重写。
-- *基线既有测试噪声*：基线 ~734bebd~ 上 ~tests/orchestration_retarget.rs~ 对精简 ~torcho ls~ 仍断言 ~latest_commit~ / ~reuse_candidates~ 键（与当前 ~compact_ls_json~ 输出不一致），属并行 Item 215 收口范围。本变更不修改该测试，验收以本变更新增测试、lib 定向测试、~m0~、~cli_docs~、~skill~ 及复用准入相关通过项为据，并在报告中如实列出观察到的基线既有失败。
-- *本地身份伪造模型*：与 torcho-core 既有 ~HC_TERMINAL_ID~ 机制一致，同用户进程若能伪造目标代理的 ~HC_TERMINAL_ID~ 只能读取该代理的直接子代理窄字段（不含轮次报告/上下文），且无法通过参数指定任意父代理或拉取全量列表；这符合现有本地信任边界，不在本变更扩张安全模型。
-- *并行构建与锁*：所有 Cargo 命令均通过 ~cargo-window-lock~（本机 ~cargo~ 代理已内建）串行获取全机窗口锁，~source /Volumes/LEGION_PSSD/toolchain/env.sh~ 保证共享 ~CARGO_HOME~ 与 target，禁止设置 ~CARGO_TARGET_DIR~ 或工作树本地 target。~vendor/ghostty~ 在本 worktree 临时 symlink 到本地已检出的 pinned 提交 ~1e5cdb865807abc990181efb8ebfa9122955cce2~，全部 Cargo 完成后移除 symlink 恢复空目录。
-- *测试隔离*：集成测试使用随机 ~HC_SESSION~、独立 XDG/HOME 路径（~tests/common~ 的 ~Session~ 提供，根目录在 ~HC_TEST_TMPDIR~ 或 ~/var/tmp~ 下）、临时 Git 仓与 ~torcho workspace create~ 建立的真实 worktree，测试后由既有 Session drop/清理逻辑回收；禁止触碰机器真实 core 与已安装二进制。验证结果同时保存日志到 worktree 外的 ~/var/tmp~ 目录（不留在 worktree 内污染未跟踪文件）。
-
-* Verification Plan
+** Verification Plan
 
 单 worker 串行执行以下步骤，无并行子任务（新文件独立但共享类型与 CLI 枚举挂点，拆分并行收益低）：
 
@@ -110,3 +91,24 @@
    - ~HC_UPDATE_DOCS=1 cargo test --locked -p herdr-core --test cli_docs~，随后不带更新变量复跑 ~cli_docs~
    - ~cargo test --locked -p herdr-core --test skill~ 与复用准入/retarget 纯逻辑 lib 测试（~orchestration::run::provision~、~retarget~、~admission~ 中不依赖已知基线破损断言的测试），以及 ~tspec change validate torcho-agent-ls --strict --full~ 与 ~tspec task graph~。
 3. 收尾：确认 ~git diff --check~、无未跟踪临时日志残留、~vendor/ghostty~ 恢复为空目录，不提交、不推送、不合并、不安装，发送 ~worker_done~ 并声明设计尚未冻结。
+
+* Risks & Boundaries
+
+** Technical Trade-offs
+
+- *独立 ~agent.list~ 而非给 ~run.list~ 加过滤参数*：~run.list~ 绑定 ~RunView~、终态 ~Run~ + ~Idle~ 的复用观察语义与 ~reuse_candidates~ 评分，且是 Item 199 与 Item 215 共同改动面。独立 RPC 让代理身份（~AgentRow~）与 Run 记录天然解耦，避免把 ~run_id~ 当 Agent 身份，也把写域隔离在全新文件中。
+- *独立文件而非修改 ~api/types/orchestration.rs~*：类型直接放在 ~agent_list.rs~ 并在 ~api.rs~ 局部 re-export，既满足 ~methods!~ 的 ~JsonSchema~ 约束，又避免在 Item 199 正在改动的类型大文件中插入结构体。
+- *凭据授权与 ~caller~ 边界（方案 A）*：~agent.list~ 只接受两类经密码学验证的凭据——经 ~identity::owns~（含代次、工作区、终端与非终态 ~Run~）校验的 ~run_capability~，或经 ~identity::coordinator~ 校验的 ~coordinator_token~；~run_capability~ 非空即必须通过校验，不降级到协调者。~caller~（由 CLI ~with_caller~ 从 ~HC_TERMINAL_ID~ 注入或 RPC 直接传入）仅作归属提示，不能单独或部分决定作用域：没有有效凭据时一律返回 ~role_denied~。
+- *提交标题作为默认 TITLE 列而非任务标题*：任务原文为“默认人读输出表头、代理短句柄、角色、状态、最近提交短哈希和标题”以及“显示真实 HEAD 短哈希加标题”，因此默认 ~COMMIT~ 与 ~TITLE~ 是一对来自同一 HEAD 提交的短哈希与 subject，在无提交时两列同时明确缺失。任务标题不在默认列引入第二个同名 ~title~ 歧义。
+- *~Option<Option<String>>~ 表达可选列键*：避免为 3 个布尔选项手工拼 8 种 JSON map，同时让未选中键完全缺席、选中缺失值为 ~null~，机器消费者可依赖确定的键集合。
+- *5 秒 git 超时*：默认 ~GIT_TIMEOUT~ 为 30 秒，对交互式列表单个损坏/挂载异常 worktree 阻塞过久；~log -1~ 正常在毫秒级完成，5 秒已足够覆盖慢磁盘并严格有界，且复用 ~run_git_with_timeout~ 的全局子进程许可与 ~kill_on_drop~，不新增依赖或配置项。
+- *不修改角色授权表*：任务限定不改角色授权。本只读接口采用与现有查询/派发一致的身份事实核验（能力令牌摘要/代次、协调者令牌、调用者终端归属），只暴露调用者直接子代理的窄字段，不引入新 ~Operation~。
+- *为何歧义角色显示 ~null~ 而不搭桥推断*：复核实测证明 ~authority.role_switch~ 原子替换 ~authorities.json~ 中的授权（撤销旧授权、写入新 ~PermissionGrant~），但不更新 ~Run.work_role~（准入后不可变）、批次 ~effective.role~ 或终端 ~torcho.role~ 标签。新授权只记录权限模板展开后的 ~preset~ 与 ~source~，不记录请求的工作角色名；在无 base 自定义模板下 ~preset~ 甚至为 ~None~。因此本分支的安全只读来源对 ~Verifier~、自定义模板、无 base 模板以及角色授权撤销/过期后的当前工作角色存在信息缺口。显式输出 ~null~ 比把历史 ~reviewer~ 冒充当前角色或从权限集合猜名字更诚实，也避免跨 Item 写域去改授权写入路径。
+
+上游接口缺口（留给协调者与后续授权变更裁定，本分支不实现）：要让所有角色切换场景都能投影出精确的工作角色，需要上游在持久化角色指派上显式记录工作角色——例如在 ~PermissionGrant~ 增加可选字段 ~work_role: Option<String>~（或在 Core 角色状态中记录当前 ~work_role~），由 ~authority.role_switch~ / ~switch_agent_role_atomic~ 与准入角色发放处原子写入，~role_name~ 仍保留权限模板名。缺少该上游字段前，本接口对非唯一映射返回 ~null~ 是最终契约而非临时回退。
+
+- *跨基线合并风险（Item 199）*：Item 199 在分支上把 Run/Agent UUID 拆开并在 ~Run~ 上引入显式字段。本设计的父指针与代理主键均直接读 ~AgentRow~，对 ~Run~ 只读现有字段（~run_id~、~terminal~、~work_role~、~role~、~attempt~、~updated_ms~、~state~）；合入含 Item 199 的基线时若存在显式 ~agent_uuid~ 字段可作为额外匹配条件，但当前实现不在 ~AgentListParams~ 或公共类型上耦合 ~Run~ 新字段。若协调者要求本分支立即包含 ~fd88cfb~，rebase 冲突面仅限 ~api.rs~ 方法表相邻行与 ~cli/orch.rs~ 的 ~Cmd~/~verb_methods~，不会涉及业务逻辑重写。
+- *基线既有测试噪声*：基线 ~734bebd~ 上 ~tests/orchestration_retarget.rs~ 对精简 ~torcho ls~ 仍断言 ~latest_commit~ / ~reuse_candidates~ 键（与当前 ~compact_ls_json~ 输出不一致），属并行 Item 215 收口范围。本变更不修改该测试，验收以本变更新增测试、lib 定向测试、~m0~、~cli_docs~、~skill~ 及复用准入相关通过项为据，并在报告中如实列出观察到的基线既有失败。
+- *本地身份伪造模型*：与 torcho-core 既有 ~HC_TERMINAL_ID~ 机制一致，同用户进程若能伪造目标代理的 ~HC_TERMINAL_ID~ 只能读取该代理的直接子代理窄字段（不含轮次报告/上下文），且无法通过参数指定任意父代理或拉取全量列表；这符合现有本地信任边界，不在本变更扩张安全模型。
+- *并行构建与锁*：所有 Cargo 命令均通过 ~cargo-window-lock~（本机 ~cargo~ 代理已内建）串行获取全机窗口锁，~source /Volumes/LEGION_PSSD/toolchain/env.sh~ 保证共享 ~CARGO_HOME~ 与 target，禁止设置 ~CARGO_TARGET_DIR~ 或工作树本地 target。~vendor/ghostty~ 在本 worktree 临时 symlink 到本地已检出的 pinned 提交 ~1e5cdb865807abc990181efb8ebfa9122955cce2~，全部 Cargo 完成后移除 symlink 恢复空目录。
+- *测试隔离*：集成测试使用随机 ~HC_SESSION~、独立 XDG/HOME 路径（~tests/common~ 的 ~Session~ 提供，根目录在 ~HC_TEST_TMPDIR~ 或 ~/var/tmp~ 下）、临时 Git 仓与 ~torcho workspace create~ 建立的真实 worktree，测试后由既有 Session drop/清理逻辑回收；禁止触碰机器真实 core 与已安装二进制。验证结果同时保存日志到 worktree 外的 ~/var/tmp~ 目录（不留在 worktree 内污染未跟踪文件）。
