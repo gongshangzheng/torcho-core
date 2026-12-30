@@ -5,19 +5,21 @@
 
 Session 表达执行因果；Worktree 表达检出与保护边界；组织父子表达 Agent 可复用关系。三者可以引用同一 UUID，但不能互换状态语义。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** Session tree
+** Decisions
+
+*** Session tree
 
 Session 持有树根和关联边索引。主父边由派发事务写入；关联边由验证、重试、接管、依赖或交接的领域操作写入。加载时每个派生节点必须有恰好一条可达主父边；缺失、环、重复主父或悬空边使启动 fail closed。
 
 Session 聚合执行主树；Node 拥有工作生命周期，Run 记录单次尝试，Agent 可复用。Turn 是可独立交付的 Agent 轮次，CMD 是一次受管命令，Shell 的寿命可长于 CMD。Group 只表达关联与授权作用域，不改变执行父边或工作树的所有关系。首次派发复用 ~dispatch-first-repo~ 的准入及校验；身份归 Worktree 的转换只在获批后一次性应用。
 
-** Worktree identity
+*** Worktree identity
 
 首次 dispatch 用 ~git rev-parse --show-toplevel~、remote URL、HEAD 和身份校验建立 Worktree。主检出标记 ~protected~，拒绝删除、重置或未授权写。已登记 ~(repo_id, top_level, remote_identity)~ 重放返回原 Worktree；拒绝不写占位记录。
 
-** Workspace replacement and operations
+*** Workspace replacement and operations
 
 ~orchestration/workspace-management~ 的同名后继需求保留记录字段和 generation 的语义。显式获批迁移在一次切换中建立 ~workspace_id~ 对 Worktree 身份的一对一映射；保留 generation、记录路径及依赖关联，身份相同的引用随切换重绑。新状态只读写 Worktree；残留旧文件可留作恢复证据，不参与运行时查找。旧表不可读、关系悬空或映射歧义时保留原证据，保持恢复门禁，不用空表继续运行。
 
@@ -25,7 +27,7 @@ Session 聚合执行主树；Node 拥有工作生命周期，Run 记录单次尝
 
 保留机器 ~workspace.*~ 入口及其既有线字段，供兼容机器调用定位同一 Worktree，例如 ~workspace_id~ 是现有 RPC 的身份字段，不是另一实体。已释放接口不以双存储实现。授权主体仍可执行既有创建、读取、预检、合并和删除操作；合并与删除继续遵循原串行化、目标分支及预检门。主检出受保护。235 Core 维护模型命令；预检的事实集合、结果和恢复拒绝由 ~workspace-empty-preflight-machine-guard~ 单独定义。
 
-** Shared checkout and write domains
+*** Shared checkout and write domains
 
 根派发按 Git 身份确定检出。有确定写域的执行任务默认共享派发者当前 Worktree；纯 Prompt 无写域时项目只读并沿用该检出。未声明写域的执行任务必须使用独立、独占的 Worktree：显式指定已授权的兼容专用检出，省略目标时为该项分配新树，不复用其他 Agent 的树。~fork~ 只复制会话上下文，不复制检出；~to~ 复用目标须核验已有绑定，不迁移 Agent。非法声明或同树冲突在准入拒绝，不自动改道；调用者可缩窄写域或显式改用不同独占 Worktree 重试。第二个 Agent 加入共享树不改变 Worktree 代际；独占树不自动加入其他 Agent。绑定记录按 Agent 区分，任何存活绑定仍阻止回收。父节点统计自己和后代有权查看的 Worktree 时按身份去重；直属子代理数只看下一层。
 
@@ -33,19 +35,19 @@ Session 聚合执行主树；Node 拥有工作生命周期，Run 记录单次尝
 
 Core 在目标机器按路径段规范化，比较实际文件对象及模式覆盖集合。相同文件、目录和后代、链接别名及相交模式默认冲突；~src/a~ 与 ~src/ab~ 可并行。一次准入比较同批及已有占用，包含父级、其他会话、受管 CMD 和结果未知的执行者。检查与登记使用同一 CoreStore 快照条件提交。代理退出或任务结束只释放已确认停止写入的那份占用，状态未知时保留至恢复核对。共享检出不改变独立验收和干净工作树要求。
 
-** 同树派发的初始授权
+*** 同树派发的初始授权
 
 父项提交 ~--files~、~claim.files~ 或选择带明确写域的 Task，就是对本任务初始写域的委派。Core 以父项当前可再委派权限、子项角色、显式授权上限及 Task 约束校验整个范围。越界时拒绝，不静默截短。没有单独的 ~--grant-write~ 时仍可授予这组路径；单独的文件授权不能替代写域。Core 在同一准入提交中登记授权与占用，排队时不提前放行，启动前复核，沙箱确认后即可写。域内写入不创建 ~needs_authority~、审批 Node 或重复的任务占用，不与自身冲突。重放不重复授权，撤权或更换任务后不可沿用。
 
 例如父项有权委派 ~src/~，但只占用 ~src/video.rs~。子项受派写 ~src/audio.rs~ 后可直接写，父项仍可读该文件，写该文件须等释放或已获并写许可。若父项已占用整个 ~src/~，则在派发时报告真实冲突；保留原占用，不自动移交，不将冲突转为子项二次申请。扩大到 ~tests/audio.rs~ 才需要申请增量。
 
-** Change 个人工作目录
+*** Change 个人工作目录
 
 对已认证且绑定 Change 的 Agent，Core 按 Change 与 Agent 身份隔离 ~<change>/workspace/<agent-handle>/~，短名仅供展示和定位。即使项目只读也可在该目录保存个人材料。该能力由受管存储提供，受当前绑定与沙箱约束，不扩张项目写域；改名、同名复用或链接不得访问他人目录。无 Change 的 Prompt 不创建目录，也无需提交文件。
 
 个人目录与交付物、验收脚本、Evidence 及共享元数据隔离，不把个人笔记当成交付写入或验收依据。受管目录须与交付树的干净检查隔离，不能通过忽略任意项目路径放宽验收。只有获授权的 tspec 操作可经受信服务更新任务记录，无须给每个 Agent 整份 ~tasks.org~ 的直接写权。
 
-** Write conflicts and explicit overlap
+*** Write conflicts and explicit overlap
 
 Core 先检查授权、绑定、路径、沙箱与独占资源，再枚举本次申请涉及的全部冲突对。以双方任务身份、Worktree 和规范化交集去重，对外按可见 Agent 句柄或尚未创建的派发项标识呈现。写域冲突列出双方、Worktree 与路径；资源冲突列出双方和资源。目录和文件相交取文件，目录相交取较小目录。拒绝及强制成功都返回可见冲突清单。无法确认对象、存量占用状态或交集时保守拒绝，报告可见声明与不确定性，不伪造具体文件。
 
@@ -55,31 +57,31 @@ Core 先检查授权、绑定、路径、沙箱与独占资源，再枚举本次
 
 强制派发生效时，受影响的新任务在首条任务消息中收到冲突说明；该说明由 Core 从实际准入事实生成，列可见对方、Worktree、重叠文件或目录和协调提示，不再另发重复消息。原运行方通过 ~MessageQueue~ 以 ~steer~ 收到对应事实；扩域审批生效及重叠解除也以 ~steer~ 向双方发送。示例：写域重叠：你与 amber-owl 在同一 Worktree 均可写入 src/audio.rs。对方释放时：写域重叠解除：amber-owl 已释放 src/audio.rs。按各自视角和实际原因陈述；投递前复核可见性，不泄露隐藏主体、路径或数量。无独立唤醒、自动重派或额外操作建议。拒绝、回滚、重放以及未改变重叠关系的写入不产生通知。
 
-** Upstream scope request
+*** Upstream scope request
 
 下游申请新增相对路径，Core 从凭据确定申请者、活动任务和检出，沿父链定位有裁决权的上游。请求绑定原写域版本、权限代际和增量摘要；没有裁决者或命中 ~deny~ 时直接拒绝。沿用 ~needs_authority~，待批不改变原范围。批准只允许执行一次精确的扩域操作；原派发快照不改，当前任务的有效范围单独按版本更新。不能借上级审批跳过直属父项的委派上限。只读 Verifier 不得通过此入口获得受验文件写权。
 
 批准时重验上下游身份、活动任务、绑定、权限链、主检出保护与范围冲突。普通批准遇到冲突或强制者无权管理双方时拒绝本次操作，申请仍为 ~Pending~，可对同一申请显式裁决。显式驳回、过期或绑定失效才关闭待批申请。范围空闲或显式并写检查通过时先预留增量，保留已有写权；目标沙箱确认后复核版本、预留与重叠对并一次提交。确认前不允许使用新增范围。无法安全更新时停止或隔离目标；确认旧策略恢复前不释放不确定的占用。撤权优先，已失效授权不得恢复。处理结果按请求标识重放，不重复扩域。~fsms/write-scope-request.mmd~ 只描述一次申请，未列出的操作拒绝，终态保留审计。
 
-** 审批工作项
+*** 审批工作项
 
 Core 按 ~torcho-authority-and-permissions~ 的有效 ~PermissionGrant~ 解析 ~waitOwner~。命中 ~ask~ 时，在一次 CoreStore 提交中记录申请、下游 ~Waiting(needs_authority)~ 与返回点。Agent 裁决者的独立审批由 ~decision~ Node 引用申请，~TaskQueue~ 仅存 Node 引用。裁决者正等该申请者时，改由原队头承接关联决策，不重复排入独立工作。二者均按 ~follow-up~ 交付，不发 ~steer~ 副本。人类审批沿用人类入口。~deny~ 或无合格上游时，拒绝且不排队。
 
 按申请身份去重，重启恢复同一引用。领取前和裁决前均检查申请状态、当前授权、下游任务和绑定版本。失效引用不可领取；上游从列表先行裁决时，队列不得再次处理。普通冲突保留原申请供显式处理，不循环入队。批准后仅对原操作使用一次授权；~SignalReady~ 回到原门禁重验，申请处理结果按原身份交付一次，不能替代子项结果。上游等待的唤醒规则见 ~subagent-auto-return-and-wait~。
 
-** Contract order
+*** Contract order
 
 本包在 ~baseline-specs-sync~ 之后移除 ~Write exclusion is owned by worktree binding and admission CAS~，新增 ~Shared worktrees enforce exclusive task write domains at admission~。~global-fsm~ 的唯一持有者、~torcho-dispatch-scope~ 和 ~batch-parallel-task-dispatch~ 的并行分树、~torcho-worktree-provisioning~ 的第二绑定拒绝，以及 ~torcho-cli-convergence~ 和 ~torcho-delegation-and-reuse~ 的 fork 新建树规则均由本决定取代。原包归档前须逐项对齐并重放合成；不得把历史条款重新引入最终规格。保留独立终端、每个 Agent 的固定目标、Git 锁、容量和回收门禁。
 
-** Remote and lease
+*** Remote and lease
 
 远端执行复用 HC machine 路由和终端能力；Core 保存 machine、owner、授权范围、租约和恢复引用。不可观察远端结果保留 unknown，不把安装语法当作已实现功能。
 
-** Sandbox inheritance
+*** Sandbox inheritance
 
 子项权限集合始终是父项有效权限的真子集。子项不能自行扩大权限；获批扩域仍须符合父项可委派上限。受管 Shell 和受管 Agent 继承父项 OS 沙箱 profile；缺少可信策略、解析失败或平台不支持时拒绝创建，不降级为无沙箱。
 
-** Worktree file authorization
+*** Worktree file authorization
 
 向下授予可随派发提交，也可对已有直属 Child 提交。Core 保存授予主体、目标、机器、Worktree、规范化路径与操作；只接受父项可再委派的能力。写入仍受 Task 写域限制，权限变更要重新核对严格收窄。缩权生效边界由 Core 与目标沙箱共同确认；不能安全更新时拒绝或受控停止并重启，Core 不允许已撤销范围继续使用。
 
@@ -87,10 +89,14 @@ Core 按 ~torcho-authority-and-permissions~ 的有效 ~PermissionGrant~ 解析 ~
 
 Core 以相对于 Worktree 根的路径定位文件，在目标机器校验主体、路径解析及访问范围后调用 HC 文件 API；本地与远端采用相同能力判定及响应语义。路径链接和实际打开对象受同一边界约束；不能确认时拒绝。命令表由 Core 235 维护：统一 ~torcho file read/write --worktree <handle> <path>~，读可分段，写从标准输入获得内容；~torcho child show~ 发现 Worktree，无专用 ~child file~。~child-result-and-run-log~ 的父端只读结果目录是独立资源。
 
-* Risks / Trade-offs
+* Approach
 
-禁止无策略降级会阻止未配置平台上的执行；这是安全边界的代价。迁移以一次性关联映射表达，不保留双实体。
-
-* Resolved Decisions
+** Resolved Decisions
 
 远端 Git 身份不缓存（~RemoteGitIdentityPolicy::NoCache~）：无法重新确认机器及 Worktree 身份时直接 fail closed 并拒绝文件或变更操作。Slice 1 先落盘 ~crates/herdr-core/src/orchestration/session_root.rs~ 与 ~crates/herdr-core/src/orchestration/write_scope.rs~ 纯领域/FSM 模块，保持现有 ~core-state.json~ v4 与 ~workspaces.json~ 兼容性至后续接线分片。2026-12-27 对齐注记：后续 Slice 2–4（~bf3b24a5~、~62af47ff~、~99667d66~）已将 ~FORMAT_VERSION~ 升至 ~5~ 并将 ~workspaces.json~ 纳入 ~LEGACY_FILES~（~core_store/mod.rs:44-45~），~workspaces.json~ 不再作为运行时存储。
+
+* Risks & Boundaries
+
+** Risks / Trade-offs
+
+禁止无策略降级会阻止未配置平台上的执行；这是安全边界的代价。迁移以一次性关联映射表达，不保留双实体。

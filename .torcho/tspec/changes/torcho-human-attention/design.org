@@ -9,9 +9,9 @@
 
 本设计不修改上述三块能力的既有语义，只定义它们共同服从的人机协作契约。~Node~ 状态机的最小差量由子 Change ~torcho-human-attention-node-fsm~ 承载，本文只给出边界与指针。
 
-* 现状核对与缺口证据
+** 现状核对与缺口证据
 
-** 已有的能力
+*** 已有的能力
 
 - ~crates/herdr-core/src/orchestration/authority.rs:28~ 定义 ~Principal~，覆盖 ~human~ 与 ~agent(agentUUID)~。
 - ~authority.rs:73~ 定义 ~PermissionTier~ 三档，~authority.rs:456~ 定义 ~GateDecision~ 的 ~Allow~ / ~Ask~ / ~Deny~ 三态。
@@ -20,7 +20,7 @@
 - ~crates/herdr-core/src/orchestration/decision_tree.rs:24~ 定义 ~continue~ / ~replan~ / ~cancel~ / ~escalate~ 四个叶子动作，~375~ 行的 ~timeout_action_at~ 在游标到期时给出收敛动作，~379~ 行的 ~pending_hint~ 只输出一行未决问题提示。
 - ~crates/herdr-core/src/orchestration/core_sm/mod.rs:337~ 规定 ~DecisionCursor~ 未解时 ~Node~ 只接受 ~Cancel~ 与 ~Fail~。
 
-** 缺口
+*** 缺口
 
 - ~authority.rs:711~ 在 ~ask~ 分支把 ~wait_owner~ 设为 ~find_adjudicator~ 的结果，该结果为 ~Option<Principal>~；没有裁决人时仍会进入等待，没有回退到拒绝。
 - ~crates/herdr-core/src/orchestration/types.rs:122~ 的 ~WaitReason~ 只有 ~needs_authority~ 一个取值，而 ~core_sm/mod.rs:131~ 的 ~NodeWaitInfo.wait_reason~ 是自由字符串，既有写入值包含 ~needs_authority~、~decision_pending~、~orphaned_observed~ 三种前缀（~run/parking.rs:95~、~core_store/decision_tree.rs:126~、~run/hooks.rs:69~），两种表示没有统一类型。
@@ -29,7 +29,24 @@
 - 没有任何事件类型记录人主动暂停、需求变更、补充信息或撤销授权；这些动作目前只散落在 ~Cancel~ 与撤销接口中。
 - 面向人的投影只有 ~get~ / ~wait~ 的状态字段与一行 ~pending_hint~，没有统一的唤醒载荷、确认记录与验收摘要。
 
-* 职责划分
+** 需求澄清先于 Change，需求生命周期大于 Change
+
+需求侧拥有独立于 Change 的生命周期：需求澄清先于 Change 发生，且寿命长于单个 Change。一次澄清可以形成 0、1 或多个 Change；长期意图与已确认约束由需求侧保留，不重复嵌入每个 Change。
+Change 引用已确认的需求版本并只实施对应范围；实施中的反馈可以引发新的澄清循环，再由澄清结果修订或派生 Change。
+需求侧的长期意图、已确认约束版本与澄清记录归 tspec 规划侧维护，核心不复制需求状态；核心只在执行侧读取 Change 与已批准 Spec 的结果。未形成任何 Change 的澄清不产生运行时记录。
+
+** Design 是面向审阅者的方案文档
+
+Design 面向所有任务领域，非软件任务同样适用。模板章节使用“方案”而非“技术方案”；技术决策作为方案的一部分保留，不单独拆成技术章节。
+Proposal 承载目标、范围、权限与验收入口，Spec 承载正式行为契约与验收场景，Design 解释方案的取舍、边界与风险，不承担范围授权或行为契约。三者引用同一需求版本，不各自保存一份范围或验收真值。
+
+** 历史保留
+
+授权、确认、决策与运行证据都是只追加记录，不因暂停、撤销、过期或取消而删除或改写。~Run~ 的转移历史沿用现有 32 条上限；授权、确认、决策与释放记录的保留上界待主人裁决，当前默认不设额外截断。取消与失败保留证据，供后续审阅与复用。
+
+* Architecture & Module Breakdown
+
+** 职责划分
 
 ~Human~ 拥有意图、补充信息、授权与最终裁量；~Agent~ 在已授权范围内先调研事实、协助发现需求并给出可比较的取舍。两者的交界由四类具名事件表达，每一类都有明确的裁决人与恢复条件；没有事件类型的人机交互不属于契约。
 
@@ -40,7 +57,7 @@
 | 授权 | 动作命中 ~ask~ 档位 | 持有匹配 ~allow~ 授权记录的 ~Principal~ | 一次性授权签发并按精确摘要消费 |
 | 签核 | 产出需要人确认验收结论 | 声明的签核主体 | 签核通过或驳回 |
 
-* 人机事件的唯一名称与所有者
+** 人机事件的唯一名称与所有者
 
 每个由人发起或需要人裁决的事件有唯一名称与唯一所有者实体；其他文档按名称引用，不另造别名：
 
@@ -55,7 +72,7 @@
 
 ~HumanPause~ 与 ~RequirementsChanged~ 只在 Node 状态机上产生转移；~GrantRevoked~ 的转移后果由权限门禁与 ~Block~ 表达；其余事件只写只追加记录并使能既有 Node 事件，不新增 Node 状态。~InfoSupplied~、~SignoffGranted~ 与 ~SignoffRejected~ 是释放条件的一部分：~SignalReady~ 只有在匹配原因的合法记录存在且重验通过时才释放，缺少记录时 Node 保持等待。~Node.wait~ 内的 ~wait_owner~ 是闭合类型 ~WaitOwner~（~Human(id)~、~Agent(uuid)~、~RecoveryOwner~），~human:<id>~ / ~agent:<uuid>~ 线格式只出现在 API 输入与序列化边界。~VerificationFailed~ 与 ~Waiting --> Fail~ 由 ~unify-run-node-agent-state~ 删除，跨 Change 组合后一并拒绝。
 
-* 规划循环与三类证据
+** 规划循环与三类证据
 
 规划按固定循环推进，循环只要求验收依赖的推理链闭合；与验收无关的开放假设可以作为开放项跨 Change 保留，不要求所有假设在单个 Change 内到达终态。
 
@@ -74,18 +91,7 @@
 
 “版本已更新”属于机器可验证的事实，“这个版本可以接受”属于人的确认，“看起来没问题”属于 Agent 的主观判断。三者混用会让过期或未确认的版本被当作已批准。
 
-* 需求澄清先于 Change，需求生命周期大于 Change
-
-需求侧拥有独立于 Change 的生命周期：需求澄清先于 Change 发生，且寿命长于单个 Change。一次澄清可以形成 0、1 或多个 Change；长期意图与已确认约束由需求侧保留，不重复嵌入每个 Change。
-Change 引用已确认的需求版本并只实施对应范围；实施中的反馈可以引发新的澄清循环，再由澄清结果修订或派生 Change。
-需求侧的长期意图、已确认约束版本与澄清记录归 tspec 规划侧维护，核心不复制需求状态；核心只在执行侧读取 Change 与已批准 Spec 的结果。未形成任何 Change 的澄清不产生运行时记录。
-
-* Design 是面向审阅者的方案文档
-
-Design 面向所有任务领域，非软件任务同样适用。模板章节使用“方案”而非“技术方案”；技术决策作为方案的一部分保留，不单独拆成技术章节。
-Proposal 承载目标、范围、权限与验收入口，Spec 承载正式行为契约与验收场景，Design 解释方案的取舍、边界与风险，不承担范围授权或行为契约。三者引用同一需求版本，不各自保存一份范围或验收真值。
-
-* 决策与可判定性
+** 决策与可判定性
 
 每个需要人处理的事件必须能判定为三种结果之一：~allow~ 放行、~deny~ 拒绝、~ask~ 挂起等待裁决。判定规则由已登记的授权记录与静态决策树给出；未登记的情况按以下策略处理：
 
@@ -95,17 +101,17 @@ Proposal 承载目标、范围、权限与验收入口，Spec 承载正式行为
 
 Agent 不得以“情况已经清楚”自判放行，不得改写 Spec 使行为与实现一致，不得以超时自授权。三条禁止在执行层门禁强制，产生可观察的拒绝结果。
 
-** 一次唤醒的载荷
+*** 一次唤醒的载荷
 
 每次唤醒必须携带五项字段：问题、依据、选项、建议与影响。选项是有限集合，每项带语义标识；建议是 Agent 的推荐项与理由；影响说明每个选项会改变哪些任务、授权与验收范围。人默认只看到三类内容：Proposal、需要决定的问题与验收结果。五项载荷作为只追加记录随核心快照持久化，读取时由 ~get~ / ~wait~ 投影。
 
-** 面向 Agent 的最小必要信息量
+*** 面向 Agent 的最小必要信息量
 
 这一原则来自 ~docs/design-principles.org~ 的「面向 Agent 的最小必要信息量」，本文只说明它在派发路径上的落点。Agent 的首条消息由 ~crates/herdr-core/src/api/run.rs:152~ 调用 ~templates::first_message_parts~，按模板正文、~RoleProfile.body~ 与任务文本三段拼接；~RoleProfile.body~ 由 ~role_config~ 与 ~role_defaults~ 组装。角色描述文件另由 ~crates/herdr-core/src/api/orchestration/role_mount.rs:96~ 的 ~role_mount::write_role_file~ 调用 ~role_config::render_description~ 写入 ~<state>/orchestration/roles/<run_id>.md~，首条消息不读取该文件。因此最小必要信息量在角色正文与任务文本两处同时约束：入口给当前决策所需的摘要与触发路由，详细规则、场景与历史留在可读取的工件中。
 
 当前决策所需的信息包括目标、边界、写域、停止条件与验收或验证入口；授权约束、验收条件与失败可见性属于这一最小集，即使篇幅较长也不删减。人收到的唤醒仍按五项字段提供完整依据，本条不缩小面向人的载荷。
 
-* 需求变更：暂停、保留与选择性重做
+** 需求变更：暂停、保留与选择性重做
 
 执行中变更需求按以下顺序处理，任何一步都不能跳过：
 
@@ -121,7 +127,7 @@ Agent 不得以“情况已经清楚”自判放行，不得改写 Spec 使行�
 
 选择性重做以 ~Node~ 为运行时单位；归档粒度已按定稿建议执行，过期确认的判定与后续处理待主人裁决，见文末。
 
-* 撤权与立即检查
+** 撤权与立即检查
 
 撤权在权限层级联生效，并在下一次门禁检查时立即被读取，不等待下一轮调度：
 
@@ -131,15 +137,11 @@ Agent 不得以“情况已经清楚”自判放行，不得改写 Spec 使行�
 - 依赖被撤销授权的等待与任务显式失效；存在具名裁决人时转为需要裁决的暂停，没有裁决人时直接失败并返回 ~permission_denied~。
 - 不依赖被撤销授权的任务继续运行。
 
-* 恢复校验
+** 恢复校验
 
 恢复校验按顺序执行：校验新范围覆盖当前任务、验收依赖仍然存在且可满足、授权仍然有效、失效集与当前任务范围一致、确认未过期。任一失败都保持暂停并记录原因，不进入执行。即使前四项全部通过，过期确认也必须单独阻止恢复。确认过期状态的判定来源与过期后的处理路径待主人裁决，默认按确认记录绑定的工件版本替代判定并保持暂停、转交具名裁决人；不变量“过期确认不放行”已写入正式 Spec 与任务验收。
 
-* 历史保留
-
-授权、确认、决策与运行证据都是只追加记录，不因暂停、撤销、过期或取消而删除或改写。~Run~ 的转移历史沿用现有 32 条上限；授权、确认、决策与释放记录的保留上界待主人裁决，当前默认不设额外截断。取消与失败保留证据，供后续审阅与复用。
-
-* 最小运行时集
+** 最小运行时集
 
 只有同时需要持久化、恢复或拦截的节点才进入运行时状态；其余内容作为记录或输出存在：
 
@@ -150,22 +152,11 @@ Agent 不得以“情况已经清楚”自判放行，不得改写 Spec 使行�
 - 每轮提示、过程说明与临时讨论不写成状态，也不因此唤醒人。
 - 规划循环的状态归 tspec，核心不复制。
 
-* 最小 Node FSM 差量（子 Change 指针）
+** 最小 Node FSM 差量（子 Change 指针）
 
 ~Node~ 机器已有八个状态，当前事件集以 ~core_sm/mod.rs~ 的 ~NodeEvent~ 为准；~Waiting~ 与 ~NodeWaitInfo~ 已存在。子 Change ~torcho-human-attention-node-fsm~ 承载最小修改：把等待原因统一为强类型闭合域并补齐 ~wait_owner~ 规则、新增 ~HumanPause~ 与 ~RequirementsChanged~ 事件、以强类型 ~ResumeState~ 恢复 Node 状态同时保持既有 ~return_point~ 字符串协议不变、扩展等待入口与释放分支。具体字段、读取者、转移表与 guard 见子 Change 的 ~design.org~ 与 ~fsms/human-attention-node-fsm.mmd~。
 
-* 验收归属
-
-| 内容 | 归属 | 说明 |
-|---|---|---|
-| 验收标准 | Spec 的验收场景 | 说明什么算完成 |
-| 验证办法 | Spec 的 Acceptance Criteria | 说明用什么命令或检查证明 |
-| 运行结果 | Run 记录与证据 | 每次尝试观察到的真实输出 |
-| 人类验收摘要 | 由 Spec 场景与 Run 结果投影 | 只读输出，不新建独立文件、不复制事实 |
-
-四个归属各自只有一处真源；面向人的验收摘要从已存在的 Spec 场景与运行记录计算，不单独保存。
-
-* 与 tspec 的协作边界
+** 与 tspec 的协作边界
 
 | 主体 | 负责 | 不负责 |
 |---|---|---|
@@ -174,15 +165,17 @@ Agent 不得以“情况已经清楚”自判放行，不得改写 Spec 使行�
 
 tspec 的待决决策节点通过现有 ~tspec_decision.rs:272~、~292~、~320~ 的桥接成为本设计的决策事件：读取 ~tspec status~，翻译为静态 ~DecisionTree~ 与 ~DecisionCursor~，回答经 ~tspec decide~ 写回。核心不重新实现工件校验，也不把 Spec 文本当作授权证据；tspec 不直接读取核心内部授权表，只消费 ~snapshot_for~ 给出的只读有效权限摘要。规划循环与待决节点由 tspec 维护，核心只在执行侧读取其结果，同一状态不重复维护。只要求验收依赖的推理链闭合，其他开放假设跨 Change 保留由 tspec 侧管理并在 Proposal 的原开放项冻结处置中列出。
 
-* 冻结记录与实施规划
+* Approach
 
-** 冻结结论
+** 冻结记录与实施规划
+
+*** 冻结结论
 
 主人于 2026-12-23 回复“确认冻结，进入实现规划”。本 Change 与子 Change ~torcho-human-attention-node-fsm~ 的 Proposal、Spec、Design、Tasks 与 FSM 以提交 ~5571fe4~ 中的设计结论加上本提交写入的冻结处置为冻结基线；后续范围、权限或验收标准的变化按 ~docs/design-principles.org~ 的审阅规则重新进入人审阅，不在实现阶段自行改契约。本提交只补记四项处置与实施计划，并把与冻结处置直接相关的条款写明为当前默认实现路径，不改变其余行为契约。
 
 冻结表示设计已通过独立复核并获主人确认，不表示实现已完成。实施阶段的运行结果与证据写入运行记录，不回写 Spec 的验收场景。
 
-** 未决项的冻结处置
+*** 未决项的冻结处置
 
 四个原开放项在冻结后分为两类。归档粒度按已写入的建议直接定稿；过期确认拆为判定与后续处理两个待决事项，加上历史保留上界与唤醒载荷持久化位置，共四个待决事项仍需主人裁决。受影响任务按默认建议实现与测试，但未确认对应决定前不得合并。
 
@@ -196,7 +189,7 @@ tspec 的待决决策节点通过现有 ~tspec_decision.rs:272~、~292~、~320~ 
 
 “过期确认不放行”不变量已定稿并写入 Spec 与任务验收，不受上述过期两项待决影响；待决只涉及过期如何判定与过期后走哪条路径。上述待决事项未确认前，相关任务可实施与测试默认方案，但不得合并交付；主人确认或另作裁决后，按裁决更新 Spec、Design 与对应任务验收再合并。
 
-** 实施顺序
+*** 实施顺序
 
 实施按以下波次推进。括号内为任务 ID 前缀，父 Change 任务与子 Change 任务分别编号。
 
@@ -210,14 +203,14 @@ tspec 的待决决策节点通过现有 ~tspec_decision.rs:272~、~292~、~320~ 
 
 第五波：独立复核。每个任务完成时由独立 verifier 按对应 Spec 场景与运行证据复核，不由代码写者自验。全部任务合并后另做一次 Change 级复核，检查跨任务组合、失败关闭与未决项边界。
 
-** 并行分组与资源
+*** 并行分组与资源
 
 - 可并行：父 Task 1 与子 Task 1（写域不重叠，合并排在子 Task 1 之后）；父 Task 6 与子 Change 四个任务；父 Task 8（在父 Task 7 之后）与父 Task 6；Task 3 的失效集计算与 Task 5 的校验顺序设计。
 - 不可并行：子 Change 四个任务串行；子 Task 1 与 ~unify~ 清理的 ~core_sm~ 改动串行；任何共享 ~core_sm/mod.rs~、~core_store/mod.rs~、~types.rs~ 或同一具体文件的写者串行。
 - 资源：所有 Rust 构建与测试使用共享 Cargo target，~RESOURCES~ 均为 ~shared-cargo~；同一时刻只允许一个 Cargo 构建或测试，等待前一轮结束。
 - 写域冲突：~core_sm/mod.rs~ 被 ~unify~ 与子 Task 1、子 Task 3 触及；~authority.rs~ 被父 Task 1 触及，~run/authority_gate.rs~ 被父 Task 1、父 Task 4 与子 Task 2 触及；~api/orchestration~ 被父 Task 2、Task 3、Task 4、Task 6、Task 7 与 Task 8 触及，Task 8 的 ~api/run.rs~ 不在其中。冲突按波次串行，不做跨任务同文件并行编辑。
 
-** 与既有 Change 的协调
+*** 与既有 Change 的协调
 
 | Change | 与本 Change 的关系 | 协调要求 |
 |---|---|---|
@@ -228,7 +221,7 @@ tspec 的待决决策节点通过现有 ~tspec_decision.rs:272~、~292~、~320~ 
 | ~runtime-node-graph~ | 触及 ~core_sm/mod.rs~、~core_store/mod.rs~ 与 Node 创建路径 | 与本子 Change 的 ~core_sm~、~core_store~ 写者串行 |
 | ~torcho-decision-tree~ | 触及 ~core_sm/mod.rs~ 的 ~DecisionCursor~ 与 ~core_store/decision_tree.rs~ 等待写入点 | 与子 Task 2 的类型化等待写入串行；本 Change 不改变决策树拓扑 |
 
-** 任务清单与实施门禁
+*** 任务清单与实施门禁
 
 下表的“依赖”只列 ~tasks.org~ 中真实存在的 ~DEPENDS_ON~，没有属性时为“无”；逻辑前置与写域串行写在“波次与并行”列。跨 Change 依赖写在协调要求中，不通过任务属性表达。任务验收一律复用 ~tasks.org~ 的 Acceptance Criteria，独立复核由非写者 verifier 重跑对应集成测试并核对列出的 Spec 场景名，再由 Change 级复核检查跨任务组合。
 
@@ -247,6 +240,19 @@ tspec 的待决决策节点通过现有 ~tspec_decision.rs:272~、~292~、~320~ 
 | 父 Task 7（~bf059b2a~） | 父 Task 2 | 第三波；逻辑上依赖子 Task 1 的等待类型；与父 Task 2 串行；与父 Task 3、Task 5 按文件串行 | ~types.rs~、~core_store~、~persistence.rs~、~api/orchestration~ | 释放记录保留上界待裁决；默认方案可实施，裁决前不得合并 |
 | 父 Task 8（~1fcb4cd4~） | 父 Task 7（既有合并顺序） | 第四波；可与父 Task 6 并行 | ~api/run.rs~、~api/orchestration/role_mount.rs~、~role_config.rs~、~role_defaults.rs~、~templates.rs~ | 未被未决项阻塞；与 ~torcho-os-sandbox~ 的 ~api/run.rs~ 写者串行 |
 
-** 首批实现任务
+*** 首批实现任务
 
 首批只启动清理前置与子 Change 的类型基础：先确认 ~unify-run-node-agent-state~ 的清理波次，再启动子 Task 1（~2c0fa187~）。父 Task 1（~f2c5c309~）可在清理确定事件集合并行准备，合并前必须重放转换表。父 Task 5（~e58d5fb7~）在历史保留上界、过期判定与后续处理三项主人决定确认前不得合并。
+
+* Risks & Boundaries
+
+** 验收归属
+
+| 内容 | 归属 | 说明 |
+|---|---|---|
+| 验收标准 | Spec 的验收场景 | 说明什么算完成 |
+| 验证办法 | Spec 的 Acceptance Criteria | 说明用什么命令或检查证明 |
+| 运行结果 | Run 记录与证据 | 每次尝试观察到的真实输出 |
+| 人类验收摘要 | 由 Spec 场景与 Run 结果投影 | 只读输出，不新建独立文件、不复制事实 |
+
+四个归属各自只有一处真源；面向人的验收摘要从已存在的 Spec 场景与运行记录计算，不单独保存。

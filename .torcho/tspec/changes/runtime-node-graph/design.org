@@ -115,15 +115,19 @@ CMD 的 Run 绑定单次尝试并可无 Agent。经过 ~run.kill~ 授权后，�
 
 任务按依赖串行：先落 Node 字段与兜底，再落核心图存储、自动 ~spawned~ 与类型化边推导，随后实现 ~--cmd~ 执行与结果，再接入只读图视图、CLI/手册/schema，最后在隔离 ~HC_SESSION~ 与临时 XDG/state 下用真实 Core/PTY 验证并清理 scratch。每个任务在自身 ~Acceptance Criteria~ 下留下可复核测试证据；实现阶段不得生成工作树内 ~target~ 目录，不运行并发 Cargo 任务。
 
-* Technical Trade-offs
+* Approach
+
+实现按上文 Architecture & Module Breakdown 的模块边界与已选路径推进，并以对应 ~specs/~ 场景和既有测试命令验收。
+
+* Risks & Boundaries
+
+** Technical Trade-offs
 
 - 用独立 append-only 边集合而不是在 Node 上存 ~parent_node_uuid~ 和多个关系字段：边是运行时事实的单一来源，支持多类关系且不改写历史；代价是读写需要查边集合，且状态格式版本必须递增。
 - 由守护进程解析认证调用者上下文生成 ~spawned~，而不是接受客户端传入父 UUID：避免伪造因果与断链；代价是调用路径必须始终携带可解析的调用者身份，无法解析时明确拒绝而不是创建孤立节点。
 - ~handed_off_to~ 让 handoff 为接管创建 successor Node，而不是在同一个 Node 内静默切换 Agent：这样源与目标都是真实 Node 端点，图能保留接管双方与来源；代价是 handoff 路径需要维护 successor 绑定和兼容既有 handoff 审计引用。
 - 命令输出写日志文件并只返回有界脱敏摘要，而不是把全部 stdout/stderr 内联进状态：避免大输出、凭证泄露与状态膨胀，同时保留日志路径用于查看；代价是实现需要维护日志目录、权限、截断与脱敏规则。
 - 命令采用异步返回，并把启动失败记录为节点终态而不是同步抛错：调用方不阻塞，结果统一通过节点状态与图查询；代价是调用方需要按节点身份查询或等待，而不是从提交调用直接拿退出码。
-
-* Risks & Boundaries
 
 - 状态格式升级后旧 ~core-state.json~ 必须被恢复门禁拒绝；实现不能为了本地启动方便添加缺省字段或迁移垫片，测试必须覆盖旧格式失败路径。
 - ~spawned~ 自动推导依赖调用者上下文解析的唯一性：若既有入口没有认证上下文或可能映射多个活动节点，必须在创建前失败关闭并在测试中覆盖歧义场景，不能用“找不到就当根”回退。

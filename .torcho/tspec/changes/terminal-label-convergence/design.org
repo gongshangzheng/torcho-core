@@ -5,24 +5,32 @@
 
 identity 是 UUID 或地址；label 只是空间内显示与选择名。两者不可互换。
 
-* Decisions
+* Architecture & Module Breakdown
 
-** Assignment
+** Decisions
+
+*** Assignment
 
 创建输入可提供 label 或请求自动生成。纯函数校验字符、长度、唯一性和 owner；重复即拒绝。不保留旧标签兼容别名。
 
-** Projection
+*** Projection
 
 所有视图从 terminal identity 解析当前 label，并记录来源。删除终端后标签释放；视图不再解析该标签。跨空间同名合法，输出必须包含空间。
 
-** Placement
+*** Placement
 
 终端启动包使用同一 label 快照。若 GUI 返回其他 label，落位状态不得标成功；由 terminal-launch Change 记录 unknown/failed。
 
-* Risks / Trade-offs
+* Approach
+
+实现按上文 Architecture & Module Breakdown 的模块边界与已选路径推进，并以对应 ~specs/~ 场景和既有测试命令验收。
+
+* Risks & Boundaries
+
+** Risks / Trade-offs
 
 重复拒绝要求调用方处理冲突，但防止父子观测串线。不追加后缀。
 
-* Open Questions
+** Open Questions
 
 无。

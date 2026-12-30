@@ -36,15 +36,19 @@
 - ~read~ 默认：尾部 40 行、单行 200 字符（前 199 字符加 ~…~）。~--lines <n>~ 与 ~--lines all~ 覆盖行数；~--max-width <n>~ 与 ~--max-width 0~ 覆盖宽度；~--tail~ 字节上限保持 16384。
 - ~doctor~ / ~authority~ / ~config~ 默认只输出异常项与一行摘要；~--full~ 输出与当前实现一致的完整记录或完整 JSON。异常项集合见 ~specs/orchestration/cli-output-slimming/spec.org~ 的对应 requirement。
 
-* Technical Trade-offs
+* Approach
+
+实现按上文 Architecture & Module Breakdown 的模块边界与已选路径推进，并以对应 ~specs/~ 场景和既有测试命令验收。
+
+* Risks & Boundaries
+
+** Technical Trade-offs
 
 - 选择在 CLI 层过滤与截断而不是新增 RPC 参数：~run.list~ 与 ~run.read_batch~ 是已发布 schema 的一部分，保持签名与结果不变可以避免重新生成 schema 与破坏 ~torcho-viewer~ 或脚本消费者。代价是 CLI 仍需读取完整 RPC 结果再裁剪，网络与状态锁成本不变；这符合瘦身只针对模型上下文的动机。
 - 选择默认 JSON 也精简：如果只精简人类文本，经管道调用 ~torcho ls --json~ 的模型仍然收到完整记录，瘦身无效。代价是依赖默认 JSON 字段的外部脚本需要改用 ~--all~、~--full~ 或直接调用 RPC；这一行为变化由主人拍板。
 - ~--all~ 与显式筛选互斥而不是静默优先：静默优先会让调用方无法判断实际生效的集合，并与仓库“不做静默回退”的规则冲突。互斥检查在发出 RPC 前完成。
 - ~ls~ 紧凑行只保留四段且默认 JSON 不带完整字段：完整记录已有 ~torcho get <id>~ 这一唯一详情入口，~ls~ 不再承担详情查询职责；模型由 ~run_id~ 调用 ~get~、~read~、~wait~、~kill~。
 - 不新增替代 ~torcho graph~ 的命令：准入调度与 ~torcho-viewer~ 直接消费 ~graph.list~；模型在派发被拒时由类型化错误、阻塞叶子与冲突持有者获得所需事实，避免再复制一套图读取入口。
-
-* Risks & Boundaries
 
 - 本变更的 ~host-bridge~ delta 与 item 197 的 ~host-bridge~ delta 修改同一 requirement。必须让 item 197 先归档，再归档本变更，否则需要按 197 归档后的文本重写该 requirement 块。
 - 删除 ~torcho graph~ 后，~render_graph_output~ 相关的 CLI 测试（~cli/tests.rs~ 的 ~graph_cli_renders_new_graph_item_shapes~ 与 ~cli/orch.rs~ 的 graph 解析测试）需要删除或改为断言未知子命令；~tests/orchestration_readiness.rs~ 直接调用 ~graph.list~ RPC，必须保留并通过。
@@ -54,7 +58,7 @@
 - 不引入状态机或持久化字段；缺失 ~Node~ 记录时 ~ls~ 回退到 ~run_id~ 前 8 个字符只是显示规则，不改变身份，不参与解析。
 - 数值默认值（40 行、200 字符、80 字符 title、8 字符短 id 回退）是具名常量；实现时集中在 ~cli/output.rs~ 与 ~cli/orch.rs~，不在多处硬编码。
 
-* Open Questions
+** Open Questions
 
 - 主人可能在实现前调整 40 行与 200 字符的默认值，或把 ~ls~ 的类型列改为任务来源（~openspec~ / ~direct~）；两处调整只影响具名常量与对应 spec 场景的断言值，不影响其余结构。
 - ~--full~ 在 ~authority~ 与 ~config~ 的挂载层级（每个子命令各自声明，还是分组级全局参数）在实现时按 clap 结构决定；只要 ~torcho authority list --full~、~torcho config list --full~ 等调用形式成立即可，spec 只约束可观察行为。

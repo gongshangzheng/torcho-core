@@ -1,6 +1,8 @@
 #+TITLE: 单个 subagent 顺序任务链设计（工作项 106）
 
-* 目标与范围
+* Context
+
+** 目标与范围
 
 本设计实现提案中被批准的方案 A：一次 =run.delegate= 声明一个有序任务链，
 运行只创建一个 workspace、分支、写租约、终端和不可变角色；同一程序在同一
@@ -11,7 +13,9 @@
 未完成链不可被收割、关闭或通过 =--workspace= 接手。方案 B 的 planner 监督
 多个子运行继续作为既有工作流，不在本变更实现。
 
-* 记录模型与不变量
+* Architecture & Module Breakdown
+
+** 记录模型与不变量
 
 =crates/herdr-core/src/orchestration/run.rs= 扩展持久化记录：
 
@@ -38,7 +42,7 @@
 - 所有新增字段可缺省并在旧记录上省略；历史边、=rounds[]=、步数、每步尾部
   文本均由已有或新增上限约束，链不会无界增长状态文件。
 
-* 准入与写域仲裁
+** 准入与写域仲裁
 
 OpenSpec 链请求在 =DelegateParams.steps= 中按顺序给出 =leaf_id=；服务端通过
 已有 OpenSpec CLI 读取一次图并复用选择器规则解析完整 leaf id。每步必须是
@@ -67,7 +71,7 @@ claim 逐步骤比较，=first_conflict= 与单候选仲裁也读取链的全部
 既有生命周期或新工作区不受影响。工作区在创建或复用时把 =path= 与 =branch=
 记入链身份，后续推进前校验未变化。
 
-* 驱动与回合推进
+** 驱动与回合推进
 
 新增 =crates/herdr-core/src/orchestration/chain.rs=，由 =server= 与验证循环
 一同启动事件驱动循环。服务端不新增 RPC 方法；推进完全由核心观察回合与验收
@@ -105,7 +109,7 @@ claim 逐步骤比较，=first_conflict= 与单候选仲裁也读取链的全部
    停放 =NeedsHuman= 并保留步骤证据，=decide retry= 恢复末步证据并让验证
    循环重试退出核验。
 
-* 失败、重试与结束路径
+** 失败、重试与结束路径
 
 - =decide retry= 对链步骤停放只处理当前步骤：清除当前步骤失败证据与
   outcomes；失败步骤回到 =verifying= 重新执行当前验收；未成功发出的提示
@@ -128,7 +132,7 @@ claim 逐步骤比较，=first_conflict= 与单候选仲裁也读取链的全部
 - 若前驱链未完成即进入孤儿收敛并形成 pending handover，=--workspace= 拒绝
   接手并指名前驱链与进度。
 
-* 启动核对、等待与观察面
+** 启动核对、等待与观察面
 
 - =recover::plan_reconcile= 遇到启动时仍为 =executing= 且未完成的链，不发送
   提示、不重放验收、不推进步骤，将其停放 =NeedsHuman= 并说明保留的证据与
@@ -145,7 +149,7 @@ claim 逐步骤比较，=first_conflict= 与单候选仲裁也读取链的全部
   最小 =chain= 对象（current、total、verified、complete），单任务记录形状不变；
   文档仍在阶段/停放/分类变化时发布，终端输出不触发版本增长。
 
-* CLI、权限、Schema 与文档
+** CLI、权限、Schema 与文档
 
 - RPC =DelegateParams.steps= 为有序 =ChainStepParams= 数组；=DelegateParams=
   新增 CLI-only 的 =--chain <PATH>= 读取 JSON 步骤数组，再由客户端发出一次
@@ -164,7 +168,13 @@ claim 逐步骤比较，=first_conflict= 与单候选仲裁也读取链的全部
   的 run.read/send 权限、#104 的 run_capability/run_generation 与角色限制、
   #103 的 --window/herdr.space 与移除 panel、#105 的角色契约/profile 合并。
 
-* 验证计划与已知边界
+* Approach
+
+实现按上文 Architecture & Module Breakdown 的模块边界与已选路径推进，并以对应 ~specs/~ 场景和既有测试命令验收。
+
+* Risks & Boundaries
+
+** 验证计划与已知边界
 
 单元测试覆盖链记录校验与往返、链级 claim 并集与任务键活跃冲突、单任务旧记录
 兼容、转换与错误闸门。真实 core/PTY 集成测试使用隔离会话、真实 Git 仓库与

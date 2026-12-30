@@ -55,29 +55,33 @@
 - ~handoff.get~、~handoff.list~ 返回扩展后的 ~HandoffTransaction~（含 portable 快照元数据、目标会话引用与送达结果）；schema 与 ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~ 同步更新。
 - 复用与新增职责划分：复用 ~handoff~ 的 release/admit/CAS、授权衰减与审计，复用 ~terminal.run~ 的 templates/first-message 机制和 ~SessionRef~/~AgentRow.session~，复用 ~paths::write_secret~ 私有写入；新增 portable 解析/脱敏/限额纯模块、离线来源类型与目标目录校验、打开新 pi 会话参数、送达结果持久化与目标会话回写。不改动 core_sm 的 Run/Node/Agent 通用状态与 core_store 通用表结构，避免与并行 Run/Node/Agent 重构冲突。
 
-* Technical Trade-offs
+* Approach
 
-** Portable 文本而非原生会话转换
+实现按上文 Architecture & Module Breakdown 的模块边界与已选路径推进，并以对应 ~specs/~ 场景和既有测试命令验收。
+
+* Risks & Boundaries
+
+** Technical Trade-offs
+
+*** Portable 文本而非原生会话转换
 
 agy 对话存于供应商内部 SQLite 与 JSONL，pi 有自己的会话 JSONL 结构；直接转换会耦合两份易变格式并可能带入 reasoning/tool 状态和附件。portable 文本以可审计、可脱敏、可限额的最终 prompt 交付，目标 pi 以自己的工具读工作区；代价是丢失原生工具调用细节与 token cache，因此保留原任务、最新进展、下一步与来源标注来维持可继续性。
 
-** 快照文件而非把正文写入 core-state
+*** 快照文件而非把正文写入 core-state
 
 core-state 是频繁保存与读取的权威状态，不应塞入长文本或潜在敏感内容。把正文放在私有快照文件、记录只存路径与摘要，使状态紧凑且可验证一致性；代价是启动时需要读取并校验快照，文件损坏或缺失时启动失败且不记成功。
 
-** 显式来源类型而非用字段缺失推断
+*** 显式来源类型而非用字段缺失推断
 
 托管与离线来源在权限、绑定与工作区终点上不同。显式 ~source_kind~ 使缺少托管字段的误请求被拒绝，而不是静默落到无权限的离线导入路径；代价是请求结构多了可选项，且旧记录需要按既有 managed 形状读取（仅对旧状态字段缺失保持原反序列化行为，不把新请求缺字段当作离线）。
 
-** 首条消息确认与失败语义
+*** 首条消息确认与失败语义
 
 只凭进程启动或发送成功不足以证明 agent 收到任务；要求 ~sent && started==Some(true)~ 才能成功，能避免假成功。代价是依赖目标 pi 的 OSC 7501 上报，较慢或不上报的进程会被记失败；这符合“每次行动报告观察到的事实”的规则，失败可由调用方检查后重试。
 
-** 离线来源没有 Torcho 写权限
+*** 离线来源没有 Torcho 写权限
 
 离线对话不提供可转移的源 grant 与 Node/Worktree，因此离线分支明确不触碰 authority、worktree_bindings 和 code_writers；目标只在用户显式给出的目录启动 pi，Torcho 不向它授予任何源工作区写权限。代价是离线交接不能冒充托管交接继承工作区独占权，若用户需要受管写入，应使用托管源 handoff。
-
-* Risks & Boundaries
 
 - 依赖 agy 的 ~transcript_full.jsonl~/~transcript.jsonl~ 文本格式与 ~GEMINI_HOME~ 解析；若 agy 改变格式，本变更返回显式错误而不静默截取。测试只用隔离的合成 JSONL 与假 pi 可执行文件，不读取或打印真实用户会话。
 - 凭据识别基于可识别模式列表，无法证明覆盖所有自定义格式；任何快照、发送和环境变量仍按脱敏后文本处理，且错误不回显原文。

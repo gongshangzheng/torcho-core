@@ -45,6 +45,19 @@ Reference anchors:
   ~crates/herdr-core/src/api/orchestration/swarm.rs~ (~probe_board~ at 53,
   ~deliver_targets~ at 98, ~swarm_monitor~ at 474).
 
+* Architecture & Module Breakdown
+
+- ~orchestration/swarm.rs~: typed ~MonitorPolicy~, ~MonitorCadence~,
+  ~ReviveRecord~, and ~NudgeRecord~; pure selection and cadence transition
+  functions with no IO.
+- ~orchestration/swarm/monitor.rs~: unchanged verdict source; cadence
+  consumes ~inspect~ output.
+- ~api/orchestration/swarm.rs~: coordinator-gated revive and nudge actions,
+  typed delivery, ordered-writer commit, and result recording.
+- ~api/types/orchestration/swarm.rs~: additive result and parameter fields;
+  schema regenerated after the RPC change.
+- ~skill/swarm.md~: command contract and examples.
+
 * Approach
 
 ** Pending-post revive
@@ -119,18 +132,14 @@ messages. There is no second file and no background timer; callers drive
 cadence through explicit monitor invocations. The existing ~StallReason~,
 ~suggested_target~, and ~MonitorFacts~ fields remain the diagnostics source.
 
-* Architecture & Module Breakdown
+** Validation
 
-- ~orchestration/swarm.rs~: typed ~MonitorPolicy~, ~MonitorCadence~,
-  ~ReviveRecord~, and ~NudgeRecord~; pure selection and cadence transition
-  functions with no IO.
-- ~orchestration/swarm/monitor.rs~: unchanged verdict source; cadence
-  consumes ~inspect~ output.
-- ~api/orchestration/swarm.rs~: coordinator-gated revive and nudge actions,
-  typed delivery, ordered-writer commit, and result recording.
-- ~api/types/orchestration/swarm.rs~: additive result and parameter fields;
-  schema regenerated after the RPC change.
-- ~skill/swarm.md~: command contract and examples.
+Pure unit tests cover policy validation, revive eligibility, tombstone and
+~Killed~ exclusion, nudge deduplication per wake, and the cadence transition
+table. Isolated CLI and real-terminal integration tests cover a stopped
+worker revived from a pending mention, a probe that leaves the roster
+unchanged, a failed revive recorded without state change, a single turn-end
+nudge, and the 3-alert cap. ~tspec change validate~ runs from ~.torcho~.
 
 * Risks & Boundaries
 
@@ -141,12 +150,3 @@ the typed reason. Revive rate limiting avoids a start loop while still
 allowing an explicit retry after the interval. All new mutations remain
 serialized by the existing core lock and ordered writer, and every new
 action is coordinator-gated.
-
-* Validation
-
-Pure unit tests cover policy validation, revive eligibility, tombstone and
-~Killed~ exclusion, nudge deduplication per wake, and the cadence transition
-table. Isolated CLI and real-terminal integration tests cover a stopped
-worker revived from a pending mention, a probe that leaves the roster
-unchanged, a failed revive recorded without state change, a single turn-end
-nudge, and the 3-alert cap. ~tspec change validate~ runs from ~.torcho~.
