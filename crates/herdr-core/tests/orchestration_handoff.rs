@@ -21,7 +21,9 @@ fn rpc(s: &Session, method: &str, params: Value) -> Value {
 
 fn isolated_session() -> Session {
     let mut s = session_stopped();
-    s.env.push(("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into()));
+    let bin = s.root.join("bin");
+    std::fs::create_dir_all(&bin).expect("handoff bin dir");
+    s.env.push(("PATH".into(), format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display())));
     s
 }
 
@@ -214,11 +216,12 @@ fn issue_grants(s: &Session, source: &str, target: &str, scope: &str) {
 }
 
 fn request_params(source: &Source, id: &str, target: &str, reason: &str, target_spec: Value) -> Value {
+    let model = target_spec.get("model").and_then(Value::as_str).unwrap_or("gpt-5");
     let session = json!({
-        "agent": target_spec.get("agent").and_then(Value::as_str).unwrap_or("codex"),
+        "agent": "claude",
         "native_session_id": "sess-1",
-        "provider": "openai",
-        "model": target_spec.get("model").and_then(Value::as_str).unwrap_or("gpt-5"),
+        "provider": "anthropic",
+        "model": model,
         "account_home": "/home/pi",
     });
     json!({
@@ -250,22 +253,35 @@ fn launch_handoff(s: &Session, id: &str, target_spec: Option<Value>) -> Value {
 }
 
 fn target_script(s: &Session, marker: &Path) -> String {
+    let bin = s.root.join("bin");
+    std::fs::create_dir_all(&bin).expect("handoff bin dir");
     let body = format!(
-        "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$PWD\" \"$TORCHO_HANDOFF_MODEL\" \"$TORCHO_HANDOFF_ID\" \"$(cat preserved.txt)\" > '{}'\nsleep 120",
+        "#!/bin/sh\nprintf '%s|%s|%s|%s|%s|%s|%s' \"$PWD\" \"$TORCHO_HANDOFF_MODEL\" \"$TORCHO_HANDOFF_ID\" \"$(cat preserved.txt)\" \"$TORCHO_HANDOFF_MODE\" \"${{TORCHO_HANDOFF_SESSION-unset}}\" \"$*\" > '{}'\nsleep 120",
         marker.display()
     );
-    common::executable(s, &body)
+    let path = bin.join("claude");
+    std::fs::write(&path, body).expect("handoff claude script");
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("handoff claude script permissions");
+    "claude".into()
 }
 
 fn assert_completed_success(s: &Session, source: &Source, handoff_id: &str, target: &str, marker: &Path, model: &str) {
     common::wait_until_for("successor writes its marker", Duration::from_secs(20), || marker.exists());
     let fields: Vec<String> =
         std::fs::read_to_string(marker).expect("successor marker").split('|').map(str::to_string).collect();
-    assert_eq!(fields.len(), 4, "successor marker fields: {fields:?}");
+    assert_eq!(fields.len(), 7, "successor marker fields: {fields:?}");
     assert_eq!(Path::new(&fields[0]), source.workspace_path.as_path(), "successor cwd preserved");
     assert_eq!(fields[1], model, "successor model choice carried");
     assert_eq!(fields[2], handoff_id, "successor handoff identity carried");
     assert_eq!(fields[3], "source-uncommitted", "uncommitted worktree content preserved");
+    assert_eq!(fields[4], "full_session", "successor carries the handoff mode");
+    assert_eq!(fields[5], "sess-1", "successor carries the native source session");
+    assert!(
+        fields[6].contains("--resume sess-1 --fork-session"),
+        "successor receives the native fork arguments: {}",
+        fields[6]
+    );
     let state = core_state(s);
     assert_eq!(state["handoffs"][handoff_id]["record"]["phase"], "completed");
     assert_eq!(state["worktree_bindings"][source.workspace_id.as_str()], target);
@@ -285,13 +301,14 @@ fn run_success_case(reason: &str, model: &str, use_cli: bool) {
     let marker = s.root.join(format!("successor-{reason}"));
     let script = target_script(&s, &marker);
     let handoff_id = format!("handoff-{reason}");
-    let spec = json!({"agent": script, "model": model, "args": []});
+    let spec =
+        json!({"agent": script, "model": model, "provider": "anthropic", "account_home": "/home/pi", "args": []});
     let requested = if use_cli {
         let revision = source.node_revision.to_string();
         let session = json!({
-            "agent": script,
+            "agent": "claude",
             "native_session_id": "sess-1",
-            "provider": "openai",
+            "provider": "anthropic",
             "model": model,
             "account_home": "/home/pi",
         })
@@ -327,6 +344,10 @@ fn run_success_case(reason: &str, model: &str, use_cli: bool) {
                 &script,
                 "--target-model",
                 model,
+                "--target-provider",
+                "anthropic",
+                "--target-account-home",
+                "/home/pi",
                 "--target-role",
                 "worker",
             ])
@@ -386,7 +407,8 @@ fn concurrent_targets_conflict_and_only_one_successor_can_hold_the_worktree() {
     issue_grants(&s, &source.run_id, first, &source.workspace_id);
     let marker = s.root.join("successor-conflict");
     let script = target_script(&s, &marker);
-    let spec = json!({"agent": script, "model": "model-a", "args": []});
+    let spec =
+        json!({"agent": script, "model": "model-a", "provider": "anthropic", "account_home": "/home/pi", "args": []});
     let accepted =
         rpc(&s, "handoff.request", request_params(&source, "handoff-first", first, "rate_limit_429", spec.clone()));
     assert!(accepted.get("result").is_some(), "first request: {accepted}");
@@ -412,7 +434,13 @@ fn failed_successor_spawn_leaves_no_writer_and_retry_completes() {
     let source = prepare_source(&s);
     let target = "target-failed-spawn";
     issue_grants(&s, &source.run_id, target, &source.workspace_id);
-    let bad_spec = json!({"agent": "/nonexistent/handoff-successor", "model": "bad", "args": []});
+    let bad_spec = json!({
+        "agent": "claude",
+        "model": "recovered-model",
+        "provider": "anthropic",
+        "account_home": "/home/pi",
+        "args": []
+    });
     rpc(&s, "handoff.request", request_params(&source, "handoff-retry", target, "rate_limit_429", bad_spec));
     wait_phase(&s, "handoff-retry", "released");
     let failed = launch_handoff(&s, "handoff-retry", None);
@@ -425,10 +453,61 @@ fn failed_successor_spawn_leaves_no_writer_and_retry_completes() {
     assert!(state["agents"][target]["terminal_address"].is_null());
     let marker = s.root.join("successor-recovered");
     let script = target_script(&s, &marker);
-    let retry_spec = json!({"agent": script, "model": "recovered-model", "args": []});
+    let retry_spec = json!({
+        "agent": script,
+        "model": "recovered-model",
+        "provider": "anthropic",
+        "account_home": "/home/pi",
+        "args": []
+    });
     let retried = launch_handoff(&s, "handoff-retry", Some(retry_spec));
     assert_eq!(retried["result"]["record"]["phase"], "completed", "retry launch: {retried}");
     assert_completed_success(&s, &source, "handoff-retry", target, &marker, "recovered-model");
+}
+
+#[test]
+fn mode_a_refuses_inexact_specs_and_mismatched_retry_without_launching() {
+    let s = isolated_session();
+    let source = prepare_source(&s);
+    let target = "target-mode-a";
+    issue_grants(&s, &source.run_id, target, &source.workspace_id);
+
+    let inexact = json!({"agent": "claude", "model": "model-a", "args": []});
+    let refused =
+        rpc(&s, "handoff.request", request_params(&source, "handoff-inexact", target, "model_switch", inexact));
+    assert_eq!(refused["error"]["data"]["kind"], "handoff_mode_unsupported", "{refused}");
+    let state = core_state(&s);
+    assert!(state["handoffs"].get("handoff-inexact").is_none(), "refusal leaves no handoff: {state}");
+    assert!(state["agents"].get(target).is_none(), "refusal leaves no target agent: {state}");
+
+    let exact = json!({
+        "agent": "claude",
+        "model": "retry-model",
+        "provider": "anthropic",
+        "account_home": "/home/pi",
+        "args": []
+    });
+    let requested =
+        rpc(&s, "handoff.request", request_params(&source, "handoff-retry-refused", target, "model_switch", exact));
+    assert!(requested.get("result").is_some(), "exact Mode A request: {requested}");
+    wait_phase(&s, "handoff-retry-refused", "released");
+    let failed = launch_handoff(&s, "handoff-retry-refused", None);
+    assert_eq!(failed["error"]["data"]["kind"], "spawn_failed", "first launch misses the program: {failed}");
+
+    let mismatched = json!({
+        "agent": "claude",
+        "model": "other-model",
+        "provider": "anthropic",
+        "account_home": "/home/pi",
+        "args": []
+    });
+    let refused_retry = launch_handoff(&s, "handoff-retry-refused", Some(mismatched));
+    assert_eq!(refused_retry["error"]["data"]["kind"], "handoff_mode_unsupported", "mismatched retry: {refused_retry}");
+    let state = core_state(&s);
+    assert_eq!(state["handoffs"]["handoff-retry-refused"]["record"]["phase"], "released");
+    assert_eq!(state["handoffs"]["handoff-retry-refused"]["launch_state"], "failed");
+    assert!(state["worktree_bindings"].get(source.workspace_id.as_str()).is_none(), "no writer after refusal");
+    assert!(state["agents"][target]["terminal_address"].is_null(), "no terminal after refusal");
 }
 
 #[test]
@@ -439,7 +518,7 @@ fn revoked_target_grant_is_refused_before_admission_without_a_writer() {
     issue_grants(&s, &source.run_id, target, &source.workspace_id);
     let marker = s.root.join("successor-after-revoke");
     let script = target_script(&s, &marker);
-    let spec = json!({"agent": script, "model": "after-revoke", "args": []});
+    let spec = json!({"agent": script, "model": "after-revoke", "provider": "anthropic", "account_home": "/home/pi", "args": []});
     rpc(&s, "handoff.request", request_params(&source, "handoff-revoke", target, "rate_limit_429", spec));
     wait_phase(&s, "handoff-revoke", "released");
     let revoked = rpc(&s, "authority.revoke", json!({"grant_id": "target-grant", "coordinator_token": COORDINATOR}));
@@ -461,7 +540,7 @@ fn restart_after_release_keeps_the_worktree_writerless_and_retry_succeeds() {
     issue_grants(&s, &source.run_id, target, &source.workspace_id);
     let marker = s.root.join("successor-after-restart");
     let script = target_script(&s, &marker);
-    let spec = json!({"agent": script, "model": "restart-model", "args": []});
+    let spec = json!({"agent": script, "model": "restart-model", "provider": "anthropic", "account_home": "/home/pi", "args": []});
     rpc(&s, "handoff.request", request_params(&source, "handoff-restart", target, "rate_limit_429", spec));
     wait_phase(&s, "handoff-restart", "released");
     s.json(&["server", "stop"]);

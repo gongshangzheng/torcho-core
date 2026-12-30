@@ -5,7 +5,7 @@ use crate::api::types::{
 };
 use crate::orchestration::authority::AuthorityStore;
 use crate::orchestration::core_store::{HandoffLaunchObservation, HandoffLaunchState, HandoffTransaction};
-use crate::orchestration::handoff::{HandoffAuditRecord, HandoffMode, HandoffPhase, HandoffRequest};
+use crate::orchestration::handoff::{HandoffAuditRecord, HandoffMode, HandoffPhase, HandoffRequest, mode_a_compatible};
 use crate::rpc::RpcError;
 
 fn handoff_not_found(id: &str) -> RpcError {
@@ -513,13 +513,22 @@ pub(in crate::api) async fn handoff_launch(
     require_coordinator(core, p.coordinator_token.as_deref())?;
     let authority = load_authority_store(&orch_dir(core))?;
     let now = now_ms();
-    let (node_uuid, attempt, spec, request, launch_cwd, portable_snapshot) = {
+    let (node_uuid, attempt, spec, request, launch_cwd, portable_snapshot, fork_launch) = {
         let mut st = core.lock();
         if let Some(err) = st.orchestration.core_error() {
             return Err(err.clone());
         }
         let mut transaction = handoff_in_state(&st, &p.handoff_id)?;
         let offline = transaction.record.request.is_offline_portable();
+        if matches!(transaction.record.phase, HandoffPhase::SourceExited | HandoffPhase::Released)
+            && transaction.record.request.mode == HandoffMode::FullSession
+        {
+            if let Some(spec) = p.target_spec.as_ref().or(transaction.target_spec.as_ref()) {
+                spec.validate()?;
+                mode_a_compatible(&transaction.record.request.source_session, spec)?;
+            }
+            super::delegate::prepare_fork_launch(&transaction.record.request.source_session, None)?;
+        }
         match transaction.record.phase {
             HandoffPhase::Completed => return Ok(transaction),
             HandoffPhase::Failed => {
@@ -611,6 +620,12 @@ pub(in crate::api) async fn handoff_launch(
             .ok_or_else(|| RpcError::invalid_params("handoff has no target_spec to launch"))?;
         spec.validate()?;
         let request = transaction.record.request.clone();
+        let fork_launch = if request.mode == HandoffMode::FullSession {
+            mode_a_compatible(&request.source_session, &spec)?;
+            Some(super::delegate::prepare_fork_launch(&request.source_session, None)?)
+        } else {
+            None
+        };
         let public_request = request.clone();
         let portable_snapshot = if request.mode == HandoffMode::Portable {
             validate_pi_program(&spec.agent)?;
@@ -646,6 +661,7 @@ pub(in crate::api) async fn handoff_launch(
             public_request,
             launch_cwd,
             portable_snapshot,
+            fork_launch,
         )
     };
     let snapshot_text = match &portable_snapshot {
@@ -710,15 +726,6 @@ pub(in crate::api) async fn handoff_launch(
         argv
     } else {
         let mut argv = vec![spec.agent.clone()];
-        if request.mode == HandoffMode::FullSession {
-            let launch = crate::orchestration::role_adapters::ForkLaunch {
-                source: request.source_session.clone(),
-                through: None,
-            };
-            if let Ok(extra) = crate::orchestration::role_adapters::fork_args(&request.source_session.agent, &launch) {
-                argv.extend(extra);
-            }
-        }
         argv.extend(spec.args.iter().cloned());
         argv
     };
@@ -762,8 +769,8 @@ pub(in crate::api) async fn handoff_launch(
         timeout: None,
         caller: None,
     };
-    let spawned =
-        terminal_run_preallocated(core, run_params, RoleCarrier::default(), reserved_id, BTreeMap::new()).await;
+    let role = RoleCarrier { fork: fork_launch, ..RoleCarrier::default() };
+    let spawned = terminal_run_preallocated(core, run_params, role, reserved_id, BTreeMap::new()).await;
     if request.mode == HandoffMode::Portable {
         return match spawned {
             Ok(result) => {

@@ -606,8 +606,8 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
     let spec = HandoffTargetSpec {
         agent: "claude".into(),
         model: Some("claude-sonnet-4".into()),
-        provider: None,
-        account_home: None,
+        provider: Some("anthropic".into()),
+        account_home: Some("/home/pi".into()),
         args: vec!["--resume".into(), "ctx".into()],
     };
     store
@@ -742,8 +742,8 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
         let spec = HandoffTargetSpec {
             agent: "claude".into(),
             model: Some("claude-sonnet-4".into()),
-            provider: None,
-            account_home: None,
+            provider: Some("anthropic".into()),
+            account_home: Some("/home/pi".into()),
             args: vec!["--full".into()],
         };
         store
@@ -769,6 +769,17 @@ fn handoff_launch_states_and_crash_recovery_prevent_duplicate_spawn() {
 
     // Normal pending_start -> started -> completed.
     let mut store = setup();
+    let mismatched = HandoffTargetSpec {
+        agent: "claude".into(),
+        model: Some("other-model".into()),
+        provider: Some("anthropic".into()),
+        account_home: Some("/home/pi".into()),
+        args: Vec::new(),
+    };
+    let err = store.tx_handoff_begin_launch("h", "n", 4, "t9", Some(mismatched)).unwrap_err();
+    assert_eq!(err.kind, crate::orchestration::handoff::KIND_HANDOFF_MODE_UNSUPPORTED);
+    assert_eq!(store.state().handoffs["h"].launch_state, None);
+    assert_eq!(store.state().handoffs["h"].reserved_terminal_id, None);
     store.tx_handoff_begin_launch("h", "n", 4, "t10", None).unwrap();
     assert_eq!(store.state().handoffs["h"].launch_state, Some(HandoffLaunchState::PendingStart));
     assert_eq!(store.state().handoffs["h"].reserved_terminal_id.as_deref(), Some("t10"));

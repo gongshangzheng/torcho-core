@@ -126,8 +126,8 @@ fn a_finish_releases_a_handoff_source_after_observed_exit() {
                 Some(HandoffTargetSpec {
                     agent: "codex".into(),
                     model: Some("gpt-5".into()),
-                    provider: None,
-                    account_home: None,
+                    provider: Some("openai".into()),
+                    account_home: Some("/home/pi".into()),
                     args: vec![],
                 }),
                 Some(HandoffTargetInit {

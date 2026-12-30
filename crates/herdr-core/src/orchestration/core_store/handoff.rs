@@ -339,13 +339,18 @@ impl CoreStore {
             }
             let handle = self.allocate_agent_handle(&init.role_token)?;
             let display_name = init.display_name.unwrap_or_else(|| handle.clone());
+            let full_session = req.mode == HandoffMode::FullSession;
             self.insert_agent(AgentRow {
                 agent_uuid: req.target_agent_uuid.clone(),
                 handle,
                 display_name,
                 revision: 0,
                 state: init.state,
-                parent_agent_uuid: init.parent_agent_uuid,
+                parent_agent_uuid: if full_session {
+                    req.source_agent_uuid.clone().or(init.parent_agent_uuid)
+                } else {
+                    init.parent_agent_uuid
+                },
                 worktree_uuid: None,
                 node_queue: Vec::new(),
                 inbox: Vec::new(),
@@ -354,7 +359,7 @@ impl CoreStore {
                 sandbox_state: EnforcementState::Disabled,
                 window_mode: init.window_mode,
                 terminal_address: None,
-                session: None,
+                session: full_session.then(|| req.source_session.clone()),
             })?;
         } else {
             let target = self
@@ -588,6 +593,11 @@ impl CoreStore {
                 "launch the offline handoff through the normal handoff launch API",
             ));
         }
+        if h.record.request.mode == HandoffMode::FullSession
+            && let Some(spec) = target_spec.as_ref()
+        {
+            mode_a_compatible(&h.record.request.source_session, spec)?;
+        }
         if h.record.request.mode == HandoffMode::Portable {
             let spec = target_spec
                 .as_ref()
@@ -606,9 +616,13 @@ impl CoreStore {
         })?;
         let node = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?;
         validate_handoff_intent(node, request_node, attempt, id, &req.handoff_id)?;
-        let target =
-            self.state.agents.get(&req.target_agent_uuid).ok_or_else(|| not_found("agent", &req.target_agent_uuid))?;
-        if h.attempt != attempt || !admitted_target_valid(&self.state, &h, node, target) {
+        let mut target = self
+            .state
+            .agents
+            .get(&req.target_agent_uuid)
+            .ok_or_else(|| not_found("agent", &req.target_agent_uuid))?
+            .clone();
+        if h.attempt != attempt || !admitted_target_valid(&self.state, &h, node, &target) {
             return Err(RpcError::new(KIND_STALE_INTENT, "stale handoff launch intent", "inspect the current handoff"));
         }
         if matches!(
@@ -629,6 +643,21 @@ impl CoreStore {
                 "cannot reuse a failed reserved terminal ID for retry",
                 "reserve a fresh terminal ID before retrying launch",
             ));
+        }
+        if h.record.request.mode == HandoffMode::FullSession {
+            let mut changed = false;
+            if target.parent_agent_uuid.is_none() {
+                target.parent_agent_uuid = h.record.request.source_agent_uuid.clone();
+                changed = true;
+            }
+            if target.session.as_ref() != Some(&h.record.request.source_session) {
+                target.session = Some(h.record.request.source_session.clone());
+                changed = true;
+            }
+            if changed {
+                target.revision = target.revision.saturating_add(1);
+                self.state.agents.insert(target.agent_uuid.clone(), target);
+            }
         }
         if let Some(spec) = target_spec {
             h.target_spec = Some(spec);

@@ -55,19 +55,19 @@ impl HandoffMode {
 }
 
 /// Full-session (Mode A) handoff resumes the source session at the target, so
-/// the target must be the same agent kind, provider, model, and account home
-/// as the source session; an omitted target field does not constrain it.
+/// the target must name the same agent kind, provider, model, and account home
+/// as the source session; an omitted target field is a mismatch.
 pub fn mode_a_compatible(
     source: &SessionRef,
     target_spec: &crate::orchestration::core_store::HandoffTargetSpec,
 ) -> Result<(), RpcError> {
     let mismatched = if target_spec.agent != source.agent {
         Some("agent")
-    } else if target_spec.model.as_deref().is_some_and(|model| model != source.model) {
+    } else if target_spec.model.as_deref() != Some(source.model.as_str()) {
         Some("model")
-    } else if target_spec.provider.as_deref().is_some_and(|provider| provider != source.provider) {
+    } else if target_spec.provider.as_deref() != Some(source.provider.as_str()) {
         Some("provider")
-    } else if target_spec.account_home.as_deref().is_some_and(|home| home != source.account_home) {
+    } else if target_spec.account_home.as_deref() != Some(source.account_home.as_str()) {
         Some("account_home")
     } else {
         None
@@ -329,9 +329,20 @@ mod tests {
                 account_home: home.map(str::to_string),
             }
         };
-        assert!(mode_a_compatible(&session(), &spec(None, None, None)).is_ok());
         assert!(
             mode_a_compatible(&session(), &spec(Some("claude-opus-4-1"), Some("anthropic"), Some("/home/pi"))).is_ok()
+        );
+        assert_eq!(
+            mode_a_compatible(&session(), &spec(None, None, None)).unwrap_err().kind,
+            KIND_HANDOFF_MODE_UNSUPPORTED
+        );
+        assert_eq!(
+            mode_a_compatible(&session(), &spec(Some("claude-opus-4-1"), None, Some("/home/pi"))).unwrap_err().kind,
+            KIND_HANDOFF_MODE_UNSUPPORTED
+        );
+        assert_eq!(
+            mode_a_compatible(&session(), &spec(Some("claude-opus-4-1"), Some("anthropic"), None)).unwrap_err().kind,
+            KIND_HANDOFF_MODE_UNSUPPORTED
         );
         let mismatch = mode_a_compatible(&session(), &spec(Some("claude-sonnet-4-5"), None, None)).unwrap_err();
         assert_eq!(mismatch.kind, KIND_HANDOFF_MODE_UNSUPPORTED);

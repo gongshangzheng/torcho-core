@@ -8,6 +8,19 @@ fn fork_unsupported(raw: &str, why: &str) -> RpcError {
     )
 }
 
+pub(in crate::api) fn prepare_fork_launch(
+    source: &crate::orchestration::role_adapters::SessionRef,
+    through: Option<&str>,
+) -> Result<crate::orchestration::role_adapters::ForkLaunch, RpcError> {
+    source.validate()?;
+    let launch = crate::orchestration::role_adapters::ForkLaunch {
+        source: source.clone(),
+        through: through.map(str::to_string),
+    };
+    crate::orchestration::role_adapters::fork_args(&source.agent, &launch)?;
+    Ok(launch)
+}
+
 pub(in crate::api) async fn resolve_fork(
     core: &Core,
     raw: Option<&str>,
@@ -32,11 +45,7 @@ pub(in crate::api) async fn resolve_fork(
         };
         (source_agent_uuid, session, source.worktree_uuid.clone())
     };
-    let launch = crate::orchestration::role_adapters::ForkLaunch {
-        source: session.clone(),
-        through: through.map(str::to_string),
-    };
-    crate::orchestration::role_adapters::fork_args(&session.agent, &launch)?;
+    let launch = prepare_fork_launch(&session, through)?;
     let source_checkout = worktree_uuid
         .as_deref()
         .and_then(|worktree| {
