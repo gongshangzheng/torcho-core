@@ -97,6 +97,18 @@ Audited 53e2f59b on origin/master@d0673179. human_attention 12/12 covers the fiv
 :RECORDED_AT: 2026-12-28T18:10:04.837Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store tests assert five-field wake payloads persist in the single core-state.json snapshot and non-waking waits create no wake payload; owner decision on persistence location and the full wake-class matrix remain open in design.org.
+*** [PARTIAL] 2026-12-30T10:34:38.032Z VERIFY kept open on b37aade9: wake persistence owner decision pending and full 4-class matrix unrecorded
+:PROPERTIES:
+:ID: 501a1a05-e148-4605-8b44-72dd02484d78
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 9ebd0adbb9372b3814ce6954b7892077b48484c343468611b9e4eaec569c6f06
+:RECORDED_AT: 2026-12-30T10:34:38.032Z
+:STAGE: independent
+:RECORDER: verifier-b37aade9
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). WakeEventKind (crates/herdr-core/src/orchestration/types.rs:257-262) defines Decision, Authority, Info, and Signoff with WakePayload carrying all five fields (types.rs:335-345). Kept VERIFY: design.org still lists wake-payload persistence location as a pending owner decision with a no-merge gate, and recorded suite evidence exercises only the NeedsAuthority wake class.
 * VERIFY Pause affected nodes on requirement change and redo only invalidated parts
 :PROPERTIES:
 :ID: 1c7c2e11-5c36-4d2e-bb1d-713f025fc573
@@ -136,6 +148,18 @@ Code-only pass on 2026-12-28. core_store human-attention tests cover unaffected 
 :RECORDED_AT: 2026-12-28T18:10:04.964Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): core_store human-attention tests cover unaffected nodes staying Active during a requirements change, persisted invalidation sets for partially invalidated nodes, and full invalidation cancelling while preserving evidence. Selective re-execution scheduling and replacement-Node creation remain unimplemented.
+*** [PARTIAL] 2026-12-30T10:34:38.548Z VERIFY kept open on b37aade9: selective redo scheduling and replacement-Node creation remain unimplemented
+:PROPERTIES:
+:ID: ef221225-0742-4812-b0f8-5726009dab7a
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: c9c10eb0c0fad5e4dc0b6cc2ce5d42b15b0629fb18b28c830a3cfb0475d82acf
+:RECORDED_AT: 2026-12-30T10:34:38.548Z
+:STAGE: independent
+:RECORDER: verifier-b37aade9
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). core_store/mod.rs stores scope_invalidations and cancels on full invalidation while preserving evidence. Kept VERIFY: selective re-execution scheduling of invalidated items and replacement-Node creation remain unimplemented in crates/herdr-core/src/orchestration/core_store (no replacement_node or selective_redo paths found).
 * TODO Check revocation immediately before every action gate
 :PROPERTIES:
 :ID: 00359e94-d118-4b8b-9f10-09a644581c90
@@ -197,6 +221,18 @@ Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Audited ~authori
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on 2d992576 (incorporating 99f6b4f2). The CoreStore::resume_paused_node gap noted in record-4 is closed: api/orchestration/core_sm_api.rs::node_resume loads authority.json and resume_paused_node checks active non-one-time grants before resuming paused or waiting nodes (tests_human_attention 28/28 in supplied green evidence on 2d992576; Cargo not re-run in this docs/tspec-only pass). Task remains TODO because require_coordinator endpoints still check coordinator.token rather than AuthorityStore grants and full Node/API/CLI enforcement before every action remains unproven.
+*** [PARTIAL] 2026-12-30T10:34:39.035Z TODO kept open on b37aade9: require_coordinator endpoints still check coordinator.token instead of AuthorityStore grants
+:PROPERTIES:
+:ID: 8b4d17db-3a67-44cd-9c9f-76008025d96d
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-30T10:34:39.035Z
+:STAGE: independent
+:RECORDER: verifier-b37aade9
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). resume_paused_node authority check (99f6b4f2) is in HEAD. Kept TODO: require_coordinator in api/orchestration/{core_sm_api.rs,handoff.rs,shared_scope.rs,worktree_file.rs} still checks coordinator.token rather than AuthorityStore grants (29 matches across 4 files), and full Node/API/CLI revocation enforcement before every action remains unproven.
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d
@@ -269,6 +305,18 @@ Code-only pass on 2026-12-30 (no Cargo run; task remains TODO). ~CoreStore::resu
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on 2d992576 (incorporating 99f6b4f2). Inspected core_store/mod.rs::resume_paused_node (lines 1558-1810) and api/orchestration/core_sm_api.rs::node_resume (lines 146-158): node_resume loads authority.json before locking core state and passes &authority; resume_paused_node validates scope version, acceptance dependencies, active non-one-time authority grant via snapshot_for (revoked, cascade-revoked, and expired grants return KIND_NEEDS_AUTHORITY while leaving the node Waiting and confirmation Active), invalidation-set consistency, and confirmation expiry. Counted 28 tests in core_store/tests_human_attention.rs (including revoked_grant_blocks_resume_until_the_agent_has_an_active_grant, cascade_revoked_parent_grant_blocks_resume, and expired_grant_blocks_resume_while_confirmation_remains_active) matching coordinator-supplied serial green evidence on 2d992576 (cargo check exit 0, --lib 1088 passed/0 failed/1 ignored, tests_human_attention 28/28); Cargo was not re-run in this docs/tspec-only pass. Task remains TODO because design.org still lists three owner decisions as pending (retention bound, expired-confirmation determination, expired-confirmation handling) with a no-merge gate on this task, and DEPENDS_ON 1c7c2e11 remains VERIFY.
+*** [PARTIAL] 2026-12-30T10:34:39.679Z TODO kept open on b37aade9: 3 owner decisions pending with no-merge gate and DEPENDS_ON 1c7c2e11 still VERIFY
+:PROPERTIES:
+:ID: be9f7df3-5099-493c-a919-0a803745c7fd
+:SLUG: record-7
+:RESULT: partial
+:CRITERIA_SHA256: ce307593e2dfc3d311c5c042bc0e213f52cbfb890a3896f9db7b31794eec5b97
+:RECORDED_AT: 2026-12-30T10:34:39.679Z
+:STAGE: independent
+:RECORDER: verifier-b37aade9
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). core_store/mod.rs:1557 resume_paused_node enforces scope version, acceptance dependencies, active grant, invalidation consistency, and confirmation expiry. Kept TODO: design.org still lists 3 pending owner decisions (history retention bound, expired-confirmation determination, expired-confirmation handling) with a no-merge gate on this task, and DEPENDS_ON 1c7c2e11 remains VERIFY.
 * TODO Project human acceptance summary from spec scenarios and run records
 :PROPERTIES:
 :ID: e04b8774-e590-4c1d-93f3-865999dc474c
@@ -299,6 +347,18 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. No human acceptance sum
 :RECORDED_AT: 2026-12-29T09:37:06.000Z
 :END:
 Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Added pure read-only projection ~HumanAcceptanceSummary~, ~project_human_acceptance_summary~, and ~format_human_acceptance_summary~ in ~crates/herdr-core/src/api/orchestration/batch_read.rs~ (no new files, no copied Spec prose, references ~.torcho/tspec/changes/<change>/tasks.org#<leaf>~, keeps OpenRPC schema unchanged). Added ~project_run_acceptance_lines~ in ~crates/herdr-core/src/cli/orch.rs~ wired into ~Cmd::Get~ ~Out.human~ for ~torcho get <id...> --full~ while leaving ~Out.json~ identical. Added unmocked unit tests ~human_acceptance_summary_projects_existing_records_and_references_spec~ (~batch_read/tests.rs~) and ~get_full_human_projection_renders_acceptance_summary_without_copying_spec~ (~cli/orch/tests.rs~). Live ~spec.org~ scenario-title lookup from disk and serial Cargo verification remain pending.
+*** [PARTIAL] 2026-12-30T10:34:40.262Z TODO kept open on b37aade9: dead_code projection helpers, no live spec.org lookup, Cargo tests unrun
+:PROPERTIES:
+:ID: 84813fa3-ceaa-47ef-9543-3f0290a6b1cf
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 35c19e416e3b44f6863b59bb7b0bb0236a505b7d33a358cf57e703d906871f8a
+:RECORDED_AT: 2026-12-30T10:34:40.262Z
+:STAGE: independent
+:RECORDER: verifier-b37aade9
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). project_human_acceptance_summary and format_human_acceptance_summary in api/orchestration/batch_read.rs:730,780 remain marked #[allow(dead_code)]; cli/orch.rs:880,1130 (project_run_acceptance_lines) only renders Out.human for torcho get --full; live spec.org scenario-title lookup from disk is not implemented (spec.org appears only in orchestration/graph/tests.rs); and unit tests were not run in this pass.
 * TODO Record information and sign-off events that gate wait release
 :PROPERTIES:
 :ID: bf059b2a-7d51-4964-af35-80a1d9341e48
@@ -350,6 +410,18 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :RECORDED_AT: 2026-12-29T03:25:00.000Z
 :END:
 Code-only pass on 2026-12-29. A core_store human-attention test records InfoSupplied for the named wait owner, asserts a different principal is rejected with invalid_params and the stored record is unchanged, and asserts re-recording the same event is idempotent without appending or rewriting. Release records still use the 32-record per-node bound pending the owner retention decision; Cargo was not run.
+*** [PARTIAL] 2026-12-30T10:34:40.815Z TODO kept open on b37aade9: release-record retention owner decision pending and DEPENDS_ON dcf86067 still VERIFY
+:PROPERTIES:
+:ID: 89962fb7-c79d-47ec-894c-af57407c9148
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 862e65e228a05638f3256af0f2ba3f74981da73f46903ec36be59649c09ec984
+:RECORDED_AT: 2026-12-30T10:34:40.815Z
+:STAGE: independent
+:RECORDER: verifier-b37aade9
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). ReleaseKind (types.rs:350-358) and ReleaseRecord (types.rs:362-367) exist with 32-record per-node bound. Kept TODO: design.org still lists release-record retention bound as a pending owner decision with a no-merge gate on this task, and DEPENDS_ON dcf86067 remains VERIFY.
 * TODO Keep agent-facing prompts at minimum needed information with progressive disclosure
 :PROPERTIES:
 :ID: 1fcb4cd4-a573-4f43-9444-972d2e0d589d
@@ -372,3 +444,15 @@ Code-only pass on 2026-12-29. A core_store human-attention test records InfoSupp
 :RECORDED_AT: 2026-12-28T10:41:26.000Z
 :END:
 Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. No minimum-information prompt or progressive-disclosure implementation or test exists in the landed commits; human_attention 12/12 does not cover role prompts or first task messages.
+*** [PARTIAL] 2026-12-30T10:34:41.297Z TODO kept open on b37aade9: minimum-needed prompt and progressive disclosure unimplemented
+:PROPERTIES:
+:ID: 09d5c139-3118-45e0-8374-2becf4c92d6e
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: c8f4010ee3227475704bd5599d47fee1a1f31b33e8df091e4b9f0dd3bca79f6f
+:RECORDED_AT: 2026-12-30T10:34:41.297Z
+:STAGE: independent
+:RECORDER: verifier-b37aade9
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). orchestration/role_config.rs:306 render_description and templates.rs:200 first_message_parts perform plain concatenation with no minimum-information filtering or progressive-disclosure links, and DEPENDS_ON bf059b2a remains TODO.

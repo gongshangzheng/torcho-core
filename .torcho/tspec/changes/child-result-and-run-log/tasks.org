@@ -69,3 +69,15 @@ Accepted by core-verify-14 after independent verification.
 :RECORDED_AT: 2026-12-29T09:39:18.000Z
 :END:
 Code-only audit on 2026-12-29 (no Cargo run, no Rust edits, no forbidden files touched; task remains TODO). Verified already implemented and covered by existing tests: ~report.rs~ (~ResultFileState~, ~transition_result_file~ matching ~fsms/result-file.mmd~, ~withdraw_parent_link~, ~expire_result_file~, lock-free ~persist_captured~, attempt binding, absent-confirmed checks, ~report/tests.rs~); ~batch_finish.rs~ (~bounded_redacted_cmd_tail~, 2 lines / 120 cols); ~cli/agent.rs~ (~AGENT_HEAD_MAX_WIDTH = 48~); ~api/orchestration/run.rs~ (~InterruptAction~ / ~interrupt_action_guard~, read-only forbidden file); public ~torcho report~ local rejection (~cli_output_slimming.rs:315-326~, ~cli_docs.rs:451~, ~cli/orch/tests.rs:214-216,536-537~) and unique ~run.report~ RPC registration (~api.rs:284~). Genuinely missing and intentionally not guessed without owner decisions or threshold settlement: ~torcho run log~ CLI and bounded range-validated ~run.log~ RPC, remote large-result size-routing helper (open thresholds: directory quota, remote segment size, concurrent read limit, cross-machine temp lifecycle), live runtime wiring of ~ResultFileRecord~ publish/withdrawal/24h expiry, paid real-agent smoke with installed binary SHA/version evidence, and post-sync 235 CLI composition. Pending serial Cargo filters: ~orchestration::report~, ~orchestration::batch_finish~, ~cli::agent~, ~api::orchestration::run~, ~orchestration::run::orphan~, ~--test cli_output_slimming~, ~--test cli_docs~, and ~--test orchestration_cli_convergence -- --test-threads=1~.
+*** [PARTIAL] 2026-12-30T10:34:38.021Z TODO kept open on b37aade9: run.log/remote routing/ResultFileRecord wiring, thresholds, paid smoke, and 235 CLI composition pending
+:PROPERTIES:
+:ID: 9eb61aef-efb4-4122-97e6-f388f005e1b6
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 3b0390658bf0b21c82e199eba2d9bb977082c5b7e0654d2df7b038ff0ea3b412
+:RECORDED_AT: 2026-12-30T10:34:38.021Z
+:STAGE: independent
+:RECORDER: verifier-b37aade9
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). Search across crates/herdr-core/src confirms ResultFileRecord (orchestration/report.rs:44) is referenced only inside report.rs and report/tests.rs (no live runtime publish/withdrawal/expiry wiring), and zero matches exist for run.log, run_log, or remote_segment. Kept TODO pending owner numerical thresholds (directory quota, remote segment size, concurrent read limit, cross-machine temp lifecycle), paid real-agent smoke approval, post-sync 235 CLI delta composition, and serial Cargo execution of orchestration_cli_convergence.
