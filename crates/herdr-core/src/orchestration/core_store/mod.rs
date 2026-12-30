@@ -3,6 +3,7 @@
 //! and startup reconciliation for `Node`, `Agent`, `Group`, `Session`,
 //! `WriteScopeRequest`, and `Worktree`.
 
+use crate::orchestration::authority::{AuthorityStore, Principal};
 use crate::orchestration::batch::{BatchItemState, BatchRecord, BatchScopeKey, BatchStatus, BatchTaskIdentity};
 use crate::orchestration::core_sm::{
     AgentEvent, AgentRow, AgentState, AgentTransitionContext, GroupRow, KIND_INVALID_TRANSITION,
@@ -1557,6 +1558,7 @@ impl CoreStore {
         &mut self,
         node_uuid: &str,
         confirmation_token: Option<&str>,
+        authority: &AuthorityStore,
         now_ms: u64,
     ) -> Result<NodeRow, RpcError> {
         self.expire_confirmations(now_ms);
@@ -1603,6 +1605,7 @@ impl CoreStore {
             }
             self.validate_scope_version_matches(node_uuid, &confirmation.scope_version)?;
             self.validate_acceptance_dependencies(node_uuid)?;
+            self.validate_node_authority(node_uuid, authority, now_ms)?;
             let invalidated_items = self.state.scope_invalidations.get(token).cloned().unwrap_or_default();
             let acceptance = self.current_acceptance_items(node_uuid);
             if invalidated_items.iter().any(|item| !acceptance.contains(item)) {
@@ -1637,6 +1640,8 @@ impl CoreStore {
             }
             self.record_release_event(node_uuid, ReleaseKind::ScopeConfirmed, &confirmation.confirmer, now_ms)?;
             consumed_token = Some(token.to_string());
+        } else {
+            self.validate_node_authority(node_uuid, authority, now_ms)?;
         }
         if full_invalidation {
             let cancelled =
@@ -1764,6 +1769,46 @@ impl CoreStore {
             ));
         }
         Ok(())
+    }
+
+    fn validate_node_authority(
+        &self,
+        node_uuid: &str,
+        authority: &AuthorityStore,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        let Some(agent_uuid) = self.node_agent_uuid(node_uuid) else {
+            return Ok(());
+        };
+        let principal = Principal::Agent(agent_uuid.to_string());
+        if authority.snapshot_for(&principal, now_ms).active_grant_ids.is_empty() {
+            return Err(RpcError::new(
+                crate::orchestration::authority::KIND_NEEDS_AUTHORITY,
+                format!("node {node_uuid} agent {agent_uuid} has no active authority grant"),
+                "keep the node paused and renew the agent's authority grant before resuming",
+            ));
+        }
+        Ok(())
+    }
+
+    fn node_agent_uuid(&self, node_uuid: &str) -> Option<&str> {
+        let node = self.state.nodes.get(node_uuid)?;
+        if let Some(reservation) = &node.queue_reservation {
+            return Some(reservation.agent_uuid.as_str());
+        }
+        if let Some(run) =
+            self.state.runs.values().find(|run| run.node_uuid == node_uuid && run.attempt == node.attempt)
+        {
+            return Some(run.agent_uuid.as_str());
+        }
+        if let Some(claim) = self.state.task_write_claims.get(node_uuid) {
+            return Some(claim.agent_uuid.as_str());
+        }
+        self.state
+            .agents
+            .values()
+            .find(|agent| agent.node_queue.iter().any(|entry| entry.node_uuid == node_uuid))
+            .map(|agent| agent.agent_uuid.as_str())
     }
 
     fn normalized_invalidated_items(

@@ -236,6 +236,15 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :RECORDED_AT: 2026-12-29T03:25:00.000Z
 :END:
 Code-only pass on 2026-12-29. core_store resume_paused_node now rejects resume with KIND_ACCEPTANCE_DEPENDENCY_MISSING when a DependsOn target is missing or Failed/Cancelled, and with KIND_SCOPE_VERSION_MISMATCH when the confirmation scope_version differs from the node's TaskWriteClaim; tests assert the node stays Waiting and the confirmation stays Active, then resume succeeds after the dependency completes or a matching confirmation is recorded. Revoked-grant resume validation is still enforced only at the authority gate and is not linked to CoreStore nodes; owner decisions on expiry and retention remain pending; Cargo was not run.
+*** [PARTIAL] 2026-12-30T04:46:23.000Z Revoked-grant resume validation linked to CoreStore (code-only)
+:PROPERTIES:
+:ID: 3df103a1-f68a-4def-b49e-9bb2dfc6a56a
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: ce307593e2dfc3d311c5c042bc0e213f52cbfb890a3896f9db7b31794eec5b97
+:RECORDED_AT: 2026-12-30T04:46:23.000Z
+:END:
+Code-only pass on 2026-12-30 (no Cargo run; task remains TODO). ~CoreStore::resume_paused_node~ now accepts ~&AuthorityStore~ and validates that the paused node's bound agent, resolved from its queue reservation, first matching current-attempt Run, TaskWriteClaim, or Agent node queue, still has at least one effective non-one-time grant through ~snapshot_for~. A revoked, expired, or cascade-revoked grant returns ~KIND_NEEDS_AUTHORITY~ while leaving the node Waiting and the scope confirmation Active; the authority check runs after scope-version and acceptance-dependency checks and before invalidation-set and expiry checks. ~api/orchestration/core_sm_api.rs::node_resume~ loads ~authority.json~ through ~load_authority_store~ before locking core state and passes the store into resumption. Added unmocked tests ~revoked_grant_blocks_resume_until_the_agent_has_an_active_grant~, ~cascade_revoked_parent_grant_blocks_resume~, and ~expired_grant_blocks_resume_while_confirmation_remains_active~ in ~core_store/tests_human_attention.rs~, and updated existing resume tests to supply an active grant when the node has a bound agent. Serial Cargo validation and independent review remain pending, and the owner decisions on expiry handling and retention remain open.
 * TODO Project human acceptance summary from spec scenarios and run records
 :PROPERTIES:
 :ID: e04b8774-e590-4c1d-93f3-865999dc474c
