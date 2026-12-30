@@ -104,6 +104,8 @@ type OrgTaskGraphModule = {
   }): Promise<{ missing: true } | { missing: false; graph: TspecTaskGraph }>;
 };
 
+type ModuleOptions = { env?: NodeJS.ProcessEnv; tspecBin?: string };
+
 function findExecutable(command: string, env: NodeJS.ProcessEnv): string | undefined {
   if (command.includes(path.sep) || path.isAbsolute(command)) {
     const resolved = path.resolve(command);
@@ -131,13 +133,23 @@ function findExecutable(command: string, env: NodeJS.ProcessEnv): string | undef
   return undefined;
 }
 
-function resolveModuleFromBin(bin: string, env: NodeJS.ProcessEnv): string {
+function resolveModuleFromBin(relativePath: string, bin: string, env: NodeJS.ProcessEnv): string {
   const executable = findExecutable(bin, env);
   if (!executable) {
-    throw new SnapshotReadError(502, `cannot locate tspec executable '${bin}' to load ${ORG_TASK_GRAPH_SPECIFIER}`);
+    throw new SnapshotReadError(502, `cannot locate tspec executable '${bin}' to load ${relativePath}`);
   }
   const packageRoot = path.resolve(path.dirname(realpathSync(executable)), '..');
-  return pathToFileURL(path.join(packageRoot, 'dist', 'core', 'org-task-graph.js')).href;
+  return pathToFileURL(path.join(packageRoot, 'dist', relativePath)).href;
+}
+
+/**
+ * Loads one module from the installed torcho-spec package, resolved from TSPEC_BIN or `tspec` on PATH.
+ * The host uses this to run tspec's own parsers and pass their output through unchanged.
+ */
+export async function loadTspecCoreModule<T>(relativePath: string, options: ModuleOptions): Promise<T> {
+  const env = options.env ?? process.env;
+  const explicitBin = options.tspecBin ?? env.TSPEC_BIN;
+  return (await import(resolveModuleFromBin(relativePath, explicitBin ?? TSPEC_BIN, env))) as T;
 }
 
 async function loadOrgTaskGraphModule(options: SnapshotSourceOptions): Promise<OrgTaskGraphModule> {
@@ -145,14 +157,14 @@ async function loadOrgTaskGraphModule(options: SnapshotSourceOptions): Promise<O
   const explicitBin = options.tspecBin ?? env.TSPEC_BIN;
   let loaded: unknown;
   if (explicitBin) {
-    loaded = await import(resolveModuleFromBin(explicitBin, env));
+    loaded = await loadTspecCoreModule<OrgTaskGraphModule>('core/org-task-graph.js', options);
   } else {
     try {
       const specifier = ORG_TASK_GRAPH_SPECIFIER;
       loaded = await import(specifier);
     } catch (error) {
       if ((error as { code?: string }).code !== 'ERR_MODULE_NOT_FOUND') throw error;
-      loaded = await import(resolveModuleFromBin(TSPEC_BIN, env));
+      loaded = await loadTspecCoreModule<OrgTaskGraphModule>('core/org-task-graph.js', options);
     }
   }
   if (typeof (loaded as Partial<OrgTaskGraphModule> | null)?.loadProjectedOrgTaskGraph !== 'function') {

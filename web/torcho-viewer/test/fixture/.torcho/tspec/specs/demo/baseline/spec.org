@@ -1,0 +1,14 @@
+#+TITLE: Baseline — demo
+
+* Purpose
+
+Baseline demo capability used by the viewer host test.
+
+* Requirements
+
+** Requirement: baseline renders
+The baseline demo SHALL render.
+
+*** Scenario: baseline renders
+- *WHEN* the global spec view loads
+- *THEN* the baseline requirement is listed
