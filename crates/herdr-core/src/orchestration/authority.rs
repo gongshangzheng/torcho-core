@@ -686,12 +686,59 @@ impl AuthorityStore {
         scope: &str,
         now_ms: u64,
     ) -> Option<Principal> {
+        self.find_adjudicator_matching(domain, action, scope, now_ms, false, None)
+    }
+
+    pub fn find_human_adjudicator(
+        &self,
+        domain: AuthorityDomain,
+        action: &str,
+        scope: &str,
+        exclude: Option<&Principal>,
+        now_ms: u64,
+    ) -> Option<Principal> {
+        self.find_adjudicator_matching(domain, action, scope, now_ms, true, exclude)
+    }
+
+    pub fn is_eligible_adjudicator(
+        &self,
+        principal: &Principal,
+        domain: AuthorityDomain,
+        action: &str,
+        scope: &str,
+        now_ms: u64,
+    ) -> bool {
+        if is_global_deny_action(action) {
+            return false;
+        }
+        self.grants.values().any(|g| {
+            &g.grantee == principal
+                && self.grant_is_effective(&g.grant_id, now_ms)
+                && !g.one_time
+                && g.domain >= domain
+                && g.rules
+                    .iter()
+                    .any(|r| r.action == action && scope_covers(&r.scope, scope) && r.tier == PermissionTier::Allow)
+        })
+    }
+
+    fn find_adjudicator_matching(
+        &self,
+        domain: AuthorityDomain,
+        action: &str,
+        scope: &str,
+        now_ms: u64,
+        human_only: bool,
+        exclude: Option<&Principal>,
+    ) -> Option<Principal> {
         if is_global_deny_action(action) {
             return None;
         }
         self.grants
             .values()
             .filter(|g| self.grant_is_effective(&g.grant_id, now_ms) && !g.one_time && g.domain >= domain)
+            .filter(|g| !human_only || matches!(g.grantee, Principal::Human(_)))
+            .filter(|g| exclude.is_none_or(|excluded| &g.grantee != excluded))
             .filter(|g| {
                 g.rules
                     .iter()
@@ -834,6 +881,18 @@ impl AuthorityStore {
         }
         if approver == &req.requester {
             return Err(permission_denied_error("requester cannot self-approve a one-time grant"));
+        }
+        if req.params_digest.starts_with(POLICY_ASK_HUMAN_DIGEST_PREFIX)
+            && !matches!(approver, Principal::Human(_))
+        {
+            return Err(permission_denied_error("ask_human policy request requires a human approver"));
+        }
+        if req.params_digest.starts_with(POLICY_ESCALATE_PARENT_DIGEST_PREFIX)
+            && req.wait_owner.as_ref().is_some_and(|owner| owner != approver)
+        {
+            return Err(permission_denied_error(
+                "escalate_parent policy request requires approval from the bound direct parent",
+            ));
         }
         if let Some(parent_id) = req.parent_grant_id.as_deref()
             && !self.grant_is_effective(parent_id, now_ms)
@@ -984,6 +1043,422 @@ impl AuthorityStore {
             max_revocation_epoch,
             effective_rules,
         }
+    }
+
+    pub fn find_effective_policy_one_time_grant(&self, check: &PolicyApprovalMatch<'_>) -> Option<String> {
+        let norm_scope = normalize_scope(check.scope).ok()?;
+        if is_global_deny_action(check.action) || check.effect == PolicyEffect::Deny {
+            return None;
+        }
+        self.grants
+            .values()
+            .find(|g| {
+                let issuer_ok = match check.effect {
+                    PolicyEffect::AskHuman => matches!(g.issuer, Principal::Human(_)) && &g.issuer != check.grantee,
+                    PolicyEffect::EscalateParent => {
+                        check.verified_parent.is_some_and(|parent| &g.issuer == parent && parent != check.grantee)
+                    }
+                    PolicyEffect::Deny => false,
+                };
+                issuer_ok
+                    && g.one_time
+                    && self.grant_is_effective(&g.grant_id, check.now_ms)
+                    && &g.grantee == check.grantee
+                    && g.domain >= check.domain
+                    && g.bound_params_digest.as_deref() == Some(check.bound_params_digest)
+                    && g.rules.iter().any(|r| {
+                        r.action == check.action
+                            && normalize_scope(&r.scope).ok().as_deref() == Some(norm_scope.as_str())
+                            && r.tier == PermissionTier::Allow
+                    })
+            })
+            .map(|g| g.grant_id.clone())
+    }
+}
+
+pub const POLICY_ACTION_FILE_WRITE: &str = "file.write";
+pub const POLICY_ASK_HUMAN_DIGEST_PREFIX: &str = "policy:ask_human:";
+pub const POLICY_ESCALATE_PARENT_DIGEST_PREFIX: &str = "policy:escalate_parent:";
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyLayer {
+    Global,
+    Project,
+}
+
+impl PolicyLayer {
+    pub fn name(self) -> &'static str {
+        match self {
+            PolicyLayer::Global => "global",
+            PolicyLayer::Project => "project",
+        }
+    }
+}
+
+/// Strictness ordering: `Deny > AskHuman > EscalateParent`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyEffect {
+    EscalateParent,
+    AskHuman,
+    Deny,
+}
+
+impl PolicyEffect {
+    pub fn name(self) -> &'static str {
+        match self {
+            PolicyEffect::EscalateParent => "escalate_parent",
+            PolicyEffect::AskHuman => "ask_human",
+            PolicyEffect::Deny => "deny",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandInput<'a> {
+    Tokens(&'a [&'a str]),
+    ShellLine(&'a str),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PolicyInput<'a> {
+    Command(CommandInput<'a>),
+    FileWrite { action: &'a str, path: &'a str },
+}
+
+fn segment_glob_matches(pattern: &str, text: &str) -> bool {
+    if pattern == "*" {
+        return true;
+    }
+    let (p, t) = (pattern.as_bytes(), text.as_bytes());
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut matched) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == b'*' {
+            star = Some(pi);
+            matched = ti;
+            pi += 1;
+        } else if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if let Some(star_idx) = star {
+            pi = star_idx + 1;
+            matched += 1;
+            ti = matched;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// Matches a normalized slash-separated relative path against a glob pattern
+/// where `*` matches within one segment and `**` matches zero or more segments.
+pub fn path_glob_matches(pattern: &str, rel_path: &str) -> bool {
+    if pattern.is_empty()
+        || rel_path.is_empty()
+        || rel_path.starts_with('/')
+        || rel_path.contains('\\')
+        || rel_path.split('/').any(|seg| seg.is_empty() || seg == "..")
+    {
+        return false;
+    }
+    let pat: Vec<&str> = pattern.split('/').collect();
+    let path: Vec<&str> = rel_path.split('/').collect();
+    let (mut pi, mut si) = (0usize, 0usize);
+    let (mut star, mut matched) = (None, 0usize);
+    while si < path.len() {
+        if pi < pat.len() && pat[pi] == "**" {
+            star = Some(pi);
+            matched = si;
+            pi += 1;
+        } else if pi < pat.len() && segment_glob_matches(pat[pi], path[si]) {
+            pi += 1;
+            si += 1;
+        } else if let Some(star_idx) = star {
+            pi = star_idx + 1;
+            matched += 1;
+            si = matched;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == "**" {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PolicySelector {
+    #[serde(default)]
+    pub command_prefix: Vec<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub path_glob: Vec<String>,
+}
+
+impl PolicySelector {
+    pub fn validate(&self, layer: PolicyLayer, rule_name: &str) -> Result<(), RpcError> {
+        let has_cmd = !self.command_prefix.is_empty();
+        let has_action = self.action.is_some();
+        let has_glob = !self.path_glob.is_empty();
+        if has_cmd && (has_action || has_glob) {
+            return Err(invalid_policy_error(
+                layer,
+                format!("rule {rule_name:?} cannot combine command_prefix with action/path_glob"),
+            ));
+        }
+        if has_cmd {
+            for prefix in &self.command_prefix {
+                if prefix.split_whitespace().next().is_none() {
+                    return Err(invalid_policy_error(
+                        layer,
+                        format!("rule {rule_name:?} contains a blank when.command_prefix alternative"),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        if has_action || has_glob {
+            let Some(action) = self.action.as_deref() else {
+                return Err(invalid_policy_error(
+                    layer,
+                    format!("rule {rule_name:?} must specify when.action alongside when.path_glob"),
+                ));
+            };
+            if action != POLICY_ACTION_FILE_WRITE {
+                return Err(invalid_policy_error(
+                    layer,
+                    format!("rule {rule_name:?} has unsupported when.action {action:?}"),
+                ));
+            }
+            if !has_glob {
+                return Err(invalid_policy_error(
+                    layer,
+                    format!("rule {rule_name:?} must specify a nonempty when.path_glob list"),
+                ));
+            }
+            for pattern in &self.path_glob {
+                let invalid = pattern.trim().is_empty()
+                    || pattern.starts_with('/')
+                    || pattern.contains('\\')
+                    || pattern.split('/').any(|seg| {
+                        seg.is_empty() || seg == ".." || (seg.contains("**") && seg != "**")
+                    });
+                if invalid {
+                    return Err(invalid_policy_error(
+                        layer,
+                        format!("rule {rule_name:?} contains invalid when.path_glob pattern {pattern:?}"),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        Err(invalid_policy_error(
+            layer,
+            format!(
+                "rule {rule_name:?} must specify nonempty when.command_prefix or joint when.action and when.path_glob"
+            ),
+        ))
+    }
+
+    pub fn matches_command(&self, command: &CommandInput<'_>) -> bool {
+        self.command_prefix.iter().any(|prefix| {
+            let mut expected = prefix.split_whitespace().peekable();
+            if expected.peek().is_none() {
+                return false;
+            }
+            match command {
+                CommandInput::Tokens(tokens) => {
+                    let mut actual = tokens.iter().copied();
+                    expected.all(|token| actual.next() == Some(token))
+                }
+                CommandInput::ShellLine(line) => {
+                    let mut actual = line.split_whitespace();
+                    expected.all(|token| actual.next() == Some(token))
+                }
+            }
+        })
+    }
+
+    pub fn matches_file_write(&self, action: &str, rel_path: &str) -> bool {
+        self.action.as_deref() == Some(action)
+            && !self.path_glob.is_empty()
+            && self.path_glob.iter().any(|pattern| path_glob_matches(pattern, rel_path))
+    }
+
+    pub fn matches(&self, input: &PolicyInput<'_>) -> bool {
+        match input {
+            PolicyInput::Command(command) => self.matches_command(command),
+            PolicyInput::FileWrite { action, path } => self.matches_file_write(action, path),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyRule {
+    pub name: String,
+    pub when: PolicySelector,
+    pub effect: PolicyEffect,
+    pub reason: String,
+}
+
+impl PolicyRule {
+    pub fn validate(&self, layer: PolicyLayer) -> Result<(), RpcError> {
+        if self.name.trim().is_empty() {
+            return Err(invalid_policy_error(layer, "policy rule name must be non-blank".into()));
+        }
+        if self.reason.trim().is_empty() {
+            return Err(invalid_policy_error(layer, format!("policy rule {:?} reason must be non-blank", self.name)));
+        }
+        self.when.validate(layer, &self.name)
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyFile {
+    #[serde(default)]
+    pub rules: Vec<PolicyRule>,
+}
+
+impl PolicyFile {
+    pub fn validate(&self, layer: PolicyLayer) -> Result<(), RpcError> {
+        validate_policy_rules(layer, &self.rules)
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct PolicyRuleMatch {
+    pub layer: PolicyLayer,
+    pub name: String,
+    pub effect: PolicyEffect,
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PolicyApprovalMatch<'a> {
+    pub grantee: &'a Principal,
+    pub action: &'a str,
+    pub scope: &'a str,
+    pub domain: AuthorityDomain,
+    pub bound_params_digest: &'a str,
+    pub effect: PolicyEffect,
+    pub verified_parent: Option<&'a Principal>,
+    pub now_ms: u64,
+}
+
+fn invalid_policy_error(layer: PolicyLayer, message: String) -> RpcError {
+    RpcError::new(
+        crate::orchestration::config::KIND_INVALID_CONFIG,
+        format!("{} policy: {message}", layer.name()),
+        "fix the declarative authority policy rules (name, reason, when selector, and effect)",
+    )
+}
+
+fn hash_part(hasher: &mut Sha256, part: &str) {
+    hasher.update((part.len() as u64).to_be_bytes());
+    hasher.update(part.as_bytes());
+}
+
+pub fn validate_policy_rules(layer: PolicyLayer, rules: &[PolicyRule]) -> Result<(), RpcError> {
+    for rule in rules {
+        rule.validate(layer)?;
+    }
+    Ok(())
+}
+
+/// Validates both layers before evaluating any match, then folds across every
+/// match with `Deny > AskHuman > EscalateParent`. On equal effect, global wins
+/// over project, and earlier declaration order wins within a layer.
+pub fn evaluate_policy_input(
+    global_rules: &[PolicyRule],
+    project_rules: &[PolicyRule],
+    input: &PolicyInput<'_>,
+) -> Result<Option<PolicyRuleMatch>, RpcError> {
+    validate_policy_rules(PolicyLayer::Global, global_rules)?;
+    validate_policy_rules(PolicyLayer::Project, project_rules)?;
+    let mut winner: Option<PolicyRuleMatch> = None;
+    for (layer, rules) in [(PolicyLayer::Global, global_rules), (PolicyLayer::Project, project_rules)] {
+        for rule in rules {
+            if !rule.when.matches(input) {
+                continue;
+            }
+            if winner.as_ref().is_none_or(|current| rule.effect > current.effect) {
+                winner = Some(PolicyRuleMatch {
+                    layer,
+                    name: rule.name.clone(),
+                    effect: rule.effect,
+                    reason: rule.reason.clone(),
+                });
+            }
+        }
+    }
+    Ok(winner)
+}
+
+pub fn evaluate_policy_rules(
+    global_rules: &[PolicyRule],
+    project_rules: &[PolicyRule],
+    command: &CommandInput<'_>,
+) -> Result<Option<PolicyRuleMatch>, RpcError> {
+    evaluate_policy_input(global_rules, project_rules, &PolicyInput::Command(command.clone()))
+}
+
+pub fn policy_rules_digest(global_rules: &[PolicyRule], project_rules: &[PolicyRule]) -> Result<String, RpcError> {
+    validate_policy_rules(PolicyLayer::Global, global_rules)?;
+    validate_policy_rules(PolicyLayer::Project, project_rules)?;
+    let mut hasher = Sha256::new();
+    for (layer, rules) in [(PolicyLayer::Global, global_rules), (PolicyLayer::Project, project_rules)] {
+        hash_part(&mut hasher, layer.name());
+        hash_part(&mut hasher, &rules.len().to_string());
+        for rule in rules {
+            hash_part(&mut hasher, &rule.name);
+            hash_part(&mut hasher, rule.effect.name());
+            hash_part(&mut hasher, &rule.reason);
+            hash_part(&mut hasher, &rule.when.command_prefix.len().to_string());
+            for prefix in &rule.when.command_prefix {
+                let tokens: Vec<&str> = prefix.split_whitespace().collect();
+                hash_part(&mut hasher, &tokens.len().to_string());
+                for token in tokens {
+                    hash_part(&mut hasher, token);
+                }
+            }
+            hash_part(&mut hasher, rule.when.action.as_deref().unwrap_or(""));
+            hash_part(&mut hasher, &rule.when.path_glob.len().to_string());
+            for pattern in &rule.when.path_glob {
+                hash_part(&mut hasher, pattern);
+            }
+        }
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+// Prefix the digest with the winning route so approve_request and gate retries
+// enforce ask_human/escalate_parent without changing persisted grant schemas.
+pub fn policy_bound_params_digest(
+    params_digest: &str,
+    policy_revision: u64,
+    rules_digest: &str,
+    effect: PolicyEffect,
+) -> String {
+    let mut hasher = Sha256::new();
+    for part in [params_digest, &policy_revision.to_string(), rules_digest, effect.name()] {
+        hash_part(&mut hasher, part);
+    }
+    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    match effect {
+        PolicyEffect::AskHuman => format!("{POLICY_ASK_HUMAN_DIGEST_PREFIX}{hex}"),
+        PolicyEffect::EscalateParent => format!("{POLICY_ESCALATE_PARENT_DIGEST_PREFIX}{hex}"),
+        PolicyEffect::Deny => format!("policy:deny:{hex}"),
     }
 }
 

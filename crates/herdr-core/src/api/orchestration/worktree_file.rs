@@ -216,27 +216,179 @@ pub(in crate::api) async fn worktree_file_write(
         let reply = crate::remote::forward(core.core, &machine, "worktree.file_write", body).await?;
         return serde_json::from_value(reply).map_err(|e| RpcError::internal(e.to_string()));
     }
-    let auth = {
+    let (auth, requester, verified_parent) = {
         let st = core.lock();
         check_core_ready(&st)?;
         let caller_uuid = resolve_agent(&st.orchestration.core, &p.caller)?;
         let node_uuid = p.node_uuid.as_deref().map(|n| resolve_node(&st.orchestration.core, n)).transpose()?;
-        st.orchestration.core.authorize_worktree_file_access(
+        let auth = st.orchestration.core.authorize_worktree_file_access(
             &caller_uuid,
             &p.worktree,
             &p.path,
             FileAccessOp::Write,
             node_uuid.as_deref(),
             &local_machine,
-        )?
+        )?;
+        let parent = st
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(&caller_uuid)
+            .and_then(|agent| agent.parent_agent_uuid.clone())
+            .filter(|id| !id.trim().is_empty())
+            .map(crate::orchestration::authority::Principal::Agent);
+        (auth, crate::orchestration::authority::Principal::Agent(caller_uuid), parent)
     };
     let root = verify_confined_file_path(Path::new(&auth.worktree_path), &auth.normalized_path)?;
+    enforce_file_write_policy(
+        core,
+        &auth,
+        &requester,
+        verified_parent.as_ref(),
+        p.node_uuid.as_deref(),
+        &p.data,
+    )?;
     let afar = from_afar(core);
     let write_params = FileWriteParams {
         at: FileAt { path: auth.normalized_path, cwd: Some(root.display().to_string()), on: None },
         data: p.data,
     };
     blocking(move || crate::files::write(write_params, afar)).await
+}
+
+fn enforce_file_write_policy(
+    core: Ctx<'_>,
+    auth: &crate::orchestration::core_store::WorktreeFileAuthResult,
+    requester: &crate::orchestration::authority::Principal,
+    verified_parent: Option<&crate::orchestration::authority::Principal>,
+    node_uuid: Option<&str>,
+    data: &str,
+) -> Result<(), RpcError> {
+    use crate::orchestration::audit::AuthorityAuditEvent;
+    use crate::orchestration::authority::{
+        AuthorityDomain, KIND_NEEDS_AUTHORITY, POLICY_ACTION_FILE_WRITE, PolicyInput, evaluate_policy_input,
+    };
+    use crate::orchestration::run::authority_gate::{
+        FileWritePolicyGateInput, GateActionOutcome, GateCheckInput, evaluate_file_write_with_policy_and_park,
+    };
+
+    let rules = crate::orchestration::config::load_policy_rules(
+        core.paths.coordinator_token_path.parent(),
+        Some(Path::new(&auth.worktree_path)),
+    )?;
+    if evaluate_policy_input(
+        &rules.global,
+        &rules.project,
+        &PolicyInput::FileWrite { action: POLICY_ACTION_FILE_WRITE, path: &auth.normalized_path },
+    )?
+    .is_none()
+    {
+        return Ok(());
+    }
+
+    let now = crate::runtime::now_ms();
+    let orch_dir = super::orch_dir(core);
+    let mut file = crate::orchestration::persistence::load_authority(&orch_dir)?;
+    let mut store = super::load_authority_store(&orch_dir)?;
+    let params_digest =
+        crate::orchestration::identity::hex_digest(format!("{}\0{data}", auth.normalized_path).as_bytes());
+    let (node_id, return_point) = match node_uuid.filter(|id| !id.trim().is_empty()) {
+        Some(id) => (id, "file_write"),
+        None => ("", ""),
+    };
+    let request_id = format!("policy-write-{}-{}", auth.worktree_uuid, &params_digest[..params_digest.len().min(12)]);
+    let result = evaluate_file_write_with_policy_and_park(
+        &mut store,
+        &FileWritePolicyGateInput {
+            gate: GateCheckInput {
+                node_id,
+                return_point,
+                requester,
+                action: POLICY_ACTION_FILE_WRITE,
+                scope: &auth.normalized_path,
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: &params_digest,
+                policy_revision: 1,
+                request_id: &request_id,
+                request_expires_at_ms: now.saturating_add(3_600_000),
+                parent_grant_id: None,
+                now_ms: now,
+            },
+            action: POLICY_ACTION_FILE_WRITE,
+            normalized_path: &auth.normalized_path,
+            global_rules: &rules.global,
+            project_rules: &rules.project,
+            verified_parent,
+        },
+    )?;
+    match result.outcome {
+        GateActionOutcome::Allowed { grant_id, one_time_consumed } => {
+            if one_time_consumed {
+                if let Some(updated) = store.grant(&grant_id).cloned() {
+                    file.grants.insert(grant_id.clone(), updated);
+                }
+                super::save_authority_file(&orch_dir, file)?;
+                super::append_authority_audit(
+                    &orch_dir,
+                    &AuthorityAuditEvent::OneTimeGrantConsumed {
+                        grant_id,
+                        grantee: requester.clone(),
+                        action: POLICY_ACTION_FILE_WRITE.into(),
+                        scope: auth.normalized_path.clone(),
+                        params_digest,
+                        ms: now,
+                    },
+                )?;
+            }
+            Ok(())
+        }
+        GateActionOutcome::WaitingAuthority(wait) => {
+            if let Some(req) = store.request(&wait.request_id).cloned() {
+                file.pending_requests.insert(wait.request_id.clone(), req);
+            }
+            super::save_authority_file(&orch_dir, file)?;
+            super::append_authority_audit(
+                &orch_dir,
+                &AuthorityAuditEvent::NeedsAuthoritySuspended {
+                    node_id: wait.node_id.clone(),
+                    requester: requester.clone(),
+                    action: wait.action.clone(),
+                    scope: wait.scope.clone(),
+                    domain: wait.domain,
+                    wait_owner: wait.wait_owner.clone(),
+                    request_id: wait.request_id.clone(),
+                    request_digest: wait.request_digest.clone(),
+                    ms: now,
+                },
+            )?;
+            let rule_detail = result
+                .matched_rule
+                .as_ref()
+                .map(|rule| format!("policy rule {:?} ({}): {}", rule.name, rule.layer.name(), rule.reason))
+                .unwrap_or_else(|| "policy approval required".into());
+            Err(RpcError::new(
+                KIND_NEEDS_AUTHORITY,
+                format!("{rule_detail} (request_id={}, wait_owner={:?})", wait.request_id, wait.wait_owner),
+                "approve with `torcho authority approve` before retrying this write",
+            ))
+        }
+        GateActionOutcome::Denied { error } => {
+            super::append_authority_audit(
+                &orch_dir,
+                &AuthorityAuditEvent::PermissionDenied {
+                    principal: requester.clone(),
+                    action: POLICY_ACTION_FILE_WRITE.into(),
+                    scope: auth.normalized_path.clone(),
+                    domain: AuthorityDomain::ProjectAuthority,
+                    reason: error.message.clone(),
+                    requestable: false,
+                    ms: now,
+                },
+            )?;
+            Err(error)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -657,6 +809,207 @@ mod tests {
         let reloaded = CoreStore::load(&root.join("state/orchestration")).unwrap();
         assert_eq!(reloaded.worktree_file_grants().len(), 1);
         assert!(!reloaded.worktree_file_grants()[0].active);
+
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn worktree_file_write_policy_escalates_critical_paths_and_prevents_weakening() {
+        use crate::orchestration::authority::{
+            AuthorityDomain, GrantStatus, KIND_NEEDS_AUTHORITY, KIND_PERMISSION_DENIED, POLICY_ACTION_FILE_WRITE,
+            PermissionGrant, PermissionRule, PermissionTier, Principal,
+        };
+
+        let token = "cc".repeat(32);
+        let (core, root) = test_core("policy-write", &token);
+        let wt_dir = root.join("wt");
+        std::fs::create_dir_all(wt_dir.join("infra/prod")).unwrap();
+        std::fs::create_dir_all(wt_dir.join("migrations")).unwrap();
+        std::fs::create_dir_all(wt_dir.join("docs/infra")).unwrap();
+        std::fs::create_dir_all(wt_dir.join(".git")).unwrap();
+        std::fs::create_dir_all(wt_dir.join(".torcho/config")).unwrap();
+        std::fs::write(wt_dir.join("infra/prod/settings.toml"), "orig-infra").unwrap();
+        std::fs::write(wt_dir.join("migrations/001.sql"), "orig-sql").unwrap();
+        std::fs::write(wt_dir.join("docs/infra/guide.org"), "orig-doc").unwrap();
+        std::fs::write(root.join("outside.txt"), "outside").unwrap();
+
+        let make_grant = |id: &str, grantee: Principal| PermissionGrant {
+            grant_id: id.into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee,
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: vec![PermissionRule::new(POLICY_ACTION_FILE_WRITE, "*", PermissionTier::Allow)],
+            expires_at_ms: None,
+            budget_limit: None,
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: None,
+            source: None,
+            content_digest: None,
+        };
+        let orch_dir = root.join("state/orchestration");
+        let mut auth_file = crate::orchestration::persistence::load_authority(&orch_dir).unwrap();
+        auth_file.grants.insert("g-child".into(), make_grant("g-child", Principal::Agent("child".into())));
+        auth_file.grants.insert("g-parent".into(), make_grant("g-parent", Principal::Agent("parent".into())));
+        super::super::save_authority_file(&orch_dir, auth_file).unwrap();
+
+        std::fs::write(
+            wt_dir.join(".torcho/config/policy.yaml"),
+            concat!(
+                "rules:\n",
+                "  - name: critical-path-escalate\n",
+                "    when:\n",
+                "      action: file.write\n",
+                "      path_glob: [\"infra/**\", \"migrations/**\"]\n",
+                "    effect: escalate_parent\n",
+                "    reason: \"critical dir requires parent\"\n",
+            ),
+        )
+        .unwrap();
+
+        {
+            let mut st = core.lock();
+            st.orchestration
+                .core
+                .insert_worktree(WorktreeRecord {
+                    worktree_uuid: "wt-1".into(),
+                    generation: 1,
+                    repo_id: "repo-1".into(),
+                    path: wt_dir.display().to_string(),
+                    branch: "feat/policy".into(),
+                    created_ms: 1,
+                    common_dir: wt_dir.join(".git").display().to_string(),
+                    name: "wt-1".into(),
+                    machine_id: "m1".into(),
+                    protected: false,
+                    remote_identity: None,
+                })
+                .unwrap();
+            st.orchestration.core.insert_agent(seed_agent("parent", "parent-a", None, None)).unwrap();
+            st.orchestration.core.insert_agent(seed_agent("child", "child-a", Some("parent"), Some("wt-1"))).unwrap();
+            st.orchestration.core.insert_node(seed_node("n-child")).unwrap();
+            st.orchestration.save_core_state().unwrap();
+        }
+        let call = Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+        let ctx = &call;
+
+        for path in ["infra/prod/settings.toml", "migrations/001.sql"] {
+            let err = worktree_file_write(
+                ctx,
+                WorktreeFileWriteParams {
+                    worktree: "wt-1".into(),
+                    path: path.into(),
+                    caller: "child-a".into(),
+                    data: crate::put::encode(b"mutated"),
+                    node_uuid: Some("n-child".into()),
+                },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.kind, KIND_NEEDS_AUTHORITY, "{path}: {err:?}");
+            assert!(err.message.contains("critical-path-escalate"), "{}", err.message);
+        }
+        assert_eq!(std::fs::read_to_string(wt_dir.join("infra/prod/settings.toml")).unwrap(), "orig-infra");
+        assert_eq!(std::fs::read_to_string(wt_dir.join("migrations/001.sql")).unwrap(), "orig-sql");
+        let saved = crate::orchestration::persistence::load_authority(&orch_dir).unwrap();
+        assert_eq!(saved.pending_requests.len(), 2);
+        assert!(saved.pending_requests.values().all(|r| r.wait_owner == Some(Principal::Agent("parent".into()))));
+
+        let doc = worktree_file_write(
+            ctx,
+            WorktreeFileWriteParams {
+                worktree: "wt-1".into(),
+                path: "docs/infra/guide.org".into(),
+                caller: "child-a".into(),
+                data: crate::put::encode(b"updated-doc"),
+                node_uuid: Some("n-child".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(doc.bytes, 11);
+        assert_eq!(std::fs::read_to_string(wt_dir.join("docs/infra/guide.org")).unwrap(), "updated-doc");
+
+        let read_infra = worktree_file_read(
+            ctx,
+            WorktreeFileReadParams {
+                worktree: "wt-1".into(),
+                path: "infra/prod/settings.toml".into(),
+                caller: "child-a".into(),
+                offset: None,
+                limit: None,
+                node_uuid: Some("n-child".into()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(read_infra.text, "orig-infra");
+
+        let no_node = worktree_file_write(
+            ctx,
+            WorktreeFileWriteParams {
+                worktree: "wt-1".into(),
+                path: "infra/prod/settings.toml".into(),
+                caller: "child-a".into(),
+                data: crate::put::encode(b"no-node"),
+                node_uuid: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(no_node.kind, KIND_PERMISSION_DENIED);
+        assert_eq!(std::fs::read_to_string(wt_dir.join("infra/prod/settings.toml")).unwrap(), "orig-infra");
+
+        std::fs::write(
+            root.join("torcho/policy.yaml"),
+            concat!(
+                "rules:\n",
+                "  - name: critical-path-escalate\n",
+                "    when:\n",
+                "      action: file.write\n",
+                "      path_glob: [\"infra/**\"]\n",
+                "    effect: deny\n",
+                "    reason: \"global deny wins\"\n",
+            ),
+        )
+        .unwrap();
+        let denied = worktree_file_write(
+            ctx,
+            WorktreeFileWriteParams {
+                worktree: "wt-1".into(),
+                path: "infra/prod/settings.toml".into(),
+                caller: "child-a".into(),
+                data: crate::put::encode(b"blocked"),
+                node_uuid: Some("n-child".into()),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(denied.kind, KIND_PERMISSION_DENIED);
+        assert!(denied.message.contains("global deny wins"), "{}", denied.message);
+        assert_eq!(std::fs::read_to_string(wt_dir.join("infra/prod/settings.toml")).unwrap(), "orig-infra");
+        let after_deny = crate::orchestration::persistence::load_authority(&orch_dir).unwrap();
+        assert_eq!(after_deny.pending_requests.len(), 2);
+
+        let escape_err = worktree_file_write(
+            ctx,
+            WorktreeFileWriteParams {
+                worktree: "wt-1".into(),
+                path: "../outside.txt".into(),
+                caller: "child-a".into(),
+                data: crate::put::encode(b"escape"),
+                node_uuid: Some("n-child".into()),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(escape_err.kind, KIND_FORCE_UNAUTHORIZED);
+        assert_eq!(std::fs::read_to_string(root.join("outside.txt")).unwrap(), "outside");
 
         drop(core);
         std::fs::remove_dir_all(root).unwrap();

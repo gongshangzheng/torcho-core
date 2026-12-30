@@ -1135,3 +1135,85 @@ fn queued_parent_terminal_reads_latest_non_blank_parent_from_staged_runs() {
     let node_none = prepared_none.input.items[0].node_uuid.as_deref().unwrap();
     assert_eq!(queued_parent_terminal(snapshot_none.core.runs(), node_none), None);
 }
+
+#[test]
+fn cmd_dispatch_policy_gate_requires_human_for_gh_pr_create_and_blocks_project_weakening() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, KIND_NEEDS_AUTHORITY, PermissionGrant, PermissionRule,
+        PermissionTier, PolicyEffect, PolicyLayer, PolicyRule, PolicySelector, Principal,
+    };
+    use crate::orchestration::run::authority_gate::GateActionOutcome;
+
+    let grant = |grant_id: &str, grantee: Principal| PermissionGrant {
+        grant_id: grant_id.into(),
+        parent_grant_id: None,
+        issuer: Principal::Human("owner".into()),
+        grantee,
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: vec![PermissionRule::new("cmd:exec", "*", PermissionTier::Allow)],
+        expires_at_ms: Some(10_000),
+        budget_limit: Some(10),
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+
+    let worker = Principal::Agent("worker-1".into());
+    let parent = Principal::Agent("parent-1".into());
+    let owner = Principal::Human("owner".into());
+    let mut store = AuthorityStore::new();
+    store.insert_root_grant(grant("g-worker", worker.clone())).unwrap();
+    store.insert_root_grant(grant("g-parent", parent.clone())).unwrap();
+    store.insert_root_grant(grant("g-owner", owner.clone())).unwrap();
+
+    let global_rules = [PolicyRule {
+        name: "pr-requires-owner".into(),
+        when: PolicySelector {
+            command_prefix: vec!["gh pr create".into(), "gh pr merge".into()],
+            ..Default::default()
+        },
+        effect: PolicyEffect::AskHuman,
+        reason: "owner must approve PR mutations".into(),
+    }];
+    let project_rules = [PolicyRule {
+        name: "pr-requires-owner".into(),
+        when: PolicySelector { command_prefix: vec!["gh pr create".into()], ..Default::default() },
+        effect: PolicyEffect::EscalateParent,
+        reason: "project tries to weaken".into(),
+    }];
+
+    let result = evaluate_cmd_policy_gate(
+        &mut store,
+        &CmdPolicyGateParams {
+            node_uuid: "node-pr",
+            command: "gh pr create --draft",
+            worktree_uuid: Some("wt-1"),
+            repo_id: "repo-1",
+            requester: &worker,
+            verified_parent: Some(&parent),
+            now_ms: 1_000,
+            global_rules: &global_rules,
+            project_rules: &project_rules,
+        },
+    )
+    .unwrap();
+    let rule = result.matched_rule.expect("gh pr create matches global ask_human rule");
+    assert_eq!(rule.layer, PolicyLayer::Global);
+    assert_eq!(rule.effect, PolicyEffect::AskHuman);
+    assert_eq!(rule.reason, "owner must approve PR mutations");
+    match result.outcome {
+        GateActionOutcome::WaitingAuthority(wait) => {
+            assert_eq!(wait.wait_reason, KIND_NEEDS_AUTHORITY);
+            assert_eq!(wait.wait_owner, Some(owner));
+            assert_eq!(wait.action, "cmd:exec");
+            assert_eq!(wait.scope, "wt-1");
+            assert!(store.request(&wait.request_id).is_some());
+        }
+        other => panic!("expected WaitingAuthority, got {other:?}"),
+    }
+}

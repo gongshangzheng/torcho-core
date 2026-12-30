@@ -8,8 +8,10 @@
 //! reconciliation items.
 
 use crate::orchestration::authority::{
-    AuthorityDomain, AuthorityStore, GateDecision, KIND_NEEDS_AUTHORITY, OneTimeGrantRequest, PermissionTier,
-    Principal, RevocationOutcome, normalize_scope, permission_denied_error, scope_covers,
+    AuthorityDomain, AuthorityStore, CommandInput, GateDecision, KIND_NEEDS_AUTHORITY, OneTimeGrantRequest,
+    PermissionTier, PolicyApprovalMatch, PolicyEffect, PolicyInput, PolicyRule, PolicyRuleMatch, Principal,
+    RevocationOutcome, evaluate_policy_input, is_global_deny_action, normalize_scope, permission_denied_error,
+    policy_bound_params_digest, policy_rules_digest, scope_covers,
 };
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -218,6 +220,194 @@ pub fn revoke_and_record_uncertain_effects(
         .map(|id| InFlightObservation { effect_id: (*id).into(), status: "unknown_pending_reconciliation".into() })
         .collect();
     Ok(RevocationEffectReport { revocation, uncertain_in_flight })
+}
+
+#[derive(Clone, Debug)]
+pub struct PolicyGateInput<'a> {
+    pub gate: GateCheckInput<'a>,
+    pub command: CommandInput<'a>,
+    pub global_rules: &'a [PolicyRule],
+    pub project_rules: &'a [PolicyRule],
+    pub verified_parent: Option<&'a Principal>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FileWritePolicyGateInput<'a> {
+    pub gate: GateCheckInput<'a>,
+    pub action: &'a str,
+    pub normalized_path: &'a str,
+    pub global_rules: &'a [PolicyRule],
+    pub project_rules: &'a [PolicyRule],
+    pub verified_parent: Option<&'a Principal>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct PolicyGateResult {
+    pub outcome: GateActionOutcome,
+    pub matched_rule: Option<PolicyRuleMatch>,
+}
+
+fn format_rule_reason(rule: &PolicyRuleMatch) -> String {
+    format!("policy rule {:?} ({}): {}", rule.name, rule.layer.name(), rule.reason)
+}
+
+/// Evaluates declarative global and project command rules before grant
+/// consumption or waiting. When no rule matches, delegates unchanged to
+/// [`evaluate_and_park`].
+pub fn evaluate_with_policy_and_park(
+    store: &mut AuthorityStore,
+    input: &PolicyGateInput<'_>,
+) -> Result<PolicyGateResult, RpcError> {
+    let policy_input = PolicyInput::Command(input.command.clone());
+    evaluate_matched_rule_and_park(
+        store,
+        &input.gate,
+        &policy_input,
+        input.global_rules,
+        input.project_rules,
+        input.verified_parent,
+    )
+}
+
+/// Evaluates declarative global and project `file.write` path rules before
+/// grant consumption or waiting. When no rule matches, delegates unchanged to
+/// [`evaluate_and_park`].
+pub fn evaluate_file_write_with_policy_and_park(
+    store: &mut AuthorityStore,
+    input: &FileWritePolicyGateInput<'_>,
+) -> Result<PolicyGateResult, RpcError> {
+    let policy_input = PolicyInput::FileWrite { action: input.action, path: input.normalized_path };
+    evaluate_matched_rule_and_park(
+        store,
+        &input.gate,
+        &policy_input,
+        input.global_rules,
+        input.project_rules,
+        input.verified_parent,
+    )
+}
+
+fn evaluate_matched_rule_and_park(
+    store: &mut AuthorityStore,
+    gate: &GateCheckInput<'_>,
+    policy_input: &PolicyInput<'_>,
+    global_rules: &[PolicyRule],
+    project_rules: &[PolicyRule],
+    verified_parent: Option<&Principal>,
+) -> Result<PolicyGateResult, RpcError> {
+    let Some(matched_rule) = evaluate_policy_input(global_rules, project_rules, policy_input)? else {
+        return Ok(PolicyGateResult { outcome: evaluate_and_park(store, gate)?, matched_rule: None });
+    };
+    if matched_rule.effect == PolicyEffect::Deny {
+        return Ok(PolicyGateResult {
+            outcome: GateActionOutcome::Denied { error: permission_denied_error(format_rule_reason(&matched_rule)) },
+            matched_rule: Some(matched_rule),
+        });
+    }
+
+    let Ok(norm_scope) = normalize_scope(gate.scope) else {
+        return Ok(PolicyGateResult {
+            outcome: GateActionOutcome::Denied {
+                error: permission_denied_error(format!("invalid scope {:?}", gate.scope)),
+            },
+            matched_rule: Some(matched_rule),
+        });
+    };
+    if is_global_deny_action(gate.action) {
+        return Ok(PolicyGateResult {
+            outcome: GateActionOutcome::Denied {
+                error: permission_denied_error(format!("action {:?} is hard-denied by global redline", gate.action)),
+            },
+            matched_rule: Some(matched_rule),
+        });
+    }
+    if let GateDecision::Deny { reason, .. } =
+        store.evaluate(gate.requester, gate.action, &norm_scope, gate.domain, None, gate.now_ms)
+    {
+        return Ok(PolicyGateResult {
+            outcome: GateActionOutcome::Denied { error: permission_denied_error(reason) },
+            matched_rule: Some(matched_rule),
+        });
+    }
+
+    let rules_digest = policy_rules_digest(global_rules, project_rules)?;
+    let bound_digest =
+        policy_bound_params_digest(gate.params_digest, gate.policy_revision, &rules_digest, matched_rule.effect);
+    if let Some(grant_id) = store.find_effective_policy_one_time_grant(&PolicyApprovalMatch {
+        grantee: gate.requester,
+        action: gate.action,
+        scope: &norm_scope,
+        domain: gate.domain,
+        bound_params_digest: &bound_digest,
+        effect: matched_rule.effect,
+        verified_parent,
+        now_ms: gate.now_ms,
+    }) {
+        store.consume_one_time_grant(&grant_id, gate.action, &norm_scope, &bound_digest, gate.now_ms)?;
+        return Ok(PolicyGateResult {
+            outcome: GateActionOutcome::Allowed { grant_id, one_time_consumed: true },
+            matched_rule: Some(matched_rule),
+        });
+    }
+
+    if gate.node_id.trim().is_empty() || gate.return_point.trim().is_empty() {
+        return Ok(PolicyGateResult {
+            outcome: GateActionOutcome::Denied {
+                error: permission_denied_error(format!(
+                    "{}: no bound wait context is available",
+                    format_rule_reason(&matched_rule)
+                )),
+            },
+            matched_rule: Some(matched_rule),
+        });
+    }
+
+    let wait_owner = match matched_rule.effect {
+        PolicyEffect::AskHuman => {
+            store.find_human_adjudicator(gate.domain, gate.action, &norm_scope, Some(gate.requester), gate.now_ms)
+        }
+        PolicyEffect::EscalateParent => verified_parent
+            .filter(|parent| {
+                *parent != gate.requester
+                    && store.is_eligible_adjudicator(parent, gate.domain, gate.action, &norm_scope, gate.now_ms)
+            })
+            .cloned(),
+        PolicyEffect::Deny => unreachable!("handled above"),
+    };
+    let Some(wait_owner) = wait_owner else {
+        let missing = match matched_rule.effect {
+            PolicyEffect::AskHuman => "no eligible human adjudicator is available",
+            PolicyEffect::EscalateParent => "no verified eligible direct parent is available",
+            PolicyEffect::Deny => unreachable!("handled above"),
+        };
+        return Ok(PolicyGateResult {
+            outcome: GateActionOutcome::Denied {
+                error: permission_denied_error(format!("{}: {missing}", format_rule_reason(&matched_rule))),
+            },
+            matched_rule: Some(matched_rule),
+        });
+    };
+    if let Some(parent_id) = gate.parent_grant_id
+        && !store.grant_is_effective(parent_id, gate.now_ms)
+    {
+        return Ok(PolicyGateResult {
+            outcome: GateActionOutcome::Denied {
+                error: permission_denied_error(format!("request parent grant {parent_id:?} is no longer active")),
+            },
+            matched_rule: Some(matched_rule),
+        });
+    }
+    let bound_gate = GateCheckInput { params_digest: &bound_digest, ..*gate };
+    let outcome = park_authority_wait(
+        store,
+        &bound_gate,
+        wait_owner,
+        gate.domain,
+        gate.action.into(),
+        norm_scope,
+        gate.parent_grant_id.map(str::to_string),
+    )?;
+    Ok(PolicyGateResult { outcome, matched_rule: Some(matched_rule) })
 }
 
 #[cfg(test)]
@@ -770,5 +960,371 @@ mod tests {
             other => panic!("expected Denied for revoked parent_grant_id, got {other:?}"),
         }
         assert!(store.request("req-revoked-parent").is_none());
+    }
+
+    fn policy_rule(name: &str, prefixes: &[&str], effect: PolicyEffect, reason: &str) -> PolicyRule {
+        PolicyRule {
+            name: name.into(),
+            when: crate::orchestration::authority::PolicySelector {
+                command_prefix: prefixes.iter().map(|s| (*s).into()).collect(),
+                ..Default::default()
+            },
+            effect,
+            reason: reason.into(),
+        }
+    }
+
+    fn cmd_gate<'a>(requester: &'a Principal, request_id: &'a str, params_digest: &'a str) -> GateCheckInput<'a> {
+        GateCheckInput {
+            node_id: "node-cmd",
+            return_point: "launch_cmd",
+            requester,
+            action: "cmd:exec",
+            scope: "*",
+            domain: AuthorityDomain::ProjectAuthority,
+            params_digest,
+            policy_revision: 1,
+            request_id,
+            request_expires_at_ms: 5_000,
+            parent_grant_id: Some("g-worker"),
+            now_ms: 1_000,
+        }
+    }
+
+    fn setup_policy_store(include_human: bool) -> AuthorityStore {
+        let mut store = AuthorityStore::new();
+        store.insert_root_grant(root_allow_grant("g-worker", agent("worker-1"), "cmd:exec")).unwrap();
+        store.insert_root_grant(root_allow_grant("g-other", agent("arch-a"), "cmd:exec")).unwrap();
+        store.insert_root_grant(root_allow_grant("g-parent", agent("parent-z"), "cmd:exec")).unwrap();
+        if include_human {
+            store.insert_root_grant(root_allow_grant("g-human", Principal::Human("owner".into()), "cmd:exec")).unwrap();
+        }
+        store
+    }
+
+    #[test]
+    fn policy_no_match_preserves_existing_allow_and_uncovered_outcomes() {
+        let mut store = setup_policy_store(true);
+        let worker = agent("worker-1");
+        let rules = [policy_rule("pr-create", &["gh pr create"], PolicyEffect::AskHuman, "owner ok")];
+        let allowed = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-nomatch", "params-1"),
+                command: CommandInput::ShellLine("gh pr view"),
+                global_rules: &rules,
+                project_rules: &[],
+                verified_parent: Some(&agent("parent-z")),
+            },
+        )
+        .unwrap();
+        assert_eq!(allowed.matched_rule, None);
+        assert_eq!(
+            allowed.outcome,
+            GateActionOutcome::Allowed { grant_id: "g-worker".into(), one_time_consumed: false }
+        );
+
+        let mut empty_store = AuthorityStore::new();
+        let stranger = agent("stranger");
+        let denied = evaluate_with_policy_and_park(
+            &mut empty_store,
+            &PolicyGateInput {
+                gate: GateCheckInput { parent_grant_id: None, ..cmd_gate(&stranger, "req-none", "params-1") },
+                command: CommandInput::ShellLine("gh pr view"),
+                global_rules: &[],
+                project_rules: &[],
+                verified_parent: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(denied.matched_rule, None);
+        assert!(matches!(denied.outcome, GateActionOutcome::Denied { error } if error.kind == KIND_PERMISSION_DENIED));
+    }
+
+    #[test]
+    fn policy_ask_human_requires_human_approval_and_rejects_agent_stale_or_replayed_approval() {
+        let mut store = setup_policy_store(true);
+        let worker = agent("worker-1");
+        let rules = [policy_rule("pr-owner", &["gh pr create"], PolicyEffect::AskHuman, "confirm PR")];
+        let rules_changed =
+            [policy_rule("pr-owner", &["gh pr create", "gh pr merge"], PolicyEffect::AskHuman, "confirm PR")];
+        let first = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-h1", "params-1"),
+                command: CommandInput::ShellLine("gh pr create --draft"),
+                global_rules: &rules,
+                project_rules: &[],
+                verified_parent: Some(&agent("parent-z")),
+            },
+        )
+        .unwrap();
+        let wait = match first.outcome {
+            GateActionOutcome::WaitingAuthority(wait) => wait,
+            other => panic!("expected WaitingAuthority, got {other:?}"),
+        };
+        assert_eq!(wait.wait_owner, Some(Principal::Human("owner".into())));
+        assert_eq!(first.matched_rule.as_ref().map(|r| r.reason.as_str()), Some("confirm PR"));
+
+        let agent_err = store
+            .approve_request("req-h1", &agent("arch-a"), "g-other", &wait.request_digest, "g-bad-agent", 1_100)
+            .unwrap_err();
+        assert_eq!(agent_err.kind, KIND_PERMISSION_DENIED);
+
+        store
+            .approve_request(
+                "req-h1",
+                &Principal::Human("owner".into()),
+                "g-human",
+                &wait.request_digest,
+                "g-tmp-h1",
+                1_100,
+            )
+            .unwrap();
+
+        let stale_rev = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: GateCheckInput { policy_revision: 2, ..cmd_gate(&worker, "req-h-stale-rev", "params-1") },
+                command: CommandInput::ShellLine("gh pr create --draft"),
+                global_rules: &rules,
+                project_rules: &[],
+                verified_parent: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(stale_rev.outcome, GateActionOutcome::WaitingAuthority(_)));
+
+        let stale_rules = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-h-stale-rules", "params-1"),
+                command: CommandInput::ShellLine("gh pr create --draft"),
+                global_rules: &rules_changed,
+                project_rules: &[],
+                verified_parent: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(stale_rules.outcome, GateActionOutcome::WaitingAuthority(_)));
+
+        let wrong_params = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-h-params", "params-2"),
+                command: CommandInput::ShellLine("gh pr create --draft"),
+                global_rules: &rules,
+                project_rules: &[],
+                verified_parent: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(wrong_params.outcome, GateActionOutcome::WaitingAuthority(_)));
+
+        let ok = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-h-retry", "params-1"),
+                command: CommandInput::ShellLine("gh pr create --draft"),
+                global_rules: &rules,
+                project_rules: &[],
+                verified_parent: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(ok.outcome, GateActionOutcome::Allowed { grant_id: "g-tmp-h1".into(), one_time_consumed: true });
+
+        let replay = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-h-replay", "params-1"),
+                command: CommandInput::ShellLine("gh pr create --draft"),
+                global_rules: &rules,
+                project_rules: &[],
+                verified_parent: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(replay.outcome, GateActionOutcome::WaitingAuthority(_)));
+    }
+
+    #[test]
+    fn policy_escalate_parent_targets_verified_parent_and_rejects_other_agents() {
+        let mut store = setup_policy_store(true);
+        let worker = agent("worker-1");
+        let parent = agent("parent-z");
+        let esc_rules = [policy_rule("esc", &["gh pr merge"], PolicyEffect::EscalateParent, "notify parent")];
+        let first = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-e1", "params-m"),
+                command: CommandInput::Tokens(&["gh", "pr", "merge", "7"]),
+                global_rules: &esc_rules,
+                project_rules: &[],
+                verified_parent: Some(&parent),
+            },
+        )
+        .unwrap();
+        let wait = match first.outcome {
+            GateActionOutcome::WaitingAuthority(wait) => wait,
+            other => panic!("expected WaitingAuthority, got {other:?}"),
+        };
+        assert_eq!(wait.wait_owner, Some(parent.clone()));
+
+        let wrong_approver = store
+            .approve_request("req-e1", &agent("arch-a"), "g-other", &wait.request_digest, "g-bad-other", 1_100)
+            .unwrap_err();
+        assert_eq!(wrong_approver.kind, KIND_PERMISSION_DENIED);
+
+        store.approve_request("req-e1", &parent, "g-parent", &wait.request_digest, "g-tmp-e1", 1_100).unwrap();
+
+        let tightened = [policy_rule("esc", &["gh pr merge"], PolicyEffect::AskHuman, "now human")];
+        let after_tighten = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-e-tight", "params-m"),
+                command: CommandInput::Tokens(&["gh", "pr", "merge", "7"]),
+                global_rules: &tightened,
+                project_rules: &[],
+                verified_parent: Some(&parent),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            after_tighten.outcome,
+            GateActionOutcome::WaitingAuthority(ref w) if w.wait_owner == Some(Principal::Human("owner".into()))
+        ));
+        assert!(store.grant_is_effective("g-tmp-e1", 1_150));
+
+        let consumed = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-e-ok", "params-m"),
+                command: CommandInput::Tokens(&["gh", "pr", "merge", "7"]),
+                global_rules: &esc_rules,
+                project_rules: &[],
+                verified_parent: Some(&parent),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            consumed.outcome,
+            GateActionOutcome::Allowed { grant_id: "g-tmp-e1".into(), one_time_consumed: true }
+        );
+    }
+
+    #[test]
+    fn policy_deny_and_unavailable_routes_reject_without_parking_or_consuming_approval() {
+        let mut store = setup_policy_store(false);
+        let worker = agent("worker-1");
+        let rules_ask = [policy_rule("ask", &["gh pr create"], PolicyEffect::AskHuman, "human required")];
+        let no_human = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-no-human", "params-1"),
+                command: CommandInput::ShellLine("gh pr create"),
+                global_rules: &rules_ask,
+                project_rules: &[],
+                verified_parent: Some(&agent("parent-z")),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            no_human.outcome,
+            GateActionOutcome::Denied { error }
+                if error.kind == KIND_PERMISSION_DENIED && error.message.contains("human required")
+        ));
+        assert!(store.request("req-no-human").is_none());
+
+        let rules_esc = [policy_rule("esc", &["gh pr merge"], PolicyEffect::EscalateParent, "parent required")];
+        let no_parent = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-no-parent", "params-1"),
+                command: CommandInput::ShellLine("gh pr merge 1"),
+                global_rules: &rules_esc,
+                project_rules: &[],
+                verified_parent: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            no_parent.outcome,
+            GateActionOutcome::Denied { error }
+                if error.kind == KIND_PERMISSION_DENIED && error.message.contains("parent required")
+        ));
+        assert!(store.request("req-no-parent").is_none());
+
+        let no_wait_ctx = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: GateCheckInput { node_id: "  ", ..cmd_gate(&worker, "req-no-ctx", "params-1") },
+                command: CommandInput::ShellLine("gh pr merge 1"),
+                global_rules: &rules_esc,
+                project_rules: &[],
+                verified_parent: Some(&agent("parent-z")),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            no_wait_ctx.outcome,
+            GateActionOutcome::Denied { error }
+                if error.kind == KIND_PERMISSION_DENIED && error.message.contains("no bound wait context")
+        ));
+        assert!(store.request("req-no-ctx").is_none());
+
+        let raw_req = OneTimeGrantRequest::new(
+            "req-raw",
+            worker.clone(),
+            "cmd:exec",
+            "*",
+            AuthorityDomain::ProjectAuthority,
+            "params-deny",
+            1,
+            5_000,
+            Some(agent("parent-z")),
+            Some("g-worker".into()),
+        )
+        .unwrap();
+        let raw_digest = raw_req.request_digest.clone();
+        store.submit_request(raw_req).unwrap();
+        store.approve_request("req-raw", &agent("parent-z"), "g-parent", &raw_digest, "g-tmp-raw", 1_050).unwrap();
+
+        let rules_deny = [policy_rule("deny-all", &["gh pr merge"], PolicyEffect::Deny, "forbidden merge")];
+        let denied = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-deny-win", "params-deny"),
+                command: CommandInput::ShellLine("gh pr merge 9"),
+                global_rules: &rules_ask,
+                project_rules: &rules_deny,
+                verified_parent: Some(&agent("parent-z")),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            denied.outcome,
+            GateActionOutcome::Denied { error }
+                if error.kind == KIND_PERMISSION_DENIED
+                    && error.message.contains("deny-all")
+                    && error.message.contains("forbidden merge")
+        ));
+        assert!(store.request("req-deny-win").is_none());
+        assert!(store.grant_is_effective("g-tmp-raw", 1_100));
+
+        let bad_rule = policy_rule("bad", &[], PolicyEffect::Deny, "empty");
+        let err = evaluate_with_policy_and_park(
+            &mut store,
+            &PolicyGateInput {
+                gate: cmd_gate(&worker, "req-invalid", "params-1"),
+                command: CommandInput::ShellLine("gh pr merge 9"),
+                global_rules: &rules_deny,
+                project_rules: &[bad_rule],
+                verified_parent: Some(&agent("parent-z")),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, crate::orchestration::config::KIND_INVALID_CONFIG);
+        assert!(store.request("req-invalid").is_none());
     }
 }

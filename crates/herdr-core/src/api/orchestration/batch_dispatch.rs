@@ -380,6 +380,92 @@ async fn dispatch_prepared(
     dispatch_prepared_with_sample(core, prepared, request, scope, now, sample).await
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) struct CmdPolicyGateParams<'a> {
+    pub node_uuid: &'a str,
+    pub command: &'a str,
+    pub worktree_uuid: Option<&'a str>,
+    pub repo_id: &'a str,
+    pub requester: &'a crate::orchestration::authority::Principal,
+    pub verified_parent: Option<&'a crate::orchestration::authority::Principal>,
+    pub now_ms: u64,
+    pub global_rules: &'a [crate::orchestration::authority::PolicyRule],
+    pub project_rules: &'a [crate::orchestration::authority::PolicyRule],
+}
+
+// Match the literal user command before launcher wrapping adds shell redirection.
+pub(super) fn evaluate_cmd_policy_gate(
+    store: &mut crate::orchestration::authority::AuthorityStore,
+    params: &CmdPolicyGateParams<'_>,
+) -> Result<crate::orchestration::run::authority_gate::PolicyGateResult, RpcError> {
+    use crate::orchestration::authority::{AuthorityDomain, CommandInput};
+    use crate::orchestration::identity::hex_digest;
+    use crate::orchestration::run::authority_gate::{
+        GateCheckInput, PolicyGateInput, evaluate_with_policy_and_park,
+    };
+
+    let scope = params.worktree_uuid.filter(|s| !s.trim().is_empty()).unwrap_or(params.repo_id);
+    let scope = if scope.trim().is_empty() { "*" } else { scope };
+    let params_digest = hex_digest(params.command.as_bytes());
+    let request_id = format!("policy-cmd-{}-{}", params.node_uuid, &params_digest[..params_digest.len().min(12)]);
+    evaluate_with_policy_and_park(
+        store,
+        &PolicyGateInput {
+            gate: GateCheckInput {
+                node_id: params.node_uuid,
+                return_point: "cmd_launch",
+                requester: params.requester,
+                action: "cmd:exec",
+                scope,
+                domain: AuthorityDomain::ProjectAuthority,
+                params_digest: &params_digest,
+                policy_revision: 1,
+                request_id: &request_id,
+                request_expires_at_ms: params.now_ms.saturating_add(3_600_000),
+                parent_grant_id: None,
+                now_ms: params.now_ms,
+            },
+            command: CommandInput::ShellLine(params.command),
+            global_rules: params.global_rules,
+            project_rules: params.project_rules,
+            verified_parent: params.verified_parent,
+        },
+    )
+}
+
+fn resolve_cmd_principals(
+    st: &crate::runtime::State,
+    caller_terminal: Option<&str>,
+) -> Result<
+    (crate::orchestration::authority::Principal, Option<crate::orchestration::authority::Principal>),
+    RpcError,
+> {
+    use crate::orchestration::authority::Principal;
+    let Some(caller_node_uuid) = st.orchestration.core.resolve_caller_node(caller_terminal)? else {
+        return Ok((Principal::Human("coordinator".into()), None));
+    };
+    let agent_uuid = st
+        .orchestration
+        .core
+        .runs()
+        .values()
+        .find(|run| run.node_uuid == caller_node_uuid && !st.orchestration.core.run_state(run).is_terminal())
+        .map(|run| run.agent_uuid.clone());
+    let Some(agent_uuid) = agent_uuid else {
+        return Ok((Principal::Human("coordinator".into()), None));
+    };
+    let parent = st
+        .orchestration
+        .core
+        .state()
+        .agents
+        .get(&agent_uuid)
+        .and_then(|agent| agent.parent_agent_uuid.clone())
+        .filter(|parent| !parent.trim().is_empty())
+        .map(Principal::Agent);
+    Ok((Principal::Agent(agent_uuid), parent))
+}
+
 async fn dispatch_prepared_with_sample(
     core: Ctx<'_>,
     prepared: &mut PreparedBatch,
@@ -398,6 +484,15 @@ async fn dispatch_prepared_with_sample(
             change: change.clone(),
         })
         .collect();
+    let policy_rules =
+        if normalized.items.iter().any(|item| matches!(item.target, batch::BatchExecutionTarget::Cmd { .. })) {
+            Some(crate::orchestration::config::load_policy_rules(
+                core.paths.coordinator_token_path.parent(),
+                Some(&request.checkout),
+            )?)
+        } else {
+            None
+        };
     let authority = super::load_authority_store(&super::orch_dir(core))?;
     let reuse_switch = super::delegate::load_reuse_idle_switch(core)?;
     let (facts, holdings) = {
@@ -470,6 +565,116 @@ async fn dispatch_prepared_with_sample(
         let node_uuid =
             item.node_uuid.clone().ok_or_else(|| RpcError::internal("committed batch item has no node binding"))?;
         if let batch::BatchExecutionTarget::Cmd { shell } = &item.target {
+            if let Some(rules) = policy_rules.as_ref()
+                && crate::orchestration::authority::evaluate_policy_rules(
+                    &rules.global,
+                    &rules.project,
+                    &crate::orchestration::authority::CommandInput::ShellLine(shell),
+                )?
+                .is_some()
+            {
+                let (requester, verified_parent) = {
+                    let st = core.lock();
+                    resolve_cmd_principals(&st, request.caller_terminal.as_deref())?
+                };
+                let orch_dir = super::orch_dir(core);
+                let mut file = crate::orchestration::persistence::load_authority(&orch_dir)?;
+                let mut store = super::load_authority_store(&orch_dir)?;
+                let result = evaluate_cmd_policy_gate(
+                    &mut store,
+                    &CmdPolicyGateParams {
+                        node_uuid: &node_uuid,
+                        command: shell,
+                        worktree_uuid: item.effective.worktree_uuid.as_deref(),
+                        repo_id: &prepared.input.repo_id,
+                        requester: &requester,
+                        verified_parent: verified_parent.as_ref(),
+                        now_ms: now,
+                        global_rules: &rules.global,
+                        project_rules: &rules.project,
+                    },
+                )?;
+                match result.outcome {
+                    crate::orchestration::run::authority_gate::GateActionOutcome::Allowed {
+                        grant_id,
+                        one_time_consumed,
+                    } => {
+                        if one_time_consumed {
+                            if let Some(updated) = store.grant(&grant_id).cloned() {
+                                file.grants.insert(grant_id.clone(), updated);
+                            }
+                            super::save_authority_file(&orch_dir, file)?;
+                            super::append_authority_audit(
+                                &orch_dir,
+                                &crate::orchestration::audit::AuthorityAuditEvent::OneTimeGrantConsumed {
+                                    grant_id,
+                                    grantee: requester,
+                                    action: "cmd:exec".into(),
+                                    scope: item
+                                        .effective
+                                        .worktree_uuid
+                                        .clone()
+                                        .unwrap_or_else(|| prepared.input.repo_id.clone()),
+                                    params_digest: crate::orchestration::identity::hex_digest(shell.as_bytes()),
+                                    ms: now,
+                                },
+                            )?;
+                        }
+                    }
+                    crate::orchestration::run::authority_gate::GateActionOutcome::WaitingAuthority(wait) => {
+                        if let Some(req) = store.request(&wait.request_id).cloned() {
+                            file.pending_requests.insert(wait.request_id.clone(), req);
+                        }
+                        super::save_authority_file(&orch_dir, file)?;
+                        super::append_authority_audit(
+                            &orch_dir,
+                            &crate::orchestration::audit::AuthorityAuditEvent::NeedsAuthoritySuspended {
+                                node_id: wait.node_id.clone(),
+                                requester,
+                                action: wait.action.clone(),
+                                scope: wait.scope.clone(),
+                                domain: wait.domain,
+                                wait_owner: wait.wait_owner.clone(),
+                                request_id: wait.request_id.clone(),
+                                request_digest: wait.request_digest.clone(),
+                                ms: now,
+                            },
+                        )?;
+                        let rule_detail = result
+                            .matched_rule
+                            .as_ref()
+                            .map(|rule| format!("policy rule {:?} ({}): {}", rule.name, rule.layer.name(), rule.reason))
+                            .unwrap_or_else(|| "policy approval required".into());
+                        return Err(RpcError::new(
+                            crate::orchestration::authority::KIND_NEEDS_AUTHORITY,
+                            format!(
+                                "{rule_detail} (request_id={}, wait_owner={:?})",
+                                wait.request_id, wait.wait_owner
+                            ),
+                            "approve with `torcho authority approve` before retrying this command",
+                        ));
+                    }
+                    crate::orchestration::run::authority_gate::GateActionOutcome::Denied { error } => {
+                        super::append_authority_audit(
+                            &orch_dir,
+                            &crate::orchestration::audit::AuthorityAuditEvent::PermissionDenied {
+                                principal: requester,
+                                action: "cmd:exec".into(),
+                                scope: item
+                                    .effective
+                                    .worktree_uuid
+                                    .clone()
+                                    .unwrap_or_else(|| prepared.input.repo_id.clone()),
+                                domain: crate::orchestration::authority::AuthorityDomain::ProjectAuthority,
+                                reason: error.message.clone(),
+                                requestable: false,
+                                ms: now,
+                            },
+                        )?;
+                        return Err(error);
+                    }
+                }
+            }
             let command_cwd = item
                 .effective
                 .cwd
