@@ -179,7 +179,7 @@ fn node_cannot_advance_while_a_question_is_pending_and_the_hint_is_one_line() {
     assert_eq!(hint.lines().count(), 1, "{hint}");
     assert!(
         hint.starts_with(
-            "decision pending: triage/q1 (1/3) | Keep the API shape? | options: cancel_now, keep-shape | expires_at="
+            "decision pending: triage/q1 (1/3) | Keep the API shape? | options: cancel_now, keep-shape, unknown | expires_at="
         ),
         "{hint}"
     );
@@ -213,7 +213,7 @@ fn node_cannot_advance_while_a_question_is_pending_and_the_hint_is_one_line() {
     assert_eq!(advanced["result"]["chosen_path"], json!(["keep-shape"]), "{advanced}");
     assert!(
         advanced["result"]["pending_hint"].as_str().unwrap().starts_with(
-            "decision pending: triage/q2 (2/3) | Who signs off? | options: ask_can, proceed, replan_it | expires_at="
+            "decision pending: triage/q2 (2/3) | Who signs off? | options: ask_can, proceed, replan_it, unknown | expires_at="
         ),
         "{}",
         advanced

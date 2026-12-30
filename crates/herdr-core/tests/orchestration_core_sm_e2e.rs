@@ -227,7 +227,7 @@ fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_cla
     assert_eq!(started["result"]["node_state"], "waiting", "{started}");
     assert!(
         started["result"]["pending_hint"].as_str().unwrap().starts_with(
-            "decision pending: triage/q1 (1/2) | Keep the API shape? | options: break-shape, keep-shape | expires_at="
+            "decision pending: triage/q1 (1/2) | Keep the API shape? | options: break-shape, keep-shape, unknown | expires_at="
         ),
         "{}",
         started

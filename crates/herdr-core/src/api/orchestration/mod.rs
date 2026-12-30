@@ -216,7 +216,11 @@ pub(super) fn pending_decision(
     node: &crate::orchestration::core_sm::NodeRow,
 ) -> Option<crate::api::types::DecisionPendingView> {
     let cursor = node.decision_cursor.as_ref()?;
-    let hint = state.decision_trees.get(&cursor.tree_id).map(|tree| tree.pending_hint(cursor)).unwrap_or_default();
+    let hint = state
+        .decision_trees
+        .get(&cursor.tree_id)
+        .map(|tree| crate::orchestration::core_store::decision_tree::pending_hint_for_state(state, node, tree, cursor))
+        .unwrap_or_default();
     Some(crate::api::types::DecisionPendingView {
         node_uuid: node.node_uuid.clone(),
         tree_id: cursor.tree_id.clone(),

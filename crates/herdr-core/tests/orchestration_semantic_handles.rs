@@ -97,7 +97,7 @@ fn handles_resolve_and_survive_restart() {
         started["result"]["pending_hint"]
             .as_str()
             .unwrap()
-            .starts_with("decision pending: triage/q1 (1/1) | Proceed? | options: yes | expires_at="),
+            .starts_with("decision pending: triage/q1 (1/1) | Proceed? | options: unknown, yes | expires_at="),
         "{started}"
     );
     drop(conn);

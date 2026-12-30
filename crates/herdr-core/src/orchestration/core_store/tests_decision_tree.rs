@@ -6,7 +6,8 @@ use crate::orchestration::core_sm::{
 };
 use crate::orchestration::core_store::decision_tree::{DecisionStatus, DecisionTickOutcome};
 use crate::orchestration::decision_tree::{
-    DecisionCursor, DecisionTree, KIND_DECISION_TREE_CYCLE, LeafAction, NextTarget, QuestionNode,
+    DecisionCursor, DecisionTree, KIND_DECISION_TREE_CYCLE, KIND_UNKNOWN_DECISION_OPTION, LeafAction, NextTarget,
+    OPTION_FORWARD_PARENT, OPTION_NEEDS_AUTHORITY, OPTION_POST_GROUP, OPTION_UNKNOWN, QuestionNode,
 };
 use crate::orchestration::types::{WaitOwner, WaitReason};
 
@@ -220,7 +221,7 @@ fn decision_answer_advances_the_question_and_keeps_the_node_waiting() {
     assert_eq!(
         receipt.pending_hint.as_deref(),
         Some(
-            "decision pending: triage/q2 (2/3) | Confirm the leaf | options: ask_owner, cancel_now, keep_going, replan_now | expires_at=31000"
+            "decision pending: triage/q2 (2/3) | Confirm the leaf | options: ask_owner, cancel_now, keep_going, replan_now, unknown | expires_at=31000"
         )
     );
     let row = store.state().nodes["n1"].clone();
@@ -303,6 +304,145 @@ fn decision_leaf_actions_map_to_continue_replan_cancel_and_escalate() {
 
     let (store, _) = leaf("ask_owner", None);
     assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_detail, "escalate");
+
+    let (store, _) = leaf("ask_owner", Some("   "));
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_detail, "escalate");
+}
+
+#[test]
+fn decision_unknown_routing_parentless_and_human_only_offer_needs_authority() {
+    for (owner, expected_owner) in [
+        (Principal::Human("owner-1".into()), WaitOwner::Human("owner-1".into())),
+        (Principal::Agent("solo".into()), WaitOwner::Agent("solo".into())),
+    ] {
+        let mut store = CoreStore::empty();
+        store.insert_node(node("n1", NodeState::Active)).unwrap();
+        if matches!(owner, Principal::Agent(_)) {
+            store.insert_agent(agent("solo", AgentState::Active, None, None)).unwrap();
+        }
+        store.put_decision_tree(decision_tree_fixture()).unwrap();
+        store.start_decision("n1", "triage", &owner, 1_000, 30_000).unwrap();
+
+        let routing = store.answer_decision("n1", OPTION_UNKNOWN, None, 2_000).unwrap();
+        assert_eq!(routing.leaf_action, None);
+        assert_eq!(routing.chosen_path, vec![OPTION_UNKNOWN.to_string()]);
+        assert!(routing.cursor.as_ref().unwrap().in_routing_stage());
+        let expected_hint =
+            "decision routing: triage/q1 (1/3) | Pick a path | options: needs_authority | expires_at=31000";
+        assert_eq!(routing.pending_hint.as_deref(), Some(expected_hint));
+        assert_eq!(store.decision_status("n1").unwrap().pending_hint.as_deref(), Some(expected_hint));
+        assert_eq!(store.state().nodes["n1"].revision, 2);
+        assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_cause, WaitReason::DecisionPending);
+        assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().needs_you_id.as_deref(), Some("needs-you-1"));
+
+        let before = store.state().nodes["n1"].clone();
+        for rejected in [OPTION_FORWARD_PARENT, OPTION_POST_GROUP] {
+            let err = store.answer_decision("n1", rejected, None, 2_500).unwrap_err();
+            assert_eq!(err.kind, KIND_UNKNOWN_DECISION_OPTION, "{rejected}");
+            assert_eq!(store.state().nodes["n1"], before);
+        }
+
+        let escalated = store.answer_decision("n1", OPTION_NEEDS_AUTHORITY, Some("  needs approval  "), 3_000).unwrap();
+        assert_eq!(escalated.leaf_action, Some(LeafAction::Escalate));
+        assert_eq!(escalated.cursor, None);
+        assert_eq!(escalated.pending_hint, None);
+        assert_eq!(escalated.chosen_path, vec![OPTION_UNKNOWN.to_string(), OPTION_NEEDS_AUTHORITY.to_string()]);
+        let row = &store.state().nodes["n1"];
+        assert_eq!(row.state, NodeState::Waiting);
+        assert!(row.decision_cursor.is_none());
+        let wait = row.wait.as_ref().unwrap();
+        assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+        assert_eq!(wait.wait_owner, expected_owner);
+        assert_eq!(wait.wait_detail, "needs approval");
+    }
+
+    for blank_reason in [None, Some("   ")] {
+        let (mut store, _) = store_with_started_decision();
+        store.answer_decision("n1", OPTION_UNKNOWN, None, 2_000).unwrap();
+        store.answer_decision("n1", OPTION_NEEDS_AUTHORITY, blank_reason, 3_000).unwrap();
+        assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_detail, OPTION_NEEDS_AUTHORITY);
+    }
+}
+
+#[test]
+fn decision_unknown_routing_forwards_to_parent_and_persists_routing_stage() {
+    let dir = scratch("decision-routing-forward");
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_agent(agent("parent", AgentState::Active, None, None)).unwrap();
+    store.insert_agent(agent("child", AgentState::Active, Some("parent"), None)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    store.start_decision("n1", "triage", &Principal::Agent("child".into()), 1_000, 30_000).unwrap();
+    store.answer_decision("n1", "go_deeper", None, 1_500).unwrap();
+
+    let routing = store.answer_decision("n1", OPTION_UNKNOWN, None, 2_000).unwrap();
+    let expected_routing_hint =
+        "decision routing: triage/q2 (2/3) | Confirm the leaf | options: forward_parent, needs_authority | expires_at=31000";
+    assert_eq!(routing.pending_hint.as_deref(), Some(expected_routing_hint));
+
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.decision_status("n1").unwrap().pending_hint.as_deref(), Some(expected_routing_hint));
+    assert!(reloaded.state().nodes["n1"].decision_cursor.as_ref().unwrap().in_routing_stage());
+
+    let before = reloaded.state().nodes["n1"].clone();
+    let err = reloaded.answer_decision("n1", OPTION_POST_GROUP, None, 2_100).unwrap_err();
+    assert_eq!(err.kind, KIND_UNKNOWN_DECISION_OPTION);
+    assert_eq!(reloaded.state().nodes["n1"], before);
+
+    let forwarded = reloaded.answer_decision("n1", OPTION_FORWARD_PARENT, None, 2_500).unwrap();
+    assert_eq!(forwarded.leaf_action, None);
+    assert_eq!(
+        forwarded.chosen_path,
+        vec!["go_deeper".to_string(), OPTION_UNKNOWN.to_string(), OPTION_FORWARD_PARENT.to_string()]
+    );
+    assert_eq!(
+        forwarded.pending_hint.as_deref(),
+        Some("decision pending: triage/q1 (1/3) | Pick a path | options: finish_here, go_deeper, unknown | expires_at=31000")
+    );
+    let next_cursor = forwarded.cursor.unwrap();
+    assert_eq!(next_cursor.current_question_id, "q1");
+    assert!(next_cursor.chosen_path.is_empty());
+    assert!(!next_cursor.in_routing_stage());
+    let wait = reloaded.state().nodes["n1"].wait.as_ref().unwrap();
+    assert_eq!(wait.wait_cause, WaitReason::DecisionPending);
+    assert_eq!(wait.wait_owner, WaitOwner::Agent("parent".into()));
+    assert_eq!(wait.wait_detail, "triage/q1");
+    assert_eq!(wait.needs_you_id.as_deref(), Some("needs-you-2"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn decision_unknown_routing_needs_authority_upgrades_child_owner_to_parent() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_agent(agent("parent", AgentState::Active, None, None)).unwrap();
+    store.insert_agent(agent("child", AgentState::Active, Some("parent"), None)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    store.start_decision("n1", "triage", &Principal::Agent("child".into()), 1_000, 30_000).unwrap();
+    store.answer_decision("n1", OPTION_UNKNOWN, None, 2_000).unwrap();
+
+    let escalated = store.answer_decision("n1", OPTION_NEEDS_AUTHORITY, Some("escalated by child"), 3_000).unwrap();
+    assert_eq!(escalated.leaf_action, Some(LeafAction::Escalate));
+    let row = &store.state().nodes["n1"];
+    assert_eq!(row.state, NodeState::Waiting);
+    assert!(row.decision_cursor.is_none());
+    let wait = row.wait.as_ref().unwrap();
+    assert_eq!(wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(wait.wait_owner, WaitOwner::Agent("parent".into()));
+    assert_eq!(wait.wait_detail, "escalated by child");
+}
+
+#[test]
+fn decision_routing_rejects_corrupted_non_pending_wait() {
+    let (mut store, _) = store_with_started_decision();
+    store.answer_decision("n1", OPTION_UNKNOWN, None, 2_000).unwrap();
+    store.state_mut().nodes.get_mut("n1").unwrap().wait.as_mut().unwrap().wait_cause = WaitReason::NeedsAuthority;
+    let before = store.state().nodes["n1"].clone();
+
+    let err = store.answer_decision("n1", OPTION_NEEDS_AUTHORITY, None, 3_000).unwrap_err();
+    assert_eq!(err.kind, KIND_RECOVERY_REQUIRED);
+    assert_eq!(store.state().nodes["n1"], before);
 }
 
 #[test]
@@ -411,7 +551,7 @@ fn decision_status_projects_the_cursor_and_pending_hint() {
     let status = store.decision_status("n1").unwrap();
     assert_eq!(
         status.pending_hint.as_deref(),
-        Some("decision pending: triage/q1 (1/3) | Pick a path | options: finish_here, go_deeper | expires_at=31000")
+        Some("decision pending: triage/q1 (1/3) | Pick a path | options: finish_here, go_deeper, unknown | expires_at=31000")
     );
     assert_eq!(status.cursor.unwrap().current_question_id, "q1");
 
