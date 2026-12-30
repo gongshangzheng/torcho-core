@@ -28,6 +28,18 @@ Use isolated Core configuration, inert command fixtures and observable launch ma
 :RECORDED_AT: 2026-12-30T18:51:18.878Z
 :END:
 Verified on ancestor commit e41b2c8d (Phase 1+2 merged via 8dca3241 / 7383ebcf, no Cargo rerun in this docs-only pass): authority 15/15 (includes 4 policy tests), config 7/7 (includes 3 policy tests), authority_gate 12/12 (includes 4 policy tests), batch_dispatch 21/21 (includes cmd_dispatch_policy_gate_requires_human_for_gh_pr_create_and_blocks_project_weakening), orchestration_authority 4/4. Added reference page docs/authority-policy.md (skills/torcho/ and crates/herdr-core/src/skill/ untouched per medusa ownership). Criteria not yet 100% met: (1) batch_dispatch.rs persists pending_requests, appends NeedsAuthoritySuspended, and returns RpcError(needs_authority) without bridging WaitingAuthority into Node Block (Waiting / needs_you) or delivering a message to the bound parent via terminal_io.rs; (2) cmd_dispatch_policy_gate_requires_human_for_gh_pr_create_and_blocks_project_weakening tests evaluate_cmd_policy_gate directly rather than an isolated Core with inert command fixtures, launch markers, persisted wait/approval records, bound parent received message, and changed/reordered policy reruns; (3) skill manuals in skills/torcho/ and crates/herdr-core/src/skill/ remain pending with medusa. Kept TODO; not accepted.
+*** [PARTIAL] 2026-12-30T21:11:48.089Z 7b5e4b87 bridged WaitingAuthority to Node Block and parent notify on 6f17ada6; isolated E2E, skill docs, Cargo, and planning state keep TODO
+:PROPERTIES:
+:ID: 8670966a-c998-4704-a5ee-2b9aed92cb12
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 6ef2e6e7d73eae277939225462a61d3a030d1d845e6edbaacd62135cc0719e41
+:RECORDED_AT: 2026-12-30T21:11:48.089Z
+:STAGE: independent
+:RECORDER: verifier-6f17ada6
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 7b5e4b87 (merged at 36fb6b35) added api/orchestration/mod.rs::bridge_authority_wait and wired batch_dispatch.rs to transition the Node to Waiting(needs_authority) with needs_you_id, persist a 5-field WakePayload (WakeEventKind::Authority), save authority.json, append NeedsAuthoritySuspended, and invoke terminal_io::notify_verified_parent for PolicyEffect::EscalateParent. Kept TODO because: (1) change remains in state planning; (2) cmd_dispatch_policy_gate_requires_human_for_gh_pr_create_and_blocks_project_weakening still calls the helper directly rather than an isolated Core runtime with inert command fixtures, launch markers, bound parent received message, and changed/reordered policy reruns; (3) crates/herdr-core/src/skill/supervision.md does not document authority policy rules; (4) no Cargo test rerun is recorded on 7b5e4b87/6f17ada6. Not accepted.
 
 * TODO Phase 2: Gate confined writes by action and path
 :PROPERTIES:
@@ -55,3 +67,15 @@ Exercise the two confined-write scenarios against temporary files using the real
 :RECORDED_AT: 2026-12-30T18:51:27.763Z
 :END:
 Verified on ancestor commit e41b2c8d (Phase 2 merged via 8dca3241 / 7383ebcf, no Cargo rerun in this docs-only pass): worktree_file 2/2 (includes worktree_file_write_policy_escalates_critical_paths_and_prevents_weakening), authority 15/15 (includes file_write_path_glob_matches_segments_and_rejects_invalid_selectors), config 7/7 (includes policy_yaml_parses_file_write_action_and_path_glob_and_rejects_invalid_combos), authority_gate 12/12, batch_dispatch 21/21, orchestration_authority 4/4. worktree_file_write_policy_escalates_critical_paths_and_prevents_weakening exercises worktree_file_write and worktree_file_read against temp files, confirming unchanged contents on infra/prod/settings.toml and migrations/001.sql, pending_requests wait_owner=parent, allowed docs/infra/guide.org write and infra/prod/settings.toml read, permission_denied when node_uuid is None, global deny override over project escalate_parent with same rule name, and invalid_scope on ../outside.txt. Added reference page docs/authority-policy.md. Criteria not yet 100% met: (1) worktree_file.rs persists pending_requests and returns RpcError(needs_authority) without delivering a notification over the bound parent terminal route or transitioning the Node to Waiting / needs_you; (2) no test re-runs the Phase 1 command scenarios against the combined command+file policy configuration in an isolated Core runtime; (3) dependency gate-command-prefix (56405398) remains TODO. Kept TODO; not accepted.
+*** [PARTIAL] 2026-12-30T21:11:48.581Z 7b5e4b87 wired worktree_file.rs through bridge_authority_wait on 6f17ada6; combined rerun, Cargo, and dependency keep TODO
+:PROPERTIES:
+:ID: 18b2202a-d177-4bfb-b4f4-c4db52722e25
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 527e0d9761998a840017be73c50851b10c0ff40e7609d27e203fd9f553c35dcb
+:RECORDED_AT: 2026-12-30T21:11:48.581Z
+:STAGE: independent
+:RECORDER: verifier-6f17ada6
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 7b5e4b87 (merged at 36fb6b35) wired api/orchestration/worktree_file.rs through bridge_authority_wait and extended its test to assert NodeState::Waiting, WaitReason::NeedsAuthority, WaitOwner::Agent("parent"), needs_you_id.is_some(), and the 5-field Authority WakePayload. Kept TODO because: (1) no combined command+file policy rerun in an isolated Core runtime exists; (2) DEPENDS_ON gate-command-prefix (56405398) remains TODO; (3) no Cargo test rerun is recorded on 7b5e4b87/6f17ada6; (4) change remains in state planning. Not accepted.

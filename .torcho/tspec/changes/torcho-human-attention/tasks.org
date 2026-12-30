@@ -245,6 +245,18 @@ Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). resume_paused
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 0258ed50 updated orchestration/run/authority_gate.rs so revoked actions park for a named adjudicator and deny when none remains; supplied green evidence on f201fb94 reports authority_gate 8/8 and orchestration_authority 4/4. Kept TODO because require_coordinator in api/orchestration/{core_sm_api.rs,handoff.rs,shared_scope.rs,worktree_file.rs} still checks coordinator.token rather than AuthorityStore grants (29 matches across 4 files), so full Node/API/CLI enforcement before every action remains incomplete.
+*** [PARTIAL] 2026-12-30T21:11:49.191Z aeccdace added grant checks to require_coordinator_at on 6f17ada6; ungranted fallback and unrun Cargo keep TODO
+:PROPERTIES:
+:ID: 26f0ba45-6e97-4de9-ba6d-ce80a7dfc481
+:SLUG: record-8
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-30T21:11:49.191Z
+:STAGE: independent
+:RECORDER: verifier-6f17ada6
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit aeccdace (merged at ba5422a4) replaced token-only require_coordinator checks with api/orchestration/mod.rs::require_coordinator_at, which enforces active non-revoked AuthorityStore grants and evaluate(action) when authority.json contains grants for Principal::Human("coordinator"), and added coordinator_authority_tests (including revoked_coordinator_grant_fails_closed and corrupt_authority_file_fails_closed_for_coordinator_token). Kept TODO because: (1) require_coordinator_at returns Ok(()) when authority.json has zero grants for Principal::Human("coordinator") (token-only fallback when ungranted); (2) no Cargo test rerun is recorded on aeccdace/6f17ada6; (3) full Node/API/CLI enforcement before every action remains unproven. Not accepted.
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d
@@ -383,6 +395,18 @@ Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). project_human
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 0258ed50 removed #[allow(dead_code)] from batch_read.rs acceptance summary helpers, re-exported them in api.rs:50, and called them from cli/orch.rs:1138-1140; supplied green evidence on f201fb94 reports human_acceptance 3/3 (batch_read/tests.rs). Kept TODO because human_acceptance_facts_from_view (batch_read.rs:783-791) hardcodes exit_signal, verification_commit, and acceptance_recorded to None (so CLI --full cannot project passed from acceptance_recorded, acceptance_not_passed, signal failures, or verification_commit), live spec.org scenario lookup is not implemented (spec_ref points to tasks.org#<leaf>), and cli/orch/tests.rs::get_full_human_projection_renders_acceptance_summary_without_copying_spec is not in the supplied green list.
+*** [PARTIAL] 2026-12-30T21:11:49.779Z aeccdace populated RunView exit_signal/verification_commit/acceptance_recorded on 6f17ada6; spec.org lookup and Cargo rerun keep TODO
+:PROPERTIES:
+:ID: bc62f51b-3631-41bd-946c-696b936b2c5d
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 35c19e416e3b44f6863b59bb7b0bb0236a505b7d33a358cf57e703d906871f8a
+:RECORDED_AT: 2026-12-30T21:11:49.779Z
+:STAGE: independent
+:RECORDER: verifier-6f17ada6
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit aeccdace (merged at ba5422a4) added exit_signal, verification_commit, and acceptance_recorded to api/types/orchestration.rs::RunView, batch_read.rs::node_run_snapshot, api/orchestration/mod.rs::run_view_in_state, and batch_read.rs::human_acceptance_facts_from_view, closing the hardcoded-None gap noted on f201fb94. Kept TODO because: (1) live spec.org scenario-title lookup from disk is not implemented (spec_ref still points to .torcho/tspec/changes/<change>/tasks.org#<leaf>); (2) no Cargo test rerun is recorded on aeccdace/6f17ada6 for human_acceptance_facts_from_view_matches_run_record_projection or cli/orch/tests.rs. Not accepted.
 * TODO Record information and sign-off events that gate wait release
 :PROPERTIES:
 :ID: bf059b2a-7d51-4964-af35-80a1d9341e48

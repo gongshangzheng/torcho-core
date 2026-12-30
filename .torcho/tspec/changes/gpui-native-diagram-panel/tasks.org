@@ -58,6 +58,18 @@ Accepted by verifier-9bae9b61 after independent verification.
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core 9bae9b61 (docs/tspec-only; no Cargo). web/torcho-viewer/src/server.ts remains GET/HEAD only serving /healthz, /api/viewer/v1/changes, and /api/viewer/v1/changes/<id>/{snapshot,overlay,events}. Global baseline Spec/FSM, delta Spec/FSM, and /api/viewer/v1/roles read/write endpoints are absent (web/torcho-viewer/README.md confirms read-only host). User role path resolution in torcho-core already uses XDG_CONFIG_HOME/torcho-core/roles/<role>.md (role_config/tests.rs).
+*** [PARTIAL] 2026-12-30T21:11:47.718Z 19/19 host tests pass on 6f17ada6 (8ab7c992); role-set mismatch vs core WorkRole and missing tsc @types/node keep TODO
+:PROPERTIES:
+:ID: 57d85d61-6204-44e7-8107-fa3d95c4244a
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 58ffdb9d17208da727a06371380245f4f4d485fb3f23b87c746d8e139cb07547
+:RECORDED_AT: 2026-12-30T21:11:47.718Z
+:STAGE: independent
+:RECORDER: verifier-6f17ada6
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Rust edits, no Cargo). Commit 8ab7c992 (merged at 35294bbd) adds /api/viewer/v1/global/{specs,fsms,events}, /api/viewer/v1/changes/<id>/{specs,fsms}, /api/viewer/v1/roles, PUT /api/viewer/v1/roles/<role>, auto-discovered changes, and typed runtime overlay entities (command outcome success/failure/timeout/cancelled, integer or null exit_code; timeout/cancelled with numeric exit_code rejected). Executed npm test in web/torcho-viewer: 19 passed, 0 failed (covers global/change isolation, mismatched overlay 409/422, 9 roles CRUD, invalid save preserving original file, path traversal rejection, and absence of BatchRecord/PermissionGrant endpoints). User role root in web/torcho-viewer/src/roles.ts matches crates/herdr-core/src/orchestration/role_config.rs::user_torcho_core_root (XDG_CONFIG_HOME/torcho-core/roles or HOME/.config/torcho-core/roles, no legacy fallback). Kept TODO because: (1) web/torcho-viewer/src/roles.ts:6 and design.org:73 define 9 roles (architect, planner, executor, reviewer, explorer, tester, writer, researcher, worker) whereas crates/herdr-core/src/orchestration/roles.rs:77-86 (WorkRole) defines 8 roles (architect, planner, executor, reviewer, explorer, verifier, writer, researcher) -- verifier is absent from torcho-viewer while tester/worker do not exist in core WorkRole; (2) tsc -p tsconfig.json --noEmit fails with TS2688 (Cannot find type definition file for 'node') because web/torcho-viewer/node_modules is absent in this worktree. Not accepted.
 * TODO Build WebView torcho-viewer multi-view surfaces and Roles editor
 :PROPERTIES:
 :ID: de7ea836-80bf-40b8-b981-d1c2b8bc7dda

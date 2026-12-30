@@ -132,6 +132,18 @@ Independent verification on 2d992576 (incorporating 6b4a2383 and the kill --forc
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 8c189a81 removed synthetic AgentRow/Run creation for Cmd targets in batch_dispatch/stage.rs:372-398 (binding.agent_uuid = None) and added idle_agents write_scope lookup in batch_dispatch.rs:262-275; supplied green evidence on f201fb94 reports batch_dispatch 18/18, batch_finish 1/1, orchestration_unified_state 4/4, and cli_output_slimming 1/1. Kept TODO because tests/orchestration_cli_convergence_dispatch.rs (updated by 8c189a81 to query get <node_uuid> and assert empty agents/runs for cmd) and tests/orchestration_cli_convergence.rs are not in the supplied f201fb94 green test list.
+*** [PARTIAL] 2026-12-30T21:11:51.703Z TODO kept open on 6f17ada6: 857d586b modified batch_dispatch and convergence tests; no Cargo rerun or isolated PTY E2E recorded
+:PROPERTIES:
+:ID: 6b15a75f-7d88-449a-80bc-6e879ba0cf95
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 325a17ed0417ab4e733fbede9917898f755d6562bf26026d47faa4751dd6262c
+:RECORDED_AT: 2026-12-30T21:11:51.703Z
+:STAGE: independent
+:RECORDER: verifier-6f17ada6
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 857d586b (merged at 2038a428) modified api/orchestration/batch_dispatch.rs, batch_dispatch/stage.rs, batch_dispatch/tests.rs, tests/orchestration_cli_convergence.rs, and tests/orchestration_cli_convergence_dispatch.rs. Kept TODO because no Cargo rerun of batch_dispatch, orchestration_cli_convergence, or orchestration_cli_convergence_dispatch is recorded on 6f17ada6, and isolated PTY E2E remains open under 53b93803. Not accepted.
 
 * TODO Update manuals, CLI docs and regenerated schema for the converged surface
 :PROPERTIES:
