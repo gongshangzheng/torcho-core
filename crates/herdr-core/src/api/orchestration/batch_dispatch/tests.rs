@@ -1219,6 +1219,150 @@ fn cmd_dispatch_policy_gate_requires_human_for_gh_pr_create_and_blocks_project_w
 }
 
 #[tokio::test]
+async fn cmd_authority_wait_bridge_blocks_ready_node_records_wake_and_reports_parent_status() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, KIND_NEEDS_AUTHORITY, PermissionGrant, PermissionRule,
+        PermissionTier, PolicyEffect, PolicyLayer, PolicyRule, PolicySelector, Principal,
+    };
+    use crate::orchestration::core_sm::{NodeKind, WaitOwner, WaitReason};
+    use crate::orchestration::run::authority_gate::GateActionOutcome;
+    use crate::orchestration::types::WakeEventKind;
+
+    let (core, root) = test_core();
+    let orch_dir = root.join("state/orchestration");
+    let worker = Principal::Agent("worker-1".into());
+    let parent = Principal::Agent("parent-1".into());
+    let make_grant = |id: &str, grantee: Principal| PermissionGrant {
+        grant_id: id.into(),
+        parent_grant_id: None,
+        issuer: Principal::Human("owner".into()),
+        grantee,
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: vec![PermissionRule::new("cmd:exec", "*", PermissionTier::Allow)],
+        expires_at_ms: None,
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    let mut store = AuthorityStore::new();
+    store.insert_root_grant(make_grant("g-worker", worker.clone())).unwrap();
+    store.insert_root_grant(make_grant("g-parent", parent.clone())).unwrap();
+    let rules = [PolicyRule {
+        name: "esc-cmd".into(),
+        when: PolicySelector { command_prefix: vec!["gh pr merge".into()], ..Default::default() },
+        effect: PolicyEffect::EscalateParent,
+        reason: "merge needs parent review".into(),
+    }];
+    let node_uuid = "cmd-node-1";
+    {
+        let mut st = core.lock();
+        st.orchestration
+            .core
+            .insert_agent(AgentRow {
+                agent_uuid: "parent-1".into(),
+                handle: "parent-1".into(),
+                display_name: "parent-1".into(),
+                revision: 0,
+                state: AgentState::Active,
+                parent_agent_uuid: None,
+                worktree_uuid: None,
+                node_queue: Vec::new(),
+                inbox: Vec::new(),
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: EnforcementState::Disabled,
+                window_mode: AgentWindowMode::Visible,
+                terminal_address: None,
+                session: None,
+            })
+            .unwrap();
+        st.orchestration
+            .core
+            .insert_node(NodeRow {
+                node_uuid: node_uuid.into(),
+                handle: "cmd-1".into(),
+                node_kind: NodeKind::Command,
+                title: "gh pr merge 7".into(),
+                summary: "gh pr merge 7".into(),
+                revision: 0,
+                state: NodeState::Ready,
+                attempt: 0,
+                queue_reservation: None,
+                wait: None,
+                park_cause: None,
+                code_writers: BTreeSet::new(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })
+            .unwrap();
+        st.orchestration.save_core_state().unwrap();
+    }
+    let result = evaluate_cmd_policy_gate(
+        &mut store,
+        &CmdPolicyGateParams {
+            node_uuid,
+            command: "gh pr merge 7",
+            worktree_uuid: Some("wt-1"),
+            repo_id: "repo-1",
+            requester: &worker,
+            verified_parent: Some(&parent),
+            now_ms: 2_000,
+            global_rules: &rules,
+            project_rules: &[],
+        },
+    )
+    .unwrap();
+    let wait = match result.outcome {
+        GateActionOutcome::WaitingAuthority(wait) => wait,
+        other => panic!("expected WaitingAuthority, got {other:?}"),
+    };
+    let mut file = crate::orchestration::persistence::load_authority(&orch_dir).unwrap();
+    file.pending_requests.insert(wait.request_id.clone(), store.request(&wait.request_id).unwrap().clone());
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: false };
+    let err = super::super::bridge_authority_wait(
+        &call,
+        &orch_dir,
+        file,
+        &wait,
+        &worker,
+        result.matched_rule.as_ref(),
+        2_000,
+    )
+    .await
+    .unwrap();
+    assert_eq!(err.kind, KIND_NEEDS_AUTHORITY);
+    assert!(err.message.contains("esc-cmd"), "{}", err.message);
+    assert!(err.message.contains("needs_you_id="), "{}", err.message);
+    assert!(err.message.contains("parent_notified=none"), "{}", err.message);
+    assert_eq!(result.matched_rule.as_ref().map(|r| r.layer), Some(PolicyLayer::Global));
+
+    let persisted = crate::orchestration::persistence::load_authority(&orch_dir).unwrap();
+    assert!(persisted.pending_requests.contains_key(&wait.request_id));
+    let st = core.lock();
+    let node = st.orchestration.core.state().nodes.get(node_uuid).unwrap();
+    assert_eq!(node.state, NodeState::Waiting);
+    let node_wait = node.wait.as_ref().unwrap();
+    assert_eq!(node_wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(node_wait.wait_owner, WaitOwner::Agent("parent-1".into()));
+    assert!(node_wait.needs_you_id.is_some());
+    assert!(st.orchestration.core.state().wake_payloads.iter().any(|payload| {
+        payload.node_uuid == node_uuid
+            && payload.kind == WakeEventKind::Authority
+            && payload.question.contains("esc-cmd")
+            && payload.question.contains("merge needs parent review")
+    }));
+    drop(st);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
 async fn timeout_batch_cmd_preserves_observed_exit_code_and_marks_terminal_killing() {
     let (core, root) = test_core();
     let scope = BatchScopeKey::new("core", "store", "req-cmd-timeout-unit");

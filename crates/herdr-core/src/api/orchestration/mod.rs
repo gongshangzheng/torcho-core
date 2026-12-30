@@ -543,6 +543,196 @@ fn append_authority_audit(
     authority_audit(dir).append(event).map_err(|e| RpcError::internal(format!("cannot write authority audit: {e}")))
 }
 
+fn resolve_wait_owner_terminal(
+    st: &crate::runtime::State,
+    wait_owner: Option<&crate::orchestration::authority::Principal>,
+) -> Option<String> {
+    let crate::orchestration::authority::Principal::Agent(owner_uuid) = wait_owner? else {
+        return None;
+    };
+    st.orchestration
+        .core
+        .state()
+        .agents
+        .get(owner_uuid)
+        .and_then(|agent| agent.terminal_address.as_deref())
+        .filter(|addr| !addr.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            st.orchestration
+                .core
+                .runs()
+                .values()
+                .find(|run| {
+                    run.agent_uuid == *owner_uuid
+                        && !st.orchestration.core.run_state(run).is_terminal()
+                        && run.terminal.as_deref().is_some_and(|addr| !addr.trim().is_empty())
+                })
+                .and_then(|run| run.terminal.clone())
+        })
+}
+
+/// Bridges a policy `WaitingAuthority` outcome into `Node::Block`
+/// (`Waiting` / `needs_you`), persists the pending authority request and audit
+/// event, and delivers `escalate_parent` notices over the verified direct
+/// parent terminal without granting authority.
+pub(super) async fn bridge_authority_wait(
+    core: Ctx<'_>,
+    orch_dir: &Path,
+    file: crate::orchestration::types::AuthorityFile,
+    wait: &crate::orchestration::run::authority_gate::AuthorityWaitState,
+    requester: &crate::orchestration::authority::Principal,
+    matched_rule: Option<&crate::orchestration::authority::PolicyRuleMatch>,
+    now_ms: u64,
+) -> Result<RpcError, RpcError> {
+    use crate::orchestration::authority::{KIND_NEEDS_AUTHORITY, KIND_PERMISSION_DENIED, PolicyEffect, Principal};
+    use crate::orchestration::core_sm::{WaitOwner, WaitReason};
+    use crate::orchestration::types::{WakeDraft, WakeOption};
+
+    let rule_detail = matched_rule
+        .map(|rule| format!("policy rule {:?} ({}): {}", rule.name, rule.layer.name(), rule.reason))
+        .unwrap_or_else(|| "policy approval required".into());
+    let wait_owner = match wait.wait_owner.as_ref() {
+        Some(Principal::Human(id)) => WaitOwner::Human(id.clone()),
+        Some(Principal::Agent(id)) => WaitOwner::Agent(id.clone()),
+        None => {
+            return Err(RpcError::new(
+                KIND_PERMISSION_DENIED,
+                format!("{rule_detail}: missing wait owner"),
+                "assign an eligible approver before retrying",
+            ));
+        }
+    };
+    let wait_detail = format!("{rule_detail} (request_id={})", wait.request_id);
+    let wake = WakeDraft {
+        question: matched_rule
+            .map(|rule| format!("{}: {}", rule.name, rule.reason))
+            .unwrap_or_else(|| format!("Approve {} on {}", wait.action, wait.scope)),
+        basis: format!("{rule_detail}; request_id={}; scope={}", wait.request_id, wait.scope),
+        options: vec![
+            WakeOption {
+                id: "approve".into(),
+                label: "Approve once".into(),
+                impact: format!("allows {} on {} for request {}", wait.action, wait.scope, wait.request_id),
+            },
+            WakeOption {
+                id: "deny".into(),
+                label: "Deny".into(),
+                impact: format!("keeps node {} waiting and unexecuted", wait.node_id),
+            },
+        ],
+        recommendation: "Approve only after verifying the requested action, scope, and rule reason".into(),
+        impact: format!("node {} remains Waiting until approved or cancelled", wait.node_id),
+    };
+    let (needs_you_id, parent_addr) = {
+        let mut st = core.lock();
+        let node_state = st.orchestration.core.state().nodes.get(&wait.node_id).map(|node| node.state);
+        let needs_you_id = match node_state {
+            Some(NodeState::Ready | NodeState::Active | NodeState::Verifying) => {
+                let blocked = st.orchestration.core.apply_block(
+                    &wait.node_id,
+                    WaitReason::NeedsAuthority,
+                    &wait_owner,
+                    &wait_detail,
+                    &wait.return_point,
+                    Some(wake),
+                    now_ms,
+                )?;
+                st.orchestration.save_core_state()?;
+                blocked.wait.and_then(|info| info.needs_you_id)
+            }
+            Some(NodeState::Waiting)
+                if st
+                    .orchestration
+                    .core
+                    .state()
+                    .nodes
+                    .get(&wait.node_id)
+                    .and_then(|node| node.wait.as_ref())
+                    .is_some_and(|info| info.wait_cause == WaitReason::NeedsAuthority) =>
+            {
+                st.orchestration
+                    .core
+                    .state()
+                    .nodes
+                    .get(&wait.node_id)
+                    .and_then(|node| node.wait.as_ref())
+                    .and_then(|info| info.needs_you_id.clone())
+            }
+            Some(state) => {
+                return Err(RpcError::new(
+                    crate::orchestration::core_sm::KIND_INVALID_TRANSITION,
+                    format!("node {} in state {} cannot enter Waiting(needs_authority)", wait.node_id, state.name()),
+                    "block only a Ready, Active, or Verifying node",
+                ));
+            }
+            None => {
+                return Err(RpcError::new(
+                    "not_found",
+                    format!("node {} not found for authority wait", wait.node_id),
+                    "provide an existing bound node_uuid",
+                ));
+            }
+        };
+        let parent_addr = matched_rule
+            .filter(|rule| rule.effect == PolicyEffect::EscalateParent)
+            .and_then(|_| resolve_wait_owner_terminal(&st, wait.wait_owner.as_ref()));
+        (needs_you_id, parent_addr)
+    };
+    save_authority_file(orch_dir, file)?;
+    append_authority_audit(
+        orch_dir,
+        &crate::orchestration::audit::AuthorityAuditEvent::NeedsAuthoritySuspended {
+            node_id: wait.node_id.clone(),
+            requester: requester.clone(),
+            action: wait.action.clone(),
+            scope: wait.scope.clone(),
+            domain: wait.domain,
+            wait_owner: wait.wait_owner.clone(),
+            request_id: wait.request_id.clone(),
+            request_digest: wait.request_digest.clone(),
+            ms: now_ms,
+        },
+    )?;
+    let needs_you_detail = needs_you_id.as_deref().unwrap_or("none");
+    let escalation_status = if let Some(rule) = matched_rule.filter(|rule| rule.effect == PolicyEffect::EscalateParent)
+    {
+        if let Some(addr) = parent_addr {
+            let text = format!(
+                "authority escalation: node={} needs_you={needs_you_detail} request_id={} action={} scope={} \
+                 rule={} ({}) reason={}",
+                wait.node_id,
+                wait.request_id,
+                wait.action,
+                wait.scope,
+                rule.name,
+                rule.layer.name(),
+                rule.reason,
+            );
+            let status = match terminal_io::notify_verified_parent(core.core, &wait.node_id, &addr, text).await {
+                terminal_io::NoticeDelivery::Delivered => format!("parent_notified={addr}"),
+                terminal_io::NoticeDelivery::Unacknowledged => format!("parent_notified={addr} (unacknowledged)"),
+                terminal_io::NoticeDelivery::TerminalFinished(err) | terminal_io::NoticeDelivery::Failed(err) => {
+                    format!("parent_notified=failed ({addr}: {})", err.message)
+                }
+            };
+            format!(", {status}")
+        } else {
+            ", parent_notified=none (no live parent terminal bound)".into()
+        }
+    } else {
+        String::new()
+    };
+    Ok(RpcError::new(
+        KIND_NEEDS_AUTHORITY,
+        format!(
+            "{rule_detail} (request_id={}, needs_you_id={needs_you_detail}, wait_owner={:?}{escalation_status})",
+            wait.request_id, wait.wait_owner
+        ),
+        "approve with `torcho authority approve` before retrying",
+    ))
+}
+
 pub(super) fn authority_list_at(dir: &Path, p: AuthorityListParams) -> Result<AuthorityListResult, RpcError> {
     let file = crate::orchestration::persistence::load_authority(dir)?;
     let store = load_authority_store(dir)?;

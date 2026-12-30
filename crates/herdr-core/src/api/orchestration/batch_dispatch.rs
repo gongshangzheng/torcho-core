@@ -625,34 +625,16 @@ async fn dispatch_prepared_with_sample(
                         if let Some(req) = store.request(&wait.request_id).cloned() {
                             file.pending_requests.insert(wait.request_id.clone(), req);
                         }
-                        super::save_authority_file(&orch_dir, file)?;
-                        super::append_authority_audit(
+                        return Err(super::bridge_authority_wait(
+                            core,
                             &orch_dir,
-                            &crate::orchestration::audit::AuthorityAuditEvent::NeedsAuthoritySuspended {
-                                node_id: wait.node_id.clone(),
-                                requester,
-                                action: wait.action.clone(),
-                                scope: wait.scope.clone(),
-                                domain: wait.domain,
-                                wait_owner: wait.wait_owner.clone(),
-                                request_id: wait.request_id.clone(),
-                                request_digest: wait.request_digest.clone(),
-                                ms: now,
-                            },
-                        )?;
-                        let rule_detail = result
-                            .matched_rule
-                            .as_ref()
-                            .map(|rule| format!("policy rule {:?} ({}): {}", rule.name, rule.layer.name(), rule.reason))
-                            .unwrap_or_else(|| "policy approval required".into());
-                        return Err(RpcError::new(
-                            crate::orchestration::authority::KIND_NEEDS_AUTHORITY,
-                            format!(
-                                "{rule_detail} (request_id={}, wait_owner={:?})",
-                                wait.request_id, wait.wait_owner
-                            ),
-                            "approve with `torcho authority approve` before retrying this command",
-                        ));
+                            file,
+                            &wait,
+                            &requester,
+                            result.matched_rule.as_ref(),
+                            now,
+                        )
+                        .await?);
                     }
                     crate::orchestration::run::authority_gate::GateActionOutcome::Denied { error } => {
                         super::append_authority_audit(

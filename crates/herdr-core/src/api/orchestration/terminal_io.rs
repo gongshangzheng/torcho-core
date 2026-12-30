@@ -331,6 +331,36 @@ fn parent_return_text(from: &str, text: String) -> String {
     format!("<torcho from=\"{}\">{}</torcho>", escape(from), escape(&text))
 }
 
+pub(in crate::api) fn verified_parent_terminal_id(st: &State, parent_addr: &str) -> Option<u32> {
+    let parent_id = crate::terminals::parse_id(parent_addr)
+        .filter(|id| crate::terminals::address(*id) == parent_addr)?;
+    st.reg
+        .terminals
+        .get(&parent_id)
+        .is_some_and(|terminal| terminal.is_live() && terminal.address == parent_addr)
+        .then_some(parent_id)
+}
+
+pub(in crate::api) async fn notify_verified_parent(
+    core: &crate::runtime::Core,
+    from: &str,
+    parent_addr: &str,
+    text: String,
+) -> NoticeDelivery {
+    let parent_id = {
+        let st = core.lock();
+        verified_parent_terminal_id(&st, parent_addr)
+    };
+    let Some(parent_id) = parent_id else {
+        return NoticeDelivery::Failed(RpcError::new(
+            "binding_lost",
+            format!("direct parent terminal {parent_addr} is not live"),
+            "ensure the bound parent terminal is live before escalating",
+        ));
+    };
+    send_notice(core, parent_id, &parent_return_text(from, text)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,5 +505,46 @@ mod tests {
         drop(call);
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verified_parent_terminal_id_requires_live_canonical_address() {
+        let root = crate::test_tmp().join(format!("hc-parent-verify-{}", crate::platform::random_hex()));
+        let paths = crate::paths::Paths {
+            coordinator_token_path: root.join("torcho/coordinator.token"),
+            socket: root.join("run/core.sock"),
+            holder_socket: root.join("run/core.holder.sock"),
+            state: root.join("state"),
+            config: root.join("config.toml"),
+        };
+        paths.create_dirs().unwrap();
+        let core =
+            crate::runtime::Core::start(paths, crate::api::types::CoreInfo { id: "test".into(), name: "test".into() })
+                .unwrap();
+        let (parent_id, parent_addr) = {
+            let mut st = core.lock();
+            let id = st
+                .reg
+                .create(
+                    crate::terminals::NewTerminal { argv: vec!["sleep".into(), "30".into()], ..Default::default() },
+                    1000,
+                )
+                .unwrap();
+            let addr = crate::terminals::address(id);
+            (id, addr)
+        };
+        {
+            let st = core.lock();
+            assert_eq!(verified_parent_terminal_id(&st, &parent_addr), Some(parent_id));
+            assert_eq!(verified_parent_terminal_id(&st, "t999"), None);
+            assert_eq!(verified_parent_terminal_id(&st, "not-a-terminal"), None);
+        }
+        {
+            let mut st = core.lock();
+            st.reg.terminals.get_mut(&parent_id).unwrap().state = "exited".into();
+            assert_eq!(verified_parent_terminal_id(&st, &parent_addr), None);
+        }
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -248,7 +248,8 @@ pub(in crate::api) async fn worktree_file_write(
         verified_parent.as_ref(),
         p.node_uuid.as_deref(),
         &p.data,
-    )?;
+    )
+    .await?;
     let afar = from_afar(core);
     let write_params = FileWriteParams {
         at: FileAt { path: auth.normalized_path, cwd: Some(root.display().to_string()), on: None },
@@ -257,7 +258,7 @@ pub(in crate::api) async fn worktree_file_write(
     blocking(move || crate::files::write(write_params, afar)).await
 }
 
-fn enforce_file_write_policy(
+async fn enforce_file_write_policy(
     core: Ctx<'_>,
     auth: &crate::orchestration::core_store::WorktreeFileAuthResult,
     requester: &crate::orchestration::authority::Principal,
@@ -267,7 +268,7 @@ fn enforce_file_write_policy(
 ) -> Result<(), RpcError> {
     use crate::orchestration::audit::AuthorityAuditEvent;
     use crate::orchestration::authority::{
-        AuthorityDomain, KIND_NEEDS_AUTHORITY, POLICY_ACTION_FILE_WRITE, PolicyInput, evaluate_policy_input,
+        AuthorityDomain, POLICY_ACTION_FILE_WRITE, PolicyInput, evaluate_policy_input,
     };
     use crate::orchestration::run::authority_gate::{
         FileWritePolicyGateInput, GateActionOutcome, GateCheckInput, evaluate_file_write_with_policy_and_park,
@@ -347,31 +348,16 @@ fn enforce_file_write_policy(
             if let Some(req) = store.request(&wait.request_id).cloned() {
                 file.pending_requests.insert(wait.request_id.clone(), req);
             }
-            super::save_authority_file(&orch_dir, file)?;
-            super::append_authority_audit(
+            Err(super::bridge_authority_wait(
+                core,
                 &orch_dir,
-                &AuthorityAuditEvent::NeedsAuthoritySuspended {
-                    node_id: wait.node_id.clone(),
-                    requester: requester.clone(),
-                    action: wait.action.clone(),
-                    scope: wait.scope.clone(),
-                    domain: wait.domain,
-                    wait_owner: wait.wait_owner.clone(),
-                    request_id: wait.request_id.clone(),
-                    request_digest: wait.request_digest.clone(),
-                    ms: now,
-                },
-            )?;
-            let rule_detail = result
-                .matched_rule
-                .as_ref()
-                .map(|rule| format!("policy rule {:?} ({}): {}", rule.name, rule.layer.name(), rule.reason))
-                .unwrap_or_else(|| "policy approval required".into());
-            Err(RpcError::new(
-                KIND_NEEDS_AUTHORITY,
-                format!("{rule_detail} (request_id={}, wait_owner={:?})", wait.request_id, wait.wait_owner),
-                "approve with `torcho authority approve` before retrying this write",
-            ))
+                file,
+                &wait,
+                requester,
+                result.matched_rule.as_ref(),
+                now,
+            )
+            .await?)
         }
         GateActionOutcome::Denied { error } => {
             super::append_authority_audit(
@@ -919,6 +905,21 @@ mod tests {
         let saved = crate::orchestration::persistence::load_authority(&orch_dir).unwrap();
         assert_eq!(saved.pending_requests.len(), 2);
         assert!(saved.pending_requests.values().all(|r| r.wait_owner == Some(Principal::Agent("parent".into()))));
+        {
+            let st = core.lock();
+            let node = st.orchestration.core.state().nodes.get("n-child").unwrap();
+            assert_eq!(node.state, NodeState::Waiting);
+            let wait = node.wait.as_ref().expect("node wait persisted");
+            assert_eq!(wait.wait_cause, crate::orchestration::core_sm::WaitReason::NeedsAuthority);
+            assert_eq!(wait.wait_owner, crate::orchestration::core_sm::WaitOwner::Agent("parent".into()));
+            assert!(wait.needs_you_id.is_some());
+            assert!(st.orchestration.core.state().wake_payloads.iter().any(|payload| {
+                payload.node_uuid == "n-child"
+                    && payload.kind == crate::orchestration::types::WakeEventKind::Authority
+                    && payload.question.contains("critical-path-escalate")
+                    && payload.question.contains("critical dir requires parent")
+            }));
+        }
 
         let doc = worktree_file_write(
             ctx,
