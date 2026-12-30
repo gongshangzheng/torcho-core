@@ -7,13 +7,13 @@
 
 本设计只覆盖 ~torcho~ 与 ~hc~（herdr-core）两个命令面、受管 Agent 面向 Torcho 的发现链、Skill 样稿，以及支撑这些命令面所需的 Core RPC/内部最小接口差异。~tspec~ 内部命令、~change new~ 交互、Task 句柄 Org 存储和逐项验收状态机归 torcho-spec 侧权威 Change（本包只引用并列跨仓接口）。
 
-本次复用修订的写域限于 ~torcho-cli-entity-discovery~ 和 ~torcho-semantic-handles~ 的 Change 文档。原始命令盘点仍以 ~adb14aa~ 为基线。本次修订不实现、不构建、不安装、不启动 Core、不冻结规格。
+原始设计修订的写域限于 ~torcho-cli-entity-discovery~ 和 ~torcho-semantic-handles~ 的 Change 文档；实现按 ~tasks.org~ 分片推进，本文只锁定目标语义。原始命令盘点仍以 ~adb14aa~ 为基线。
 
 文中所有目标命令输出和流程走查都是*设计目标示例（未经产品实现与实跑验证）*。命令与代码在 Org 中用 ~...~ 标记；本包不新增正式 FSM（见下）。
 
 ** 四层事实基线（严禁混为同一状态）
 
-- 已合代码与安装版事实：主线 ~adb14aa~ 与本机安装 ~torcho/hc 0.1.23~ 一致，有顶层 ~dispatch~、~get --batch~、精简 ~ls~、~agent ls~；无 ~delegate~、~batch~、~graph~ 顶层命令。
+- 已合代码与安装版事实：本切片基于 ~origin/master f201fb94~，模型 CLI 已迁入 ~run/child/group/recover~ 命令面；本机安装 ~torcho/hc 0.1.23~ 仍是旧命令面，未在本切片刷新，不能作为当前源码验收证据。
 - 已合未归档规格事实：197（~1db1f2d~）、199（~d93a85d~）、208（~fd88cfb~）等已改代码但仍以活跃 Change 留存在 ~.torcho/tspec/changes/~；基线 ~host-bridge~、~run-lifecycle~、~global-fsm.mmd~ 仍含旧状态与旧动词。
 - 未合候选事实：229（报告自动处置与预算）、232（自动回传）、225（kill 所有权）、231（harness 选项）、224（读复用）、216/211/220/226 等，均未视为已上线能力。
 - 本轮共享决定与在途修订事实：~item233-235-plan.md~、~item233-235-design-revision.md~ 及后续确认（含最新 ~torcho file~ 定稿）优先于历史 Plan 原文。Core 233 树当前有 19 个未跟踪 Change 包，其修订仍在途；其作者快照 ~/var/tmp/torcho-233-revision.imOhHX/snapshot~ 已把父子授权、自动回传与 Run 日志/Child 投影写入 ~session-worktree-execution-root~、~subagent-auto-return-and-wait~ 与 ~child-result-and-run-log~，但这些文本*已交付、未合、未实现*，且会随 233 作者继续变化；本包对它们的引用不作兼容证明。~torcho-os-sandbox~ 仍是 opt-in 且只包受管 PTY 子进程。torcho-spec 235 ~tspec-cli-entity-discovery~ 已落 proposal/design/specs/tasks/skill，正在并行修订。
@@ -41,7 +41,7 @@ flowchart TD
     F --> M[Remote machines]
 #+END_SRC
 
-- ~tspec~：离线需求规格、Change、Task、FSM 与逐条验收证据的唯一入口。Agent 用 ~tspec task next~ 跨可见 Active Change 分组选候选，或用 ~--change <slug,...>~ 筛选，定向读取显式带 ~--change~；用 ~tspec instructions <key> --content~ 查制品或澄清指引。~tspec~ 不派生进程、不管终端。
+- ~tspec~：离线需求规格、Change、Task、FSM 与逐条验收证据的唯一入口。Agent 用 ~tspec task next~ 跨可见 Active Change 分组选候选，或用 ~--change <slug,...>~ 筛选，定向读取显式带 ~--change~；用 ~tspec instruction <key> --content~ 查制品或澄清指引。~tspec~ 不派生进程、不管终端。
 - ~torcho~：受管 Agent 的运行与编排入口，按实体设 scope，统一 ~list~。所有准入、角色、租约/独占写域、父子授权、Run 生命周期、Child 投影、Group、自动回传与结果日志查询都经它暴露给模型。
 - ~hc~：底层终端、进程、文件、机器连接与网络运行时。人类运维与直接终端脚本可继续使用原 ~hc~ 命令；*面向受管 Agent 的 Skill、Help、instructions、错误 hint、~next~ 提示和运行结果不推荐裸 ~hc~*。不按可执行文件名鉴权：无论请求来自 ~torcho~ CLI、~hc~ CLI 还是直连 RPC，Core 都按同一已认证 Principal、动作、资源、状态和有效权限裁决。
 - *底层复用与领域语义分离*：Torcho 直接调用 HC 的模块/内部函数/客户端通道（如同 crate 内 ~files~、~terminal~、~machines~ 模块），不起 ~hc~ 子进程解析文本，也不为所有 ~hc~ 命令机械做 ~torcho~ 镜像。A/B/C 分类只描述接口改动量，与“是否推荐模型调用”正交。
@@ -70,7 +70,7 @@ flowchart TD
 - 主体：新启动的受管 Agent。输入：当前工作目录与环境。机器事实：是否有 ~.torcho/tspec~、Core socket 是否已存在、调用者有效授权。动作：读取本 Skill（或极简 ~--skill~）后执行离线 ~torcho --help~ 与 ~tspec --help~；不触发 Core 自启。结果：明确 tspec 管规格任务验收、torcho 管编排运行、~hc~ 不在模型推荐面。无合法动作/终态：普通无 tspec 目录时只读说明离线可用项，不自动 ~init~。
 
 **** DP-02 离线澄清、创建规格与发现下一任务
-- 主体：规划/执行 Agent。输入：人类需求。动作：目标 ~tspec change new <name>~ 默认给三行内短提示且不写盘（需求已明确时 ~tspec change new <name> --clarified~）；~tspec instructions clarify --content~ 离线可读；查任务用 ~tspec task next --change <id>~ 与 ~tspec task tree --change <id>~。结果：拿到持久 Task 句柄与最小上下文，不依赖位置号。无合法动作：存在未决澄清问题时先向人提问，不创建执行 Run。权威归 tspec 235 ~tspec-cli-entity-discovery~ 与 tspec 233。
+- 主体：规划/执行 Agent。输入：人类需求。动作：目标 ~tspec change new <name>~ 默认给三行内短提示且不写盘（需求已明确时 ~tspec change new <name> --clarified~）；~tspec instruction clarify --content~ 离线可读；查任务用 ~tspec task next --change <id>~ 与 ~tspec task tree --change <id>~。结果：拿到持久 Task 句柄与最小上下文，不依赖位置号。无合法动作：存在未决澄清问题时先向人提问，不创建执行 Run。权威归 tspec 235 ~tspec-cli-entity-discovery~ 与 tspec 233。
 
 **** DP-03 准入派发与初始权限声明（跨实体唯一入口）
 - 主体：具有 ~delegate:child~ 权限的父 Agent。输入：~torcho dispatch <checkout> <request-id>~（单任务参数、~--input~、~--input-file~ 三选一）。每项可显式指定 Change 与 Task 或在无任务身份时给纯 Prompt，参数含 ~--role~、~--grant-read <path>~、~--grant-write <path>~、写域及 231 harness 参数；首批不接受把 ~task next~ 输出直接作为派发输入。机器事实：已认证 Principal、父当前有效权限、显式选择的 Task 前置、Git checkout 与 Worktree 登记、目标机沙箱能力、写域与资源占用。动作：本地校验互斥参数（不发 RPC）；Core 在事务内逐项识别或分配目标 Worktree（首次自动登记，拒绝不写入，重放不重复登记）、重验任务依赖、权限、路径、沙箱及共享资源，计算子权限严格真子集并创建或复用 Agent 与一次 Run。每项是独立可并行提交的派发目标，任一项未解决冲突使整批在创建子代理前拒绝。结果：逐项返回 Child、Run 与 Worktree 句柄，不要求 UUID。失败：写域冲突返回双方、Worktree 与路径，资源冲突返回双方与资源；可缩窄写域或显式指定不同独占 Worktree 重试，不自动改派或迁移运行方。权限、沙箱或参数冲突整体拒绝且零部分授权或孤儿绑定。重复派发：同幂等键同载荷重放返回原结果；同键异载荷冲突；并发进行中返回 ~in_progress~（退出码 14）。
@@ -197,7 +197,7 @@ torcho authority approve req-02 --force
 - 主体：协调者/operator（回收动作须谨慎授权）。输入：~worktree list~、~worktree show <worktree-handle>~、~worktree preflight <worktree-handle>...~、~worktree merge <worktree-handle>~、~worktree remove <worktree-handle> <target>~。机器事实：Worktree 身份与绑定、未提交/未合并/git lock/占用/租约/barrier 六门禁事实。动作：复用扩展后的 ~workspace.list~（补 gate 与句柄过滤）、~workspace.preflight_batch~、~workspace.merge~、~workspace.remove~；模型面不在 ~merge~ 内隐式串 ~--remove~ 两次 RPC。结果：preflight 逐项给 pass/fail/unknown；六门禁全过才允许 remove 删除受管 Worktree 与已合并分支；绝不使用裸 ~git worktree remove~ 或 ~rm -rf~。跨组前置：AGENTS.md 当前写 ~torcho workspace preflight/remove~，拼写切换需业主确认后同步（Open Questions 第 5 项）。
 
 **** DP-18 只读诊断、恢复与 barrier 清除
-- 主体：operator/协调者。输入：~torcho doctor~、~torcho recover [--apply]~。机器事实：~server.status~、Worktree 列表、本地锁/barrier 与 Run 快照。动作：~doctor~ 只读（~--clear-barrier~ 移出该命令，由 226 指定的独立 operator 写入口承担）；~recover~ 默认只给 plan，~--apply~ 显式执行且重验 barrier。结果：事实分级 pass/fail/unknown 与证据；模型默认 ~next~ 不推荐 ~doctor~ 或 ~recover --apply~。
+- 主体：operator/协调者。输入：~torcho doctor~、~torcho recover [--apply]~、~torcho recover barrier clear --reason <reason>~。机器事实：~server.status~、Worktree 列表、本地锁/barrier 与 Run 快照。动作：~doctor~ 只读；~recover~ 默认只给 plan，~--apply~ 显式执行且重验 barrier；清理屏障只经 ~recover barrier clear~。结果：事实分级 pass/fail/unknown 与证据；模型默认 ~next~ 不推荐 ~doctor~、~recover --apply~ 或屏障清理。
 
 **** DP-19 人类 HC 操作、Run-bound 守卫与底层路径权限一致性
 - 主体：人类运维（直接用 ~hc~）或任何 API 调用方。输入：~hc run/ls/kill/send/file ...~ 或直连 RPC。机器事实：目标 terminal 是否绑定 Run/Child、绑定 PID/程序身份、调用者 Principal 与动作权限。动作：~hc~ 保持原生命令语法；对 Run-bound 终端执行 ~hc kill/rm~ 时由 ~guard_run_bound~ 只读拦截（不写状态），hint 改为真实存在的 ~torcho run cancel <run-handle>~ 或适用 Child 指引。通过 HC API 直接调用底层等价操作时，Core 服务端执行与 ~torcho~ CLI 相同的编排门禁（233 ~Direct API cannot bypass dispatch guards~）。结果：人类运维不受模型发现规则误伤，受管实体也不能借底层路径提权或绕过前置条件。
@@ -226,7 +226,9 @@ torcho
 ├── run
 │   ├── list                         # 承接 torcho ls；模型去 --full
 │   ├── log <run-handle>                    # Core 私有结果日志有界读取（无 --full）
-│   └── cancel <run-handle>                 # 承接 torcho kill；只取消 Run 不退役 Agent
+│   ├── cancel <run-handle>                 # 承接 torcho kill；只取消 Run 不退役 Agent
+│   ├── accept <run-handle>                 # operator：运行冻结验收命令
+│   └── settle <run-handle>                 # operator：结算已通过的 live attempt
 ├── child                            # 直属 Agent/CMD 投影（不另建 FSM）
 │   ├── list                         # 承接 agent ls；HEAD 首行/CMD 尾部有界脱敏
 │   ├── show <child-handle>                 # 含绑定 Worktree 句柄与 torcho file 入口
@@ -234,6 +236,12 @@ torcho
 │   ├── interrupt <child-handle>            # 软中断当前轮次/命令，保留主体
 │   └── kill <child-handle...>              # 逐项退役空闲 Child
 ├── node
+│   ├── pause <node-handle>                 # 现有人工暂停动作
+│   ├── requirements-changed <node-handle>  # 现有需求变更暂停动作
+│   ├── block <node-handle>                 # 现有类型化等待动作
+│   ├── confirm-scope <node-handle>         # 现有范围确认动作
+│   ├── record-release <node-handle>        # 现有授权释放记录动作
+│   ├── resume <node-handle>                # 现有恢复动作
 │   └── show <node-handle>                  # Node 工作/状态/绑定 Run 与 Worktree 摘要
 ├── file                             # 统一工作文件入口（本地/远程同语法）
 │   ├── read --worktree <wt> <path>  # --offset/--limit；无 --on/--cwd
@@ -244,6 +252,7 @@ torcho
 │   ├── create                       # 建 Group 并原子绑定看板
 │   ├── claim <node-handle>                 # 服务端算权限/亲和/CAS 的认领
 │   ├── send <group-handle> --body <text>   # 服务端推导作者
+│   ├── search <group-handle>               # Group Board 有界历史搜索
 │   └── wait <group-handle>                 # 服务端推导 member
 ├── worktree                         # 模型面 Worktree 域（替代 workspace 拼写）
 │   ├── list
@@ -263,12 +272,15 @@ torcho
 │   ├── reject <request_id>
 │   ├── role-switch <child-handle> <role>
 │   └── snapshot                     # 默认查调用者自身有效权限
-├── handoff (list/get/request/launch/cancel)   # 整会话/Node 交接（operator 为主）
+├── handoff (conversation/list/get/request/launch/cancel) # 整会话/Node 交接（operator 为主）
 ├── decision (tree-put/start/answer/escalate/tick/status)
 ├── config (list/skill/enable/disable/digest/sync)  # operator 配置与 Skill 安装
+├── automation (register/list/show/tick/emit) # torcho-core runtime daemon 域
 ├── instructions [<key>] [--list | --content]    # 离线指引
 ├── doctor                           # operator 只读诊断
-└── recover                          # operator 受控恢复
+└── recover
+    ├── barrier clear                # operator：审计清理恢复屏障
+    └── [--apply]                    # operator：默认计划，显式执行
 #+END_EXAMPLE
 
 注：~group roster~、~group join~、~group state~、~group monitor~ 保留在 ~group~ scope 的 operator/管理面，从模型默认 ~next~ 推荐隐藏但不删除叶子；~config apply-bundle~ 与裸 ~torcho config~ 保持内部/operator 现状。
@@ -278,11 +290,11 @@ torcho
 - ~dispatch~ 保持顶层唯一跨实体准入：一次派发原子绑定 Node/Run/Agent/Worktree/权限，不属于单一实体的 CRUD。禁止 ~delegate~、~run create~、~child create~、~agent create~。
 - 顶层保留 ~get~、~read~、~wait~：~get~ 兼接 ~--batch~ 审计，避免再立 ~run show~ 与 ~get~ 双入口；~read~ 是既有终端屏幕读取，与新的 ~run log~（Core 私有结果文件）资源不同。顶层 ~send~ 收敛到 ~child send~，因为模型纠偏对象就是直属 Child，统一后能同时覆盖 Agent 消息与 CMD 命令并复用父权限检查。
 - 用 ~child~ scope 取代模型 ~agent~ scope：共享决定明确 Child 是直属 Agent/CMD 统一投影（Plan 6.2、12.1），保留 ~agent ls/show/kill~ 会与 ~child list/show/kill~ 形成两套入口。机器 RPC ~agent.list~ 保留。该选择与共享决定及姊妹 tspec 235 已定 ~child~ scope / 统一 ~list~ 口径一致，不作为跨仓待问项。
-- ~run~ 域用 ~list/cancel~ 而非早期草拟的 ~ls/kill~：共享决定要求统一 ~list~，233 ~kill-command-ownership~ 与综合 Plan 9 用 ~run cancel~。~run.kill~ RPC 名保留以兼容机器调用，但内部语义改为只取消 Run。
+- ~run~ 域用 ~list/cancel/accept/settle~ 而非早期草拟的 ~ls/kill~ 或顶层验收动作：共享决定要求统一 ~list~，233 ~kill-command-ownership~ 与综合 Plan 9 用 ~run cancel~；业主锁定 ~accept~ / ~settle~ 归 ~run~。~run.kill~ RPC 名保留以兼容机器调用，但内部语义改为只取消 Run。
 - 工作文件用顶层 ~file read/write --worktree~：这是业主最新定稿，明确取代并移除 ~torcho child file~ 候选，不留同义入口。当前、子代理及其他已授权 Worktree 共用同一命令，避免按 Child/Worktree 拆两套。
 - Worktree 域用 ~worktree~ 拼写、无 ~create~：综合 Plan 4 删除独立 Workspace 概念且首次 ~dispatch~ 自动登记。代价是根 ~AGENTS.md~ 和 ~workspace-management~ 中的 ~torcho workspace preflight/remove~ 字符串需同步（列本包 Open Questions 第 5 项，未确认前不暗改文档）。
 - 角色模板统一通过 ~role list/show~ 查询，移除旧 ~authority roles~。~authority list~ 查询授权，~authority snapshot~ 自查生效权限，~authority role-switch~ 执行切换。~group read~ 若指历史消息会引入当前不存在的 ~swarm.read~ RPC 并与 ~group wait~ 重叠，故看板摘要放 ~group show~、成员明细放 ~group roster~、mention 消息流走 ~group wait~。
-- ~doctor/recover/decision/handoff/config~ 保留：它们分别对应诊断恢复、决策树游标、整会话交接和本机/安装配置，非 Run/Child CRUD；默认不进入模型的常规业务推荐路径。
+- ~doctor/recover/decision/handoff/config/automation~ 保留：它们分别对应诊断恢复、决策树游标、整会话交接、本机/安装配置和 runtime daemon，非 Run/Child CRUD；~barrier clear~ 只在 ~recover~ 域，默认不进入模型的常规业务推荐路径。
 
 *** 短句柄分配、持久绑定与 API 边界解析
 
@@ -404,14 +416,14 @@ For access rules, read `torcho instructions parent-child-files --content`.
 - 验收：组 A 调用者调 ~run.list~、~get~、~get --batch~、~run.wait~ 引用组 B Run 时看不到对象且不阻塞到组 B 完成；序列化测试遍历所有 CLI 业务请求断言凭证字段出现在 JSON 中。
 
 **** C-03 终端读取与发送的 local、绑定与 hint 收敛（C 类，与 224/233 读包协作）
-- 现状证据：~api/orchestration/terminal_io.rs:71-75~ ~run_read~ 只有 ~local()~ 无 gate；~run.read_batch~（~batch_read.rs:668~）走共享前缺少 local/绑定与 scope；224/233 ~hc-command-reuse-and-read-batch~ 已定义原程序绑定与异步重读校验。~terminal_io.rs:27,62~ hint 硬编码不存在的 ~torcho get ... --attempt~；~api.rs:549-572~ ~guard_run_bound~ hint 写死旧 ~torcho ls~/~torcho kill~。
+- 现状证据：~api/orchestration/terminal_io.rs:71-75~ ~run_read~ 只有 ~local()~ 无 gate；~run.read_batch~（~batch_read.rs:668~）走共享前缺少 local/绑定与 scope；224/233 ~hc-command-reuse-and-read-batch~ 已定义原程序绑定与异步重读校验。~terminal_io.rs:27,62~ hint 硬编码不存在的 ~torcho get ... --attempt~；~api.rs:549-572~ ~guard_run_bound~ 的目标 hint 已收敛为 ~torcho run list~ 与 ~torcho run cancel~，但命令元数据统一生成仍归 C-10。
 - 最小差异：~run.read~/~run.read_batch~ handler 接入 233 共享终端读取器（含 ~local(core)~、PID/启动时间/程序身份绑定、读取前后重绑检查）并加调用者 scope gate；~run.send~ 与 C-11 的 Child 发送路径共用发送前权限、沙箱与绑定校验，并复用 ~terminal.send~。所有 hint 从 C-10 命令元数据生成，~--attempt~ 由 Run 句柄隐含（机器 RPC 仍可传 attempt）。
 - 权限：不可见 Run 不返回屏幕内容；向权限高于发送者或已被沙箱撤销的环境发送按 233 ~3.4 常驻 Shell 持续权限~ 重新校验后拒绝。
 - 验收：远端 Run 在 ~read~ 中不产生本地伪文本；读取中改绑返回 ~not_found~；hint 中每个命令都能在当前 Clap 树离线解析成功；hint 不含 ~--attempt~。
 
 **** C-04 Run 取消与 Child 退役彻底分离（C 类，与 233 ~kill-command-ownership~ 对齐）
-- 现状证据：~api/orchestration/run.rs:255-317~ ~run_kill~ gate(RunKill) 后杀终端 + 置 Cancel，并在 306–315 行直接派发 ~AgentEvent::Retire~ 和清 ~node_queue~；~orch.rs:673~ 顶层 ~kill~ 直连它；测试 ~orchestration_delegate.rs:308~ 断言旧 hint。
-- 最小差异：修改保留的 ~run.kill~ RPC handler（不新增 ~run.cancel~ RPC）：只提交取消意图、记录事件并请求中断。状态机确认停止后落 ~Cancelled~，否则保留待确认意图；不触发 ~AgentEvent::Retire~、清理队列或调度后续重试。Child 退役由 C-11 的 Agent 状态门禁与 ~terminal.kill~ 执行。旧测试 hint 更新为 ~torcho run cancel~。
+- 现状证据：~api/orchestration/run.rs:383~ ~run_kill~ 已只对目标 Run 发停止信号并在观察后落 ~Cancelled~；同文件测试固定 Agent 状态与 ~node_queue~ 不被改写。模型 CLI 已删除顶层 ~kill~，~torcho run cancel~ 直接复用该 RPC，Run-bound 守卫 hint 也已改为 ~torcho run cancel~。
+- 最小差异：保持 ~run.kill~ RPC 的现有取消语义（不新增 ~run.cancel~ RPC），在本包后续切片补齐远端停止事实与权限范围回归。Child 退役由 C-11 的 Agent 状态门禁与 ~terminal.kill~ 执行，不与 Run 取消共用状态写入。
 - 权限：保留 ~Operation::RunKill~（或 233 指定的 RunCancel 权限项，映射表说明）+ 调用者对目标 Run 的归属校验；不允许借此杀非绑定终端。
 - 验收：取消 Run 后 Agent 状态仍为可复用态（Idle/Active 按事实）、队列保留、Agent 未被 Retire；再次取消已终态 Run 返回已终态无重复副作用（引用 233 ~Run cancel is terminal~）；远端未观察停止返回 unknown。
 
@@ -452,7 +464,7 @@ For access rules, read `torcho instructions parent-child-files --content`.
 - 验收：~node show~ 与 ~node.get~ 句柄一致；无关组调用 ~node show~、~handoff list/get~、~decision status~ 不泄露对象；21 个旧 RPC 字段在机器调用下仍兼容。
 
 **** C-10 Worktree 查询参数化、守卫 hint 与命令映射自检（C 类）
-- 现状证据：~workspace.list~ handler ~workspace_list~（~workspace.rs:277~）无 gate 且参数为空；~doctor~ 内部调用它（~orch.rs:1798~）且 ~doctor --clear-barrier~ 本地直接清 barrier（1762-1791）；~orch.rs:704-720~ ~workspace merge --remove~ 串两次 RPC；~cli/orch.rs:1957-1985~ ~verb_methods()~ 手抄漏 ~batch.get~；~cli.rs:176-180~ ~hc~ 根 help 打印静态 ~help.txt~。
+- 现状证据：~workspace.list~ handler ~workspace_list~（~workspace.rs:277~）无 gate 且参数为空；~doctor~ 内部调用它且保持只读，barrier 清理由 ~torcho recover barrier clear --reason <reason>~ 独立执行；~orch.rs:704-720~ ~workspace merge --remove~ 串两次 RPC；~cli/orch.rs:1957-1985~ ~verb_methods()~ 手抄漏 ~batch.get~；~cli.rs:176-180~ ~hc~ 根 help 打印静态 ~help.txt~。
 - 最小差异：~workspace.list~ 参数从 ~Empty~ 改为全字段 ~#[serde(default)]~ 的过滤 struct（支持按内部 worktree id/句柄、路径过滤及调用者凭证），handler 加只读 gate（保留无过滤空对象机器调用的序列化兼容）；~worktree list/show~ 复用它，~worktree preflight/merge/remove~ 在 CLI 边界解析 Worktree 句柄后调既有 ~workspace.preflight_batch/merge/remove~，模型面不提供 ~--remove~ 连发。~guard_run_bound~ 的 hint 改由元数据生成器输出 ~torcho run cancel <run-handle>~ 等真实命令，且守卫函数保持纯读不写状态。删除 ~verb_methods()~ 与静态 ~help.txt~，由 C-10 统一元数据生成 CLI 映射测试、补全与 ~hc~ 根 help；API schema 变更用 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 更新（未来实现阶段执行）。
 - 权限：~workspace.list~ 对非协调者只返回与其授权相关的 Worktree 元数据（不泄露其他项目绝对路径）；~preflight/remove~ 保持原 gate。
 - 验收：元数据测试证明 50 个现行路径处置映射完整且 ~batch.get~ 有且仅有一条选择器；~hc --help~ 覆盖全部可见顶层命令；Run-bound ~hc kill/rm~ 拒绝时零写状态且 hint 命令可离线解析。
@@ -528,9 +540,9 @@ For access rules, read `torcho instructions parent-child-files --content`.
 
 **** 问题根因（静态核对）
 
-- 仓内 ~skills/torcho/SKILL.md~（2417 字节）与 ~crates/herdr-core/src/skill/supervision.md~ 是两套手写内容；~torcho config skill install~ 经 ~skill/mod.rs:47-58~ 的 ~managed_skill_bytes~ 由 ~supervision.md~ 生成安装版 ~$HOME/.agents/skills/torcho/SKILL.md~（已安装实测 10734 字节，description 仍含 ~delegate/ls/get/read/send/wait/kill/report~）。
+- 仓内 ~skills/torcho/SKILL.md~ 与 ~crates/herdr-core/src/skill/supervision.md~ 已按 Slice 1 迁移到 ~run/child/group/recover~ 命令面；~torcho config skill install~ 仍经 ~skill/mod.rs:47-58~ 的 ~managed_skill_bytes~ 生成安装版 ~$HOME/.agents/skills/torcho/SKILL.md~。本机已安装副本未在本切片刷新，安装验收仍需证明旧 description 与旧命令不再出现。
 - ~skills/herdr-core/SKILL.md~（902 字节）无安装链路，本机无 ~$HOME/.agents/skills/herdr-core~；~crates/herdr-core/src/skill/terminal.md~ 6390 字节只经 ~hc --skill~ 打印。
-- ~tests/skill.rs:57-99~ 强制监督手册包含 19 条旧命令、95 行附近禁止 ~torcho --help~；177-211、340-370、396-445 行还有旧断言。~scripts/install-local.sh:122-126~ 调 ~config skill install --global~ 与 ~config skill check --global~。
+- ~tests/skill.rs~ 与 ~tests/cli_docs.rs~ 已迁移到 Slice 1 命令面；后续切片仍需把手册约束收敛到单一命令定义源。~scripts/install-local.sh:122-126~ 调 ~config skill install --global~ 与 ~config skill check --global~。
 
 **** 目标真源与产物
 
@@ -615,7 +627,7 @@ error: permission revoked for worktree blue-maple
 
 **** 演练 7：本地参数拒绝与错误分层
 
-目标行为：~torcho ls~、~torcho kill~、~torcho agent ls~、~torcho child file read~、~torcho run log <run-handle> --full~、~torcho file read --on box ...~、~torcho file write --worktree silver-otter /abs/path~ 全部在 Clap 参数解析阶段退出 2，零 RPC；文本错误 stdout 空；~--json~ 失败只有一个错误对象。
+目标行为：~torcho ls~、~torcho kill~、~torcho send~、~torcho accept~、~torcho settle~、~torcho barrier~、~torcho conversation~、~torcho agent ls~、~torcho child file read~、~torcho run log <run-handle> --full~、~torcho file read --on box ...~、~torcho file write --worktree silver-otter /abs/path~ 全部在 Clap 参数解析阶段退出 2，零 RPC；文本错误 stdout 空；~--json~ 失败只有一个错误对象。
 
 **** 演练 8：按需指引与发现链
 

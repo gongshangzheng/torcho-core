@@ -318,11 +318,22 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "get",
         "dispatch",
         "read",
-        "send",
+        "run",
+        "run list",
+        "run cancel",
+        "run accept",
+        "run settle",
+        "child",
+        "child list",
+        "child show",
+        "child send",
+        "child interrupt",
+        "child kill",
         "group",
         "group create",
         "group claim",
         "group send",
+        "group search",
         "group join",
         "group roster",
         "group state",
@@ -330,12 +341,13 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "group monitor",
         "workspace",
         "workspace create",
-        "workspace ls",
+        "workspace list",
         "workspace preflight",
         "workspace merge",
         "workspace remove",
-        "agent",
-        "agent ls",
+        "recover",
+        "recover barrier",
+        "recover barrier clear",
     ] {
         assert!(reference.contains_key(path), "torcho {path} help is missing");
     }
@@ -344,11 +356,11 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("get", "--batch", Some(true)),
         ("get", "--store-id", Some(true)),
         ("get", "--graph", Some(false)),
-        ("ls", "--all", Some(false)),
-        ("ls", "--checkout", Some(true)),
-        ("ls", "--change", Some(true)),
-        ("ls", "--leaf-id", Some(true)),
-        ("ls", "--independent-acceptance", Some(false)),
+        ("run list", "--all", Some(false)),
+        ("run list", "--checkout", Some(true)),
+        ("run list", "--change", Some(true)),
+        ("run list", "--leaf-id", Some(true)),
+        ("run list", "--independent-acceptance", Some(false)),
         ("read", "--tail", Some(true)),
         ("read", "--lines", Some(true)),
         ("read", "--max-width", Some(true)),
@@ -375,12 +387,10 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("dispatch", "--role", Some(true)),
         ("dispatch", "--accept", Some(true)),
         ("dispatch", "--full", Some(false)),
-        ("send", "--attempt", Some(true)),
-        ("send", "--parent", Some(true)),
-        ("send", "--if", Some(true)),
-        ("send", "--wait", Some(false)),
-        ("send", "--force", Some(false)),
-        ("send", "--timeout", Some(true)),
+        ("child send", "--if", Some(true)),
+        ("child send", "--wait", Some(false)),
+        ("child send", "--force", Some(false)),
+        ("child send", "--timeout", Some(true)),
         ("group wait", "--all-messages", Some(false)),
         ("group wait", "--mentions-only", Some(false)),
         ("group wait", "--timeout", Some(true)),
@@ -448,8 +458,16 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         !reference.contains_key("delegate")
             && !reference.contains_key("batch")
             && !reference.contains_key("graph")
-            && !reference.contains_key("report"),
-        "retired delegate, batch, graph, and report verbs are absent from help"
+            && !reference.contains_key("report")
+            && !reference.contains_key("ls")
+            && !reference.contains_key("kill")
+            && !reference.contains_key("send")
+            && !reference.contains_key("accept")
+            && !reference.contains_key("settle")
+            && !reference.contains_key("barrier")
+            && !reference.contains_key("conversation")
+            && !reference.contains_key("agent"),
+        "retired top-level verbs are absent from help"
     );
     for (path, help) in &reference {
         for legacy in ["delegate", "OpenSpec", "tspec"] {
@@ -480,15 +498,20 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     let stub = include_str!("../../../skills/torcho/SKILL.md");
     for needle in [
         "# torcho: model-facing state-machine actions",
-        "torcho ls",
+        "torcho run list",
         "torcho get",
         "torcho get --batch",
         "torcho get --graph",
         "torcho read",
-        "torcho agent ls --children",
-        "torcho send",
+        "torcho child list",
+        "torcho child send",
+        "torcho child show",
+        "torcho child interrupt",
+        "torcho child kill",
         "torcho wait",
-        "torcho kill",
+        "torcho run cancel",
+        "torcho run accept",
+        "torcho run settle",
         "--all",
         "--lines all",
         "--max-width 0",
@@ -500,6 +523,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho group create",
         "torcho group claim",
         "torcho group send",
+        "torcho group search",
         "torcho group join",
         "torcho group roster",
         "torcho group state",
@@ -579,7 +603,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho recover --full",
         "torcho get t1 t2 --full",
         "torcho get --batch req-1 --store-id default",
-        "torcho ls --all",
+        "torcho run list --all",
         "torcho read t1 t2 --tail 4096 --lines 40 --max-width 120",
         "torcho read t1 --lines all --max-width 0",
         "torcho doctor --full",
@@ -587,7 +611,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho config list --full",
         "torcho workspace preflight w1 w2",
         "torcho dispatch /repo req-1 --task openspec:demo:leaf-1 --default-worktree w1",
-        "HC_SESSION=scratch torcho ls",
+        "HC_SESSION=scratch torcho run list",
     ] {
         assert!(check_torcho_span(good, &reference).is_ok(), "{good}");
     }
@@ -604,7 +628,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho swarm join team",
         "torcho id",
         "torcho host",
-        "torcho ls --oops",
+        "torcho run list --oops",
         "torcho lease acquire",
         "torcho delegate /repo --direct --task-id check-readme --bogus",
         "torcho delegate <checkout> <change> <leaf_id> --parent t1 -- pi",

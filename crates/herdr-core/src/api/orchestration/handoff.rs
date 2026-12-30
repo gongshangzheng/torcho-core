@@ -9,7 +9,7 @@ use crate::orchestration::handoff::{HandoffAuditRecord, HandoffMode, HandoffPhas
 use crate::rpc::RpcError;
 
 fn handoff_not_found(id: &str) -> RpcError {
-    RpcError::new("not_found", format!("handoff {id} not found"), "run torcho handoff ls")
+    RpcError::new("not_found", format!("handoff {id} not found"), "run torcho handoff list")
 }
 
 fn handoff_in_state(st: &crate::runtime::State, id: &str) -> Result<HandoffTransaction, RpcError> {

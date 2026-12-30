@@ -2,15 +2,31 @@ use super::*;
 use clap::CommandFactory;
 
 #[test]
-fn send_parent_parses_the_return_payload_without_run_positionals() {
-    let parsed = Cli::try_parse_from(["torcho", "--json", "send", "--parent", "final reply"]).unwrap();
+fn child_send_parses_handle_text_and_delivery_flags() {
+    let parsed = Cli::try_parse_from([
+        "torcho",
+        "--json",
+        "child",
+        "send",
+        "worker-1",
+        "final reply",
+        "--force",
+        "--if",
+        "idle",
+        "--wait",
+        "--timeout",
+        "5",
+    ])
+    .unwrap();
     match parsed.cmd {
-        Cmd::Send(params) => {
-            assert_eq!(params.run_id, None);
-            assert_eq!(params.text, None);
-            assert_eq!(params.parent.as_deref(), Some("final reply"));
+        Cmd::Child { action: ChildCmd::Send(params) } => {
+            assert_eq!(params.child, "worker-1");
+            assert_eq!(params.text, "final reply");
+            assert!(params.force && params.wait);
+            assert_eq!(params.only_if, Some(crate::api::IdleOrWorking::Idle));
+            assert_eq!(params.timeout, Some(5.0));
         }
-        _ => panic!("expected run send"),
+        _ => panic!("expected child send"),
     }
 }
 
@@ -99,22 +115,27 @@ fn ls_defaults_to_attention_rows_and_compact_fields() {
 /// verb are listed as exceptions in the test.
 fn verb_methods() -> Vec<(String, &'static str)> {
     vec![
-        ("ls".into(), "run.list"),
-        ("agent ls".into(), "agent.list"),
+        ("run list".into(), "run.list"),
+        ("child list".into(), "agent.list"),
+        ("child show".into(), "agent.list"),
         ("get".into(), "run.get_batch"),
         ("dispatch".into(), "batch.dispatch"),
         ("read".into(), "run.read_batch"),
-        ("send".into(), "run.send"),
+        ("child send".into(), "run.send"),
         ("wait".into(), "run.wait"),
-        ("kill".into(), "run.kill"),
-        ("accept".into(), "run.accept"),
-        ("settle".into(), "run.settle"),
+        ("run cancel".into(), "run.kill"),
+        ("run accept".into(), "run.accept"),
+        ("run settle".into(), "run.settle"),
+        ("child interrupt".into(), "terminal.interrupt"),
+        ("child kill".into(), "terminal.kill"),
         ("recover".into(), "run.recover"),
+        ("recover barrier clear".into(), "barrier.clear"),
         ("workspace create".into(), "workspace.create"),
-        ("workspace ls".into(), "workspace.list"),
+        ("workspace list".into(), "workspace.list"),
         ("workspace preflight".into(), "workspace.preflight_batch"),
         ("workspace merge".into(), "workspace.merge"),
         ("workspace remove".into(), "workspace.remove"),
+        ("group search".into(), "orchestration.conversation.search"),
         ("group send".into(), "swarm.post"),
         ("group join".into(), "swarm.join"),
         ("group roster".into(), "swarm.roster"),
@@ -135,15 +156,12 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("node resume".into(), "node.resume"),
         ("group create".into(), "group.create"),
         ("group claim".into(), "group.claim"),
-        ("conversation search".into(), "orchestration.conversation.search"),
-        ("conversation show".into(), "orchestration.conversation.show"),
         ("handoff request".into(), "handoff.request"),
         ("handoff conversation".into(), "handoff.request"),
         ("handoff get".into(), "handoff.get"),
-        ("handoff ls".into(), "handoff.list"),
+        ("handoff list".into(), "handoff.list"),
         ("handoff launch".into(), "handoff.launch"),
         ("handoff cancel".into(), "handoff.cancel"),
-        ("barrier clear".into(), "barrier.clear"),
         ("role catalog".into(), "authority.roles_list"),
         ("role self".into(), "authority.self"),
         ("file read".into(), "worktree.file_read"),
@@ -157,6 +175,9 @@ fn collect_verbs(cmd: &clap::Command, prefix: &str, verbs: &mut Vec<String>) {
             continue;
         }
         let path = if prefix.is_empty() { sub.get_name().to_string() } else { format!("{prefix} {}", sub.get_name()) };
+        if sub.get_name() == "recover" {
+            verbs.push(path.clone());
+        }
         if sub.get_subcommands().any(|child| child.get_name() != "help" && !child.is_hide_set()) {
             collect_verbs(sub, &path, verbs);
         } else {
@@ -214,6 +235,9 @@ fn every_verb_maps_to_exactly_one_registered_method() {
     assert!(!verbs.iter().any(|v| v == "id"), "identity is folded under doctor: {verbs:?}");
     assert!(!verbs.iter().any(|v| v == "swarm"), "boards are folded under group: {verbs:?}");
     assert!(!verbs.iter().any(|v| v == "report"), "report is not a model-facing CLI verb: {verbs:?}");
+    for removed in ["ls", "kill", "send", "accept", "settle", "barrier", "agent", "conversation"] {
+        assert!(!verbs.iter().any(|v| v == removed), "removed top-level command {removed} is still present: {verbs:?}");
+    }
     assert!(
         crate::api::METHOD_NAMES.contains(&"run.report"),
         "run.report stays a registered RPC method for internal/protocol callers"
@@ -257,6 +281,56 @@ fn every_verb_maps_to_exactly_one_registered_method() {
 }
 
 #[test]
+fn removed_spellings_fail_at_clap_with_exit_two_before_rpc() {
+    for args in [
+        vec!["torcho", "ls"],
+        vec!["torcho", "kill", "run-1"],
+        vec!["torcho", "send", "run-1", "hello"],
+        vec!["torcho", "accept", "run-1"],
+        vec!["torcho", "settle", "run-1"],
+        vec!["torcho", "barrier", "clear", "--reason", "old"],
+        vec!["torcho", "agent", "ls"],
+        vec!["torcho", "agent", "list"],
+        vec!["torcho", "conversation", "search", "group", "team"],
+        vec!["torcho", "run", "ls"],
+        vec!["torcho", "run", "kill", "run-1"],
+        vec!["torcho", "workspace", "ls"],
+        vec!["torcho", "handoff", "ls"],
+        vec!["torcho", "child", "file", "read"],
+        vec!["torcho", "child", "list", "--children"],
+    ] {
+        let error = Cli::try_parse_from(&args).expect_err("removed spelling must be rejected");
+        assert_eq!(error.exit_code(), 2, "{args:?}: {error}");
+    }
+}
+
+#[test]
+fn child_and_run_subcommands_are_exact() {
+    let cli = Cli::command();
+    for removed in ["ls", "kill", "send", "accept", "settle", "barrier", "agent", "conversation"] {
+        assert!(cli.find_subcommand(removed).is_none(), "top-level {removed} must be absent");
+    }
+    let mut child: Vec<&str> = cli
+        .find_subcommand("child")
+        .expect("child domain")
+        .get_subcommands()
+        .filter(|sub| sub.get_name() != "help")
+        .map(clap::Command::get_name)
+        .collect();
+    child.sort_unstable();
+    assert_eq!(child, ["interrupt", "kill", "list", "send", "show"]);
+    let mut run: Vec<&str> = cli
+        .find_subcommand("run")
+        .expect("run domain")
+        .get_subcommands()
+        .filter(|sub| sub.get_name() != "help")
+        .map(clap::Command::get_name)
+        .collect();
+    run.sort_unstable();
+    assert_eq!(run, ["accept", "cancel", "list", "settle"]);
+}
+
+#[test]
 fn batch_read_graph_and_dispatch_commands_parse() {
     let get = Cli::try_parse_from(["torcho", "get", "n1", "n2", "--full"]).expect("get --full parses");
     match get.cmd {
@@ -275,20 +349,20 @@ fn batch_read_graph_and_dispatch_commands_parse() {
         _ => panic!("expected get --batch"),
     }
     assert!(Cli::try_parse_from(["torcho", "batch", "req1"]).is_err(), "top-level batch is retired");
-    let agent_ls =
-        Cli::try_parse_from(["torcho", "agent", "ls", "--children", "--all", "--workspace", "--parent", "--run"])
-            .expect("agent ls flags parse");
-    match agent_ls.cmd {
-        Cmd::Agent { action: crate::cli::agent::AgentCmd::Ls(args) } => {
-            let p = &args.params;
-            assert!(p.children && p.all && p.workspace && p.parent && p.run);
+    let child_list =
+        Cli::try_parse_from(["torcho", "child", "list", "--all", "--workspace", "--parent", "--run"])
+            .expect("child list flags parse");
+    match child_list.cmd {
+        Cmd::Child { action: ChildCmd::List(args) } => {
+            assert!(args.all && args.workspace && args.parent && args.run);
         }
-        _ => panic!("expected agent ls"),
+        _ => panic!("expected child list"),
     }
-    assert!(Cli::try_parse_from(["torcho", "agent", "ls"]).is_ok());
-    assert!(Cli::try_parse_from(["torcho", "agent", "ls", "--full"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "child", "list"]).is_ok());
+    assert!(Cli::try_parse_from(["torcho", "child", "list", "--full"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "child", "list", "--children"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "agent", "ls"]).is_err());
     assert!(Cli::try_parse_from(["torcho", "agent", "list"]).is_err());
-    assert!(Cli::try_parse_from(["torcho", "agent", "ls", "--parent", "some-uuid"]).is_err());
     let read = Cli::try_parse_from(["torcho", "read", "n1", "n2", "--tail", "128"]).expect("read parses");
     match read.cmd {
         Cmd::Read(p) => assert_eq!((p.ids.len(), p.tail), (2, 128)),
@@ -336,6 +410,7 @@ fn batch_read_graph_and_dispatch_commands_parse() {
 fn accept_and_settle_commands_parse_revision_and_attempt_flags() {
     let accept = Cli::try_parse_from([
         "torcho",
+        "run",
         "accept",
         "run-live-1",
         "--run-revision",
@@ -347,7 +422,7 @@ fn accept_and_settle_commands_parse_revision_and_attempt_flags() {
     ])
     .expect("accept parses");
     match accept.cmd {
-        Cmd::Accept(p) => {
+        Cmd::Run { action: RunCmd::Accept(p) } => {
             assert_eq!(p.run_uuid, "run-live-1");
             assert_eq!(p.attempt, 1);
             assert_eq!((p.run_revision, p.node_revision, p.agent_revision), (2, 1, 1));
@@ -356,6 +431,7 @@ fn accept_and_settle_commands_parse_revision_and_attempt_flags() {
     }
     let settle = Cli::try_parse_from([
         "torcho",
+        "run",
         "settle",
         "run-live-1",
         "--attempt",
@@ -371,7 +447,7 @@ fn accept_and_settle_commands_parse_revision_and_attempt_flags() {
     ])
     .expect("settle parses");
     match settle.cmd {
-        Cmd::Settle(p) => {
+        Cmd::Run { action: RunCmd::Settle(p) } => {
             assert_eq!(p.run_uuid, "run-live-1");
             assert_eq!(p.attempt, 2);
             assert_eq!((p.run_revision, p.node_revision, p.agent_revision), (3, 1, 1));
@@ -380,11 +456,11 @@ fn accept_and_settle_commands_parse_revision_and_attempt_flags() {
         _ => panic!("expected run settle"),
     }
     assert!(
-        Cli::try_parse_from(["torcho", "accept", "run-live-1", "--run-revision", "1"]).is_err(),
+        Cli::try_parse_from(["torcho", "run", "accept", "run-live-1", "--run-revision", "1"]).is_err(),
         "node and agent revisions are required"
     );
     assert!(
-        Cli::try_parse_from(["torcho", "settle", "run-live-1", "--run-revision", "1"]).is_err(),
+        Cli::try_parse_from(["torcho", "run", "settle", "run-live-1", "--run-revision", "1"]).is_err(),
         "settle requires all revisions and acceptance id"
     );
 }
@@ -418,15 +494,15 @@ fn hc_command_set_is_unchanged_by_torcho() {
 #[test]
 fn delegate_workspace_and_ls_handover_flags_parse() {
     assert!(Cli::try_parse_from(["torcho", "delegate", "/repo", "chg", "leaf-1"]).is_err());
-    let ls = Cli::try_parse_from(["torcho", "ls", "--handover"]).expect("ls --handover parses");
+    let ls = Cli::try_parse_from(["torcho", "run", "list", "--handover"]).expect("run list --handover parses");
     match ls.cmd {
-        Cmd::Ls(p) => assert!(p.params.handover),
-        _ => panic!("expected ls"),
+        Cmd::Run { action: RunCmd::List(p) } => assert!(p.params.handover),
+        _ => panic!("expected run list"),
     }
-    let all = Cli::try_parse_from(["torcho", "ls", "--all"]).expect("ls --all parses");
+    let all = Cli::try_parse_from(["torcho", "run", "list", "--all"]).expect("run list --all parses");
     match all.cmd {
-        Cmd::Ls(p) => assert!(p.all),
-        _ => panic!("expected ls --all"),
+        Cmd::Run { action: RunCmd::List(p) } => assert!(p.all),
+        _ => panic!("expected run list --all"),
     }
 }
 
@@ -606,6 +682,28 @@ fn recover_default_summary_is_minimal_and_report_cli_is_absent() {
     assert_eq!(super::describe_recover(&changed), "recover: 1 verdict(s), 1 anomaly(ies), 1 changed");
     let recover_args = Cli::try_parse_from(["torcho", "recover", "--full"]).unwrap();
     assert!(matches!(recover_args.cmd, Cmd::Recover(args) if args.full));
+    let barrier = Cli::try_parse_from([
+        "torcho",
+        "recover",
+        "barrier",
+        "clear",
+        "--reason",
+        "operator recovery",
+        "--machine",
+        "box",
+    ])
+    .unwrap();
+    match barrier.cmd {
+        Cmd::Recover(args) => {
+            let Some(RecoverCmd::Barrier { action: BarrierCmd::Clear(clear) }) = args.action else {
+                panic!("expected recover barrier clear");
+            };
+            assert_eq!(clear.reason, "operator recovery");
+            assert_eq!(clear.machine.as_deref(), Some("box"));
+        }
+        _ => panic!("expected recover"),
+    }
+    assert!(Cli::try_parse_from(["torcho", "barrier", "clear", "--reason", "old"]).is_err());
     let skill_args = Cli::try_parse_from(["torcho", "config", "skill", "check", "--global"]).unwrap();
     assert!(matches!(
         skill_args.cmd,
@@ -1141,8 +1239,10 @@ fn get_full_human_projection_renders_acceptance_summary_without_copying_spec() {
 
 #[test]
 fn on_flag_parses_on_remote_forwarding_subcommands_only() {
-    let ls = Cli::try_parse_from(["torcho", "--json", "ls", "--on", "worker-1", "--all"]).unwrap();
-    assert!(matches!(ls.cmd, Cmd::Ls(ref a) if a.on.as_deref() == Some("worker-1") && a.all));
+    let ls = Cli::try_parse_from(["torcho", "--json", "run", "list", "--on", "worker-1", "--all"]).unwrap();
+    assert!(
+        matches!(ls.cmd, Cmd::Run { action: RunCmd::List(ref a) } if a.on.as_deref() == Some("worker-1") && a.all)
+    );
 
     let get = Cli::try_parse_from(["torcho", "get", "--on=worker-1", "run-1"]).unwrap();
     assert!(matches!(get.cmd, Cmd::Get(ref a) if a.on.as_deref() == Some("worker-1")));
@@ -1173,7 +1273,7 @@ fn on_flag_parses_on_remote_forwarding_subcommands_only() {
         _ => panic!("expected dispatch"),
     }
 
-    assert!(Cli::try_parse_from(["torcho", "send", "--on", "worker-1", "run-1", "hi"]).is_err());
+    assert!(Cli::try_parse_from(["torcho", "child", "send", "--on", "worker-1", "run-1", "hi"]).is_err());
 }
 
 #[test]
@@ -1181,9 +1281,9 @@ fn strip_on_arg_removes_flag_before_double_dash_and_keeps_tail_verbatim() {
     let to_vec = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
 
     let (machine, rest) =
-        strip_on_arg(&to_vec(&["--json", "ls", "--on", "worker-1", "--all"])).unwrap();
+        strip_on_arg(&to_vec(&["--json", "run", "list", "--on", "worker-1", "--all"])).unwrap();
     assert_eq!(machine.as_deref(), Some("worker-1"));
-    assert_eq!(rest, to_vec(&["--json", "ls", "--all"]));
+    assert_eq!(rest, to_vec(&["--json", "run", "list", "--all"]));
 
     let (machine, rest) = strip_on_arg(&to_vec(&[
         "dispatch",
@@ -1220,12 +1320,12 @@ fn strip_on_arg_removes_flag_before_double_dash_and_keeps_tail_verbatim() {
         ])
     );
 
-    let (machine, rest) = strip_on_arg(&to_vec(&["ls", "--", "--on", "not-a-flag"])).unwrap();
+    let (machine, rest) = strip_on_arg(&to_vec(&["run", "list", "--", "--on", "not-a-flag"])).unwrap();
     assert_eq!(machine, None);
-    assert_eq!(rest, to_vec(&["ls", "--", "--on", "not-a-flag"]));
+    assert_eq!(rest, to_vec(&["run", "list", "--", "--on", "not-a-flag"]));
 
-    assert_eq!(strip_on_arg(&to_vec(&["ls", "--on"])).unwrap_err().kind, "invalid_params");
-    assert_eq!(strip_on_arg(&to_vec(&["ls", "--on", "a", "--on=b"])).unwrap_err().kind, "invalid_params");
+    assert_eq!(strip_on_arg(&to_vec(&["run", "list", "--on"])).unwrap_err().kind, "invalid_params");
+    assert_eq!(strip_on_arg(&to_vec(&["run", "list", "--on", "a", "--on=b"])).unwrap_err().kind, "invalid_params");
 }
 
 #[test]

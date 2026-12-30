@@ -499,7 +499,7 @@ fn a_conflict_names_the_holder_and_the_commands() {
     )
     .expect("a path and a glob over it intersect");
     assert_eq!(conflict.wait.as_deref(), Some("torcho wait 0123456789abcdef01234567"));
-    assert_eq!(conflict.cancel.as_deref(), Some("torcho kill 0123456789abcdef01234567"));
+    assert_eq!(conflict.cancel.as_deref(), Some("torcho run cancel 0123456789abcdef01234567"));
     let detail = conflict.detail();
     assert!(detail.contains("0123456789abcdef01234567"), "{detail}");
     assert!(detail.contains("3.2"), "{detail}");
@@ -625,7 +625,7 @@ fn report_marks_a_direct_holder_without_a_direct_row() {
         },
         crash: Crash::WholeAgainst { pattern: "crates/x/a.rs".into() },
         wait: Some("torcho wait directrun1".into()),
-        cancel: Some("torcho kill directrun1".into()),
+        cancel: Some("torcho run cancel directrun1".into()),
     };
     let result = TargetResult {
         repo_id: "repo1".into(),

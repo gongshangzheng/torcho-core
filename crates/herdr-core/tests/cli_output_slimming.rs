@@ -130,7 +130,7 @@ fn ls_default_filters_to_attention_and_all_and_filters_work() {
                 .is_some_and(|value| value["state"] == "completed")
     });
 
-    let default = torcho_json(&s, &["--json", "ls"]);
+    let default = torcho_json(&s, &["--json", "run", "list"]);
     let runs = default["runs"].as_array().expect("runs");
     assert_eq!(runs.len(), 1, "{default}");
     assert_eq!(runs[0]["run_id"], active_run, "{default}");
@@ -147,21 +147,21 @@ fn ls_default_filters_to_attention_and_all_and_filters_work() {
     assert_eq!(runs[0]["title"], "Active title", "{default}");
     assert_eq!(default["hidden"], 1, "hidden completed run count: {default}");
 
-    let all = torcho_json(&s, &["--json", "ls", "--all"]);
+    let all = torcho_json(&s, &["--json", "run", "list", "--all"]);
     let all_runs = all["runs"].as_array().expect("all runs");
     assert_eq!(all_runs.len(), 2, "all lists every state: {all}");
     assert!(all.get("hidden").is_none(), "all has no hidden count: {all}");
     assert!(all_runs.iter().any(|row| row["run_id"] == done_run && row["state"] == "completed"));
 
-    let explicit = torcho_json(&s, &["--json", "ls", "--state", "completed"]);
+    let explicit = torcho_json(&s, &["--json", "run", "list", "--state", "completed"]);
     let explicit_runs = explicit["runs"].as_array().expect("explicit runs");
     assert_eq!(explicit_runs.len(), 1, "explicit filter is not narrowed: {explicit}");
     assert_eq!(explicit_runs[0]["run_id"], done_run, "{explicit}");
 
-    let by_id = torcho_json(&s, &["--json", "ls", "--run-id", &done_run]);
+    let by_id = torcho_json(&s, &["--json", "run", "list", "--run-id", &done_run]);
     assert_eq!(by_id["runs"].as_array().unwrap().len(), 1, "{by_id}");
 
-    let mixed = torcho(&s, &["--json", "ls", "--all", "--state", "completed"]);
+    let mixed = torcho(&s, &["--json", "run", "list", "--all", "--state", "completed"]);
     assert!(!mixed.status.success(), "mixing --all with a filter fails");
     let error: Value = serde_json::from_slice(&mixed.stderr).expect("mixed filter JSON error");
     assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
@@ -360,8 +360,8 @@ fn report_cli_is_absent_and_plain_errors_differ_from_json_errors() {
     let state_dir = s.root.join("state/herdr-core");
     std::fs::create_dir_all(&state_dir).expect("state parent");
     std::fs::write(state_dir.join("test"), b"not a directory").expect("block state dir");
-    assert_plain_error(&torcho(&s, &["ls"]), 5, "cannot start core");
-    let unavailable = torcho(&s, &["--json", "ls"]);
+    assert_plain_error(&torcho(&s, &["run", "list"]), 5, "cannot start core");
+    let unavailable = torcho(&s, &["--json", "run", "list"]);
     assert_json_error(&unavailable, 5, "unavailable", "cannot start core");
     let unavailable_stderr = String::from_utf8_lossy(&unavailable.stderr);
     assert!(!unavailable_stderr.contains("Usage:") && !unavailable_stderr.contains("stack backtrace"));
@@ -384,16 +384,16 @@ fn isolated_diagnostics_cover_settled_registry_and_keep_hc_and_config_list() {
     let barrier_denied = s
         .program(torcho_bin())
         .env("TORCHO_RUN_ID", "run-cjd00002")
-        .args(["barrier", "clear", "--reason", "check"])
+        .args(["recover", "barrier", "clear", "--reason", "check"])
         .output()
-        .expect("torcho barrier clear plain");
+        .expect("torcho recover barrier clear plain");
     assert_plain_error(&barrier_denied, 1, "coordinator credentials");
     let barrier_denied_json = s
         .program(torcho_bin())
         .env("TORCHO_RUN_ID", "run-cjd00002")
-        .args(["--json", "barrier", "clear", "--reason", "check"])
+        .args(["--json", "recover", "barrier", "clear", "--reason", "check"])
         .output()
-        .expect("torcho barrier clear json");
+        .expect("torcho recover barrier clear json");
     assert_json_error(&barrier_denied_json, 1, "role_denied", "coordinator credentials");
 
     let hc_usage = s.cmd().args(["get", "t1", "--no-such-flag"]).output().expect("hc piped usage");

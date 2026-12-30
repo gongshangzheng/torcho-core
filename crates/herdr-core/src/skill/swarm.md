@@ -31,12 +31,11 @@ torcho group state <board_id> writer-a stopped
 torcho group state <board_id> writer-a killed
 ```
 
-Read-only history over a Group Board or a verified Codex subagent uses
-`torcho conversation search <scope> <target>` and
-`torcho conversation show <scope> <target> <locator>`. Search returns bounded
-summaries, stable locators, and bound cursors; show reads original bodies with
-bounded before and after context. Neither command writes a board or wakes a
-member.
+Read-only history over a Group Board uses `torcho group search <group-handle>`.
+Search returns bounded summaries, stable locators, and bound cursors without
+writing a board or waking a member. The machine
+`orchestration.conversation.search/show` RPCs remain available for other
+conversation scopes and bounded full-body reads.
 
 `swarm.post` validates and appends the message to the board first, flushes it
 to disk, and only then attempts wakeups. Each `@name` or `@all` is parsed

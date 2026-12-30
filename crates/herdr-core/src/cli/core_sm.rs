@@ -116,6 +116,8 @@ pub(super) struct DecisionStatusArgs {
 pub(super) enum GroupCmd {
     /// Create a mode-bound Group; claim_board and best_of_n require --acceptance-gate.
     Create(GroupCreateArgs),
+    /// Search one group's board messages.
+    Search(super::orch::conversation::GroupSearchArgs),
     /// Claim a Ready claim_board leaf after affinity and permission checks.
     Claim(GroupClaimArgs),
     /// Send a message to the group board.
@@ -436,6 +438,7 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
             }),
             args.verbose,
         ),
+        GroupCmd::Search(args) => super::orch::conversation::run_group_search(paths, args),
         GroupCmd::Claim(args) => semantic_one(
             paths,
             "group.claim",

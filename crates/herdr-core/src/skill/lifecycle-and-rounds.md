@@ -78,7 +78,7 @@ must remain clean after acceptance.
 
 Between rounds the terminal and workspace stay live and retained: nothing is
 reaped or closed at a round end. Upstream sends the next round through the
-original live terminal with `torcho send <run_id> <text>`, using the next prompt
+original live terminal with `torcho child send <child-handle> <text>`, using the next prompt
 as its text. A reminder sent while the round is still executing uses the same
 command. The reminder is mid-turn input and neither ends the current round
 nor adds an entry to `rounds[]`. Read the live screen with `torcho read <run_id>`;
@@ -86,7 +86,7 @@ see "Observe and remind while a run is executing" in the supervision manual.
 Upstream detaches the planner when its tspec change is complete and every leaf
 is in a terminal state (`done`, `cancelled`, or `aborted`), or the change itself
 archived. Exit is then two
-commands in order: `torcho kill <run_id>` ends the terminal, and
+commands in order: `torcho run cancel <run_id>` ends the terminal, and
 `torcho decision answer --node <run_id> --slug <option>` (after
 `torcho decision start --node <run_id> --tree <tree_id> --owner human:<id>`) terminates the record from the killed park, releases the write lease through
 the audited path, and deletes the role file. Reclaim policy governs only the
@@ -99,8 +99,8 @@ holds (including untracked files).
 
 ```sh
 torcho get <run_id>                 # rounds[] shows each ended turn
-torcho send <run_id> 'Update the plan for the remaining tasks'
-torcho kill <run_id>
+torcho child send <child-handle> 'Update the plan for the remaining tasks'
+torcho run cancel <run_id>
 torcho decision answer --node <run_id> --slug change_complete
 ```
 
@@ -109,7 +109,7 @@ the terminal reports OSC 7501 status, its turn end marks that step verifying,
 and its acceptance runs serially before the next step activates. A failed step
 parks in `Waiting(needs_authority)`; `torcho decision answer --slug retry_step` clears and retries only that step. After
 the final step verifies the run reports chain completion and retains its live
-terminal until `torcho kill`. Only an observed exit plus complete step evidence
+terminal until `torcho run cancel`. Only an observed exit plus complete step evidence
 allows `Verified`; an incomplete chain parks on exit or kill and refuses reap,
 close, and `--workspace` adoption. Restart recovery parks an executing
 unfinished chain without replaying prompts or acceptance.

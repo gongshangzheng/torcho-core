@@ -92,12 +92,12 @@ fn runtime_parent_exit_converges_orphan_and_workspace_delegate_continues_with_in
     let report_body = std::fs::read_to_string(&report_path).unwrap();
     assert!(report_body.contains("orphan-tail-evidence"), "trailing report body: {report_body}");
 
-    let handover_out = s.program(torcho_bin()).args(["ls", "--handover", "--json"]).output().unwrap();
+    let handover_out = s.program(torcho_bin()).args(["run", "list", "--handover", "--json"]).output().unwrap();
     assert!(handover_out.status.success(), "{}", String::from_utf8_lossy(&handover_out.stderr));
     let handover_ls: Value = serde_json::from_slice(&handover_out.stdout).unwrap();
     assert!(
         handover_ls["pending_handover"].as_array().is_some_and(|a| a.iter().any(|r| r["run_id"] == run1_id)),
-        "orphaned run must appear in torcho ls --handover: {handover_ls}"
+        "orphaned run must appear in torcho run list --handover: {handover_ls}"
     );
 
     let board = conn.call(6, "doc.get", json!({"name": "torcho.board"}));
@@ -256,7 +256,7 @@ fn pruned_parent_classifies_orphaned_on_recover_and_pre_exit_verified_stays_in_h
     let got2 = s.connect().call(2, "run.get", json!({"run_id": "run-verified-handover"}));
     assert_eq!(got2["result"]["state"], "verifying", "pre-exit verifying run must keep chain state: {got2}");
 
-    let handover_out = s.program(torcho_bin()).args(["ls", "--handover", "--json"]).output().unwrap();
+    let handover_out = s.program(torcho_bin()).args(["run", "list", "--handover", "--json"]).output().unwrap();
     assert!(handover_out.status.success(), "{}", String::from_utf8_lossy(&handover_out.stderr));
     let handover_ls: Value = serde_json::from_slice(&handover_out.stdout).unwrap();
     let pending = handover_ls["pending_handover"].as_array().unwrap();

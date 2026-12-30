@@ -132,7 +132,7 @@ fn run_terminal_io_uses_the_original_live_terminal_and_requires_send_authority()
         text.contains("received:draft") && !text.contains("cancelled")
     });
     common::wait_until("worker restores blocked status", || common::get(&s, terminal)["status"]["state"] == "blocked");
-    let forced = torcho(&["send", run_id, "answer", "--force"]);
+    let forced = torcho(&["child", "send", run_id, "answer", "--force"]);
     assert_eq!(forced["status"], "blocked", "{forced}");
     common::wait_until("worker reports idle", || common::get(&s, terminal)["status"]["state"] == "idle");
     let conditional = call(
@@ -141,7 +141,7 @@ fn run_terminal_io_uses_the_original_live_terminal_and_requires_send_authority()
         json!({"run_id": run_id, "text": "wrong-state", "if": "working", "coordinator_token": COORDINATOR}),
     );
     assert_eq!(conditional["error"]["data"]["kind"], "status_mismatch", "{conditional}");
-    let sent = torcho(&["send", run_id, "hello", "--if", "idle", "--wait", "--timeout", "5"]);
+    let sent = torcho(&["child", "send", run_id, "hello", "--if", "idle", "--wait", "--timeout", "5"]);
     assert_eq!(sent["started"], true, "{sent}");
     assert_eq!(sent["wait"]["ended"], true, "{sent}");
     assert!(common::text(&s, terminal).contains("received:hello"));

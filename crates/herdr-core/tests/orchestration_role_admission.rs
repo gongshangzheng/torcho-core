@@ -169,8 +169,8 @@ fn eight_legal_roles_admit_with_work_role_and_permission() {
         assert_eq!(stored["work_role"], role_word, "stored record: {stored}");
         assert_eq!(stored["role"], permission, "stored record: {stored}");
         if index == 0 {
-            let ls = torcho(&s, &["--json", "ls"]);
-            assert!(ls.status.success(), "torcho ls failed: {}", String::from_utf8_lossy(&ls.stderr));
+            let ls = torcho(&s, &["--json", "run", "list"]);
+            assert!(ls.status.success(), "torcho run list failed: {}", String::from_utf8_lossy(&ls.stderr));
             let listed: Value = serde_json::from_slice(&ls.stdout).expect("ls json");
             let row = listed["runs"].as_array().unwrap().iter().find(|run| run["run_id"] == run_id).unwrap();
             assert_eq!(row["type"], role_word, "{listed}");
@@ -335,8 +335,8 @@ fn current_runs_json_reports_work_role_and_cli_exposes_fields() {
     assert_eq!(got["result"]["role"], "coordinator", "recorded permission: {got}");
     assert_eq!(got["result"]["leaf"], "leaf", "{got}");
 
-    let ls = torcho(&s, &["--json", "ls"]);
-    assert!(ls.status.success(), "torcho ls failed: {}", String::from_utf8_lossy(&ls.stderr));
+    let ls = torcho(&s, &["--json", "run", "list"]);
+    assert!(ls.status.success(), "torcho run list failed: {}", String::from_utf8_lossy(&ls.stderr));
     let listed: Value = serde_json::from_slice(&ls.stdout).expect("ls json");
     let row = listed["runs"].as_array().unwrap().iter().find(|run| run["run_id"] == "run1").unwrap();
     assert_eq!(row["type"], "coordinator", "{listed}");

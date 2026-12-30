@@ -14,7 +14,7 @@ Internal completion happens automatically in `core_sm` once acceptance passes
 retired. When a model decision is needed, start a decision tree on the node and answer it with `torcho decision answer`.
 
 ```sh
-torcho ls
+torcho run list
 torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --role executor --accept 'cargo test' --default-worktree <workspace_id> -- sh -c 'run-agent'
 torcho wait <run_id> --timeout 30
 torcho get <run_id>
@@ -50,7 +50,7 @@ acceptance moves the execution from `verifying` to `completed` (or `failed`).
 
 ```sh
 torcho dispatch <checkout> <request_id> --direct --task-id check-readme --title 'Check README' --files 'README.md' --resource 'worktree/docs' --accept 'test -f README.md' --default-worktree <workspace_id> -- sh -c 'run-agent'
-torcho ls
+torcho run list
 torcho get <run_id>
 torcho wait <run_id> --timeout 30
 ```
@@ -68,7 +68,7 @@ same workspace. The successor reuses the worktree and branch and receives an
 incremented capability generation.
 
 ```sh
-torcho ls --handover
+torcho run list --handover
 torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --accept 'cargo test' --default-worktree <workspace_id> -- sh -c 'run-agent'
 torcho get --batch <request_id>
 ```

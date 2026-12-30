@@ -215,7 +215,7 @@ impl Audit {
                 "recovery_required",
                 format!("audit log {} has a torn tail without a trailing newline", self.path.display()),
                 format!(
-                    "inspect {} and clear the recovery barrier with `torcho barrier clear --reason <reason>`",
+                    "inspect {} and clear the recovery barrier with `torcho recover barrier clear --reason <reason>`",
                     self.path.display()
                 ),
             ));
@@ -225,7 +225,7 @@ impl Audit {
                 "recovery_required",
                 format!("audit log {} is not valid UTF-8: {e}", self.path.display()),
                 format!(
-                    "inspect {} and clear the recovery barrier with `torcho barrier clear --reason <reason>`",
+                    "inspect {} and clear the recovery barrier with `torcho recover barrier clear --reason <reason>`",
                     self.path.display()
                 ),
             )
@@ -237,7 +237,7 @@ impl Audit {
                     "recovery_required",
                     format!("audit log {} line {} is not a whole audit event", self.path.display(), index + 1),
                     format!(
-                        "inspect {} and clear the recovery barrier with `torcho barrier clear --reason <reason>`",
+                        "inspect {} and clear the recovery barrier with `torcho recover barrier clear --reason <reason>`",
                         self.path.display()
                     ),
                 ));

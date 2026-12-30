@@ -68,7 +68,7 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   --source-conversation <agy-id> --target-cwd <dir> --target-role <role>
   --next-steps <text> --reason <text>` imports without touching source grants;
   `launch` starts it and `get` inspects it.
-- `torcho ls` lists attention runs (`active`, `waiting`, `verifying`, `failed`)
+- `torcho run list` lists attention runs (`active`, `waiting`, `verifying`, `failed`)
   as `<handle> · <state> · <work_role> · <title>`; `--all` expands hidden runs
   and `--full` prints full records. Passing `--checkout <repo> --change <change>
   --leaf-id <leaf>` recommends idle reuse candidates using the leaf's `:FILES:`
@@ -83,8 +83,8 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   (repeatable `--batch`; `batch.get`; unknown ids return `not_found`). `torcho get --graph [<node>]`
   reads the read-only `node.graph` runtime causal graph, optionally rooted at
   one node id or handle.
-- `torcho agent ls --children` lists direct child agents via `agent.list`:
-  `HANDLE`, `ROLE`, `STATE`, `COMMIT`, `TITLE`. Only a verified run capability
+- `torcho child list` lists direct child agents via `agent.list`:
+  `CHILD`, `TYPE`, `ROLE`, `STATE`, `LATEST`. Only a verified run capability
   or coordinator token authorizes it (never caller address alone). `--all` adds
   retired children (default hides only `Retired`; `Failed`/`Quarantined` stay
   listed). `ROLE` prefers unambiguous builtin active role grants (`Architect`,
@@ -92,20 +92,23 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   `Verifier`/custom grants, else uses `Run.work_role`, batch `effective.role`,
   or `torcho.role`. Piped/`--json` returns compact `{agents, hidden?}`.
   `--workspace`, `--parent`, and `--run` append only those fields using
-  handles/names. No `--full` or `agent list` alias; use `torcho agent ls` (the `hc` transport has no `agent` command).
+  handles/names. No `--full`, `--children`, `agent`, or `agent list` alias; use `torcho child list` (the `hc` transport has no `child` command).
+- `torcho child show <child-handle>` reads one direct child from the same
+  projection. `torcho child send <child-handle> <text>` steers its active Run;
+  `torcho child interrupt <child-handle>` interrupts its current turn or
+  command. `torcho child kill <child-handle...>` retires idle direct children
+  in input order and reports each outcome independently.
 - `torcho role self` inside a run terminal reports effective grants, work role,
   role contract, and the checkout command for re-checking (capability only;
   labels/prompts are display data).
 - `torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]`
   keeps the last 40 lines clipped at 200 chars (`--lines all` and `--max-width 0`
-  lift bounds). `torcho send <run_id> <text>` steers an active run;
-  `torcho wait <run_id>` waits for terminal/waiting; `torcho kill <run_id>` ends it.
-  `torcho send --parent <text>` returns one final message to the recorded
-  direct parent (also via opt-in `torcho config enable pi-result`).
+  lift bounds). `torcho wait <run_id>` waits for terminal/waiting;
+  `torcho run cancel <run_id>` cancels the Run without retiring its Agent.
 - Report disposition is automatic at settle: non-empty trailing output is
   preserved, reliably empty is absent-confirmed, unreadable stays unknown.
   Final replies follow `Conclusion:` / `Evidence:` / `Uncovered:`.
-- `torcho accept <run_id> --run-revision <n> --node-revision <n>
+- `torcho run accept <run_id> --run-revision <n> --node-revision <n>
   --agent-revision <n> [--attempt <n>]` runs the frozen acceptance commands for
   a live attempt (`run.accept`). Use a coordinator shell or an independent
   verifier run terminal: identity comes only from the coordinator token or the
@@ -116,7 +119,7 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   `acceptance_already_recorded` without rerunning commands or changing
   revisions, and repairs a missing committed audit entry while the accepted
   binding is unchanged.
-- `torcho settle <run_id> --run-revision <n> --node-revision <n>
+- `torcho run settle <run_id> --run-revision <n> --node-revision <n>
   --agent-revision <n> --acceptance-id <id> [--attempt <n>]` settles an accepted
   live attempt (`run.settle`, coordinator token only): Node becomes `completed`,
   Agent becomes `idle`, and the Run keeps its terminal and workspace binding.
@@ -158,10 +161,9 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   `torcho group state <board> <name> <state>`,
   `torcho group wait <board> --member <name>`, and
   `torcho group monitor <board>`.
-- `torcho conversation search <scope> <target>` and
-  `torcho conversation show <scope> <target> <locator>` read Group boards and
-  verified Codex subagent sessions; only Codex is supported for subagent
-  scope, and full bodies require show.
+- `torcho group search <group-handle> [--query <text>]` reads bounded matches
+  from one Group Board. The machine `orchestration.conversation.search/show`
+  RPCs remain available for other conversation scopes and full-body reads.
 
 ## Operator commands
 

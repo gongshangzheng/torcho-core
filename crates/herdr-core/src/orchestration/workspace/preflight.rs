@@ -186,7 +186,7 @@ impl PreflightReport {
         let barrier = PreflightItem {
             name: "barrier",
             kind: PreflightItem::KIND_RECOVERY_REQUIRED,
-            hint: "a person must inspect the audit log beside it, then run `torcho barrier clear --reason <reason>`"
+            hint: "a person must inspect the audit log beside it, then run `torcho recover barrier clear --reason <reason>`"
                 .into(),
             blocked: false,
             fact: format!("no recovery barrier at {}", barrier_path.display()),
@@ -224,7 +224,7 @@ pub async fn preflight(
         err(
             KIND_NOT_FOUND,
             format!("no workspace {workspace_id}"),
-            "run `torcho workspace ls` to see registered workspaces".into(),
+            "run `torcho workspace list` to see registered workspaces".into(),
         )
     })?;
     preflight_facts(record, barrier_path, target, exclude_pids).await

@@ -7,8 +7,8 @@ use super::role::RoleArgs;
 use super::{Out, call, print, to, usage_message};
 use crate::api::{
     HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunAcceptParams, RunIdParams,
-    RunListParams, RunRecoverParams, RunSendParams, RunSettleParams, RunWaitParams, WorkspaceCreateParams,
-    WorkspaceMergeParams, WorkspaceRemoveParams,
+    RunListParams, RunRecoverParams, RunSettleParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams,
+    WorkspaceRemoveParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -31,27 +31,27 @@ struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Cmd {
-    /// List runs (attention states by default; --all shows every state in compact one-line rows).
-    Ls(LsArgs),
     /// Read one or more runs by id, persisted batch audit records with --batch, or the runtime graph with --graph.
     Get(RunGetArgs),
     /// Read terminal tails for one or more active runs.
     Read(ReadBatchArgs),
     /// Dispatch one task or a batch of items with idempotency, per-item targets and results.
     Dispatch(DispatchArgs),
-    /// As coordinator, send text to an active local run's original terminal; with --parent, send a current run's text to its direct parent.
-    Send(RunSendParams),
+    /// Run attempts: list, cancel, accept, or settle.
+    Run {
+        #[command(subcommand)]
+        action: RunCmd,
+    },
+    /// Direct child agents: list, show, send, interrupt, or kill.
+    Child {
+        #[command(subcommand)]
+        action: ChildCmd,
+    },
     /// Wait for Completed, Failed, Cancelled, or Waiting.
     ///
     /// Waits through Verifying while automatic acceptance runs. On timeout, returns
     /// the current execution with ended: false if it has not reached one of those states.
     Wait(RunWaitParams),
-    /// Kill the terminal bound to a run.
-    Kill(RunIdParams),
-    /// Run the frozen acceptance commands for a live attempt and record the result.
-    Accept(RunAcceptParams),
-    /// Settle an accepted live attempt as coordinator, keeping its terminal alive.
-    Settle(RunSettleParams),
     /// Reconcile the whole layer: prints a plan by default, --apply acts.
     Recover(RecoverArgs),
     /// Repository workspaces.
@@ -66,11 +66,6 @@ enum Cmd {
     },
     /// Holder, barrier, startup status, git locks, and host identity, as observed (read-only).
     Doctor(DoctorArgs),
-    /// Explicit recovery barrier operations.
-    Barrier {
-        #[command(subcommand)]
-        action: BarrierCmd,
-    },
     /// Inspect grants, revoke chains, approve one-time Ask requests, or switch agent roles.
     Authority {
         #[command(subcommand)]
@@ -96,16 +91,6 @@ enum Cmd {
         #[command(subcommand)]
         action: super::core_sm::GroupCmd,
     },
-    /// Read-only conversation search and locator reads over group Boards and verified Codex sessions.
-    Conversation {
-        #[command(subcommand)]
-        action: ConversationCmd,
-    },
-    /// List direct child agents of the verified caller (distinct from Run-level ls).
-    Agent {
-        #[command(subcommand)]
-        action: super::agent::AgentCmd,
-    },
     /// Agent handoff: request exclusive takeover, inspect, launch the successor, or cancel.
     Handoff {
         #[command(subcommand)]
@@ -121,11 +106,37 @@ enum Cmd {
 }
 
 #[derive(Subcommand)]
+enum RunCmd {
+    /// List runs (attention states by default; --all shows every state in compact one-line rows).
+    List(LsArgs),
+    /// Cancel a run without retiring its agent.
+    Cancel(RunIdParams),
+    /// Run the frozen acceptance commands for a live attempt and record the result.
+    Accept(RunAcceptParams),
+    /// Settle an accepted live attempt as coordinator, keeping its terminal alive.
+    Settle(RunSettleParams),
+}
+
+#[derive(Subcommand)]
+enum ChildCmd {
+    /// List the caller's direct child agents.
+    List(child::ChildListArgs),
+    /// Show one direct child agent by handle.
+    Show(child::ChildShowArgs),
+    /// Send text to a direct child agent.
+    Send(child::ChildSendArgs),
+    /// Interrupt the current turn or command of a direct child.
+    Interrupt(child::ChildInterruptArgs),
+    /// Retire one or more idle direct children.
+    Kill(child::ChildKillArgs),
+}
+
+#[derive(Subcommand)]
 enum WorkspaceCmd {
     /// Register a repository and create a workspace branch worktree.
     Create(WorkspaceCreateParams),
     /// List registered repositories and workspaces.
-    Ls,
+    List,
     /// Evaluate worktree preflight snapshots in bulk without mutating anything.
     Preflight(WorkspacePreflightBatchArgs),
     /// Merge a workspace branch into the main checkout.
@@ -143,19 +154,11 @@ enum HandoffCmd {
     /// Read one persisted handoff transaction.
     Get(HandoffGetParams),
     /// List persisted handoff transactions.
-    Ls,
+    List,
     /// Admit the target and launch the successor on its reserved terminal.
     Launch(HandoffLaunchParams),
     /// Cancel a requested handoff before release.
     Cancel(HandoffCancelParams),
-}
-
-#[derive(Subcommand)]
-enum ConversationCmd {
-    /// Search one explicit group or Codex subagent conversation target.
-    Search(crate::api::ConversationSearchParams),
-    /// Read one stable locator with optional bounded adjacent context.
-    Show(crate::api::ConversationShowParams),
 }
 
 #[derive(clap::Args)]
@@ -504,11 +507,22 @@ struct WorkspaceMergeArgs {
 
 #[derive(clap::Args)]
 struct RecoverArgs {
+    #[command(subcommand)]
+    action: Option<RecoverCmd>,
     #[command(flatten)]
     params: RunRecoverParams,
     /// Print the full recovery verdicts instead of the one-line summary.
     #[arg(long)]
     full: bool,
+}
+
+#[derive(Subcommand)]
+enum RecoverCmd {
+    /// Explicit recovery barrier operations.
+    Barrier {
+        #[command(subcommand)]
+        action: BarrierCmd,
+    },
 }
 
 #[derive(clap::Args)]
@@ -801,7 +815,7 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
     };
     let paths = Paths::from_env()?;
     let remote_machine = match &cmd {
-        Cmd::Ls(args) => args.on.as_deref(),
+        Cmd::Run { action: RunCmd::List(args) } => args.on.as_deref(),
         Cmd::Get(args) => args.on.as_deref(),
         Cmd::Read(args) => args.on.as_deref(),
         Cmd::Dispatch(args) => args.on.as_deref(),
@@ -813,61 +827,71 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
     }
     let out = match cmd {
         Cmd::Role { .. } => unreachable!("role returns before resolving paths"),
-        Cmd::Ls(args) => {
-            if args.all && (args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover) {
-                return Err(RpcError::invalid_params("--all cannot be combined with --state, --run-id, or --handover"));
-            }
-            let full = args.params.full;
-            let explicit = args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover;
-            let result = call(&paths, "run.list", with_caller(&paths, to(&args.params)))?;
-            if full {
-                Out { human: pretty_json(&result), json: result }
-            } else if let Some(target) = result.get("reuse_target") {
-                let mut human = format!(
-                    "Reuse candidates for {}/{}:",
-                    target["change"].as_str().unwrap_or_default(),
-                    target["leaf_id"].as_str().unwrap_or_default()
-                );
-                let candidates = result["reuse_candidates"].as_array().map(Vec::as_slice).unwrap_or_default();
-                for candidate in candidates {
-                    human.push_str(&format!(
-                        "\n{} · {} · {} matched",
-                        candidate["agent_handle"].as_str().unwrap_or_default(),
-                        candidate["source"].as_str().unwrap_or_default(),
-                        candidate["score"]
+        Cmd::Run { action } => match action {
+            RunCmd::List(args) => {
+                if args.all && (args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover) {
+                    return Err(RpcError::invalid_params(
+                        "--all cannot be combined with --state, --run-id, or --handover",
                     ));
-                    if let Some(status @ ("missing" | "unsupported" | "error")) = candidate["read_status"].as_str() {
-                        human.push_str(&format!(" · Read {status}"));
-                    }
-                    if let Some(paths) = candidate["representative_paths"].as_array().filter(|paths| !paths.is_empty())
-                    {
+                }
+                let full = args.params.full;
+                let explicit = args.params.state.is_some() || args.params.run_id.is_some() || args.params.handover;
+                let result = call(&paths, "run.list", with_caller(&paths, to(&args.params)))?;
+                if full {
+                    Out { human: pretty_json(&result), json: result }
+                } else if let Some(target) = result.get("reuse_target") {
+                    let mut human = format!(
+                        "Reuse candidates for {}/{}:",
+                        target["change"].as_str().unwrap_or_default(),
+                        target["leaf_id"].as_str().unwrap_or_default()
+                    );
+                    let candidates = result["reuse_candidates"].as_array().map(Vec::as_slice).unwrap_or_default();
+                    for candidate in candidates {
                         human.push_str(&format!(
-                            " · {}",
-                            paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+                            "\n{} · {} · {} matched",
+                            candidate["agent_handle"].as_str().unwrap_or_default(),
+                            candidate["source"].as_str().unwrap_or_default(),
+                            candidate["score"]
                         ));
+                        if let Some(status @ ("missing" | "unsupported" | "error")) =
+                            candidate["read_status"].as_str()
+                        {
+                            human.push_str(&format!(" · Read {status}"));
+                        }
+                        if let Some(paths) =
+                            candidate["representative_paths"].as_array().filter(|paths| !paths.is_empty())
+                        {
+                            human.push_str(&format!(
+                                " · {}",
+                                paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+                            ));
+                        }
+                        if let Some(count) = candidate["git"]["changed_files"].as_u64() {
+                            human.push_str(&format!(" · {count} files differ from merge base"));
+                        }
                     }
-                    if let Some(count) = candidate["git"]["changed_files"].as_u64() {
-                        human.push_str(&format!(" · {count} files differ from merge base"));
+                    if target["independent_acceptance"].as_bool() == Some(true) {
+                        human.push_str(" must open new (independent acceptance or blind review)");
+                    } else if candidates.is_empty() {
+                        human.push_str(" none eligible");
+                    } else {
+                        human.push_str("\nConfirm a candidate before dispatching with --to <handle>.");
                     }
-                }
-                if target["independent_acceptance"].as_bool() == Some(true) {
-                    human.push_str(" must open new (independent acceptance or blind review)");
-                } else if candidates.is_empty() {
-                    human.push_str(" none eligible");
+                    Out { human, json: json!({"reuse_target": target, "reuse_candidates": candidates}) }
                 } else {
-                    human.push_str("\nConfirm a candidate before dispatching with --to <handle>.");
+                    let (selected, hidden) = select_ls_runs(&result, !args.all && !explicit);
+                    let handles = node_handles(&paths);
+                    let mut value = compact_ls_json(&selected, hidden, &handles);
+                    if args.params.handover {
+                        value["pending_handover"] = result["pending_handover"].clone();
+                    }
+                    Out { human: describe_ls(&selected, hidden, &handles), json: value }
                 }
-                Out { human, json: json!({"reuse_target": target, "reuse_candidates": candidates}) }
-            } else {
-                let (selected, hidden) = select_ls_runs(&result, !args.all && !explicit);
-                let handles = node_handles(&paths);
-                let mut value = compact_ls_json(&selected, hidden, &handles);
-                if args.params.handover {
-                    value["pending_handover"] = result["pending_handover"].clone();
-                }
-                Out { human: describe_ls(&selected, hidden, &handles), json: value }
             }
-        }
+            RunCmd::Cancel(p) => one(&paths, "run.kill", to(&p))?,
+            RunCmd::Accept(p) => one(&paths, "run.accept", to(&p))?,
+            RunCmd::Settle(p) => one(&paths, "run.settle", to(&p))?,
+        },
         Cmd::Get(p) => {
             let full = p.full;
             let (method, params, single) = get_request(p)?;
@@ -916,23 +940,22 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
             let human = if full { pretty_json(&result) } else { describe_dispatch_result(&result) };
             return Ok((Some(Out { human, json: result }), code));
         }
-        Cmd::Send(mut p) => {
-            p.caller = Some(super::caller());
-            let r = call(&paths, "run.send", with_caller(&paths, to(&p)))?;
-            Out { human: super::output::describe_send(&r), json: r }
-        }
         Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,
-        Cmd::Kill(p) => one(&paths, "run.kill", to(&p))?,
-        Cmd::Accept(p) => one(&paths, "run.accept", to(&p))?,
-        Cmd::Settle(p) => one(&paths, "run.settle", to(&p))?,
-        Cmd::Recover(args) => {
-            let r = call(&paths, "run.recover", with_caller(&paths, to(&args.params)))?;
-            let human = if args.full { pretty_json(&r) } else { describe_recover(&r) };
-            Out { human, json: r }
+        Cmd::Child { action } => {
+            let (out, code) = child::run(&paths, action)?;
+            return Ok((Some(out), code));
         }
+        Cmd::Recover(args) => match args.action {
+            Some(RecoverCmd::Barrier { action: BarrierCmd::Clear(args) }) => clear_barrier(&paths, args)?,
+            None => {
+                let r = call(&paths, "run.recover", with_caller(&paths, to(&args.params)))?;
+                let human = if args.full { pretty_json(&r) } else { describe_recover(&r) };
+                Out { human, json: r }
+            }
+        },
         Cmd::Workspace { action } => match action {
             WorkspaceCmd::Create(p) => one(&paths, "workspace.create", to(&p))?,
-            WorkspaceCmd::Ls => one(&paths, "workspace.list", json!({}))?,
+            WorkspaceCmd::List => one(&paths, "workspace.list", json!({}))?,
             WorkspaceCmd::Preflight(p) => {
                 let params = add_auth_keys(json!({"worktree_uuids": p.worktree_uuids}));
                 let single = p.worktree_uuids.len() == 1;
@@ -974,60 +997,54 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
             HandoffCmd::Request(args) => one(&paths, "handoff.request", to(&handoff_request_params(args)?))?,
             HandoffCmd::Conversation(args) => one(&paths, "handoff.request", to(&handoff_conversation_params(args)?))?,
             HandoffCmd::Get(p) => one(&paths, "handoff.get", to(&p))?,
-            HandoffCmd::Ls => one(&paths, "handoff.list", json!({}))?,
+            HandoffCmd::List => one(&paths, "handoff.list", json!({}))?,
             HandoffCmd::Launch(p) => one(&paths, "handoff.launch", to(&p))?,
             HandoffCmd::Cancel(p) => one(&paths, "handoff.cancel", to(&p))?,
         },
         Cmd::Decision { action } => super::core_sm::run_decision(&paths, action)?,
         Cmd::Node { action } => super::core_sm::run_node(&paths, action)?,
         Cmd::Group { action } => super::core_sm::run_group(&paths, action)?,
-        Cmd::Conversation { action } => match action {
-            ConversationCmd::Search(p) => conversation::search(&paths, p)?,
-            ConversationCmd::Show(p) => conversation::show(&paths, p)?,
-        },
         Cmd::File { action } => return Ok((file::run_file(&paths, action)?, 0)),
-        Cmd::Agent { action } => super::agent::run(&paths, action)?,
         Cmd::Doctor(args) => doctor(&paths, args)?,
-        Cmd::Barrier { action } => match action {
-            BarrierCmd::Clear(args) => {
-                if in_run_context() {
-                    return Err(RpcError::new(
-                        "role_denied",
-                        "clearing the recovery barrier requires coordinator credentials outside a run terminal",
-                        "run `torcho barrier clear --reason <reason>` from the operator shell",
-                    ));
-                }
-                let Some(token) = coordinator_token(&paths) else {
-                    return Err(RpcError::new(
-                        "role_denied",
-                        "clearing the recovery barrier requires valid coordinator.token credentials",
-                        "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
-                    ));
-                };
-                let result = call(
-                    &paths,
-                    "barrier.clear",
-                    json!({
-                        "reason": args.reason,
-                        "machine": args.machine,
-                        "coordinator_token": token,
-                    }),
-                )?;
-                Out {
-                    human: format!(
-                        "cleared recovery barrier at {} (operation {})",
-                        result["barrier_path"].as_str().unwrap_or("?"),
-                        result["operation_id"].as_str().unwrap_or("?")
-                    ),
-                    json: result,
-                }
-            }
-        },
         Cmd::Automation { action } => automation::run(&paths, action)?,
         Cmd::Authority { action } => run_authority(&paths, action)?,
         Cmd::Config(_) => unreachable!("config commands return before resolving paths"),
     };
     Ok((Some(out), 0))
+}
+
+fn clear_barrier(paths: &Paths, args: BarrierClearArgs) -> Result<Out, RpcError> {
+    if in_run_context() {
+        return Err(RpcError::new(
+            "role_denied",
+            "clearing the recovery barrier requires coordinator credentials outside a run terminal",
+            "run `torcho recover barrier clear --reason <reason>` from the operator shell",
+        ));
+    }
+    let Some(token) = coordinator_token(paths) else {
+        return Err(RpcError::new(
+            "role_denied",
+            "clearing the recovery barrier requires valid coordinator.token credentials",
+            "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
+        ));
+    };
+    let result = call(
+        paths,
+        "barrier.clear",
+        json!({
+            "reason": args.reason,
+            "machine": args.machine,
+            "coordinator_token": token,
+        }),
+    )?;
+    Ok(Out {
+        human: format!(
+            "cleared recovery barrier at {} (operation {})",
+            result["barrier_path"].as_str().unwrap_or("?"),
+            result["operation_id"].as_str().unwrap_or("?")
+        ),
+        json: result,
+    })
 }
 
 fn json_out(value: Value) -> Out {
@@ -1404,7 +1421,8 @@ fn run_remote_on_machine(paths: &Paths, machine: &str, raw_args: &[std::ffi::OsS
 
 mod authority;
 mod automation;
-mod conversation;
+mod child;
+pub(in crate::cli) mod conversation;
 mod dispatch;
 mod doctor;
 mod error;

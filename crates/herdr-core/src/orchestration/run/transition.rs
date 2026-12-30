@@ -57,7 +57,7 @@ pub fn not_found(run_id: &str, attempt: u32) -> RpcError {
     RpcError::new(
         "not_found",
         format!("no execution {run_id} attempt {attempt}"),
-        "run `torcho ls` to see the recorded executions",
+        "run `torcho run list` to see the recorded executions",
     )
 }
 

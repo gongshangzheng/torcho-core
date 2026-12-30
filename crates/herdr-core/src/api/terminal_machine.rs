@@ -81,15 +81,21 @@ pub(super) fn guard_run_bound(core: &Core, id: u32, force: bool, action: &str) -
         crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, &address)
     };
     let Some((run_id, attempt)) = bound else { return Ok(()) };
-    let (verb, why) = if action == "rm" {
-        ("torcho ls", "removing it would forget a run whose lifecycle is still open")
+    let (command, why) = if action == "rm" {
+        (
+            format!("torcho run list --run-id {run_id}"),
+            "removing it would forget a run whose lifecycle is still open",
+        )
     } else {
-        ("torcho kill", "killing it would leave the run with an unknown exit fact")
+        (
+            format!("torcho run cancel {run_id}"),
+            "killing it would leave the run with an unknown exit fact",
+        )
     };
     Err(RpcError::new(
         "run_bound",
         format!("{address} is bound to active run {run_id} attempt {attempt}; {why}"),
-        format!("use `{verb} {run_id}` for the run's lifecycle, or repeat with --force to proceed anyway"),
+        format!("use `{command}` for the run's lifecycle, or repeat with --force to proceed anyway"),
     ))
 }
 

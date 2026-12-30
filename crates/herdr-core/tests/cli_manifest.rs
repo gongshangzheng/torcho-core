@@ -139,7 +139,7 @@ fn torcho_commands_match_manifest() {
         rows.iter().filter(|row| row.tool == "torcho").map(|row| row.command.clone()).collect();
     let expected_live: BTreeSet<String> = rows
         .iter()
-        .filter(|row| row.tool == "torcho" && row.status != "planned")
+        .filter(|row| row.tool == "torcho" && row.status != "planned" && row.status != "remove")
         .map(|row| row.command.clone())
         .collect();
 

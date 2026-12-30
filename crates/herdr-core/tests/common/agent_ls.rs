@@ -178,7 +178,7 @@ pub fn agent_handles(value: &Value) -> Vec<String> {
 }
 
 pub fn agent_list_children(s: &Session, envs: &[(&str, &str)], extra: &[&str]) -> Value {
-    let mut args = vec!["agent", "ls", "--children"];
+    let mut args = vec!["child", "list"];
     args.extend_from_slice(extra);
     torcho_json_env(s, envs, &args)
 }

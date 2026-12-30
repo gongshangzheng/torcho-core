@@ -86,7 +86,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         return Err(RpcError::new(
             crate::orchestration::admission::KIND_STARTUP,
             format!("the startup reconcile of run records has not run, so {mode_label}{detail}"),
-            "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+            "run `torcho doctor` to inspect startup errors, then `torcho recover barrier clear --reason <reason>`",
         ));
     }
 
@@ -212,7 +212,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             return Err(RpcError::new(
                 crate::orchestration::admission::KIND_STARTUP,
                 format!("the startup reconcile of run records has not run, so {mode_label}{detail}"),
-                "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+                "run `torcho doctor` to inspect startup errors, then `torcho recover barrier clear --reason <reason>`",
             ));
         }
         let unreadable = st.orchestration.unreadable_tables();
@@ -271,7 +271,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("leaf {leaf_id} already has an active run"),
-                        format!("run `torcho ls` to inspect active runs for {change}"),
+                        format!("run `torcho run list` to inspect active runs for {change}"),
                     ));
                 }
                 (admitted.repo_id, admitted.claim, suggestion)
@@ -292,7 +292,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("direct task {task_id} already has an active run"),
-                        "run `torcho ls` and `torcho get` to inspect active runs",
+                        "run `torcho run list` and `torcho get` to inspect active runs",
                     ));
                 }
                 let now = now_ms();
@@ -312,14 +312,14 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("direct task {task_id} is held by admission ({}): {}", held.reason.name(), held.detail),
-                        "run `torcho ls` and `torcho get` to see the holding run, and retry when it is released",
+                        "run `torcho run list` and `torcho get` to see the holding run, and retry when it is released",
                     ));
                 }
                 let Some(admitted) = plan.direct_ready.iter().find(|a| a.key == task_key) else {
                     return Err(RpcError::new(
                         "leaf_held",
                         format!("direct task {task_id} was not admitted by the plan"),
-                        "run `torcho ls` and `torcho get` to inspect runs",
+                        "run `torcho run list` and `torcho get` to inspect runs",
                     ));
                 };
                 (admitted.repo_id.clone(), admitted.claim.clone(), suggestion)
@@ -362,7 +362,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                             steps.len(),
                             steps[index].task.leaf
                         ),
-                        "run `torcho ls` and `torcho get` to inspect active runs",
+                        "run `torcho run list` and `torcho get` to inspect active runs",
                     ));
                 }
                 if let Some((index, conflict)) =
@@ -417,7 +417,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 return Err(RpcError::new(
                     crate::orchestration::workspace::KIND_NOT_FOUND,
                     format!("workspace {ws_id} path {} does not exist on disk", ws.path),
-                    "inspect `torcho workspace ls`",
+                    "inspect `torcho workspace list`",
                 ));
             }
             let common_ws = crate::orchestration::workspace::canonical_or_self(Path::new(&ws.common_dir));
