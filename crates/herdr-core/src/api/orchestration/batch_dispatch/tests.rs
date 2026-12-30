@@ -727,3 +727,280 @@ fn cmd_and_to_write_domain_guards_block_conflicting_writers_and_allow_same_to_qu
         "precondition_unmet"
     );
 }
+
+#[test]
+fn to_item_write_scope_out_of_scope_refuses_and_in_scope_commits() {
+    let mut base_store = CoreStore::empty();
+    base_store
+        .insert_agent(AgentRow {
+            agent_uuid: "a-target".into(),
+            handle: "worker-1".into(),
+            display_name: "worker-1".into(),
+            revision: 0,
+            state: AgentState::Active,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("w1".into()),
+            node_queue: vec![],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    let make_to_prepared = |batch_id: &str,
+                            req_id: &str,
+                            task: Option<BatchTaskIdentity>,
+                            claim: Option<ClaimSnapshot>,
+                            graphs: Graphs|
+     -> PreparedBatch {
+        let has_openspec = matches!(task, Some(BatchTaskIdentity::OpenSpec { .. }));
+        let input = BatchCommitInput {
+            batch_id: batch_id.into(),
+            scope: BatchScopeKey::new("core", "store", req_id),
+            repo_id: "repo".into(),
+            changes: if has_openspec { vec!["change".into()] } else { Vec::new() },
+            defaults: BatchDefaults {
+                role: Some("executor".into()),
+                program: Some("true".into()),
+                ..Default::default()
+            },
+            items: vec![BatchCommitItem {
+                task,
+                overrides: BatchItemOverride { prompt: Some("follow up".into()), ..Default::default() },
+                claim,
+                target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+                node_uuid: None,
+                agent_uuid: None,
+                worktree_uuid: None,
+                attempt: None,
+            }],
+            source_sha256: if has_openspec {
+                BTreeMap::from([("change".into(), "abc".into())])
+            } else {
+                BTreeMap::new()
+            },
+            scope_digest: None,
+            now_ms: 1000,
+        };
+        PreparedBatch { input, graphs }
+    };
+    let sample = Ok(Sample {
+        host: None,
+        load1: 0.1,
+        load5: 0.1,
+        cpus: 8,
+        available_bytes: 16 << 30,
+        cpu_free_percent: 100,
+        live_run_terminals: Some(0),
+        sampled_ms: 1000,
+    });
+    let facts = Facts {
+        now_ms: 1000,
+        startup_reconciled: true,
+        agent_scopes: BTreeMap::from([(
+            "a-target".into(),
+            crate::orchestration::authority::WriteScope::Patterns(vec!["crates/**".into()]),
+        )]),
+        ..Default::default()
+    };
+
+    let mut snapshot = DispatchSnapshot { core: base_store.clone() };
+    let mut prepared = make_to_prepared(
+        "batch-to-claim-oos",
+        "req-to-claim-oos",
+        None,
+        Some(ClaimSnapshot {
+            scope: crate::orchestration::run::ClaimScope::Proven,
+            files: vec!["docs/a.md".into()],
+            resources: Vec::new(),
+            position: None,
+        }),
+        BTreeMap::new(),
+    );
+    let (items, transactions) =
+        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), Some("t1"), &BTreeMap::new())
+            .unwrap();
+    assert!(items.is_empty());
+    let before = snapshot.core.state().clone();
+    let context = AdmissionContext {
+        targets: &[],
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items,
+        transactions: &transactions,
+    };
+    let err = with_lock(|| admit(&mut snapshot, &prepared, &context, |_| panic!("refusal must not persist")))
+        .expect_err("out-of-scope explicit claim on to item must be refused");
+    assert_eq!(err.kind, "write_scope_out_of_scope");
+    assert!(err.message.contains("docs/a.md"), "{}", err.message);
+    assert_eq!(snapshot.core.state(), &before);
+    assert!(snapshot.core.state().batches.is_empty());
+    assert!(snapshot.core.state().agents["a-target"].node_queue.is_empty());
+
+    let mut snapshot_os = DispatchSnapshot { core: base_store.clone() };
+    let graphs = BTreeMap::from([(
+        "change".into(),
+        Ok(GraphFacts {
+            leaves: vec![Leaf {
+                id: "t1".into(),
+                position: "t1".into(),
+                title: "t1".into(),
+                state: "TODO".into(),
+                files: vec!["docs/b.md".into()],
+                entry: Entry { ready: true, blocked_by: vec![] },
+                ..Default::default()
+            }],
+            accepted: Ok(()),
+        }),
+    )]);
+    let mut prepared_os = make_to_prepared(
+        "batch-to-os-oos",
+        "req-to-os-oos",
+        Some(BatchTaskIdentity::OpenSpec { change: "change".into(), org_id: "t1".into() }),
+        None,
+        graphs,
+    );
+    let (items_os, transactions_os) = stage_entities(
+        &mut snapshot_os,
+        &mut prepared_os,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some("t1"),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert!(items_os.is_empty());
+    let before_os = snapshot_os.core.state().clone();
+    let context_os = AdmissionContext {
+        targets: &[],
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items_os,
+        transactions: &transactions_os,
+    };
+    let err_os = with_lock(|| admit(&mut snapshot_os, &prepared_os, &context_os, |_| panic!("refusal must not persist")))
+        .expect_err("out-of-scope OpenSpec claim on to item must be refused");
+    assert_eq!(err_os.kind, "write_scope_out_of_scope");
+    assert!(err_os.message.contains("docs/b.md"), "{}", err_os.message);
+    assert_eq!(snapshot_os.core.state(), &before_os);
+    assert!(snapshot_os.core.state().batches.is_empty());
+    assert!(snapshot_os.core.state().agents["a-target"].node_queue.is_empty());
+
+    let mut snapshot_ok = DispatchSnapshot { core: base_store };
+    let mut prepared_ok = make_to_prepared(
+        "batch-to-claim-ok",
+        "req-to-claim-ok",
+        None,
+        Some(ClaimSnapshot {
+            scope: crate::orchestration::run::ClaimScope::Proven,
+            files: vec!["crates/a.rs".into()],
+            resources: Vec::new(),
+            position: None,
+        }),
+        BTreeMap::new(),
+    );
+    let (items_ok, transactions_ok) = stage_entities(
+        &mut snapshot_ok,
+        &mut prepared_ok,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some("t1"),
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let context_ok = AdmissionContext {
+        targets: &[],
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items_ok,
+        transactions: &transactions_ok,
+    };
+    let outcome = with_lock(|| admit(&mut snapshot_ok, &prepared_ok, &context_ok, |_| Ok(()))).unwrap();
+    assert!(matches!(outcome, CommitOutcome::Committed(_)));
+    assert_eq!(snapshot_ok.core.state().agents["a-target"].node_queue.len(), 1);
+}
+
+#[test]
+fn queued_parent_terminal_reads_latest_non_blank_parent_from_staged_runs() {
+    let mut base_store = CoreStore::empty();
+    base_store
+        .insert_agent(AgentRow {
+            agent_uuid: "a-target".into(),
+            handle: "worker-1".into(),
+            display_name: "worker-1".into(),
+            revision: 0,
+            state: AgentState::Idle,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("w1".into()),
+            node_queue: vec![],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    let make_prepared = |batch_id: &str, req_id: &str| PreparedBatch {
+        input: BatchCommitInput {
+            batch_id: batch_id.into(),
+            scope: BatchScopeKey::new("core", "store", req_id),
+            repo_id: "repo".into(),
+            changes: Vec::new(),
+            defaults: BatchDefaults {
+                role: Some("executor".into()),
+                program: Some("true".into()),
+                ..Default::default()
+            },
+            items: vec![BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride { prompt: Some("queued step".into()), ..Default::default() },
+                claim: None,
+                target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+                node_uuid: None,
+                agent_uuid: None,
+                worktree_uuid: None,
+                attempt: None,
+            }],
+            source_sha256: BTreeMap::new(),
+            scope_digest: None,
+            now_ms: 1000,
+        },
+        graphs: BTreeMap::new(),
+    };
+
+    let mut snapshot = DispatchSnapshot { core: base_store.clone() };
+    let mut prepared = make_prepared("batch-parent", "req-parent");
+    stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), Some("t1"), &BTreeMap::new())
+        .unwrap();
+    let node_uuid = prepared.input.items[0].node_uuid.as_deref().unwrap().to_string();
+    assert_eq!(queued_parent_terminal(snapshot.core.runs(), &node_uuid).as_deref(), Some("t1"));
+
+    let mut newer = snapshot.core.runs().values().find(|run| run.node_uuid == node_uuid).unwrap().clone();
+    newer.run_id = "run-attempt-2".into();
+    newer.attempt = 2;
+    newer.parent_terminal = Some("t2".into());
+    snapshot.core.state_mut().runs.insert(newer.run_id.clone(), newer);
+    assert_eq!(queued_parent_terminal(snapshot.core.runs(), &node_uuid).as_deref(), Some("t2"));
+
+    snapshot.core.state_mut().runs.get_mut("run-attempt-2").unwrap().parent_terminal = Some("   ".into());
+    assert_eq!(queued_parent_terminal(snapshot.core.runs(), &node_uuid), None);
+    assert_eq!(queued_parent_terminal(snapshot.core.runs(), "missing"), None);
+
+    let mut snapshot_none = DispatchSnapshot { core: base_store };
+    let mut prepared_none = make_prepared("batch-parent-none", "req-parent-none");
+    stage_entities(&mut snapshot_none, &mut prepared_none, &BTreeMap::new(), &BTreeMap::new(), None, &BTreeMap::new())
+        .unwrap();
+    let node_none = prepared_none.input.items[0].node_uuid.as_deref().unwrap();
+    assert_eq!(queued_parent_terminal(snapshot_none.core.runs(), node_none), None);
+}

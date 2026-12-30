@@ -1,10 +1,14 @@
 use super::*;
 
-pub(super) fn batch_item_claim(item: &admission::BatchItem, graphs: &Graphs) -> Option<ClaimSnapshot> {
-    if let Some(claim) = &item.claim {
+pub(super) fn claim_for_item(
+    claim: Option<&ClaimSnapshot>,
+    task_key: Option<&TaskKey>,
+    graphs: &Graphs,
+) -> Option<ClaimSnapshot> {
+    if let Some(claim) = claim {
         return Some(claim.clone());
     }
-    let TaskKey::OpenSpec(change, leaf_id) = &item.key else { return None };
+    let TaskKey::OpenSpec(change, leaf_id) = task_key? else { return None };
     let leaf = graphs.get(change)?.as_ref().ok()?.leaves.iter().find(|leaf| leaf.id == *leaf_id)?;
     Some(ClaimSnapshot::from_graph(&graph::Claim::of(leaf)))
 }

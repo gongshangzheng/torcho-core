@@ -261,19 +261,36 @@ pub(super) fn admit(
     if let Ok(sample) = context.sample {
         admission::fresh(sample, context.facts.now_ms)?;
     }
-    for item in context.items {
-        let Some(scope) = context.facts.agent_scopes.get(&item.agent_uuid) else { continue };
+    let check_scope = |agent_uuid: &str, claim: Option<ClaimSnapshot>| -> Result<(), RpcError> {
+        let Some(scope) = context.facts.agent_scopes.get(agent_uuid) else { return Ok(()) };
         if matches!(scope, crate::orchestration::authority::WriteScope::Empty) {
-            continue;
+            return Ok(());
         }
-        let Some(claim) = batch_item_claim(item, &prepared.graphs) else { continue };
-        if let Err(violation) = crate::orchestration::dispatch_scope::write_scope_covers(scope, &claim) {
-            return Err(RpcError::new(
+        let Some(claim) = claim else { return Ok(()) };
+        crate::orchestration::dispatch_scope::write_scope_covers(scope, &claim).map_err(|violation| {
+            RpcError::new(
                 violation.kind(),
                 violation.to_string(),
                 "widen the agent write scope or pick a task inside it",
-            ));
+            )
+        })
+    };
+    for item in context.items {
+        check_scope(&item.agent_uuid, claim_for_item(item.claim.as_ref(), Some(&item.key), &prepared.graphs))?;
+    }
+    for (binding, normalized_item) in prepared.input.items.iter().zip(normalized.items.iter()) {
+        if !matches!(normalized_item.target, batch::BatchExecutionTarget::To { .. }) {
+            continue;
         }
+        let Some(agent_uuid) = binding.agent_uuid.as_deref() else { continue };
+        let task_key = normalized_item.task.as_ref().map(|task| match task {
+            BatchTaskIdentity::OpenSpec { change, org_id } => TaskKey::OpenSpec(change.clone(), org_id.clone()),
+            BatchTaskIdentity::Direct { task_key } => TaskKey::Direct(task_key.clone()),
+        });
+        check_scope(
+            agent_uuid,
+            claim_for_item(normalized_item.claim.as_ref(), task_key.as_ref(), &prepared.graphs),
+        )?;
     }
     if !context.items.is_empty() {
         let plan = admission::plan_batch(
@@ -629,6 +646,17 @@ pub(crate) async fn promote_queued_node(
     }
 }
 
+fn queued_parent_terminal(
+    runs: &BTreeMap<String, crate::orchestration::run::Run>,
+    node_uuid: &str,
+) -> Option<String> {
+    runs.values()
+        .filter(|run| run.node_uuid == node_uuid)
+        .max_by_key(|run| run.attempt)
+        .and_then(|run| run.parent_terminal.clone())
+        .filter(|parent| !parent.trim().is_empty())
+}
+
 async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid: &str) -> Result<(), RpcError> {
     let (
         node_uuid,
@@ -640,6 +668,7 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         common_dir,
         active_verifier,
         assigned_verifier,
+        parent_terminal,
     ) = {
         let st = call.lock();
         let agent = st
@@ -699,6 +728,7 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         let active_verifier = node_assignments
             .iter()
             .any(|assignment| assignment.is_active() && assignment.verifier_agent_uuid == agent_uuid);
+        let parent_terminal = queued_parent_terminal(st.orchestration.core.runs(), &head.node_uuid);
         (
             head.node_uuid,
             item,
@@ -709,6 +739,7 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
             common_dir,
             active_verifier,
             assigned_verifier,
+            parent_terminal,
         )
     };
     let work_role = WorkRole::parse(&item.effective.role)?;
@@ -760,8 +791,8 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         on: None,
         env,
         labels,
-        parent: None,
-        no_parent: true,
+        parent: parent_terminal.clone(),
+        no_parent: parent_terminal.is_none(),
         no_notify: false,
         outlive_parent: true,
         rm: false,
@@ -769,7 +800,7 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         wait: false,
         bg: true,
         timeout: None,
-        caller: None,
+        caller: parent_terminal,
     };
     let role = if active_verifier {
         let change = match &item.task {
