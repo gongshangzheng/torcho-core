@@ -4,7 +4,10 @@
 //! Host-local absolute paths and `coordinator.token` are excluded from both
 //! digest calculation and peer sync payloads.
 
-use crate::orchestration::authority::{PermissionTier, is_global_deny_action, permission_denied_error};
+use crate::orchestration::authority::{
+    PermissionTier, PolicyEffect, PolicyFile, PolicyLayer, PolicyRule, PolicySelector, is_global_deny_action,
+    permission_denied_error,
+};
 use crate::orchestration::provisioning::config::{REPO_CONFIG_REL_PATH, parse_repo_config};
 use crate::orchestration::role_config::templates::RoleTemplateJson;
 use crate::rpc::RpcError;
@@ -15,14 +18,23 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const CONFIG_FILE_NAME: &str = "config.toml";
+pub const POLICY_RULES_FILE_NAME: &str = "policy.yaml";
 pub const KIND_INVALID_CONFIG: &str = "invalid_config";
 pub const KIND_CONFIG_DRIFT: &str = "config_drift";
 pub const SLOT_USER_ROLES_JSON: &str = "user_roles_json";
 pub const SLOT_REPO_ROLES_JSON: &str = "repo_roles_json";
 pub const SLOT_REPO_PROVISIONING_TOML: &str = "repo_provisioning_toml";
+pub const SLOT_USER_POLICY_YAML: &str = "user_policy_yaml";
+pub const SLOT_REPO_POLICY_YAML: &str = "repo_policy_yaml";
 pub const SYNC_HINT: &str = "run `torcho config sync` to align roles.json and provisioning.toml across peers";
 
-const ALLOWED_SLOTS: &[&str] = &[SLOT_USER_ROLES_JSON, SLOT_REPO_ROLES_JSON, SLOT_REPO_PROVISIONING_TOML];
+const ALLOWED_SLOTS: &[&str] = &[
+    SLOT_USER_ROLES_JSON,
+    SLOT_REPO_ROLES_JSON,
+    SLOT_REPO_PROVISIONING_TOML,
+    SLOT_USER_POLICY_YAML,
+    SLOT_REPO_POLICY_YAML,
+];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,6 +104,20 @@ pub fn repo_roles_path(checkout: &Path) -> PathBuf {
 
 pub fn repo_provisioning_path(checkout: &Path) -> PathBuf {
     checkout.join(REPO_CONFIG_REL_PATH)
+}
+
+pub fn user_policy_path(config_dir: &Path) -> PathBuf {
+    config_dir.join(POLICY_RULES_FILE_NAME)
+}
+
+pub fn repo_policy_path(checkout: &Path) -> PathBuf {
+    checkout.join(".torcho").join("config").join(POLICY_RULES_FILE_NAME)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadedPolicyRules {
+    pub global: Vec<PolicyRule>,
+    pub project: Vec<PolicyRule>,
 }
 
 pub fn validate_peer_name(name: &str) -> Result<(), RpcError> {
@@ -203,6 +229,409 @@ fn normalize_provisioning_toml(text: &str, label: &str) -> Result<(String, Strin
     Ok((sha256_hex(&canonical), normalized_text))
 }
 
+fn policy_cfg_err(label: &str, message: impl Into<String>) -> RpcError {
+    RpcError::new(
+        KIND_INVALID_CONFIG,
+        format!("{label}: {}", message.into()),
+        "use valid policy.yaml with rules: [{name, when: {command_prefix: [...]}, effect, reason}]",
+    )
+}
+
+struct YamlLine<'a> {
+    no: usize,
+    indent: usize,
+    text: &'a str,
+}
+
+fn strip_inline_yaml_comment(line: &str) -> &str {
+    let (mut in_single, mut in_double, mut escaped, mut prev_ws) = (false, false, false, false);
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            prev_ws = false;
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            prev_ws = false;
+        } else if ch == '"' {
+            in_double = true;
+            prev_ws = false;
+        } else if ch == '\'' {
+            in_single = true;
+            prev_ws = false;
+        } else if ch == '#' && prev_ws {
+            return line[..idx].trim_end();
+        } else {
+            prev_ws = ch.is_ascii_whitespace();
+        }
+    }
+    line.trim_end()
+}
+
+fn preprocess_yaml_lines<'a>(text: &'a str, label: &str) -> Result<Vec<YamlLine<'a>>, RpcError> {
+    let mut lines = Vec::new();
+    for (idx, raw) in text.lines().enumerate() {
+        let no = idx + 1;
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let indent = raw.bytes().take_while(|b| *b == b' ').count();
+        if raw.as_bytes().get(indent) == Some(&b'\t') {
+            return Err(policy_cfg_err(label, format!("line {no}: use spaces, not tabs, for indentation")));
+        }
+        let content = &raw[indent..];
+        if content.is_empty() || content.starts_with('#') {
+            continue;
+        }
+        let stripped = strip_inline_yaml_comment(content);
+        if !stripped.is_empty() {
+            lines.push(YamlLine { no, indent, text: stripped });
+        }
+    }
+    Ok(lines)
+}
+
+fn split_yaml_key_value<'a>(text: &'a str, label: &str, line_no: usize) -> Result<(&'a str, &'a str), RpcError> {
+    let bytes = text.as_bytes();
+    for (idx, b) in bytes.iter().enumerate() {
+        if *b == b':' && bytes.get(idx + 1).is_none_or(u8::is_ascii_whitespace) {
+            let key = text[..idx].trim();
+            if key.is_empty() {
+                return Err(policy_cfg_err(label, format!("line {line_no}: empty mapping key")));
+            }
+            return Ok((key, text[idx + 1..].trim()));
+        }
+    }
+    Err(policy_cfg_err(label, format!("line {line_no}: expected 'key: value' mapping entry")))
+}
+
+fn take_double_quoted<'a>(rest: &'a str, label: &str, line_no: usize) -> Result<(String, &'a str), RpcError> {
+    let mut chars = rest.char_indices();
+    let mut out = String::new();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '"' {
+            return Ok((out, &rest[idx + 1..]));
+        }
+        if ch == '\\' {
+            match chars.next().map(|(_, esc)| esc) {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                _ => return Err(policy_cfg_err(label, format!("line {line_no}: unsupported escape sequence"))),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Err(policy_cfg_err(label, format!("line {line_no}: unterminated double-quoted string")))
+}
+
+fn take_single_quoted<'a>(rest: &'a str, label: &str, line_no: usize) -> Result<(String, &'a str), RpcError> {
+    let mut chars = rest.char_indices().peekable();
+    let mut out = String::new();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\'' {
+            if chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                let _ = chars.next();
+                out.push('\'');
+            } else {
+                return Ok((out, &rest[idx + 1..]));
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    Err(policy_cfg_err(label, format!("line {line_no}: unterminated single-quoted string")))
+}
+
+fn parse_yaml_scalar(raw: &str, label: &str, line_no: usize) -> Result<String, RpcError> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err(policy_cfg_err(label, format!("line {line_no}: expected scalar value")));
+    }
+    if let Some(rest) = s.strip_prefix('"') {
+        let (val, tail) = take_double_quoted(rest, label, line_no)?;
+        if !tail.trim().is_empty() {
+            return Err(policy_cfg_err(label, format!("line {line_no}: unexpected text after quoted scalar")));
+        }
+        return Ok(val);
+    }
+    if let Some(rest) = s.strip_prefix('\'') {
+        let (val, tail) = take_single_quoted(rest, label, line_no)?;
+        if !tail.trim().is_empty() {
+            return Err(policy_cfg_err(label, format!("line {line_no}: unexpected text after quoted scalar")));
+        }
+        return Ok(val);
+    }
+    if matches!(s.chars().next(), Some('[' | ']' | '{' | '}' | ',' | '|' | '>')) {
+        return Err(policy_cfg_err(label, format!("line {line_no}: unsupported YAML scalar syntax {s:?}")));
+    }
+    Ok(s.to_string())
+}
+
+fn parse_yaml_flow_list(raw: &str, label: &str, line_no: usize) -> Result<Vec<String>, RpcError> {
+    let Some(after_open) = raw.trim().strip_prefix('[') else {
+        return Err(policy_cfg_err(label, format!("line {line_no}: expected flow list [...]")));
+    };
+    let mut rest = after_open.trim_start();
+    if let Some(after_close) = rest.strip_prefix(']') {
+        if !after_close.trim().is_empty() {
+            return Err(policy_cfg_err(label, format!("line {line_no}: unexpected text after ']'")));
+        }
+        return Ok(Vec::new());
+    }
+    let mut items = Vec::new();
+    loop {
+        let (item, tail) = if let Some(q) = rest.strip_prefix('"') {
+            take_double_quoted(q, label, line_no)?
+        } else if let Some(q) = rest.strip_prefix('\'') {
+            take_single_quoted(q, label, line_no)?
+        } else {
+            let Some(end) = rest.find([',', ']']) else {
+                return Err(policy_cfg_err(label, format!("line {line_no}: unterminated flow list")));
+            };
+            let val = rest[..end].trim();
+            if val.is_empty() || val.contains(['[', '{', '}']) {
+                return Err(policy_cfg_err(label, format!("line {line_no}: invalid flow list entry")));
+            }
+            (val.to_string(), &rest[end..])
+        };
+        items.push(item);
+        let tail = tail.trim_start();
+        if let Some(next) = tail.strip_prefix(',') {
+            rest = next.trim_start();
+            if rest.is_empty() || rest.starts_with(']') {
+                return Err(policy_cfg_err(label, format!("line {line_no}: trailing comma in flow list")));
+            }
+        } else if let Some(after_close) = tail.strip_prefix(']') {
+            if !after_close.trim().is_empty() {
+                return Err(policy_cfg_err(label, format!("line {line_no}: unexpected text after ']'")));
+            }
+            return Ok(items);
+        } else {
+            return Err(policy_cfg_err(label, format!("line {line_no}: expected ',' or ']' in flow list")));
+        }
+    }
+}
+
+fn parse_yaml_when(
+    lines: &[YamlLine<'_>],
+    idx: &mut usize,
+    when_indent: usize,
+    label: &str,
+) -> Result<PolicySelector, RpcError> {
+    if *idx >= lines.len() || lines[*idx].indent <= when_indent {
+        return Err(policy_cfg_err(label, "when selector must contain command_prefix"));
+    }
+    let key_indent = lines[*idx].indent;
+    let mut command_prefix: Option<Vec<String>> = None;
+    while *idx < lines.len() && lines[*idx].indent == key_indent {
+        let line = &lines[*idx];
+        *idx += 1;
+        let (key, val) = split_yaml_key_value(line.text, label, line.no)?;
+        match key {
+            "command_prefix" => {
+                if command_prefix.is_some() {
+                    return Err(policy_cfg_err(label, format!("line {}: duplicate command_prefix", line.no)));
+                }
+                if !val.is_empty() {
+                    command_prefix = Some(parse_yaml_flow_list(val, label, line.no)?);
+                } else {
+                    let mut items = Vec::new();
+                    while *idx < lines.len() && lines[*idx].indent >= line.indent {
+                        let item_line = &lines[*idx];
+                        let Some(after_dash) =
+                            item_line.text.strip_prefix('-').filter(|r| r.is_empty() || r.starts_with(' '))
+                        else {
+                            break;
+                        };
+                        items.push(parse_yaml_scalar(after_dash, label, item_line.no)?);
+                        *idx += 1;
+                    }
+                    command_prefix = Some(items);
+                }
+            }
+            other => {
+                return Err(policy_cfg_err(label, format!("line {}: unsupported selector {other:?}", line.no)));
+            }
+        }
+    }
+    if *idx < lines.len() && lines[*idx].indent > key_indent {
+        return Err(policy_cfg_err(label, format!("line {}: unexpected indentation in when", lines[*idx].no)));
+    }
+    let command_prefix =
+        command_prefix.ok_or_else(|| policy_cfg_err(label, "when selector missing required command_prefix"))?;
+    Ok(PolicySelector { command_prefix })
+}
+
+fn parse_yaml_effect(raw: &str, label: &str, line_no: usize) -> Result<PolicyEffect, RpcError> {
+    match parse_yaml_scalar(raw, label, line_no)?.as_str() {
+        "escalate_parent" => Ok(PolicyEffect::EscalateParent),
+        "ask_human" => Ok(PolicyEffect::AskHuman),
+        "deny" => Ok(PolicyEffect::Deny),
+        other => Err(policy_cfg_err(
+            label,
+            format!("line {line_no}: invalid effect {other:?} (expected escalate_parent, ask_human, or deny)"),
+        )),
+    }
+}
+
+fn parse_yaml_rule(lines: &[YamlLine<'_>], idx: &mut usize, label: &str) -> Result<PolicyRule, RpcError> {
+    let dash_line = &lines[*idx];
+    let after_dash = dash_line
+        .text
+        .strip_prefix('-')
+        .filter(|r| r.is_empty() || r.starts_with(' '))
+        .ok_or_else(|| policy_cfg_err(label, format!("line {}: expected rule list item '-'", dash_line.no)))?;
+    *idx += 1;
+    let (field_indent, mut pending) = if after_dash.trim().is_empty() {
+        if *idx >= lines.len() || lines[*idx].indent <= dash_line.indent {
+            return Err(policy_cfg_err(label, format!("line {}: empty rule entry", dash_line.no)));
+        }
+        (lines[*idx].indent, None)
+    } else {
+        let spaces = after_dash.len() - after_dash.trim_start_matches(' ').len();
+        (dash_line.indent + 1 + spaces, Some((dash_line.no, &after_dash[spaces..])))
+    };
+    let (mut name, mut when, mut effect, mut reason) = (None, None, None, None);
+    loop {
+        let (line_no, text) = if let Some(first) = pending.take() {
+            first
+        } else if *idx < lines.len() && lines[*idx].indent == field_indent {
+            let line = &lines[*idx];
+            *idx += 1;
+            if line.text == "-" || line.text.starts_with("- ") {
+                return Err(policy_cfg_err(label, format!("line {}: unexpected sequence item", line.no)));
+            }
+            (line.no, line.text)
+        } else {
+            break;
+        };
+        let (key, val) = split_yaml_key_value(text, label, line_no)?;
+        match key {
+            "name" => {
+                if name.replace(parse_yaml_scalar(val, label, line_no)?).is_some() {
+                    return Err(policy_cfg_err(label, format!("line {line_no}: duplicate field 'name'")));
+                }
+            }
+            "reason" => {
+                if reason.replace(parse_yaml_scalar(val, label, line_no)?).is_some() {
+                    return Err(policy_cfg_err(label, format!("line {line_no}: duplicate field 'reason'")));
+                }
+            }
+            "effect" => {
+                if effect.replace(parse_yaml_effect(val, label, line_no)?).is_some() {
+                    return Err(policy_cfg_err(label, format!("line {line_no}: duplicate field 'effect'")));
+                }
+            }
+            "when" => {
+                if !val.is_empty() {
+                    return Err(policy_cfg_err(label, format!("line {line_no}: 'when' must be a nested mapping")));
+                }
+                if when.replace(parse_yaml_when(lines, idx, field_indent, label)?).is_some() {
+                    return Err(policy_cfg_err(label, format!("line {line_no}: duplicate field 'when'")));
+                }
+            }
+            other => return Err(policy_cfg_err(label, format!("line {line_no}: unknown rule field {other:?}"))),
+        }
+    }
+    if *idx < lines.len() && lines[*idx].indent > field_indent {
+        return Err(policy_cfg_err(label, format!("line {}: unexpected indentation in rule", lines[*idx].no)));
+    }
+    Ok(PolicyRule {
+        name: name.ok_or_else(|| policy_cfg_err(label, format!("line {}: rule missing 'name'", dash_line.no)))?,
+        when: when.ok_or_else(|| policy_cfg_err(label, format!("line {}: rule missing 'when'", dash_line.no)))?,
+        effect: effect
+            .ok_or_else(|| policy_cfg_err(label, format!("line {}: rule missing 'effect'", dash_line.no)))?,
+        reason: reason
+            .ok_or_else(|| policy_cfg_err(label, format!("line {}: rule missing 'reason'", dash_line.no)))?,
+    })
+}
+
+/// Parses a declarative policy YAML file (or JSON equivalent) with strict
+/// unknown-field and duplicate-key rejection, failing closed with `invalid_config`.
+pub fn parse_policy_yaml(text: &str, label: &str, layer: PolicyLayer) -> Result<PolicyFile, RpcError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(PolicyFile { rules: Vec::new() });
+    }
+    if trimmed.starts_with('{') {
+        let file: PolicyFile = serde_json::from_str(text)
+            .map_err(|error| policy_cfg_err(label, format!("invalid policy JSON/YAML schema: {error}")))?;
+        file.validate(layer).map_err(|error| policy_cfg_err(label, error.message))?;
+        return Ok(file);
+    }
+    let lines = preprocess_yaml_lines(text, label)?;
+    if lines.is_empty() {
+        return Ok(PolicyFile { rules: Vec::new() });
+    }
+    let header = &lines[0];
+    let (key, val) = split_yaml_key_value(header.text, label, header.no)?;
+    if key != "rules" {
+        return Err(policy_cfg_err(label, format!("line {}: unknown top-level key {key:?}", header.no)));
+    }
+    let mut idx = 1;
+    let mut rules = Vec::new();
+    if !val.is_empty() {
+        let inline = parse_yaml_flow_list(val, label, header.no)?;
+        if !inline.is_empty() {
+            return Err(policy_cfg_err(label, format!("line {}: rules must be a sequence of rule objects", header.no)));
+        }
+        if idx < lines.len() {
+            return Err(policy_cfg_err(label, format!("line {}: unexpected content after rules: []", lines[idx].no)));
+        }
+    } else {
+        while idx < lines.len() {
+            if lines[idx].indent < header.indent {
+                return Err(policy_cfg_err(label, format!("line {}: unexpected indentation", lines[idx].no)));
+            }
+            if !lines[idx].text.starts_with('-') {
+                return Err(policy_cfg_err(
+                    label,
+                    format!("line {}: expected rule list item or EOF", lines[idx].no),
+                ));
+            }
+            rules.push(parse_yaml_rule(&lines, &mut idx, label)?);
+        }
+    }
+    let file = PolicyFile { rules };
+    file.validate(layer).map_err(|error| policy_cfg_err(label, error.message))?;
+    Ok(file)
+}
+
+fn normalize_policy_yaml(text: &str, label: &str, layer: PolicyLayer) -> Result<(String, String), RpcError> {
+    let parsed = parse_policy_yaml(text, label, layer)?;
+    let canonical = serde_json::to_vec(&parsed).expect("PolicyFile serializes");
+    let normalized_text = if text.ends_with('\n') { text.to_string() } else { format!("{text}\n") };
+    Ok((sha256_hex(&canonical), normalized_text))
+}
+
+pub fn load_policy_layer(path: &Path, layer: PolicyLayer) -> Result<Vec<PolicyRule>, RpcError> {
+    let Some(text) = read_optional_file(path)? else {
+        return Ok(Vec::new());
+    };
+    Ok(parse_policy_yaml(&text, &path.display().to_string(), layer)?.rules)
+}
+
+pub fn load_policy_rules(config_dir: Option<&Path>, checkout: Option<&Path>) -> Result<LoadedPolicyRules, RpcError> {
+    let global = match config_dir {
+        Some(dir) => load_policy_layer(&user_policy_path(dir), PolicyLayer::Global)?,
+        None => Vec::new(),
+    };
+    let project = match checkout {
+        Some(root) => load_policy_layer(&repo_policy_path(root), PolicyLayer::Project)?,
+        None => Vec::new(),
+    };
+    Ok(LoadedPolicyRules { global, project })
+}
+
 fn read_optional_file(path: &Path) -> Result<Option<String>, RpcError> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -239,6 +668,13 @@ pub fn collect_policy_bundle(config_dir: Option<&Path>, checkout: Option<&Path>)
             slot_digests.insert(SLOT_USER_ROLES_JSON.to_string(), digest);
             slots.insert(SLOT_USER_ROLES_JSON.to_string(), content);
         }
+        let policy_path = user_policy_path(dir);
+        if let Some(text) = read_optional_file(&policy_path)? {
+            let (digest, content) =
+                normalize_policy_yaml(&text, &policy_path.display().to_string(), PolicyLayer::Global)?;
+            slot_digests.insert(SLOT_USER_POLICY_YAML.to_string(), digest);
+            slots.insert(SLOT_USER_POLICY_YAML.to_string(), content);
+        }
     }
 
     if let Some(root) = checkout {
@@ -253,6 +689,13 @@ pub fn collect_policy_bundle(config_dir: Option<&Path>, checkout: Option<&Path>)
             let (digest, content) = normalize_provisioning_toml(&text, &prov_path.display().to_string())?;
             slot_digests.insert(SLOT_REPO_PROVISIONING_TOML.to_string(), digest);
             slots.insert(SLOT_REPO_PROVISIONING_TOML.to_string(), content);
+        }
+        let policy_path = repo_policy_path(root);
+        if let Some(text) = read_optional_file(&policy_path)? {
+            let (digest, content) =
+                normalize_policy_yaml(&text, &policy_path.display().to_string(), PolicyLayer::Project)?;
+            slot_digests.insert(SLOT_REPO_POLICY_YAML.to_string(), digest);
+            slots.insert(SLOT_REPO_POLICY_YAML.to_string(), content);
         }
     }
 
@@ -277,7 +720,7 @@ impl PolicyBundle {
                     "only logical roles.json and provisioning.toml slots may be synced; coordinator.token and absolute paths are forbidden",
                 ));
             }
-            if !allow_repo_slots && slot != SLOT_USER_ROLES_JSON {
+            if !allow_repo_slots && slot != SLOT_USER_ROLES_JSON && slot != SLOT_USER_POLICY_YAML {
                 return Err(RpcError::new(
                     KIND_INVALID_CONFIG,
                     format!("repo slot {slot:?} requires --checkout on the receiver"),
@@ -287,6 +730,8 @@ impl PolicyBundle {
             let (digest, normalized) = match slot.as_str() {
                 SLOT_USER_ROLES_JSON | SLOT_REPO_ROLES_JSON => normalize_roles_json(content, slot)?,
                 SLOT_REPO_PROVISIONING_TOML => normalize_provisioning_toml(content, slot)?,
+                SLOT_USER_POLICY_YAML => normalize_policy_yaml(content, slot, PolicyLayer::Global)?,
+                SLOT_REPO_POLICY_YAML => normalize_policy_yaml(content, slot, PolicyLayer::Project)?,
                 _ => unreachable!("checked ALLOWED_SLOTS above"),
             };
             slot_digests.insert(slot.clone(), digest);
@@ -466,6 +911,143 @@ mod tests {
         let mut tampered = bundle;
         tampered.digest = "deadbeef".into();
         assert!(tampered.validate(true).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn policy_yaml_loads_valid_rules_and_fails_closed_on_invalid_input() {
+        let dir = temp_dir("policy-valid");
+        let cfg = dir.join("cfg");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(repo.join(".torcho/config")).unwrap();
+
+        let absent = load_policy_rules(Some(&cfg), Some(&repo)).unwrap();
+        assert!(absent.global.is_empty());
+        assert!(absent.project.is_empty());
+
+        std::fs::write(
+            user_policy_path(&cfg),
+            r#"# global policy
+rules:
+  - name: pr-owner
+    when:
+      command_prefix: ["gh pr create", "gh pr merge"] # inline comment
+    effect: ask_human
+    reason: "confirm PR action"
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            repo_policy_path(&repo),
+            concat!(
+                "rules:\n",
+                "  - name: pr-owner\n",
+                "    when:\n",
+                "      command_prefix:\n",
+                "        - gh pr create\n",
+                "    effect: escalate_parent\n",
+                "    reason: 'project tries to weaken'\n",
+            ),
+        )
+        .unwrap();
+
+        let loaded = load_policy_rules(Some(&cfg), Some(&repo)).unwrap();
+        assert_eq!(loaded.global.len(), 1);
+        assert_eq!(loaded.global[0].effect, PolicyEffect::AskHuman);
+        assert_eq!(loaded.global[0].when.command_prefix, vec!["gh pr create", "gh pr merge"]);
+        assert_eq!(loaded.project.len(), 1);
+        assert_eq!(loaded.project[0].effect, PolicyEffect::EscalateParent);
+
+        let matched = crate::orchestration::authority::evaluate_policy_rules(
+            &loaded.global,
+            &loaded.project,
+            &crate::orchestration::authority::CommandInput::ShellLine("gh pr create --draft"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(matched.layer, PolicyLayer::Global);
+        assert_eq!(matched.effect, PolicyEffect::AskHuman);
+        assert_eq!(matched.reason, "confirm PR action");
+
+        for bad in [
+            "unknown: []\n",
+            "rules:\n  - name: r\n    when:\n      action: file.write\n    effect: deny\n    reason: x\n",
+            "rules:\n  - name: r\n    when:\n      command_prefix: [\"gh\"]\n    effect: allow\n    reason: x\n",
+            "rules:\n  - name: r\n    when:\n      command_prefix: []\n    effect: deny\n    reason: x\n",
+            concat!(
+                "rules:\n",
+                "  - name: r\n",
+                "    extra: true\n",
+                "    when:\n",
+                "      command_prefix: [\"gh\"]\n",
+                "    effect: deny\n",
+                "    reason: x\n",
+            ),
+            "rules:\n\t- name: r\n",
+            "rules:\n  - name: \"unterminated\n",
+            "rules:\n  - name: r\n    when:\n      command_prefix: [\"gh\",]\n    effect: deny\n    reason: x\n",
+            concat!(
+                "rules:\n",
+                "  - name: r\n",
+                "    name: dup\n",
+                "    when:\n",
+                "      command_prefix: [\"gh\"]\n",
+                "    effect: deny\n",
+                "    reason: x\n",
+            ),
+        ] {
+            let err = parse_policy_yaml(bad, "bad.yaml", PolicyLayer::Project).unwrap_err();
+            assert_eq!(err.kind, KIND_INVALID_CONFIG, "expected invalid_config for {bad:?}");
+            assert!(err.message.contains("bad.yaml"), "{}", err.message);
+        }
+
+        std::fs::write(repo_policy_path(&repo), "rules:\n  - name: broken\n").unwrap();
+        let err = load_policy_rules(Some(&cfg), Some(&repo)).unwrap_err();
+        assert_eq!(err.kind, KIND_INVALID_CONFIG);
+        assert!(err.message.contains("policy.yaml"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn policy_yaml_participates_in_bundle_digest_and_rejects_repo_slot_without_checkout() {
+        let dir = temp_dir("policy-bundle");
+        let cfg = dir.join("cfg");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(repo.join(".torcho/config")).unwrap();
+        std::fs::write(
+            user_policy_path(&cfg),
+            concat!(
+                "rules:\n",
+                "  - name: g\n",
+                "    when:\n",
+                "      command_prefix: [\"gh pr create\"]\n",
+                "    effect: ask_human\n",
+                "    reason: \"owner\"\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            repo_policy_path(&repo),
+            concat!(
+                "rules:\n",
+                "  - name: p\n",
+                "    when:\n",
+                "      command_prefix: [\"gh pr merge\"]\n",
+                "    effect: deny\n",
+                "    reason: \"blocked\"\n",
+            ),
+        )
+        .unwrap();
+
+        let bundle = collect_policy_bundle(Some(&cfg), Some(&repo)).unwrap();
+        assert!(bundle.slot_digests.contains_key(SLOT_USER_POLICY_YAML));
+        assert!(bundle.slot_digests.contains_key(SLOT_REPO_POLICY_YAML));
+        assert!(bundle.validate(true).is_ok());
+        assert!(bundle.validate(false).is_err());
+
         let _ = std::fs::remove_dir_all(dir);
     }
 }
