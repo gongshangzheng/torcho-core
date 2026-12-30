@@ -8,9 +8,7 @@
 mod common;
 
 use common::Session;
-use common::orchestration::{
-    COORDINATOR, attach_tspec_bin, scratch_repo_with_tspec, session, session_stopped, start,
-};
+use common::orchestration::{COORDINATOR, attach_tspec_bin, scratch_repo_with_tspec, session, session_stopped, start};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -37,6 +35,39 @@ fn delegate_params(repo: &Path, program: Value) -> Value {
         "coordinator_token": COORDINATOR,
         "program": program,
     })
+}
+
+fn core_state(s: &Session) -> Value {
+    let bytes =
+        std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state.json");
+    serde_json::from_slice(&bytes).expect("core-state json")
+}
+
+fn git_head(repo: &Path) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-C", &repo.display().to_string(), "rev-parse", "HEAD"])
+        .output()
+        .expect("git rev-parse runs");
+    assert!(output.status.success(), "git rev-parse HEAD failed");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn seed_source_agent(s: &Session, state: &str, session: Option<Value>) {
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    let mut core_doc: Value = serde_json::from_slice(&std::fs::read(dir.join("core-state.json")).unwrap()).unwrap();
+    let mut agent = json!({
+        "agent_uuid": "source-agent",
+        "handle": "source-1",
+        "display_name": "source",
+        "revision": 0,
+        "state": state,
+        "window_mode": "visible",
+    });
+    if let Some(session) = session {
+        agent["session"] = session;
+    }
+    core_doc["agents"]["source-agent"] = agent;
+    std::fs::write(dir.join("core-state.json"), serde_json::to_vec_pretty(&core_doc).unwrap()).unwrap();
 }
 
 fn scratch_repo_with_two_leaves_sharing_a_prefix(root: &Path) -> std::path::PathBuf {
@@ -267,6 +298,114 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     let killed = conn.call(4, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
     assert!(killed.get("result").is_some(), "kill reply: {killed}");
     drop(conn);
+}
+
+#[test]
+fn delegate_fork_launches_from_source_head_with_fork_args_and_copied_session() {
+    let mut s = session_stopped();
+    assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node must be available on PATH");
+    let repo = scratch_repo_with_tspec(&s.root);
+    let fork_bin = s.root.join("fork-bin");
+    std::fs::create_dir_all(&fork_bin).unwrap();
+    let args_file = s.root.join("fork-args");
+    let script = fork_bin.join("claude");
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nsleep 30\n", args_file.display()))
+        .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    if let Some((_, value)) = s.env.iter_mut().rev().find(|(key, _)| key.as_str() == "PATH") {
+        *value = format!("{}:{value}", fork_bin.display());
+    }
+    start(&s);
+    s.json(&["server", "stop"]);
+    let session = json!({
+        "agent": "claude",
+        "native_session_id": "sess-1",
+        "provider": "anthropic",
+        "model": "claude-opus-4-1",
+        "account_home": "/home/pi",
+    });
+    seed_source_agent(&s, "active", Some(session.clone()));
+    start(&s);
+    let source_head = git_head(&repo);
+    let mut conn = long_conn(&s);
+    let mut params = delegate_params(&repo, json!(["claude"]));
+    params["fork"] = json!("source-agent");
+    let reply = common::orchestration::delegate_call(&mut conn, 1, params);
+    let result = reply.get("result").unwrap_or_else(|| panic!("fork delegate reply: {reply}"));
+    assert_eq!(result["run"]["state"], "active", "{result}");
+    let workspace_id = result["workspace_id"].as_str().expect("workspace id").to_string();
+
+    let listed = conn.call(2, "workspace.list", json!({}));
+    let workspace = listed["result"]["workspaces"]
+        .as_array()
+        .expect("workspaces")
+        .iter()
+        .find(|workspace| workspace["workspace_id"] == workspace_id)
+        .unwrap_or_else(|| panic!("delegate workspace {workspace_id} is listed: {listed}"));
+    let path = Path::new(workspace["path"].as_str().expect("workspace path"));
+    assert_ne!(path, repo.as_path(), "a fork delegate gets its own worktree");
+    assert_eq!(git_head(path), source_head, "the new worktree starts from the source HEAD");
+
+    common::wait_until("forked terminal records its arguments", || args_file.exists());
+    let args: Vec<String> = std::fs::read_to_string(&args_file).unwrap().lines().map(str::to_string).collect();
+    assert_eq!(args, vec!["--resume", "sess-1", "--fork-session"], "fork arguments reach the adapter");
+
+    let state = core_state(&s);
+    let child = state["agents"]
+        .as_object()
+        .expect("agents")
+        .values()
+        .find(|agent| agent["parent_agent_uuid"] == "source-agent")
+        .unwrap_or_else(|| panic!("forked agent carries the source parent: {state}"));
+    assert_eq!(child["session"], session, "forked agent copies the source session");
+    assert_eq!(state["agents"]["source-agent"]["state"], "active", "the source agent is untouched");
+
+    let run_id = result["run"]["run_id"].as_str().expect("run id").to_string();
+    let killed = conn.call(3, "run.kill", json!({"run_id": run_id, "attempt": 1, "coordinator_token": COORDINATOR}));
+    assert!(killed.get("result").is_some(), "kill forked run: {killed}");
+    drop(conn);
+}
+
+#[test]
+fn delegate_fork_refuses_sources_without_a_session_or_live_state() {
+    for (state, session) in [
+        (
+            "ready",
+            Some(json!({
+                "agent": "claude",
+                "native_session_id": "sess-1",
+                "provider": "anthropic",
+                "model": "claude-opus-4-1",
+                "account_home": "/home/pi",
+            })),
+        ),
+        ("active", None),
+        ("retired", None),
+    ] {
+        let mut s = session_stopped();
+        assert!(attach_tspec_bin(&mut s).is_some(), "tspec and working node must be available on PATH");
+        let repo = scratch_repo_with_tspec(&s.root);
+        start(&s);
+        s.json(&["server", "stop"]);
+        seed_source_agent(&s, state, session);
+        start(&s);
+        let mut conn = long_conn(&s);
+        let mut params = delegate_params(&repo, json!(["sh", "-c", "sleep 30"]));
+        params["fork"] = json!("source-agent");
+        let reply = common::orchestration::delegate_call(&mut conn, 1, params);
+        let err = reply.get("error").unwrap_or_else(|| panic!("{state}: fork should be refused: {reply}"));
+        assert_eq!(err["data"]["kind"], "fork_unsupported", "{state}: {err}");
+        let listed = conn.call(2, "run.list", json!({}));
+        assert!(listed["result"]["runs"].as_array().is_some_and(|runs| runs.is_empty()), "{state}: {listed}");
+        let workspaces = conn.call(3, "workspace.list", json!({}));
+        assert!(
+            workspaces["result"]["workspaces"].as_array().is_some_and(|workspaces| workspaces.is_empty()),
+            "{state}: refusal creates no worktree: {workspaces}"
+        );
+        let state_doc = core_state(&s);
+        assert!(state_doc["agents"]["source-agent"].is_object(), "{state}: source remains: {state_doc}");
+        drop(conn);
+    }
 }
 
 #[test]

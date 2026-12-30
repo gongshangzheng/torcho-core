@@ -512,7 +512,13 @@ fn handoff_finish_creates_successor_node_and_handed_off_to_edge_and_enforces_ret
         actual_revision: None,
         result: None,
     };
-    let spec = HandoffTargetSpec { agent: "claude".into(), model: None, provider: None, account_home: None, args: vec![] };
+    let spec = HandoffTargetSpec {
+        agent: "claude".into(),
+        model: Some("claude-sonnet-4".into()),
+        provider: Some("anthropic".into()),
+        account_home: Some("/tmp/acct".into()),
+        args: vec![],
+    };
     store
         .tx_handoff_request_with_target(
             record,

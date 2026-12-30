@@ -116,7 +116,7 @@ mod run_delegate;
 mod sandbox;
 mod validation;
 
-pub(in crate::api) use fork::{derive_fork_grant, persist_fork_grant, resolve_fork};
+pub(in crate::api) use fork::{derive_fork_grant, persist_fork_grant, prepare_fork_launch, resolve_fork};
 use mode::resolve_delegate_mode;
 pub(in crate::api) use run_delegate::run_delegate;
 pub(in crate::api) use sandbox::prepare_verifier_sandbox_plan;

@@ -30,7 +30,7 @@ fn parses_pending_snapshot_and_absent_pending() {
     assert_eq!(pending.options[1].slug, "postgres_pool");
 
     for stdout in [
-        r#"{ "changeName": "demo", "next": "Run tspec instructions apply" }"#,
+        r#"{ "changeName": "demo", "next": "Run tspec instruction apply" }"#,
         r#"{ "changeName": "demo", "pendingDecision": null }"#,
     ] {
         let snapshot = parse_status_output("fallback", &ok_run("tspec status", stdout)).expect("parses");
