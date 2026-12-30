@@ -197,6 +197,18 @@ Audited 3a7edde9 on origin/master@d0673179. conversation 10/10 covers Codex sess
 :RECORDED_AT: 2026-12-28T18:07:18.492Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): conversation/codex.rs read-only app-server protocol adapter with capability and itemsRevision checks, incomplete/commentary/phase-unknown/contextCompaction rejection, and the fake_codex stdio protocol fixture tests in conversation/tests.rs and orchestration_conversation.rs are compiled and passing.
+**** [PARTIAL] 2026-12-30T05:52:50.867Z 2d992576 audit: fake_codex adapter checks present; real Codex sample and capability check missing
+:PROPERTIES:
+:ID: 51fd1b89-8f09-4294-8327-6b70add5aea4
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 3061d511a8fdfb787e79f2eee8404099a4bd120bf8b2df4fd8265f6718a1f7fc
+:RECORDED_AT: 2026-12-30T05:52:50.867Z
+:STAGE: independent
+:RECORDER: verifier-conv-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Audited HEAD 2d992576 (docs-only, no Cargo run). Zero diff in crates/herdr-core/src/orchestration/conversation/, src/api/orchestration/conversation.rs, tests/orchestration_conversation.rs, and tests/fixtures/fake_codex.py since 1462102e (where 024de55f recorded orchestration_conversation 8/8 and --lib 1052/1052, though 5bcf18f6 itself had no independent PASS at 1462102e). Genuine gaps remain: (1) tests use the 67-line Python stdio fixture fake_codex.py, not a real Codex app-server v2 session and compaction sample; (2) initialize_verified in codex.rs:351-363 validates only codexHome and does not inspect returned server capabilities upfront (relies lazily on -32601 per method); (3) orchestration_conversation.rs lacks a cross-turn Codex conversation.show context test and a non-coordinator run conversation.show authorization test (baseline_codex has only turn-1). Kept VERIFY.
 ** TODO 将普通 dispatch 与恢复接入 Codex app-server 线程绑定
 :PROPERTIES:
 :ID: 6c17f0dc-2c04-4c46-8b5c-3c8c2a0fa444
@@ -232,6 +244,18 @@ Audited 3a7edde9 on origin/master@d0673179. The code-only tasks note records app
 :RECORDED_AT: 2026-12-28T18:07:18.620Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): bind_thread_with_program identity checks and mismatched/empty-model rejection plus codex_subagent_search_and_show_fail_closed_on_protocol_gaps pass. TUI --remote association, retarget thread/resume restore, and fork-path copy remain without recorded acceptance tests.
+**** [PARTIAL] 2026-12-30T05:53:23.737Z 2d992576 audit: ordinary run_delegate wired; batch, restore, TUI attach, and E2E gaps remain
+:PROPERTIES:
+:ID: 53e640d6-cc2b-471b-b1c6-587f34170abe
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 53541693f5b1af19ba58b7d3111af3e1ce339dacfc986c7201cedfdb89e76713
+:RECORDED_AT: 2026-12-30T05:53:23.737Z
+:STAGE: independent
+:RECORDER: verifier-conv-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Audited HEAD 2d992576 (docs-only, no Cargo run). Present: delegate/run_delegate.rs:1091-1114 and 1270-1272 wire codex::bind_dispatch_argv for non-fork/non-sandbox ordinary dispatch, and orchestration_conversation.rs covers no-session/child unresolved records. Genuine gaps remain: (1) batch_dispatch/stage.rs:413,694 and handles.rs:63 still write session: None; (2) thread_resume is called only inside codex.rs:821 and no caller invokes bind_thread with resume=Some(...) (retarget.rs has no Codex restore binding); (3) remote_wrapper_script checks only [ -S socket ] and does not verify Codex TUI thread attachment before persisting AgentRow.session; (4) fork and sandbox_plan paths skip bind_dispatch_argv, and bind_dispatch_argv passes provider: None; (5) no isolated core run_delegate E2E test exercises Codex dispatch binding. Blocked on VERIFY dependency 5bcf18f6. Kept TODO.
 * DOING Wave 2: 索引、过滤分页、权限与完整读取
 :PROPERTIES:
 :ID: 7e29c9d4-4e9e-4d5e-9b0c-5f8f4c1e6a55
@@ -264,6 +288,18 @@ NOTE (code-only 2026-12-29): 新增 ~orchestration/conversation/index.rs~：只�
 :RECORDED_AT: 2026-12-28T10:41:10.000Z
 :END:
 Audited 3a7edde9 and the task note on origin/master@d0673179. The implementation queries authoritative swarm.json or Codex thread sources directly. No derived index, deletion/rebuild/corruption path, or index-related test exists in the landed commits, so the index criteria remain unimplemented.
+**** [PARTIAL] 2026-12-30T05:53:24.648Z 2d992576 audit: record-1 obsolete; index.rs landed in f131ea43 with Codex and schema/E2E gaps
+:PROPERTIES:
+:ID: fca8b566-12d6-4c09-bf7f-3716f51b3545
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: ed89d05e87e475b64ca0db13dd60721246b9c2e3ee0deb25c920823444bce870
+:RECORDED_AT: 2026-12-30T05:53:24.648Z
+:STAGE: independent
+:RECORDER: verifier-conv-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Audited HEAD 2d992576 (docs-only, no Cargo run). The 2026-12-28 record-1 claim that no derived index exists is obsolete: f131ea43 added crates/herdr-core/src/orchestration/conversation/index.rs (156 lines) and index/tests.rs (68 lines, 3 unit tests), wired from group_search in api/orchestration/conversation.rs:298-304. Genuine gaps remain: (1) codex_search never calls index.rs and IndexEntry lacks Codex Thread.id/capabilities/historyMode/itemsRevision/role fields; (2) index/tests.rs lacks an old-schema (e.g. schema=0) test and an isolated-core conversation.search test proving index deletion leaves swarm.json unchanged and produces identical visible results/order; (3) group_search keys the index file only by sha256(scope:target) while writing caller-filtered visible messages and discards ensure() output, and ensure() silently drops rebuild errors via .ok(). Blocked on VERIFY dependency 5bcf18f6. Kept TODO.
 ** DONE 接入现有读取权限并实现无权目标不泄露
 :PROPERTIES:
 :ID: 9bf3e7a4-768c-44cc-a7db-7f34f1f8d777
@@ -417,6 +453,18 @@ Audited 3a7edde9 on origin/master@d0673179. conversation 10/10 provides unit-lev
 :RECORDED_AT: 2026-12-28T18:07:19.008Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): orchestration_conversation.rs exercises real appended group messages and the stdio fake_codex fixture, asserting agy/Claude/Pi/OpenCode return unsupported and missing/legacy/incomplete Codex records fail closed. A real Codex app-server session and compaction fixture remain unrecorded.
+**** [PARTIAL] 2026-12-30T05:53:25.903Z 2d992576 audit: record-1 obsolete; group/matrix/fake_codex exist, real Codex sample missing
+:PROPERTIES:
+:ID: be4af597-cfb3-48e5-81dd-b12d255470ad
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 935efca59b48ebc22fe4365272568474fc4d2ad05889b89a6cc0e5f6a89ff100
+:RECORDED_AT: 2026-12-30T05:53:25.903Z
+:STAGE: independent
+:RECORDER: verifier-conv-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Audited HEAD 2d992576 (docs-only, no Cargo run). The 2026-12-28 record-1 claim that no group sample or provider matrix exists is obsolete: orchestration_conversation.rs covers real group appended messages with swarm.json byte-equality, agy/claude/pi/opencode/acp returning unsupported, and fake_codex fault cases; conversation/tests.rs covers compaction before/after and missing-original fail-closed via fake_codex.py. Genuine gaps remain: (1) no real Codex 0.179.0 app-server v2 session or real compaction event fixture recording protocol version, Thread.id, turn/item IDs, historyMode, and itemsRevision; (2) compaction before/after is tested only in conversation/tests.rs (read_thread_messages), not via orchestration.conversation.search/show RPC; (3) orchestration_conversation.rs lacks an inProgress turn hit by thread/searchOccurrences and a malformed/truncated app-server JSON fixture. Blocked on VERIFY dependency 5bcf18f6. Kept TODO.
 ** TODO 验证压缩、写入并行与索引重建的一致性
 :PROPERTIES:
 :ID: d4f8c3a2-5b1a-4d9c-b2f3-8f7a0e6b3bbb
@@ -442,6 +490,18 @@ NOTE (code-only 2026-12-29): ~tests/orchestration_conversation.rs~ 新增 ~conve
 :RECORDED_AT: 2026-12-28T10:41:14.000Z
 :END:
 Audited 3a7edde9 and the supplied 183/183 suite. No concurrent append or compaction test, cross-restart pagination test, between-page authorization revocation test, or index rebuild test exists. The derived index itself is also unimplemented, so this leaf's consistency criteria remain open.
+**** [PARTIAL] 2026-12-30T05:53:28.374Z 2d992576 audit: record-1 obsolete; restart/watermark/revision exist, concurrency and E2E index gaps remain
+:PROPERTIES:
+:ID: 99f1248d-bd9d-477f-a4a2-02be92aef93b
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 2d0902717b1d793efefbad7fa24f41b01cc16e179c1d4accb72eedf11cf1581f
+:RECORDED_AT: 2026-12-30T05:53:28.374Z
+:STAGE: independent
+:RECORDER: verifier-conv-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Audited HEAD 2d992576 (docs-only, no Cargo run). The 2026-12-28 record-1 claim that none of restart/revocation/index exists is obsolete: orchestration_conversation.rs covers cross-restart cursor continuation, other-identity rejection, sequential append stale_cursor, watermark change stale_cursor, member removal not_found, and Codex itemsRevision faults; conversation/tests.rs and index/tests.rs cover unit-level compaction and index delete/rebuild. Genuine gaps remain: (1) conversation_cursor_survives_restart_and_concurrent_appends_keep_one_snapshot is sequential, not truly concurrent append vs search; (2) no concurrent Codex write/compaction vs search test; (3) no between-page GroupRow.board_id binding-change cursor-invalidation test; (4) no between-page PermissionGrant expiration/narrowing test (historical_read_grant in conversation.rs is currently a bare bool RPC param); (5) no E2E orchestration.conversation.search test for index delete/corrupt/rebuild; (6) no stale derived Codex index test verifying missing original post-compaction fails closed instead of returning stale index data. Blocked on 5bcf18f6 and 8a61d5e2. Kept TODO.
 ** DONE 完成精简输出、帮助和隔离端到端契约
 :PROPERTIES:
 :ID: e5a9d4b3-6c2b-4ead-c304-9a8b1f7c4ccc
@@ -496,14 +556,14 @@ Re-inspected origin/master@b6f59881 with evidence commit 89d1952a. orchestration
 :RECORDER: batch-verify-89d1952a
 :END:
 Accepted by batch-verify-89d1952a after independent verification.
-* DOING Wave 4: strict 校验与主人审阅
+* DONE Wave 4: strict 校验与主人审阅
 :PROPERTIES:
 :ID: f6bad5c4-7d3c-4fbe-d415-ab9c2a8d5ddd
 :HANDLE: wave-4-strict
 :END:
 本阶段只做规划文档审阅，不实现运行时代码。
 
-** VERIFY 对 Proposal、Design、Spec 与 Tasks 做 strict 校验
+** DONE 对 Proposal、Design、Spec 与 Tasks 做 strict 校验
 :PROPERTIES:
 :ID: f7cbe6d5-8e4d-40cf-e526-bcad3b9e6eee
 :FILES: .torcho/tspec/changes/torcho-conversation-search
@@ -533,3 +593,25 @@ Ran ~tspec change validate --all --strict --no-cache~ from .torcho on origin/mas
 :RECORDED_AT: 2026-12-28T18:07:19.283Z
 :END:
 Verified on origin/master@89d1952a: ~tspec change validate --all --strict --no-cache~ passes 66/66 including torcho-conversation-search; artifacts proposal, specs, design, and tasks are present.
+**** [PASS] 2026-12-30T05:53:01.540Z 2d992576 independent PASS: strict validation, artifacts, and clean worktree verified
+:PROPERTIES:
+:ID: 46599269-e81b-4c4b-9ea0-4a0c26b744ee
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 16549a71773409573b3e372f24beed69322d077ac32f038877e3ed64329a82c9
+:RECORDED_AT: 2026-12-30T05:53:01.540Z
+:STAGE: independent
+:RECORDER: verifier-conv-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Audited HEAD 2d992576. ~tspec change validate torcho-conversation-search --strict --no-cache --json~ passed (valid=true, passed=1, failed=0, issues=[]); note that the --full option cited in the task description is obsolete and removed from current tspec CLI (unknown option --full). ~tspec change show torcho-conversation-search --artifacts --json~ lists proposal, specs (orchestration/conversation-search), design, and tasks as created (fsm optional/ready). Worktree git status was clean at 2d992576 and this audit modifies only .torcho/tspec/changes/torcho-conversation-search/tasks.org.
+**** [PASS] 2026-12-30T05:53:11.952Z Accepted by verifier-conv-2d992576
+:PROPERTIES:
+:ID: 556b5d4b-d2d1-4870-a0c2-260dfc5ef656
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 16549a71773409573b3e372f24beed69322d077ac32f038877e3ed64329a82c9
+:RECORDED_AT: 2026-12-30T05:53:11.952Z
+:RECORDER: verifier-conv-2d992576
+:END:
+Accepted by verifier-conv-2d992576 after independent verification.
