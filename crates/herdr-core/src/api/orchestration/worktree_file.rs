@@ -399,7 +399,7 @@ mod tests {
     use crate::orchestration::core_store::{CoreStore, TaskWriteClaim, WorktreeRecord};
     use crate::orchestration::sandbox::EnforcementState;
     use crate::orchestration::session_root::KIND_PROTECTED_CHECKOUT;
-    use crate::orchestration::write_scope::{KIND_WRITE_CONFLICT, ScopeEntry};
+    use crate::orchestration::write_scope::{KIND_INVALID_SCOPE, KIND_WRITE_CONFLICT, ScopeEntry};
     use crate::paths::Paths;
     use crate::runtime::Core;
     use std::collections::BTreeSet;
@@ -1008,7 +1008,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(escape_err.kind, KIND_FORCE_UNAUTHORIZED);
+        assert_eq!(escape_err.kind, KIND_INVALID_SCOPE);
         assert_eq!(std::fs::read_to_string(root.join("outside.txt")).unwrap(), "outside");
 
         drop(core);
