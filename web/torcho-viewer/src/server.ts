@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { DEFAULT_PLANNING_DIR, SnapshotReadError, isChangeId, loadSnapshot, type Snapshot } from './snapshotSource.ts';
 import { checkOverlay, type Overlay } from './overlay.ts';
 
-export const API_PREFIX = '/api/graph/v1';
+export const API_PREFIX = '/api/viewer/v1';
 const LOOPBACK_HOST = '127.0.0.1';
 const LOOPBACK_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 const WATCH_DEBOUNCE_MS = 75;
@@ -45,7 +46,7 @@ export function matchRoute(method: string, pathname: string): Route | { kind: 'm
   if (pathname === `${API_PREFIX}/changes`) return { kind: 'changes' };
   // Anything under /api/ is either a known endpoint or a 404; it never falls through to the static dist.
   if (pathname.startsWith('/api/')) {
-    const match = /^\/api\/graph\/v1\/changes\/([A-Za-z0-9][A-Za-z0-9._-]*)\/(snapshot|overlay|events)$/.exec(pathname);
+    const match = /^\/api\/viewer\/v1\/changes\/([A-Za-z0-9][A-Za-z0-9._-]*)\/(snapshot|overlay|events)$/.exec(pathname);
     return match ? { kind: match[2] as 'snapshot' | 'overlay' | 'events', changeId: match[1]! } : { kind: 'not_found' };
   }
   return { kind: 'static' };
@@ -251,14 +252,14 @@ function sendError(response: ServerResponse, status: number, message: string, he
   sendJson(response, status, { error: { message } }, headers);
 }
 
-/** CLI entry: `node src/server.ts --cwd <repo> --change <id> [--dist <dir>] [--overlay <file>] [--port <n>]`. */
+/** CLI entry: `torcho-viewer --cwd <repo> --change <id> [--dist <dir>] [--overlay <file>] [--port <n>]`. */
 export async function main(argv: string[], stdout: (line: string) => void = console.log): Promise<Host> {
   const { values } = parseArgs({
     args: argv,
     options: { cwd: { type: 'string' }, change: { type: 'string', multiple: true }, dist: { type: 'string' }, overlay: { type: 'string' }, port: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
     strict: true,
   });
-  const usage = 'usage: task-graph-host --cwd <repo> --change <id> [--change <id>...] [--dist <dir>] [--overlay <file>] [--port <n>]';
+  const usage = 'usage: torcho-viewer --cwd <repo> --change <id> [--change <id>...] [--dist <dir>] [--overlay <file>] [--port <n>]';
   if (values.help || !values.cwd || !values.change?.length) {
     stdout(usage);
     throw new SnapshotReadError(2, values.help ? '' : '--cwd and --change are required');
@@ -266,7 +267,7 @@ export async function main(argv: string[], stdout: (line: string) => void = cons
   const port = values.port === undefined ? undefined : Number(values.port);
   if (port !== undefined && !Number.isInteger(port)) throw new SnapshotReadError(400, `invalid --port: ${values.port}`);
   const host = await startHost({ cwd: values.cwd, changeIds: values.change, distDir: values.dist, overlayFile: values.overlay, port });
-  stdout(`task-graph-host listening on ${host.url}`);
+  stdout(`torcho-viewer listening on ${host.url}`);
   return host;
 }
 

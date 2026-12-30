@@ -1,6 +1,6 @@
-# task-graph-host
+# torcho-viewer
 
-Read-only host bridge for the task graph. It is a consumer of two things it does not own:
+Read-only host for the torcho viewer. It is a consumer of two things it does not own:
 
 - the **snapshot**, produced only by `torcho-spec`'s `./org-task-graph` export (`loadProjectedOrgTaskGraph` in readonly mode, replacing the retired `tspec task graph --change <id> --json` CLI), and
 - the **viewer**, the prebuilt `dist/` of the optional `spec-viz` subpackage in the `torcho-spec` repository.
@@ -14,10 +14,10 @@ All endpoints are GET/HEAD only and bind to `127.0.0.1`. CORS is granted to loop
 | Route | Returns |
 |---|---|
 | `GET /healthz` | `{ ok, changes, dist, overlay }` |
-| `GET /api/graph/v1/changes` | the served change ids |
-| `GET /api/graph/v1/changes/<id>/snapshot` | the snapshot (ETag = revision) |
-| `GET /api/graph/v1/changes/<id>/overlay` | the overlay (404 when none is configured, 409 when it does not match the snapshot) |
-| `GET /api/graph/v1/changes/<id>/events` | SSE: one `snapshot` event on connect, a new one after each refresh |
+| `GET /api/viewer/v1/changes` | the served change ids |
+| `GET /api/viewer/v1/changes/<id>/snapshot` | the snapshot (ETag = revision) |
+| `GET /api/viewer/v1/changes/<id>/overlay` | the overlay (404 when none is configured, 409 when it does not match the snapshot) |
+| `GET /api/viewer/v1/changes/<id>/events` | SSE: one `snapshot` event on connect, a new one after each refresh |
 | `GET /<file>` | the prebuilt `dist/` (`index.html` at `/`); anything under `/api/` that is not a route above is 404 |
 
 ## Snapshot
@@ -53,14 +53,14 @@ Then point the host at `spec-viz/packages/spec-viz/dist`. Do not track `torcho-s
 ## Run
 
 ```sh
-node web/task-graph-host/src/server.ts --cwd <repo> --change <id> [--dist <dir>] [--overlay <file>] [--port <n>]
+pnpm --dir web/torcho-viewer start -- --cwd <repo> --change <id> [--dist <dir>] [--overlay <file>] [--port <n>]
 ```
 
-Without `--dist` only the API is served; without `--overlay` the overlay endpoint returns 404 and the snapshot renders standalone.
+An installed package exposes the same entry as `torcho-viewer`. Without `--dist` only the API is served; without `--overlay` the overlay endpoint returns 404 and the snapshot renders standalone.
 
 ## No compatibility
 
-`web/live-task-graph` is removed. There is no subtree, re-export, alias or forwarding path. Consumers use the pinned tag or the prebuilt `dist/` and the snapshot JSON contract.
+No former host name, route prefix or entry point is served. There is no subtree, re-export, alias or forwarding path. Consumers use the pinned tag or the prebuilt `dist/` and the snapshot JSON contract.
 
 ## Development
 
