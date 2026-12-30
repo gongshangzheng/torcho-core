@@ -1,4 +1,5 @@
 use crate::api::Ctx;
+use crate::api::terminal_io::MAX_READ_BATCH_BYTES;
 use crate::api::types::{GraphListParams, RunView};
 use crate::orchestration::batch::{BatchItemState, BatchScopeKey, BatchStatus, BatchTable, BatchTaskIdentity};
 use crate::orchestration::core_sm::AgentRow;
@@ -367,7 +368,6 @@ pub fn workspace_preflight_batch(
 }
 
 pub const MAX_READ_BATCH_ITEMS: usize = 64;
-pub const MAX_READ_BATCH_BYTES: usize = 1024 * 1024;
 pub const READ_BATCH_OPERATION: &str = "run.read_batch";
 
 #[derive(Clone, Debug)]

@@ -755,7 +755,7 @@ pub fn record_acceptance(record: &mut Run, commit: &str, outcomes: &[AcceptanceO
 /// other. Child 2's `verification_blocker` is the authority; this wrapper
 /// names the answer for the capture side.
 pub fn acceptance_verdict(
-    observed: &verdict::TerminalObservation,
+    observed: &crate::runtime::TerminalObservation,
     outcomes: &[AcceptanceOutcome],
 ) -> Result<(), String> {
     match verdict::verification_blocker(observed, outcomes) {

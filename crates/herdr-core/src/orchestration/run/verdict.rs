@@ -5,46 +5,10 @@
 
 use crate::orchestration::run::{LastExit, Report, ReportStatus, Run};
 use crate::rpc::RpcError;
-use crate::terminals::Terminal;
+use crate::runtime::TerminalObservation;
 use serde::{Deserialize, Serialize};
 
-/// The terminal facts a run decision reads, gathered from one terminal record.
-/// The record is copied out under the state lock by the caller; these are the
-/// fields the run side may look at, and no others enter a decision.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TerminalObservation {
-    pub address: String,
-    /// State is live and a pid stands and no loss is recorded.
-    pub live_with_pid: bool,
-    pub program_lost: bool,
-    pub pid: Option<u32>,
-    /// program_started_ms is set, a pid stands, and the program is not lost.
-    pub program_started: bool,
-    pub exit_code: Option<i32>,
-    pub signal: Option<i32>,
-    pub reason: Option<String>,
-    /// The holder proved the program ended: not live, with a code or a signal.
-    pub exit_proven: bool,
-}
-
 impl TerminalObservation {
-    pub fn from_terminal(terminal: &Terminal) -> TerminalObservation {
-        let lost = terminal.program_lost();
-        let live = terminal.is_live();
-        let finished = !live;
-        TerminalObservation {
-            address: terminal.address.clone(),
-            live_with_pid: live && terminal.pid.is_some() && !lost,
-            program_lost: lost,
-            pid: terminal.pid,
-            program_started: terminal.program_started_ms.is_some() && terminal.pid.is_some() && !lost,
-            exit_code: terminal.exit_code,
-            signal: terminal.signal,
-            reason: terminal.reason.clone(),
-            exit_proven: finished && (terminal.exit_code.is_some() || terminal.signal.is_some()),
-        }
-    }
-
     /// The observed exit as it belongs on the record, when one was proven.
     pub fn proven_exit(&self, now_ms: u64) -> Option<LastExit> {
         self.exit_proven.then(|| LastExit {

@@ -2,8 +2,9 @@
 //! proof, workspace settlement, and report disposition. Manual `reap`/`close`
 //! actions are retired; `core_sm` auto-completes verified nodes.
 
-use crate::orchestration::run::verdict::{AcceptanceOutcome, TerminalObservation, acceptance_passed, report_disposed};
+use crate::orchestration::run::verdict::{AcceptanceOutcome, acceptance_passed, report_disposed};
 use crate::orchestration::run::{ReclaimPolicy, Run};
+use crate::runtime::TerminalObservation;
 use crate::terminals::Terminal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

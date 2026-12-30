@@ -6,11 +6,11 @@ use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo, ResumeSt
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::run::parking::park_cause;
 use crate::orchestration::run::transition::Observed;
-use crate::orchestration::run::verdict::TerminalObservation;
 use crate::orchestration::run::{Outcome, ParkCause, Run, Survival, make_handover};
 use crate::orchestration::types::{RecoveryOwner, WaitOwner, WaitReason};
 use crate::orchestration::workspace;
 use crate::rpc::RpcError;
+use crate::runtime::TerminalObservation;
 use crate::terminals::Terminal;
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -51,6 +51,15 @@ Docs/spec-only alignment on branch gongshangzheng/docs-specs-only at HEAD d7934d
 :RECORDED_AT: 2026-12-29T09:55:00.000Z
 :END:
 Code-only audit (no Cargo run) at HEAD ~c4265f38~: the stale remote ~hc exec --on~ / ~hc file --on~ recommendation in ~crates/herdr-core/src/skill/boundaries.org:26~ was already replaced with ~torcho file read/write --worktree~ in ~c4265f38~. Remaining mentions in ~supervision.md~ and ~skills/torcho/SKILL.md~ were left unchanged because they are either required by ~tests/skill.rs~ (~supervision.md:14~ and ~skills/torcho/SKILL.md:8~ cross-reference ~hc --skill~ per ~tests/skill.rs:66,131-132,160~) or factual compatibility text (~supervision.md:94~ notes the ~hc~ transport has no ~agent~ command while directing callers to ~torcho agent ls~). ~lifecycle-and-rounds.md:58-60~ (~<hc>~ note tag) and ~swarm.md:14~ (terminal address format) are protocol/format facts and were left untouched. Pending maintainer agreement before changing the tested ~hc --skill~ split contract, plus serial Cargo verification (~cargo test -p herdr-core --test skill --test cli_docs~).
+*** [PARTIAL] 2026-12-30T07:17:51.000Z Documented hc/torcho abstraction layering in docs/design-principles.org (base 05bda295)
+:PROPERTIES:
+:ID: 1997be2c-6ba2-4c16-be71-6d0f5db34a2e
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 430f0adcc0341715658b830c798e198699398a04b5e0a28f788fa0b4599c115a
+:RECORDED_AT: 2026-12-30T07:17:51.000Z
+:END:
+Docs-only update based on HEAD ~05bda295~ (no Rust edits, no Cargo run). Added ~hc~ vs ~torcho~ abstraction layering criteria, downward-move candidates with trade-offs/risks (~is_original_program~, ~MAX_READ_BATCH_BYTES~, ~TerminalObservation::from_terminal~, ~verify_confined_file_path~, ~orchestration::git~ + ~subprocess_permit~, ~git_lock_fact_async~, and ~occupancy.rs~ OS scanners), reverse-dependency leaks (~api.rs:527-555~ ~server_status~, ~notes.rs:19-27~ ~notes::Job~), internal duplicate-collapse targets, and ~hc~ thin-wrapper vs direct-reuse classification to ~docs/design-principles.org~, verified line-by-line against ~05bda295~. Factual corrections relative to haddock's ~f0d2d8f9~ audit report: disk ~.git/*.lock~ scanning is ~orchestration/workspace/preflight.rs:842~ (~git_lock_fact_async~), while ~orchestration/occupancy.rs:115~ (~git_lock_holder_blockers~) only formats ~facts.git_lock_holders~; ~AUTHORITY_FILE~ is ~authorities.json~ (~orchestration/types.rs:15~). Kept ~dpr00001~ in ~DOING~ and ~dpr00002~ in ~TODO~ because cross-Change six-class declarations, zero-bypass items (~rra00001~, ~501dbca2~), the tested ~hc --skill~ split decision, Rust layering moves, and serial Cargo acceptance (~cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1~) remain open.
 * TODO Verify guidance and authority surfaces
 :PROPERTIES:
 :ID: dpr00002-0000-4000-8000-000000000002
