@@ -269,7 +269,11 @@ fn role_switch_grant_overrides_stale_run_batch_and_label_roles() {
     assert_eq!(bare_res["role_name"], json!("BareRole"), "{bare_res}");
     assert!(bare_res["work_role"].is_null(), "{bare_res}");
     assert!(bare_res["permission"].is_null(), "{bare_res}");
-    let snap = rpc_ok(&s, "authority.snapshot", json!({"principal": {"kind": "agent", "id": ROLE_CHILD_UUID}}));
+    let snap = rpc_ok(
+        &s,
+        "authority.snapshot",
+        json!({"principal": {"kind": "agent", "id": ROLE_CHILD_UUID}, "coordinator_token": COORDINATOR}),
+    );
     assert_eq!(snap["snapshot"]["active_grant_ids"], json!(["g-role-bare"]), "{snap}");
     let rules = snap["snapshot"]["effective_rules"].as_array().unwrap();
     assert!(

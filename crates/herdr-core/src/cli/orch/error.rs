@@ -14,6 +14,7 @@ pub(super) enum DiagnosticCode {
     Unavailable,
     InvalidParams,
     NeedsTarget,
+    NeedsUpdate,
     Config,
     Blocked,
     StatusMismatch,
@@ -64,6 +65,7 @@ impl DiagnosticCode {
         Self::Unavailable,
         Self::InvalidParams,
         Self::NeedsTarget,
+        Self::NeedsUpdate,
         Self::Config,
         Self::Blocked,
         Self::StatusMismatch,
@@ -113,6 +115,7 @@ impl DiagnosticCode {
             Self::Unavailable => "unavailable",
             Self::InvalidParams => "invalid_params",
             Self::NeedsTarget => "needs_target",
+            Self::NeedsUpdate => "needs_update",
             Self::Config => "config",
             Self::Blocked => "blocked",
             Self::StatusMismatch => "status_mismatch",
@@ -163,6 +166,7 @@ impl DiagnosticCode {
             "unavailable" | "runtime_unavailable" => Self::Unavailable,
             "invalid_params" => Self::InvalidParams,
             "needs_target" => Self::NeedsTarget,
+            "needs_update" => Self::NeedsUpdate,
             "config" => Self::Config,
             "blocked" => Self::Blocked,
             "status_mismatch" => Self::StatusMismatch,
@@ -248,6 +252,7 @@ impl DiagnosticCode {
             | Self::HistoricalReadDenied
             | Self::RevisionConflict
             | Self::GroupArchived
+            | Self::NeedsUpdate
             | Self::Unresolved
             | Self::InternalError => 1,
         }

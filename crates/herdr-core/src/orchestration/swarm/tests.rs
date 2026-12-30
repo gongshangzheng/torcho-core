@@ -514,6 +514,54 @@ fn revive_plans_select_only_stopped_members_with_pending_mentions() {
 }
 
 #[test]
+fn revive_and_turn_end_nudge_exclude_coordinators() {
+    let mut table = Table::default();
+    ensure_board(&mut table, "b", 0);
+    join(&mut table, "b", "worker", Some("t1"), 1);
+    table
+        .join(
+            "b",
+            JoinInput {
+                name: "lead".into(),
+                driver: DEFAULT_DRIVER.into(),
+                state: None,
+                role: Some("coordinator".into()),
+                terminal: Some("t2".into()),
+                worktree: Some("/wt".into()),
+            },
+            2,
+        )
+        .unwrap();
+    table
+        .join(
+            "b",
+            JoinInput {
+                name: "chief".into(),
+                driver: DEFAULT_DRIVER.into(),
+                state: None,
+                role: Some("Coordinator".into()),
+                terminal: Some("t3".into()),
+                worktree: Some("/wt".into()),
+            },
+            3,
+        )
+        .unwrap();
+    join(&mut table, "b", "sender", Some("t4"), 4);
+    table.set_state("b", "worker", MemberState::Stopped, 5).unwrap();
+    table.set_state("b", "lead", MemberState::Stopped, 6).unwrap();
+    table.set_state("b", "chief", MemberState::Stopped, 7).unwrap();
+    post(&mut table, "b", "sender", "@worker @lead @chief wake up", 10);
+
+    let board = table.board("b").unwrap().unwrap();
+    assert_eq!(revive_plan(board, "lead", 100, 120_000).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    assert_eq!(revive_plan(board, "chief", 100, 120_000).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    let revives = table.revive_plans("b", 100, 120_000).unwrap();
+    assert_eq!(revives.iter().map(|plan| plan.member.as_str()).collect::<Vec<_>>(), vec!["worker"]);
+    let nudges = table.turn_end_nudge_plans("b").unwrap();
+    assert_eq!(nudges.iter().map(|plan| plan.member.as_str()).collect::<Vec<_>>(), vec!["worker"]);
+}
+
+#[test]
 fn group_requires_owner_title_and_gates_metadata_updates() {
     let mut table = Table::default();
     assert_eq!(table.create_group("g1", &board_id("g1"), "   ", "Scope", None, 1).unwrap_err().kind, "invalid_params");

@@ -249,7 +249,9 @@ fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_cla
     assert_eq!(answered["result"]["node_state"], "waiting", "{answered}");
     assert_eq!(answered["result"]["pending_hint"], json!(null), "{answered}");
 
-    let status = conn.call(13, "decision.status", json!({"node_uuid": "node-1"}));
+    let denied = conn.call(13, "decision.status", json!({"node_uuid": "node-1"}));
+    assert_eq!(denied["error"]["data"]["kind"], "role_denied", "{denied}");
+    let status = conn.call(14, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
     assert_eq!(status["result"]["cursor"], json!(null), "{status}");
     assert_eq!(status["result"]["pending_hint"], json!(null), "{status}");
 
@@ -266,7 +268,7 @@ fn core_sm_rpcs_refuse_legacy_runs_json_closed() {
     std::fs::write(dir.join("runs.json"), b"{}").unwrap();
     start(&s);
     let mut conn = long_conn(&s);
-    let reply = conn.call(1, "decision.status", json!({"node_uuid": "node-1"}));
+    let reply = conn.call(1, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "legacy_format_refused", "{reply}");
 }
 

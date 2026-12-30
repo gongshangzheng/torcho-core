@@ -103,6 +103,13 @@ pub struct NudgePlan {
     pub message: Message,
 }
 
+fn is_coordinator(member: &super::Member) -> bool {
+    member
+        .role
+        .as_deref()
+        .is_some_and(|role| role.trim().eq_ignore_ascii_case("coordinator"))
+}
+
 pub fn revive_plan(
     board: &Board,
     member: &str,
@@ -124,6 +131,13 @@ pub fn revive_plan(
         return Err(RpcError::new(
             super::KIND_INVALID_TRANSITION,
             format!("member {member:?} is not stopped"),
+            "only stopped workers with pending mentions can be revived",
+        ));
+    }
+    if is_coordinator(entry) {
+        return Err(RpcError::new(
+            super::KIND_INVALID_TRANSITION,
+            format!("member {member:?} is a coordinator and cannot be revived"),
             "only stopped workers with pending mentions can be revived",
         ));
     }
@@ -159,7 +173,7 @@ pub fn revive_plans(
     board
         .members
         .iter()
-        .filter(|member| member.state == MemberState::Stopped)
+        .filter(|member| member.state == MemberState::Stopped && !is_coordinator(member))
         .filter_map(|member| revive_plan(board, &member.name, now_ms, interval_ms).ok())
         .collect()
 }
@@ -167,7 +181,10 @@ pub fn revive_plans(
 pub fn turn_end_nudge_plans(board: &Board) -> Vec<NudgePlan> {
     let mut plans = Vec::new();
     for member in &board.members {
-        if member.state != MemberState::Stopped || board.removed_members.iter().any(|removed| removed == &member.name) {
+        if member.state != MemberState::Stopped
+            || is_coordinator(member)
+            || board.removed_members.iter().any(|removed| removed == &member.name)
+        {
             continue;
         }
         let Some(wake_seq) = unread_mentions_for(member, &board.messages).last().copied() else { continue };

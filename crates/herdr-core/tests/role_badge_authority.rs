@@ -212,7 +212,11 @@ fn role_self_requires_capability_and_reflects_live_role_switch() {
     assert!(result["self_check_command"].as_str().unwrap().contains("torcho role self --checkout"));
     assert!(result["message"].as_str().unwrap().contains("torcho role self --checkout"));
 
-    let snap = conn.call(2, "authority.snapshot", json!({"principal": {"kind": "agent", "id": agent_uuid}}));
+    let snap = conn.call(
+        2,
+        "authority.snapshot",
+        json!({"principal": {"kind": "agent", "id": agent_uuid}, "coordinator_token": COORDINATOR}),
+    );
     assert_eq!(snap["result"]["snapshot"]["active_grant_ids"], json!(["g-verifier"]));
 
     let out = s

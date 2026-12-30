@@ -208,6 +208,18 @@ impl CoreStore {
                 "re-read the worktree binding before settling",
             ));
         }
+        if let Some(worktree) = self.state.worktrees.get(&req.workspace_id)
+            && worktree.generation != req.workspace_generation
+        {
+            return Err(RpcError::new(
+                crate::orchestration::run::KIND_BINDING_MISMATCH,
+                format!(
+                    "run {} workspace {} generation mismatch: expected {}, found {}",
+                    run.run_id, req.workspace_id, req.workspace_generation, worktree.generation
+                ),
+                "re-read the worktree binding before settling",
+            ));
+        }
         if req.terminal_address.trim().is_empty()
             || req.workspace_id.trim().is_empty()
             || req.session_digest.trim().is_empty()
@@ -650,6 +662,33 @@ mod tests {
             crate::orchestration::run::KIND_TERMINAL_NOT_LIVE
         );
         assert_eq!(serde_json::to_value(terminal_store.state()).unwrap(), terminal_before);
+
+        let mut worktree_store = accepted_store();
+        worktree_store.state_mut().worktrees.insert(
+            "wt-1".into(),
+            crate::orchestration::core_store::WorktreeRecord {
+                worktree_uuid: "wt-1".into(),
+                generation: 8,
+                repo_id: "repo-1".into(),
+                path: "/var/tmp/wt-1".into(),
+                branch: "main".into(),
+                created_ms: 1000,
+                common_dir: "/var/tmp/repo/.git".into(),
+                name: "wt-1".into(),
+                machine_id: "m-1".into(),
+                protected: false,
+                remote_identity: None,
+            },
+        );
+        let worktree_before = serde_json::to_value(worktree_store.state()).unwrap();
+        assert_eq!(
+            worktree_store.tx_settle_live(request()).unwrap_err().kind,
+            crate::orchestration::run::KIND_BINDING_MISMATCH
+        );
+        assert_eq!(serde_json::to_value(worktree_store.state()).unwrap(), worktree_before);
+
+        worktree_store.state_mut().worktrees.get_mut("wt-1").unwrap().generation = 7;
+        assert!(worktree_store.tx_settle_live(request()).is_ok());
     }
 
     #[test]

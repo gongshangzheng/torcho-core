@@ -401,7 +401,20 @@ pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, Rp
             args.verbose,
         ),
         DecisionCmd::Status(args) => {
-            let r = call(paths, "decision.status", to(&DecisionStatusParams { node_uuid: args.node }))?;
+            let r = call(
+                paths,
+                "decision.status",
+                super::orch::with_caller(
+                    paths,
+                    to(&DecisionStatusParams {
+                        node_uuid: args.node,
+                        coordinator_token: None,
+                        caller: None,
+                        run_capability: None,
+                        run_generation: None,
+                    }),
+                ),
+            )?;
             Ok(render(r, args.verbose))
         }
     }

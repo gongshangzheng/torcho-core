@@ -205,6 +205,35 @@ fn three_tier_evaluation_and_agent_adjudicator() {
         }
         other => panic!("expected global redline Deny, got {other:?}"),
     }
+
+    let mut ask_only = AuthorityStore::new();
+    ask_only
+        .insert_root_grant(PermissionGrant {
+            grant_id: "g-ask-only".into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee: agent("worker-1"),
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: vec![PermissionRule::new("repo:write", "*", PermissionTier::Ask)],
+            expires_at_ms: Some(10_000),
+            budget_limit: Some(10),
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: None,
+            source: None,
+            content_digest: None,
+        })
+        .unwrap();
+    match ask_only.evaluate(&agent("worker-1"), "repo:write", "*", AuthorityDomain::ProjectAuthority, None, 1_000) {
+        GateDecision::Deny { error_kind, requestable, .. } => {
+            assert_eq!(error_kind, KIND_PERMISSION_DENIED);
+            assert!(!requestable);
+        }
+        other => panic!("expected Deny without adjudicator, got {other:?}"),
+    }
 }
 
 #[test]

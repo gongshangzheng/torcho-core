@@ -557,10 +557,18 @@ fn authority_rpc_gates_mutating_calls_and_allows_reads() {
     start(&s);
     let mut conn = s.connect();
 
-    // Read-only RPCs work without coordinator credentials.
-    let list_empty = conn.call(1, "authority.list", json!({}));
+    // Ungated reads fail closed without coordinator or authorized run credentials.
+    let list_denied = conn.call(1, "authority.list", json!({}));
+    assert_eq!(list_denied["error"]["data"]["kind"].as_str(), Some("role_denied"), "{list_denied}");
+    let snap_denied = conn.call(2, "authority.snapshot", json!({"principal": {"kind": "agent", "id": "arch-1"}}));
+    assert_eq!(snap_denied["error"]["data"]["kind"].as_str(), Some("role_denied"), "{snap_denied}");
+    let list_empty = conn.call(3, "authority.list", json!({"coordinator_token": COORDINATOR}));
     assert_eq!(list_empty["result"]["grants"], json!([]), "{list_empty}");
-    let snap_empty = conn.call(2, "authority.snapshot", json!({"principal": {"kind": "agent", "id": "arch-1"}}));
+    let snap_empty = conn.call(
+        4,
+        "authority.snapshot",
+        json!({"principal": {"kind": "agent", "id": "arch-1"}, "coordinator_token": COORDINATOR}),
+    );
     assert_eq!(snap_empty["result"]["snapshot"]["active_grant_ids"], json!([]), "{snap_empty}");
 
     let root = root_architect(Principal::Agent("arch-1".into()));
@@ -612,15 +620,23 @@ fn authority_rpc_gates_mutating_calls_and_allows_reads() {
             "ungated {method} must fail closed: {reply}"
         );
     }
-    let still_empty = conn.call(20, "authority.list", json!({}));
+    let still_empty = conn.call(20, "authority.list", json!({"coordinator_token": COORDINATOR}));
     assert_eq!(still_empty["result"]["grants"], json!([]), "refused calls must not mutate store: {still_empty}");
 
     // Valid coordinator credentials allow root grant issuance and cascade revocation.
     let issued = conn.call(21, "authority.issue", json!({"child": root, "coordinator_token": COORDINATOR}));
     assert_eq!(issued["result"]["grant"]["grant_id"], "g-arch", "{issued}");
-    let listed = conn.call(22, "authority.list", json!({"principal": {"kind": "agent", "id": "arch-1"}}));
+    let listed = conn.call(
+        22,
+        "authority.list",
+        json!({"principal": {"kind": "agent", "id": "arch-1"}, "coordinator_token": COORDINATOR}),
+    );
     assert_eq!(listed["result"]["grants"].as_array().unwrap().len(), 1, "{listed}");
-    let snap = conn.call(23, "authority.snapshot", json!({"principal": {"kind": "agent", "id": "arch-1"}}));
+    let snap = conn.call(
+        23,
+        "authority.snapshot",
+        json!({"principal": {"kind": "agent", "id": "arch-1"}, "coordinator_token": COORDINATOR}),
+    );
     assert_eq!(snap["result"]["snapshot"]["active_grant_ids"], json!(["g-arch"]), "{snap}");
 
     let revoked = conn.call(24, "authority.revoke", json!({"grant_id": "g-arch", "coordinator_token": COORDINATOR}));
@@ -740,7 +756,11 @@ fn authority_role_switch_notifies_live_target_and_handles_refusal_and_unreachabl
             .is_some_and(|m| m.contains("permissions are active") && m.contains("not delivered")),
         "{ghost_res}"
     );
-    let snap = conn.call(8, "authority.snapshot", json!({"principal": {"kind": "agent", "id": unreachable_id}}));
+    let snap = conn.call(
+        8,
+        "authority.snapshot",
+        json!({"principal": {"kind": "agent", "id": unreachable_id}, "coordinator_token": COORDINATOR}),
+    );
     assert_eq!(snap["result"]["snapshot"]["active_grant_ids"], json!(["g-ghost-1"]), "{snap}");
 
     let expires_s = expires.to_string();

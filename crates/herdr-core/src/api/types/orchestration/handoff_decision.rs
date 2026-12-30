@@ -61,6 +61,14 @@ pub struct DecisionTickParams {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct DecisionStatusParams {
     pub node_uuid: String,
+    #[serde(default)]
+    pub coordinator_token: Option<String>,
+    #[serde(default)]
+    pub caller: Option<String>,
+    #[serde(default)]
+    pub run_capability: Option<String>,
+    #[serde(default)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

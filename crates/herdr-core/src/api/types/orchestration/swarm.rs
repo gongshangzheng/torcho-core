@@ -67,6 +67,14 @@ pub struct SwarmRosterParams {
     #[arg(long)]
     #[serde(default)]
     pub probe: bool,
+    #[arg(skip)]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
