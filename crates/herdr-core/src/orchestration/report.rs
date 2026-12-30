@@ -418,7 +418,7 @@ pub async fn persist_captured(
                     );
                     save_result_file_record(&state_dir, &record)?;
                 }
-                Ok(written)
+                Ok::<_, RpcError>(written)
             })
             .await;
             let (name, truncated) = match written {
