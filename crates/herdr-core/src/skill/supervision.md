@@ -60,8 +60,8 @@ dispatch refusals exit `12`; core unavailable exits `5`. `--help` and
   --source-grant <id> --target-grant <id> --mode full_session|compact|portable
   --source-session <JSON>` persists takeover: Mode A matches agent, provider,
   model, and account home (`TORCHO_HANDOFF_MODE`, `TORCHO_HANDOFF_SESSION`);
-  Mode B compacts the session privately; `portable` imports a redacted agy
-  conversation into pi. Offline `torcho handoff conversation <handoff_id>
+  Mode B compacts privately (daily: send "/compact"); `portable`
+  imports a redacted agy conversation into pi. Offline `torcho handoff conversation <handoff_id>
   --source-conversation <agy-id> --target-cwd <dir> --target-role <role>
   --next-steps <text> --reason <text>` imports without touching source grants;
   `launch` starts it and `get` inspects it.
@@ -140,8 +140,7 @@ dispatch refusals exit `12`; core unavailable exits `5`. `--help` and
 - `torcho file read --worktree <uuid> <path> --caller <agent> [--offset <n>] [--limit <n>]`
   and `torcho file write --worktree <uuid> <path> --caller <agent>` (reads stdin
   bytes) route confined Worktree file I/O through `worktree.file_read` and
-  `worktree.file_write`. Shared-checkout admission, write-scope requests,
-  personal directories, and file grants expose RPCs `dispatch.shared_admit`,
+  `worktree.file_write`. RPCs: `dispatch.shared_admit`,
   `dispatch.release_claim`, `authority.write_scope_request`,
   `authority.write_scope_approve`, `authority.write_scope_confirm`,
   `authority.write_scope_refuse`, `session.personal_dir`,
@@ -176,11 +175,12 @@ dispatch refusals exit `12`; core unavailable exits `5`. `--help` and
 
 ## Rules
 
-- Role gates authorize actions; `deny` returns `permission_denied` and cannot
-  be requested, while `ask` suspends with `needs_authority`.
-- Delegation and dispatch stay within the recorded role, write scope, and
-  worktree ownership; never bypass the state machine with raw worktree changes.
-- Long-lived planner rounds keep the same run, terminal, workspace, and role;
-  finish all steps before an explicit kill.
-- Read `references/` for role profiles, admission, lifecycle, group messages,
-  and worktree boundaries when needed.
+- Role gates authorize actions; `deny` returns `permission_denied`, `ask`
+  suspends with `needs_authority`. Delegation checks `can_delegate` and
+  `can_grant_delegation`; see `docs/authority-policy.md` (`policy.yaml`).
+- Keep recorded role, write scope, and worktree ownership;
+  never bypass the state machine with raw worktree changes.
+- Long-lived planner rounds keep one run, terminal, workspace, and role;
+  finish all steps before killing.
+- See `references/` for roles, admission (`reuse_idle_agent_by_write_scope`),
+  lifecycle, groups, and worktree boundaries.

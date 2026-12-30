@@ -334,6 +334,18 @@ Verified on torcho-core 9bae9b61 (docs/tspec-only; no Cargo). cli/role.rs expose
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). schema/hc.openrpc.json was refreshed in 6c8aed7b and 857d586b (including run.log). Kept TODO because: (1) docs/commands.md still has zero matches for --fork, can_grant_delegation, reuse_idle_agent_by_write_scope, or --mode; (2) crates/herdr-core/src/skill/supervision.md still has zero matches for can_grant_delegation or send "/compact"; (3) DEPENDS_ON 74f80aa0 remains TODO. Not accepted.
+*** [PARTIAL] 2026-12-30T21:14:30.116Z Closed supervision.md gaps (11930 bytes); docs/commands.md is hc-only per cli_docs.rs
+:PROPERTIES:
+:ID: 8e45ab6a-5737-4f18-99d4-1bae5810b423
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 30f8cba8d8aae9f8df96a980fe577b3b4ccc1140c8e6073cba66db4fbed68db7
+:RECORDED_AT: 2026-12-30T21:14:30.116Z
+:STAGE: independent
+:RECORDER: verifier-docs-bf582e0c
+:VERIFICATION_MODE: manual
+:END:
+Docs-only follow-up on bf582e0c (no Rust edits, no Cargo). Updated crates/herdr-core/src/skill/supervision.md (11930 bytes, 186 lines; below skill.rs 12000-byte and 220-line caps) to document daily compaction via send "/compact", delegation keys can_delegate and can_grant_delegation, docs/authority-policy.md (policy.yaml), and reuse_idle_agent_by_write_scope without overlapping torcho-cli-entity-discovery CLI verbs. Did not edit docs/commands.md because crates/herdr-core/tests/cli_docs.rs:236-238,660-661 asserts docs/commands.md equals generated hc help and contains no "## torcho" section; the docs/commands.md clause in this task is stale relative to cli_docs.rs. Remaining blockers: (1) DEPENDS_ON 74f80aa0 remains TODO; (2) Cargo test suite (skill, cli_docs) not re-run in this docs-only pass; (3) installed ~/.local/share/torcho-core/active/Torcho Core.app and ~/.agents/skills/torcho/SKILL.md reflect 6f17ada6 supervision.md until next just install; (4) update this task criterion or owner docs target instead of docs/commands.md.
 
 * TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:
