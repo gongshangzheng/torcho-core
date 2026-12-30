@@ -204,7 +204,11 @@ pub fn scratch_repo_with_tspec(root: &Path) -> PathBuf {
     .expect("yaml");
     std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
         .expect("proposal");
-    std::fs::write(change.join("design.org"), "#+TITLE: Design\n\nIt works.\n").expect("design");
+    std::fs::write(
+        change.join("design.org"),
+        "#+TITLE: Design\n\n* Context\nTests need a valid design artifact.\n\n* Architecture & Module Breakdown\nA single test change owns the repository fixture.\n\n* Approach\nCreate the change files and commit them in the scratch repository.\n\n* Risks & Boundaries\nOnly test fixtures are affected; no production behavior changes.\n",
+    )
+    .expect("design");
     std::fs::write(
         change.join("specs/demo/spec.org"),
         "#+TITLE: Spec Delta\n\n* Purpose\n\nDemo capability for tests.\n\n* ADDED Requirements\n\n** Requirement: Demo works\nThe system SHALL work.\n\n*** Scenario: It works\n- *WHEN* asked\n- *THEN* it works\n",

@@ -326,6 +326,21 @@ fn delegate_fork_launches_from_source_head_with_fork_args_and_copied_session() {
     });
     seed_source_agent(&s, "active", Some(session.clone()));
     start(&s);
+    {
+        let mut setup = s.connect();
+        let registered = setup.call(
+            1,
+            "workspace.create",
+            json!({
+                "checkout": repo.display().to_string(),
+                "name": "fork-seed",
+                "branch": "fork/seed",
+                "base": "HEAD",
+                "coordinator_token": COORDINATOR,
+            }),
+        );
+        assert!(registered.get("result").is_some(), "workspace.create failed: {registered}");
+    }
     let source_head = git_head(&repo);
     let mut conn = long_conn(&s);
     let mut params = delegate_params(&repo, json!(["claude"]));
