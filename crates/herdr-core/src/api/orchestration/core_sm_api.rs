@@ -312,6 +312,14 @@ pub(in crate::api) async fn decision_status(
     core: Ctx<'_>,
     p: DecisionStatusParams,
 ) -> Result<DecisionStatusResult, RpcError> {
+    super::gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        crate::orchestration::roles::Operation::RunRead,
+    )?;
     let st = core.lock();
     check_core_ready(&st)?;
     decision_status_in(&st, &p.node_uuid)

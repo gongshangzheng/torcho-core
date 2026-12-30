@@ -4,14 +4,14 @@
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item task-graph-ui-package 实施任务清单。torcho-spec/ 前缀路径位于独立 torcho-spec 仓库（不在本工作树内），其余路径相对 torcho-core 仓库根。spec-viz 为 torcho-spec 可选子包，不进入核心 CLI 依赖。
 
-* TODO Wave 0: 确认子包边界并建立 torcho-spec 可选子包骨架
+* DONE Wave 0: 确认子包边界并建立 torcho-spec 可选子包骨架
 :PROPERTIES:
 :ID: 2a9bed12-c08c-4034-a267-49d384b432b7
 :HANDLE: wave-0-torcho-spec
 :END:
 创建 ~packages/spec-viz~ 可选子包骨架，固定公开开源依赖与零后端耦合边界。
 
-** TODO 建立 packages/spec-viz 可选子包骨架与依赖清单
+** DONE 建立 packages/spec-viz 可选子包骨架与依赖清单
 :PROPERTIES:
 :ID: 12fc4f8f-2939-48da-a244-8e2ffaefe270
 :HANDLE: packages-spec-viz
@@ -34,20 +34,42 @@ NOTE (code-only 2026-12-29): 已核对 torcho-spec@2b6784f1 的 ~packages/spec-v
 :RECORDED_AT: 2026-12-27T03:30:00.253Z
 :END:
 Audited torcho-spec@8dacf3eb (no Cargo, no pnpm install): packages/spec-viz/{package.json,tsconfig.json,vitest.config.ts,README.md,src/index.ts} exist; spec-viz declares only @xyflow/react, elkjs, mermaid, and react/react-dom peers (zero banned CLI/bridge deps); root torcho-spec/package.json dependencies and files exclude packages/ and frontend deps. Coordinator reported 54/54 tests and typecheck exit 0 on torcho-spec@8dacf3eb; not re-run here because packages/spec-viz/node_modules is absent in this checkout. Kept TODO pending local build/dist verification and independent acceptance.
+**** [PASS] 2026-12-30T07:29:20.105Z spec-viz skeleton verified on a950a7a5 (typecheck 0, 54/54 tests, build 0)
+:PROPERTIES:
+:ID: 01c3a187-c60d-4669-b303-2147126c761a
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 2d744deb8bd876792e8edc7ffc0913eb5109b281db9499e60a45922c2e776008
+:RECORDED_AT: 2026-12-30T07:29:20.105Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-spec@a950a7a5 (packages/spec-viz). package.json declares only @xyflow/react, elkjs, mermaid, and react/react-dom peers; src/ and package.json contain no tspec, torcho, or bridge-server references. Root torcho-spec/package.json dependencies, optionalDependencies, and files exclude @xyflow/react, mermaid, elkjs, spec-viz, and packages/, and pnpm-workspace.yaml lists only the root project. README documents snapshot-plus-overlay consumption and no CLI invocation. Ran pnpm --dir packages/spec-viz typecheck (exit 0), pnpm --dir packages/spec-viz test (6 files, 54/54 tests), and pnpm --dir packages/spec-viz build (exit 0); src/index.ts exports contract, host, views, and static-host.
+**** [PASS] 2026-12-30T07:31:17.439Z Accepted by verifier-a1-2026-12-30
+:PROPERTIES:
+:ID: 1c50180d-e0a8-44d7-bf09-e29320e5c801
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 2d744deb8bd876792e8edc7ffc0913eb5109b281db9499e60a45922c2e776008
+:RECORDED_AT: 2026-12-30T07:31:17.439Z
+:RECORDER: verifier-a1-2026-12-30
+:END:
+Accepted by verifier-a1-2026-12-30 after independent verification.
 ** Acceptance commands
 #+begin_src sh
 pnpm --dir torcho-spec/packages/spec-viz typecheck
 node -e "const p=require('./torcho-spec/packages/spec-viz/package.json'); const banned=Object.keys({...p.dependencies,...p.devDependencies}).filter((n)=>/^(tspec|torcho)$|bridge-server/.test(n)); if(banned.length) process.exit(1)"
 #+end_src
 
-* TODO Wave 1: 快照契约与宿主接口（2 路文件互斥，可并行）
+* DONE Wave 1: 快照契约与宿主接口（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: 0f8b476d-ef84-4ce2-ad8b-eba7d317dbb0
 :HANDLE: wave-1-2
 :END:
 1.1 定义布局无关快照与叠加层契约；1.2 实现通用宿主接口。两者写域不相交，可并行。
 
-** TODO 定义布局无关快照与可选运行时叠加层契约及校验
+** DONE 定义布局无关快照与可选运行时叠加层契约及校验
 :PROPERTIES:
 :ID: 607e338c-cc99-43a6-86fe-12257d3336be
 :HANDLE: 607e338c-cc99-43a6-86fe-12257d3336be
@@ -70,18 +92,40 @@ node -e "const p=require('./torcho-spec/packages/spec-viz/package.json'); const 
 :RECORDED_AT: 2026-12-27T03:30:01.032Z
 :END:
 Audited torcho-spec@8dacf3eb: packages/spec-viz/src/contract/{snapshot.ts,overlay.ts,research.ts,validate.ts,index.ts} and test/contract/validate.test.ts exist. Coordinator reported 54/54 tests and typecheck exit 0 on 8dacf3eb; local node_modules absent here. Kept TODO pending build verification and independent acceptance.
+**** [PASS] 2026-12-30T07:30:15.183Z Contract schema and typed errors verified on a950a7a5 (validate 19/19)
+:PROPERTIES:
+:ID: 7406d9ec-af1f-4811-909f-9c8600a9e910
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 106d34ff60579aae37bd4db18356682f4d0ae2967c6af74894b8e40d20e47880
+:RECORDED_AT: 2026-12-30T07:30:15.183Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-spec@a950a7a5. src/contract/{snapshot,overlay,validate,index}.ts exist; snapshot.ts exposes schemaVersion 1 and no layout or view fields; validate.ts returns typed ValidationErrorCode values (missing-field, unsupported-version, dangling-reference, revision-mismatch) and rejects layout fields without default backfill; overlay.ts keys overlays by change id and baseRevision. test/contract/validate.test.ts passes 19/19 within the 54/54 spec-viz run; typecheck exit 0.
+**** [PASS] 2026-12-30T07:31:17.439Z Accepted by verifier-a1-2026-12-30
+:PROPERTIES:
+:ID: a490baa8-e369-4c99-915e-a4af60518093
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 106d34ff60579aae37bd4db18356682f4d0ae2967c6af74894b8e40d20e47880
+:RECORDED_AT: 2026-12-30T07:31:17.439Z
+:RECORDER: verifier-a1-2026-12-30
+:END:
+Accepted by verifier-a1-2026-12-30 after independent verification.
 ** Acceptance commands
 #+begin_src sh
 pnpm --dir torcho-spec/packages/spec-viz test -- contract
 pnpm --dir torcho-spec/packages/spec-viz typecheck
 #+end_src
 
-** TODO 实现图标映射、主题变量、扩展插槽与数据源适配器接口
+** DONE 实现图标映射、主题变量、扩展插槽与数据源适配器接口
 :PROPERTIES:
 :ID: 9ee8f52f-262b-4e43-97d4-8aa5170e6ac9
 :HANDLE: 9ee8f52f-262b-4e43-97d4-8aa5170e6ac9
 :DEPENDS_ON: 12fc4f8f-2939-48da-a244-8e2ffaefe270
-:FILES: torcho-spec/packages/spec-viz/src/host/iconMap.ts,torcho-spec/packages/spec-viz/src/host/theme.ts,torcho-spec/packages/spec-viz/src/host/theme.css,torcho-spec/packages/spec-viz/src/host/slots.ts,torcho-spec/packages/spec-viz/src/host/dataSource.ts,torcho-spec/packages/spec-viz/src/host/SpecVizShell.tsx,torcho-spec/packages/spec-viz/src/host/index.ts,torcho-spec/packages/spec-viz/test/host/interfaces.test.tsx
+:FILES: torcho-spec/packages/spec-viz/src/host/iconMap.ts,torcho-spec/packages/spec-viz/src/host/theme.ts,torcho-spec/packages/spec-viz/src/host/theme.css,torcho-spec/packages/spec-viz/src/host/slots.ts,torcho-spec/packages/spec-viz/src/host/dataSource.ts,torcho-spec/packages/spec-viz/src/viewer/main.tsx,torcho-spec/packages/spec-viz/src/host/index.ts,torcho-spec/packages/spec-viz/test/host/interfaces.test.ts
 :ACCEPTANCE: 宿主接口导出类型化 IconMap（含中性默认字形与宿主覆盖）、--ltg-* 主题变量与深浅/跟随系统模式、node/edge/toolbar/inspector/minimap/replayDock/header/help/settings/empty/loading/error 插槽与泛型 GraphDataSource（快照加载与可选叠加层订阅）；默认内容不含 OpenSpec/Torcho/tspec/tspec CLI/.torcho/tspec 字样或品牌字形；测试验证宿主覆盖图标、主题变量与插槽生效以及数据仅经注入的数据源进入。
 :DRIVER: orca
 :END:
@@ -99,20 +143,42 @@ pnpm --dir torcho-spec/packages/spec-viz typecheck
 :RECORDED_AT: 2026-12-27T03:30:01.787Z
 :END:
 Audited torcho-spec@8dacf3eb: packages/spec-viz/src/host/{iconMap.ts,theme.ts,theme.css,slots.ts,dataSource.ts,index.ts} and test/host/interfaces.test.ts exist. Gap noted: src/host/SpecVizShell.tsx named in :FILES: is absent (shell rendering lives in src/viewer/main.tsx), and test file is interfaces.test.ts rather than .tsx. Kept TODO pending reconciliation of :FILES: and independent acceptance.
+**** [PASS] 2026-12-30T07:30:15.993Z Host IconMap, theme, slots, and GraphDataSource verified on a950a7a5 (interfaces 12/12)
+:PROPERTIES:
+:ID: d3907883-1e32-43df-8d01-fc4eb9f9f59c
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 5e4d5233991deaa0827bbfc6b4b444f7c55698ac428ff654244e112c4e4a9d5e
+:RECORDED_AT: 2026-12-30T07:30:15.993Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-spec@a950a7a5. src/host/{iconMap,theme,slots,dataSource,index}.ts and theme.css exist; index.ts exports IconMap, IconOverrides, SlotName (node, edge, toolbar, inspector, minimap, replayDock, header, help, settings, empty, loading, error), SpecVizSlots, and GraphDataSource with loadSnapshot and optional subscribeOverlay; theme.ts defines --ltg-* variables and dark/light/system modes; src contains no OpenSpec, Torcho, tspec, tspec CLI, or .torcho/tspec strings. test/host/interfaces.test.ts passes 12/12 within the 54/54 run; typecheck exit 0. Aligned :FILES: to the shipped shell path src/viewer/main.tsx and test file test/host/interfaces.test.ts.
+**** [PASS] 2026-12-30T07:31:17.439Z Accepted by verifier-a1-2026-12-30
+:PROPERTIES:
+:ID: 7e666c88-b060-456f-83bd-cbf7fb094712
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 5e4d5233991deaa0827bbfc6b4b444f7c55698ac428ff654244e112c4e4a9d5e
+:RECORDED_AT: 2026-12-30T07:31:17.439Z
+:RECORDER: verifier-a1-2026-12-30
+:END:
+Accepted by verifier-a1-2026-12-30 after independent verification.
 ** Acceptance commands
 #+begin_src sh
 pnpm --dir torcho-spec/packages/spec-viz test -- host
 pnpm --dir torcho-spec/packages/spec-viz typecheck
 #+end_src
 
-* TODO Wave 2: 视图映射、静态宿主与删除重复源码（3 路文件互斥，可并行）
+* DONE Wave 2: 视图映射、静态宿主与删除重复源码（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: adeda331-0860-4c0d-8bd4-93d97456ebaf
 :HANDLE: wave-2-3
 :END:
 2.1 迁移通用视图薄映射；2.2 接入 torcho-spec 静态宿主并验证核心 CLI 零依赖；2.3 在 torcho-core 删除 web/live-task-graph 并建立消费方宿主桥接。三者写域不相交，可并行。
 
-** TODO 迁移通用任务图、FSM、波次与车道视图薄映射
+** DONE 迁移通用任务图、FSM、波次与车道视图薄映射
 :PROPERTIES:
 :ID: 40b062ea-9eee-48ca-b211-b327986e1e06
 :HANDLE: fsm
@@ -135,13 +201,35 @@ pnpm --dir torcho-spec/packages/spec-viz typecheck
 :RECORDED_AT: 2026-12-27T03:30:02.878Z
 :END:
 Audited torcho-spec@8dacf3eb: packages/spec-viz/src/views/{tasks.tsx,fsm.tsx,waves.tsx,lanes.tsx,research.tsx,index.ts}, test/views/{render.test.tsx,research.test.tsx}, test/fixtures/graph-snapshot.json, and test/viewer/viewer.test.tsx exist. Verified src/viewer/main.tsx wires GET /api/fsms and GET /api/research (a6e410eb) backed by src/core/org-task-graph-serve.ts:533-537 (075e1309, c3b71636). Coordinator reported 54/54 tests and typecheck exit 0; vite build and tests not re-run locally because packages/spec-viz/node_modules is absent. Kept TODO pending build/dist and independent acceptance.
+**** [PASS] 2026-12-30T07:30:17.095Z Views verified on a950a7a5 (render 8/8, research 6/6, build 0)
+:PROPERTIES:
+:ID: 697d5aae-20ee-425d-a2d1-b9db58786328
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 4bcad3c88a4fdbd1d6c05134836c50917ca2d9cc85f7e2987ab9adcd8d7e6d02
+:RECORDED_AT: 2026-12-30T07:30:17.095Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-spec@a950a7a5. src/views/{tasks,fsm,waves,lanes,research,index}.tsx exist and consume only the snapshot contract and host interfaces; src contains no tspec, torcho, or OpenSpec brand or CLI path strings. test/views/render.test.tsx passes 8/8 and research.test.tsx 6/6 within the 54/54 run; typecheck and vite build exit 0.
+**** [PASS] 2026-12-30T07:31:17.439Z Accepted by verifier-a1-2026-12-30
+:PROPERTIES:
+:ID: 119b5adb-b61e-4175-b233-f0b6826b85f3
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 4bcad3c88a4fdbd1d6c05134836c50917ca2d9cc85f7e2987ab9adcd8d7e6d02
+:RECORDED_AT: 2026-12-30T07:31:17.439Z
+:RECORDER: verifier-a1-2026-12-30
+:END:
+Accepted by verifier-a1-2026-12-30 after independent verification.
 ** Acceptance commands
 #+begin_src sh
 pnpm --dir torcho-spec/packages/spec-viz test -- views
 pnpm --dir torcho-spec/packages/spec-viz build
 #+end_src
 
-** TODO 接入 torcho-spec 静态快照宿主并验证核心 CLI 零依赖
+** DONE 接入 torcho-spec 静态快照宿主并验证核心 CLI 零依赖
 :PROPERTIES:
 :ID: 71f12ccf-d7c1-46d2-914f-f75dec48ee84
 :HANDLE: torcho-spec-cli
@@ -164,13 +252,35 @@ pnpm --dir torcho-spec/packages/spec-viz build
 :RECORDED_AT: 2026-12-27T03:30:03.928Z
 :END:
 Audited torcho-spec@8dacf3eb: packages/spec-viz/src/static-host/{mount.ts,index.ts}, test/static-host/mount.test.ts, docs/integration.md, and README.md:189-191 exist. Verified root torcho-spec/package.json dependencies, optionalDependencies, and files exclude @xyflow/react, mermaid, elkjs, spec-viz, and packages/. Kept TODO pending local test run with node_modules, pinned tag dist packaging, and independent acceptance.
+**** [PASS] 2026-12-30T07:30:18.022Z Static host and core CLI zero-dependency boundary verified on a950a7a5 (mount 6/6)
+:PROPERTIES:
+:ID: 489fb8ef-7af4-43d9-b56e-92f2f7445330
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: a37d15e3fdd2b13be7095940a048760a4d767fecc6bf9e9c4348356593c2f3d9
+:RECORDED_AT: 2026-12-30T07:30:18.022Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-spec@a950a7a5. src/static-host/{mount,index}.ts implement a data-source-only static host with local-file and static-URL inputs and no child process, CLI, or bridge server; docs/integration.md records fixed-tag and prebuilt-dist consumption and the core CLI zero-dependency check; test/static-host/mount.test.ts passes 6/6 within the 54/54 run; root package.json dependencies and optionalDependencies contain no @xyflow/react, mermaid, elkjs, or spec-viz; typecheck exit 0.
+**** [PASS] 2026-12-30T07:31:17.439Z Accepted by verifier-a1-2026-12-30
+:PROPERTIES:
+:ID: e3b18a49-8d54-4cb4-94fb-2d58cc18cb91
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: a37d15e3fdd2b13be7095940a048760a4d767fecc6bf9e9c4348356593c2f3d9
+:RECORDED_AT: 2026-12-30T07:31:17.439Z
+:RECORDER: verifier-a1-2026-12-30
+:END:
+Accepted by verifier-a1-2026-12-30 after independent verification.
 ** Acceptance commands
 #+begin_src sh
 pnpm --dir torcho-spec/packages/spec-viz test -- static-host
 node -e "const p=require('./torcho-spec/package.json'); const banned=['@xyflow/react','mermaid','elkjs'].filter((n)=>Object.keys({...p.dependencies,...p.optionalDependencies}).includes(n)); if(banned.length) process.exit(1)"
 #+end_src
 
-** TODO 删除 torcho-core 重复前端源码并建立消费方只读宿主桥接
+** DONE 删除 torcho-core 重复前端源码并建立消费方只读宿主桥接
 :PROPERTIES:
 :ID: f51ad998-cf9f-45a1-a028-0f77c8c5360b
 :HANDLE: torcho-core
@@ -193,6 +303,28 @@ torcho-core 中不再存在 web/live-task-graph 源码与相关 README/.gitignor
 :RECORDED_AT: 2026-12-27T03:30:04.634Z
 :END:
 Audited torcho-core@c435eba9: web/live-task-graph is absent, zero live-task-graph references remain in README.md or .gitignore, README.md:232 documents web/task-graph-host, and web/task-graph-host/ was migrated off retired ~tspec task graph --json~ to ~torcho-spec~ ~./org-task-graph~ in a758d004/9c008d72 (9/9 tests pass against both 0.1.0-c4a71853 and 093585ed; strict tsc passed with sibling @types/node). Kept TODO pending pinned torcho-spec release tag dist/ end-to-end check and independent acceptance.
+**** [PASS] 2026-12-30T07:30:18.806Z torcho-core host bridge verified on 05bda295 (9/9 tests, typecheck 0)
+:PROPERTIES:
+:ID: a5b2ae64-b761-4725-b341-20dd2850239b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 05412bd8a9bda93c9aa0e35feefea194869ed9a72f613f00cc155f5dd55af2c9
+:RECORDED_AT: 2026-12-30T07:30:18.806Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core@05bda295. web/live-task-graph is absent and README.md and .gitignore retain no references to it; README.md:239 documents web/task-graph-host. src/{server,snapshotSource,overlay}.ts load the tspec snapshot through torcho-spec's ./org-task-graph export, serve an optional separate overlay without rewriting the base snapshot, serve a prebuilt spec-viz dist directory, and contain no graph-model or frontend-rendering source; README.md documents the pinned-tag build and no-compat boundary. Ran pnpm --dir web/task-graph-host test (9/9 pass) and typecheck (exit 0).
+**** [PASS] 2026-12-30T07:31:17.439Z Accepted by verifier-a1-2026-12-30
+:PROPERTIES:
+:ID: 8ba22807-85c0-4793-9ae1-a44d360fcd57
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 05412bd8a9bda93c9aa0e35feefea194869ed9a72f613f00cc155f5dd55af2c9
+:RECORDED_AT: 2026-12-30T07:31:17.439Z
+:RECORDER: verifier-a1-2026-12-30
+:END:
+Accepted by verifier-a1-2026-12-30 after independent verification.
 ** Acceptance commands
 #+begin_src sh
 test ! -e web/live-task-graph

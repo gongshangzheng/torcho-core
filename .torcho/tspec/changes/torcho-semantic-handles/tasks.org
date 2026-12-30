@@ -2,6 +2,8 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+Wave 0/1 保留旧序号实现的验收记录。Wave 2–4 按 ~design.org~ 的 HC 标签与非终端句柄边界执行；旧证据仅记录当时的实现。
 #+DESCRIPTION: item 179 实施任务清单（torcho-semantic-handles）。仅规划文档，与 batch-parallel-task-dispatch（item 126）在 api.rs / core_store/mod.rs / api/orchestration/mod.rs / api/types/orchestration.rs / schema/hc.openrpc.json 上保持清晰边界。
 * DONE Wave 0: 契约核验与前置门禁
 :PROPERTIES:
@@ -96,12 +98,12 @@ Recorder: core-audit-verifier. Verified commits 02e72d82 and 3183eaec are ancest
 :RECORDER: core-audit-verifier
 :END:
 Accepted by core-audit-verifier after independent verification.
-* TODO Wave 2: 摘要投影与派发分配（2 路文件互斥，可并行）
+* TODO Wave 2: 终端标签接线与摘要投影
 :PROPERTIES:
 :ID: b50be345-ab33-4db1-b893-cf3ffd8b280f
 :HANDLE: wave-2-2
 :END:
-3.1 更新 CompactAgentSummary，3.2 编写 api 层解析模块并接入 delegate.rs 句柄分配。两叶子写域完全不相交，均不触碰 item 126 的 api/types/schema 共享写域。
+3.1 从终端标签投影 CompactAgentSummary；3.2 接通 HC 标签分配与解析并清理旧 Agent 句柄路径。两叶子均不触碰 item 126 的 API 类型或 schema。
 ** TODO 在 CompactAgentSummary 并列输出 handle
 :PROPERTIES:
 :ID: 9623381e-a491-44ff-8032-56b5b5f78583
@@ -111,9 +113,9 @@ Accepted by core-audit-verifier after independent verification.
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-在 crates/herdr-core/src/orchestration/collab/mod.rs 为 CompactAgentSummary 新增 pub handle: String，project_compact_child 从 agent.handle 填充，保留既有 id/role/state/summary 字段不变；同步更新 collab/tests.rs 夹具。不修改 orchestration/run/parking.rs（RELEASE_CONDITION 已使用 <dec-N> 且不含实体 UUID）。
+在 ~orchestration/collab/mod.rs~ 中从当前绑定的 ~TerminalLabel~ 投影 ~CompactAgentSummary.handle~。保留既有机器字段和有界摘要；无可用终端标签时不合成 Agent 序号或 UUID 前缀。
 *** Criteria
-cargo test -p herdr-core --lib orchestration::collab 全部通过：project_compact_child 同时输出 id（主键）与 handle，既有字段名与取值不变，长摘要截断行为不变。
+隔离 Core 中，比较 Child 摘要、派发回执与 HC 标签解析结果；三处使用同一终端标签。既有机器 ID 字段和摘要截断行为保持不变。无有效终端绑定的历史记录不出现可操作的短句柄。
 *** Evidences
 **** [PARTIAL] 2026-12-29T09:43:51.000Z Code-only audit confirms CompactAgentSummary handle field and test
 :PROPERTIES:
@@ -124,18 +126,18 @@ cargo test -p herdr-core --lib orchestration::collab 全部通过：project_comp
 :RECORDED_AT: 2026-12-29T09:43:51.000Z
 :END:
 Code-only audit (no Cargo run): ~crates/herdr-core/src/orchestration/collab/mod.rs:240~ defines ~pub handle: String~ on ~CompactAgentSummary~, and ~collab/tests.rs:165~ asserts ~child.handle == "worker-1"~. Pending serial Cargo verification: ~cargo test -p herdr-core --lib orchestration::collab~.
-** TODO 实现 api 层句柄解析模块并接入 delegate.rs 句柄分配
+** TODO 接通 HC 标签分配与解析并移除重复 Agent 句柄路径
 :PROPERTIES:
 :ID: 52939722-58a7-4807-be31-9393ec9a9cd9
 :HANDLE: api-delegate-rs
 :DEPENDS_ON: 01a9e265-074c-41fa-8f53-977550d354aa, d2a409cf-0ece-463f-83ad-41bf543f330a
-:FILES: crates/herdr-core/src/api/orchestration/handles.rs,crates/herdr-core/src/api/orchestration/delegate.rs
+:FILES: crates/herdr-core/src/{terminals.rs,api/orchestration/{handles.rs,launch.rs,delegate/,batch_dispatch/stage.rs},orchestration/{handles.rs,core_sm/,core_store/}}
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-新建 crates/herdr-core/src/api/orchestration/handles.rs 实现 resolve_agent 与 resolve_node（三步顺序：规范 ID 仅查主键且绝不当作句柄；句柄查 *_uuid_by_handle 零命中/单命中/多命中显式列出全部候选 <handle> (<uuid>)；零命中时仅回查同名测试键否则 not_found）并附单元测试；在 api/orchestration/delegate.rs 第 891-918 行构造 AgentRow/NodeRow 时调用 role_token(work_role.name())? 与 allocate_agent_handle/allocate_node_handle，将原有 let _ = insert_* 改为 ? 显式传播错误。
+终端绑定建立时复用 ~terminal.label_assign~，在 ~api/orchestration/handles.rs~ 的输入边界复用 ~terminal.label_resolve~ 并核对当前 ~agent_uuid~。终端支持的 Agent 不再调用 CoreStore 的 Agent 取号、行句柄或查询路径；~CoreStateFile~ 只保存非终端实体句柄。退役终端标签占用由 HC 注册表维护。保留规范 ID 主键查找，不回查旧序号或测试键。
 *** Criteria
-模块在 Wave 3 叶子 4.1 通过 api/orchestration/mod.rs 导出后，cargo test -p herdr-core --lib api::orchestration::handles 全部通过：规范 32-hex/36-char ID 不命中返回 not_found 且不走句柄；句柄单命中返回主键；未知句柄返回 not_found；多命中返回 invalid_params 并列出全部候选；delegate.rs 角色名非法时显式报错且不写入 AgentRow。
+隔离 Core 验证同空间原子占用、改名和换角色后标签不变、退役名不复用。规范 ID 只走主键查找，未知或不可见标签返回 ~not_found~；候选仅来自已授权空间且不含 UUID。终端支持 Agent 的创建和解析均不依赖 CoreStateFile 句柄；Node 等非终端对象继续从记录解析。
 *** Evidences
 **** [PARTIAL] 2026-12-29T09:43:51.000Z Code-only audit confirms api/orchestration/handles.rs and delegate/run_delegate.rs wiring
 :PROPERTIES:
@@ -161,9 +163,9 @@ Code-only audit (no Cargo run): ~crates/herdr-core/src/api/orchestration/handles
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-在 api/orchestration/mod.rs 导出 pub(in crate::api) mod handles;；在 api/types/orchestration.rs 为 DecisionView 与 DecisionSubmitResult 新增 pub owner_handle: String（既有字段不变）；在 api/orchestration/core_sm_api.rs 各 agent.*/decision.*/group.* 入口边界调用一次 resolve_agent/resolve_node（resolve_decision_key 逻辑保持不变，仅传入已解析的 actor），并为 DecisionView/DecisionSubmitResult 填充 owner_handle；运行 HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 再生 schema/hc.openrpc.json 并再无环境变量校验一次。
+在现有 ~agent.*~、~decision.*~、~group.*~ 等边界接入一次性解析，把已解析的 UUID 传给内部处理。保留现有机器字段、权限检查及 Decision 接口；不恢复已被替换的 ~DecisionView~ 和 ~DecisionSubmitResult~，不增加句柄 RPC。公开类型如有变更，按既有流程再生 OpenRPC。
 *** Criteria
-cargo test -p herdr-core --lib api::orchestration::handles && HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 && cargo test -p herdr-core --test m0 全部通过；schema/hc.openrpc.json 与类型一致；api.rs 零改动。
+隔离 Core 验证 Agent 标签和非终端句柄解析后进入原 UUID 路径，授权检查一致；OpenRPC 与公开类型一致，方法表无新增句柄入口。
 *** Evidences
 **** [PARTIAL] 2026-12-29T09:43:51.000Z Code-only audit confirms handles module wiring; DecisionView owner_handle superseded
 :PROPERTIES:
@@ -211,9 +213,9 @@ Code-only audit (no Cargo run): ~crates/herdr-core/src/cli/core_sm.rs:321-344~ i
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-在 crates/herdr-core/src/skill/supervision.md 与 skills/torcho/SKILL.md 将面向模型的示例改为 <role>-<seq> 与 node-<seq> 句柄形式，保留至少一处完整 UUID/32-hex ID 示例并说明 UUID 永远合法、句柄只在当前 core 内有意义，同时提示 FORMAT_VERSION 2 不自动迁移旧 core-state.json；同步调整 tests/cli_docs.rs 与 tests/skill.rs 断言（注：与 item 126 b1260402 共享写域）。
+在监督手册和 Skill 中使用终端标签及非终端实体短句柄示例，说明句柄的机器与空间范围。完整 ID 的查询方式仅在 operator 或机器接口文档说明；不推荐模型输入旧 Agent 序号或裸 HC 命令。根 Skill 保持安装入口，完整示例归监督手册；与 item 126 ~b1260402~ 共享写域。
 *** Criteria
-cargo test -p herdr-core --test cli_docs --test skill 全部通过；torcho --skill 输出包含句柄示例、一处 UUID 示例及作用域与 v2 状态前提说明。
+cargo test -p herdr-core --test cli_docs --test skill 全部通过；模型指引只示例当前可用的短句柄，机器与 operator 文档保留完整 ID 契约。
 *** Evidences
 **** [PARTIAL] 2026-12-29T09:43:51.000Z Added semantic handle bullet and format_version=6 scope note to supervision.md and skill.rs
 :PROPERTIES:
@@ -224,7 +226,7 @@ cargo test -p herdr-core --test cli_docs --test skill 全部通过；torcho --sk
 :RECORDED_AT: 2026-12-29T09:43:51.000Z
 :END:
 Code-only edit (no Cargo run): ~crates/herdr-core/src/skill/supervision.md~ lacked ~<role>-<seq>~ / ~node-<seq>~ examples, a canonical 32-hex ID example, and core-local handle scope text; added one bullet under ~## State machine~ citing ~worker-1~, ~node-1~, ~0123456789abcdef0123456789abcdef~, and ~core-state.json~ ~format_version = 6~ (no auto-migration). Added matching assertions in ~crates/herdr-core/tests/skill.rs~ (~supervision_manual_documents_minimal_state_machine_actions~). ~skills/torcho/SKILL.md~ was left as the short install stub per repo convention. Pending serial Cargo verification: ~cargo test -p herdr-core --test cli_docs --test skill~.
-** TODO 升级 v2 测试夹具并新增隔离 Core 句柄端到端验收
+** TODO 验证 HC 终端标签与非终端句柄的隔离 Core 行为
 :PROPERTIES:
 :ID: 015d1998-baba-4e1e-96c9-0eb7b47f5b74
 :HANDLE: v2-core
@@ -233,7 +235,7 @@ Code-only edit (no Cargo run): ~crates/herdr-core/src/skill/supervision.md~ lack
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-将 tests/common/orchestration.rs 的 format_version 更新为 2，更新 tests/core_sm_engine.rs 与 tests/orchestration_core_sm_e2e.rs 的 AgentRow/NodeRow 夹具补齐 handle 字段；新增 tests/orchestration_semantic_handles.rs 在隔离 HC_SESSION 与 /var/tmp scratch XDG 下完成端到端验收并清理 scratch，覆盖：句柄创建与独立单调递增、终止/失败后不回收、重启持久化、句柄与规范 ID 双形式解析、不存在规范 ID 返回 not_found、未知句柄返回 not_found、导入重复句柄触发 invalid_params 并列出全部候选、agent.children/parent 与 decision.submit 并列输出句柄与 UUID。
+按实施时的 CoreStateFile 格式更新夹具，在隔离 ~HC_SESSION~ 与 ~/var/tmp~ scratch XDG 中验收后清理。覆盖终端标签原子分配、改名与角色切换、重启、退役、跨空间和撤权后的不可见性；覆盖非终端句柄的占用、重试与持久化。校验机器完整 ID 路径以及模型摘要不泄露 UUID，旧 Agent 序号无回退路径。
 *** Criteria
 cargo test -p herdr-core --test core_sm_engine --test orchestration_core_sm_e2e --test orchestration_semantic_handles 全部通过，且不触碰生产 core、不在工作树生成 target 目录。
 *** Evidences

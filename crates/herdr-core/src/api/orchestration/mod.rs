@@ -781,6 +781,14 @@ pub(in crate::api) async fn authority_list(
     core: Ctx<'_>,
     p: AuthorityListParams,
 ) -> Result<AuthorityListResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunRead,
+    )?;
     authority_list_at(&orch_dir(core), p)
 }
 
@@ -848,6 +856,14 @@ pub(in crate::api) async fn authority_snapshot(
     core: Ctx<'_>,
     p: AuthoritySnapshotParams,
 ) -> Result<AuthoritySnapshotResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::RunRead,
+    )?;
     authority_snapshot_at(&orch_dir(core), p)
 }
 
@@ -1131,7 +1147,14 @@ mod authority_api_tests {
 
         let snap = authority_snapshot_at(
             &dir,
-            AuthoritySnapshotParams { principal: Principal::Agent("plan-1".into()), now_ms: Some(1_400) },
+            AuthoritySnapshotParams {
+                principal: Principal::Agent("plan-1".into()),
+                now_ms: Some(1_400),
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
+            },
         )
         .unwrap();
         assert_eq!(snap.snapshot.active_grant_ids, vec!["g-plan-inline"]);

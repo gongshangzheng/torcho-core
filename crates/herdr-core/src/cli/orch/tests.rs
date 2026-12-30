@@ -853,8 +853,17 @@ fn diagnostic_registry_covers_closed_codes_exit_parity_and_sanitization() {
     }
 
     assert_eq!(error::DiagnosticCode::from_rpc_kind("runtime_unavailable"), error::DiagnosticCode::Unavailable);
+    assert_eq!(error::DiagnosticCode::from_rpc_kind("needs_update"), error::DiagnosticCode::NeedsUpdate);
     assert_eq!(error::DiagnosticCode::from_rpc_kind("internal"), error::DiagnosticCode::InternalError);
     assert_eq!(error::DiagnosticCode::from_rpc_kind("unregistered_vendor_boom"), error::DiagnosticCode::InternalError);
+
+    let needs_update = error::CliDiagnostic::from_rpc(&RpcError::new(
+        "needs_update",
+        "remote core needs update",
+        "update remote core",
+    ));
+    assert_eq!(needs_update.code, error::DiagnosticCode::NeedsUpdate);
+    assert_eq!(needs_update.error_object()["kind"], "needs_update");
 
     let unknown = error::CliDiagnostic::from_rpc(&RpcError::new(
         "unregistered_vendor_boom",

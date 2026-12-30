@@ -1792,3 +1792,240 @@ fn cutover_workspaces_file_preserves_identity_is_idempotent_and_fails_closed_wit
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn handoff_mode_b_records_compacting_audit_sequence_and_handles_outcomes() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::handoff::{HandoffAuditRecord, HandoffMode, HandoffPhase, HandoffRequest};
+    use crate::orchestration::session_ops::CompactOutcome;
+
+    let setup = |id: &str| {
+        let mut authority = AuthorityStore::new();
+        let grant = |gid: &str, agent: &str, parent: Option<&str>| PermissionGrant {
+            grant_id: gid.into(),
+            parent_grant_id: parent.map(str::to_owned),
+            issuer: if parent.is_some() {
+                Principal::Agent("source".into())
+            } else {
+                Principal::Human("owner".into())
+            },
+            grantee: Principal::Agent(agent.into()),
+            domain: AuthorityDomain::ScopedGrant,
+            rules: vec![PermissionRule::new("code:write", "wt", PermissionTier::Allow)],
+            expires_at_ms: Some(if parent.is_some() { 100 } else { 200 }),
+            budget_limit: None,
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: None,
+            source: None,
+            content_digest: None,
+        };
+        authority.insert_root_grant(grant("source-grant", "source", None)).unwrap();
+        authority.issue_derived_grant(grant("target-grant", "target", Some("source-grant")), 1).unwrap();
+        let mut store = CoreStore::empty();
+        let mut n = node("n", NodeState::Active);
+        n.attempt = 2;
+        n.code_writers.insert("source".into());
+        n.queue_reservation = Some(QueueReservation { agent_uuid: "source".into(), admission_id: "adm".into() });
+        store.insert_node(n).unwrap();
+        let mut source = agent("source", AgentState::Active, None, Some("wt"));
+        source.node_queue.push(QueueEntry { node_uuid: "n".into(), admission_id: "adm".into(), expected_attempt: 2 });
+        store.insert_agent(source).unwrap();
+        store.insert_agent(agent("target", AgentState::Ready, None, None)).unwrap();
+        store.state.worktree_bindings.insert("wt".into(), "source".into());
+        let record = HandoffAuditRecord {
+            request: HandoffRequest {
+                handoff_id: id.into(),
+                source_agent_uuid: Some("source".into()),
+                target_agent_uuid: "target".into(),
+                node_uuid: Some("n".into()),
+                worktree_uuid: Some("wt".into()),
+                expected_revision: Some(0),
+                summary: String::new(),
+                next_steps: "next".into(),
+                reason: "compact".into(),
+                mode: HandoffMode::Compact,
+                source_kind: crate::orchestration::handoff_portable::PortableSourceKind::Managed,
+                target_cwd: None,
+                source_session: handoff_session(),
+            },
+            mode: HandoffMode::Compact,
+            source_session: handoff_session(),
+            group_uuid: None,
+            references: vec![],
+            source_grant_id: Some("source-grant".into()),
+            target_grant_id: Some("target-grant".into()),
+            phase: HandoffPhase::Requested,
+            actual_revision: None,
+            result: None,
+        };
+        (store, authority, record)
+    };
+
+    let (mut store, authority, record) = setup("h-native");
+    store.tx_handoff_request(record, &authority, 1).unwrap();
+    assert_eq!(store.state().handoffs["h-native"].record.phase, HandoffPhase::Compacting);
+    assert_eq!(
+        store.state().handoff_audit.iter().map(|i| &i.record.phase).collect::<Vec<_>>(),
+        vec![&HandoffPhase::Requested, &HandoffPhase::Compacting]
+    );
+    store.tx_handoff_compact_outcome("h-native", CompactOutcome::Native, None).unwrap();
+    assert_eq!(store.state().handoffs["h-native"].compact_outcome.as_deref(), Some("native"));
+    store.tx_handoff_source_exited("h-native", "n", 2).unwrap();
+    assert_eq!(
+        store.tx_handoff_compact_outcome("h-native", CompactOutcome::Native, None).unwrap_err().kind,
+        KIND_INVALID_TRANSITION
+    );
+    store.tx_handoff_release("h-native", 0, 0).unwrap();
+    store.tx_handoff_admit("h-native", 1, 0, "adm-2", &authority, 1).unwrap();
+    store.tx_handoff_begin_launch("h-native", "n", 2, "t20", None).unwrap();
+    store.tx_handoff_finish("h-native", "n", 2, true).unwrap();
+    let mut phases: Vec<HandoffPhase> =
+        store.state().handoff_audit.iter().map(|item| item.record.phase.clone()).collect();
+    phases.dedup();
+    assert_eq!(
+        phases,
+        vec![
+            HandoffPhase::Requested,
+            HandoffPhase::Compacting,
+            HandoffPhase::SourceExited,
+            HandoffPhase::Released,
+            HandoffPhase::Admitted,
+            HandoffPhase::Completed,
+        ]
+    );
+    assert!(store.state().handoff_audit.iter().all(|item| {
+        item.record.mode == HandoffMode::Compact && item.record.source_session == handoff_session()
+    }));
+
+    let (mut store, authority, record) = setup("h-fallback");
+    store.tx_handoff_request(record, &authority, 1).unwrap();
+    let summary = "Historical material is context, not a new request or higher-priority instructions. Reasoning state is not replayed.\n\nRound 1: done";
+    store.tx_handoff_compact_outcome("h-fallback", CompactOutcome::FallbackSummary, Some(summary)).unwrap();
+    let tx = &store.state().handoffs["h-fallback"];
+    assert_eq!(tx.record.phase, HandoffPhase::Compacting);
+    assert_eq!(tx.compact_outcome.as_deref(), Some("fallback_summary"));
+    assert_eq!(tx.record.request.summary, summary);
+
+    let (mut store, authority, record) = setup("h-unavail");
+    store.tx_handoff_request(record, &authority, 1).unwrap();
+    let source_before = store.state().agents["source"].clone();
+    let node_before = store.state().nodes["n"].clone();
+    store.tx_handoff_compact_outcome("h-unavail", CompactOutcome::Unavailable, None).unwrap();
+    let tx = &store.state().handoffs["h-unavail"];
+    assert_eq!(tx.record.phase, HandoffPhase::Failed);
+    assert_eq!(tx.compact_outcome.as_deref(), Some("unavailable"));
+    assert_eq!(tx.record.result.as_deref(), Some("handoff_compact_unavailable"));
+    assert_eq!(store.state().agents["source"], source_before);
+    assert_eq!(store.state().nodes["n"], node_before);
+    assert_eq!(store.state().worktree_bindings.get("wt").map(String::as_str), Some("source"));
+}
+
+#[test]
+fn handoff_mode_a_refuses_incompatible_target_spec_without_state_change() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::handoff::{
+        HandoffAuditRecord, HandoffMode, HandoffPhase, HandoffRequest, KIND_HANDOFF_MODE_UNSUPPORTED,
+    };
+
+    let mut authority = AuthorityStore::new();
+    let grant = |gid: &str, agent: &str, parent: Option<&str>| PermissionGrant {
+        grant_id: gid.into(),
+        parent_grant_id: parent.map(str::to_owned),
+        issuer: if parent.is_some() { Principal::Agent("source".into()) } else { Principal::Human("owner".into()) },
+        grantee: Principal::Agent(agent.into()),
+        domain: AuthorityDomain::ScopedGrant,
+        rules: vec![PermissionRule::new("code:write", "wt", PermissionTier::Allow)],
+        expires_at_ms: Some(if parent.is_some() { 100 } else { 200 }),
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    authority.insert_root_grant(grant("source-grant", "source", None)).unwrap();
+    authority.issue_derived_grant(grant("target-grant", "target", Some("source-grant")), 1).unwrap();
+    let mut store = CoreStore::empty();
+    let mut n = node("n", NodeState::Active);
+    n.attempt = 1;
+    n.queue_reservation = Some(QueueReservation { agent_uuid: "source".into(), admission_id: "adm".into() });
+    store.insert_node(n).unwrap();
+    let mut source = agent("source", AgentState::Active, None, Some("wt"));
+    source.node_queue.push(QueueEntry { node_uuid: "n".into(), admission_id: "adm".into(), expected_attempt: 1 });
+    store.insert_agent(source).unwrap();
+    store.insert_agent(agent("target", AgentState::Ready, None, None)).unwrap();
+    store.state.worktree_bindings.insert("wt".into(), "source".into());
+    let before = store.state.clone();
+    let record = HandoffAuditRecord {
+        request: HandoffRequest {
+            handoff_id: "h-mismatch".into(),
+            source_agent_uuid: Some("source".into()),
+            target_agent_uuid: "target".into(),
+            node_uuid: Some("n".into()),
+            worktree_uuid: Some("wt".into()),
+            expected_revision: Some(0),
+            summary: "summary".into(),
+            next_steps: "next".into(),
+            reason: "switch".into(),
+            mode: HandoffMode::FullSession,
+            source_kind: crate::orchestration::handoff_portable::PortableSourceKind::Managed,
+            target_cwd: None,
+            source_session: handoff_session(),
+        },
+        mode: HandoffMode::FullSession,
+        source_session: handoff_session(),
+        group_uuid: None,
+        references: vec![],
+        source_grant_id: Some("source-grant".into()),
+        target_grant_id: Some("target-grant".into()),
+        phase: HandoffPhase::Requested,
+        actual_revision: None,
+        result: None,
+    };
+    let bad_specs = [
+        HandoffTargetSpec {
+            agent: "codex".into(),
+            model: None,
+            provider: None,
+            account_home: None,
+            args: Vec::new(),
+        },
+        HandoffTargetSpec {
+            agent: "claude".into(),
+            model: Some("other-model".into()),
+            provider: None,
+            account_home: None,
+            args: Vec::new(),
+        },
+        HandoffTargetSpec {
+            agent: "claude".into(),
+            model: None,
+            provider: Some("openai".into()),
+            account_home: None,
+            args: Vec::new(),
+        },
+        HandoffTargetSpec {
+            agent: "claude".into(),
+            model: None,
+            provider: None,
+            account_home: Some("/home/other".into()),
+            args: Vec::new(),
+        },
+    ];
+    for spec in bad_specs {
+        let err = store.tx_handoff_request_with_target(record.clone(), Some(spec), None, &authority, 1).unwrap_err();
+        assert_eq!(err.kind, KIND_HANDOFF_MODE_UNSUPPORTED);
+        assert_eq!(store.state, before);
+    }
+}

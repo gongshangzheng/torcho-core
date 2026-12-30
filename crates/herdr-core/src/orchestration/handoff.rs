@@ -360,6 +360,21 @@ mod tests {
         assert_eq!(phase, "\"compacting\"");
     }
 
+    #[test]
+    fn request_requires_mode_and_source_session() {
+        let mut missing_mode = serde_json::to_value(request()).unwrap();
+        missing_mode.as_object_mut().unwrap().remove("mode");
+        assert!(serde_json::from_value::<HandoffRequest>(missing_mode).is_err());
+
+        let mut missing_session = serde_json::to_value(request()).unwrap();
+        missing_session.as_object_mut().unwrap().remove("source_session");
+        assert!(serde_json::from_value::<HandoffRequest>(missing_session).is_err());
+
+        let mut blank_session = request();
+        blank_session.source_session.agent = " ".into();
+        assert_eq!(blank_session.validate().unwrap_err().kind, "invalid_params");
+    }
+
     fn grant(id: &str, agent: &str, parent: Option<&str>, scope: &str) -> PermissionGrant {
         PermissionGrant {
             grant_id: id.into(),

@@ -16,6 +16,7 @@ pub const KIND_SELF_VERIFICATION_DENIED: &str = "self_verification_denied";
 
 pub const ACTION_CODE_WRITE: &str = "code:write";
 pub const ACTION_VERIFICATION_PASSED: &str = "VerificationPassed";
+pub const ACTION_SWARM_HISTORICAL_READ: &str = "swarm:historical_read";
 pub const GLOBAL_DENY_ACTIONS: [&str; 1] = ["secrets:read coordinator.token"];
 
 pub fn is_global_deny_action(action: &str) -> bool {
@@ -766,12 +767,21 @@ impl AuthorityStore {
 
         match matched {
             Some((PermissionTier::Allow, grant_id)) => GateDecision::Allow { grant_id, one_time: false },
-            Some((PermissionTier::Ask, _)) => GateDecision::Ask {
-                wait_reason: KIND_NEEDS_AUTHORITY.into(),
-                wait_owner: self.find_adjudicator(domain, action, &norm_scope, now_ms),
-                domain,
-                action: action.into(),
-                scope: norm_scope,
+            Some((PermissionTier::Ask, _)) => match self.find_adjudicator(domain, action, &norm_scope, now_ms) {
+                Some(wait_owner) => GateDecision::Ask {
+                    wait_reason: KIND_NEEDS_AUTHORITY.into(),
+                    wait_owner: Some(wait_owner),
+                    domain,
+                    action: action.into(),
+                    scope: norm_scope,
+                },
+                None => GateDecision::Deny {
+                    error_kind: KIND_PERMISSION_DENIED.into(),
+                    reason: format!(
+                        "action {action:?} in scope {norm_scope:?} requires an adjudicator, but no active allow grant covers it"
+                    ),
+                    requestable: false,
+                },
             },
             Some((PermissionTier::Deny, _)) => GateDecision::Deny {
                 error_kind: KIND_PERMISSION_DENIED.into(),

@@ -303,7 +303,49 @@ pub(in crate::api) async fn swarm_join(core: Ctx<'_>, p: SwarmJoinParams) -> Res
     Ok(SwarmMemberResult { board_id: p.board_id, member })
 }
 
+fn bound_member_name(board: &swarm::Board, terminal: Option<&str>) -> Result<String, RpcError> {
+    let Some(terminal) = terminal.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Err(crate::orchestration::authority::permission_denied_error(
+            "bound run has no terminal address registered on this board",
+        ));
+    };
+    let mut matches = board.members.iter().filter(|member| member.terminal.as_deref().map(str::trim) == Some(terminal));
+    let Some(member) = matches.next() else {
+        return Err(crate::orchestration::authority::permission_denied_error(format!(
+            "terminal {terminal:?} is not a registered member on board {:?}",
+            board.board_id
+        )));
+    };
+    if matches.next().is_some() {
+        return Err(crate::orchestration::authority::permission_denied_error(format!(
+            "terminal {terminal:?} matches multiple members on board {:?}",
+            board.board_id
+        )));
+    }
+    Ok(member.name.clone())
+}
+
+fn bound_run_target(
+    st: &crate::runtime::State,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+) -> Option<(String, Option<String>)> {
+    let run = invoking_run(st, run_capability, run_generation)?;
+    let terminal = run.terminal.clone().or_else(|| {
+        st.orchestration.core.state().agents.get(&run.agent_uuid).and_then(|agent| agent.terminal_address.clone())
+    });
+    Some((run.agent_uuid.clone(), terminal))
+}
+
 pub(in crate::api) async fn swarm_roster(core: Ctx<'_>, p: SwarmRosterParams) -> Result<SwarmRosterResult, RpcError> {
+    gate(
+        core,
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        Operation::SwarmWait,
+    )?;
     let (board, probed) = {
         let st = core.lock();
         let board = st.orchestration.swarm.board(&p.board_id)?.cloned();
@@ -339,7 +381,7 @@ pub(in crate::api) async fn swarm_state(core: Ctx<'_>, p: SwarmStateParams) -> R
 }
 
 pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Result<SwarmWakeResult, RpcError> {
-    gate(
+    let caller_role = gate(
         core,
         p.coordinator_token.as_deref(),
         p.run_capability.as_deref(),
@@ -351,9 +393,30 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
     let writer = swarm_writer(core)?;
     let (message, version) = {
         let mut st = core.lock();
+        let bound = bound_run_target(&st, p.run_capability.as_deref(), p.run_generation);
+        if caller_role.is_some() && bound.is_none() {
+            return Err(crate::orchestration::authority::permission_denied_error("bound run is no longer active"));
+        }
+        let author = if let Some((_, terminal)) = bound {
+            let board = st
+                .orchestration
+                .swarm
+                .board(&p.board_id)?
+                .ok_or_else(|| swarm::group_not_found(&p.board_id))?;
+            let verified = bound_member_name(board, terminal.as_deref())?;
+            if !p.author.trim().is_empty() && p.author != verified {
+                return Err(crate::orchestration::authority::permission_denied_error(format!(
+                    "bound run member {verified:?} cannot post as {:?}",
+                    p.author
+                )));
+            }
+            verified
+        } else {
+            p.author
+        };
         let message = st.orchestration.swarm.post(
             &p.board_id,
-            PostInput { author: p.author, body, kind: p.kind, worktree: p.worktree },
+            PostInput { author, body, kind: p.kind, worktree: p.worktree },
             now_ms(),
         )?;
         st.orchestration.save_swarm();
@@ -383,7 +446,7 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
 }
 
 pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Result<SwarmWaitResult, RpcError> {
-    gate(
+    let caller_role = gate(
         core,
         p.coordinator_token.as_deref(),
         p.run_capability.as_deref(),
@@ -392,6 +455,61 @@ pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Res
         Operation::SwarmWait,
     )?;
     swarm::validate_member_name(&p.member)?;
+    let bound_agent = {
+        let st = core.lock();
+        let bound = bound_run_target(&st, p.run_capability.as_deref(), p.run_generation);
+        if caller_role.is_some() && bound.is_none() {
+            return Err(crate::orchestration::authority::permission_denied_error("bound run is no longer active"));
+        }
+        match bound {
+            Some((agent_uuid, terminal)) => {
+                let board = st
+                    .orchestration
+                    .swarm
+                    .board(&p.board_id)?
+                    .ok_or_else(|| swarm::group_not_found(&p.board_id))?;
+                let verified = bound_member_name(board, terminal.as_deref())?;
+                if p.member != verified {
+                    return Err(crate::orchestration::authority::permission_denied_error(format!(
+                        "bound run member {verified:?} cannot wait as {:?}",
+                        p.member
+                    )));
+                }
+                Some(agent_uuid)
+            }
+            None => None,
+        }
+    };
+    let effective_historical_grant = if let Some(agent_uuid) = bound_agent.as_deref() {
+        let has_grant = {
+            let store = load_authority_store(&orch_dir(core))?;
+            matches!(
+                store.evaluate(
+                    &crate::orchestration::authority::Principal::Agent(agent_uuid.to_string()),
+                    crate::orchestration::authority::ACTION_SWARM_HISTORICAL_READ,
+                    &p.board_id,
+                    crate::orchestration::authority::AuthorityDomain::ScopedGrant,
+                    None,
+                    now_ms(),
+                ),
+                crate::orchestration::authority::GateDecision::Allow { .. }
+            )
+        };
+        if p.historical_read_grant && !has_grant {
+            return Err(RpcError::new(
+                swarm::KIND_HISTORICAL_READ_DENIED,
+                format!(
+                    "agent {agent_uuid} lacks an active {} grant for board {:?}",
+                    crate::orchestration::authority::ACTION_SWARM_HISTORICAL_READ,
+                    p.board_id
+                ),
+                "obtain an audited historical-read PermissionGrant before requesting pre-join messages",
+            ));
+        }
+        p.historical_read_grant && has_grant
+    } else {
+        p.historical_read_grant
+    };
     let deadline = crate::api::types::seconds(p.timeout)?
         .map(|duration| {
             Instant::now().checked_add(duration).ok_or_else(|| RpcError::invalid_params("timeout is too large"))
@@ -418,7 +536,7 @@ pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Res
                 let member = board
                     .and_then(|board| board.members.iter().find(|member| member.name == p.member))
                     .ok_or_else(|| swarm::member_not_found(&p.member, &p.board_id))?;
-                if !p.historical_read_grant && p.since > 0 && p.since < member.joined_seq {
+                if !effective_historical_grant && p.since > 0 && p.since < member.joined_seq {
                     return Err(RpcError::new(
                         swarm::KIND_HISTORICAL_READ_DENIED,
                         format!(
@@ -428,14 +546,15 @@ pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Res
                         "omit --since to read from joined_seq or obtain an audited historical-read PermissionGrant",
                     ));
                 }
-                let effective_since = if p.historical_read_grant { p.since } else { p.since.max(member.joined_seq) };
+                let effective_since =
+                    if effective_historical_grant { p.since } else { p.since.max(member.joined_seq) };
                 (
                     swarm::scan_wait_with_grant(
                         board,
                         &p.member,
                         effective_since,
                         mentions_only,
-                        p.historical_read_grant,
+                        effective_historical_grant,
                     ),
                     member.state,
                     writer.submitted_version(),

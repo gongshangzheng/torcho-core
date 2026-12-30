@@ -185,7 +185,7 @@ fn node_cannot_advance_while_a_question_is_pending_and_the_hint_is_one_line() {
     );
 
     let mut conn = s.connect();
-    let status = conn.call(3, "decision.status", json!({"node_uuid": "node-1"}));
+    let status = conn.call(3, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
     assert_eq!(status["result"]["pending_hint"].as_str(), Some(hint), "{status}");
 
     let wrong = conn.call(
@@ -194,7 +194,7 @@ fn node_cannot_advance_while_a_question_is_pending_and_the_hint_is_one_line() {
         json!({"node_uuid": "node-1", "slug": "proceed", "coordinator_token": COORDINATOR}),
     );
     assert_eq!(wrong["error"]["data"]["kind"], "unknown_decision_option", "{wrong}");
-    let status = conn.call(5, "decision.status", json!({"node_uuid": "node-1"}));
+    let status = conn.call(5, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
     assert_eq!(status["result"]["pending_hint"].as_str(), Some(hint), "cursor unchanged after rejection");
     let on_disk: Value = serde_json::from_slice(
         &std::fs::read(s.root.join("state/herdr-core/test/orchestration").join(CORE_STATE_FILE)).unwrap(),
@@ -246,7 +246,7 @@ fn three_exits_cover_leaf_actions_explicit_escalate_and_default_timeout() {
         assert_eq!(answered["result"]["leaf_action"], leaf, "{answered}");
         assert_eq!(answered["result"]["node_state"], state, "{answered}");
         assert_eq!(answered["result"]["pending_hint"], json!(null), "{answered}");
-        let status = conn.call(5, "decision.status", json!({"node_uuid": "node-1"}));
+        let status = conn.call(5, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
         assert_eq!(status["result"]["cursor"], json!(null), "{status}");
     }
 
@@ -465,13 +465,13 @@ fn format_version_2_and_legacy_decision_fields_are_refused_on_startup() {
     let s = session_stopped();
     seed(&s, Some(json!({"format_version": 2, "nodes": {}})));
     start(&s);
-    let reply = s.connect().call(1, "decision.status", json!({"node_uuid": NODE}));
+    let reply = s.connect().call(1, "decision.status", json!({"node_uuid": NODE, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "format_version_mismatch", "{reply}");
 
     let s = session_stopped();
     seed(&s, Some(json!({"format_version": 3, "decisions": {}, "decision_seq": {}})));
     start(&s);
-    let reply = s.connect().call(1, "decision.status", json!({"node_uuid": NODE}));
+    let reply = s.connect().call(1, "decision.status", json!({"node_uuid": NODE, "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "recovery_required", "{reply}");
     let message = reply["error"]["message"].as_str().unwrap();
     assert!(message.contains("decisions") || message.contains("unknown field"), "{message}");

@@ -408,7 +408,8 @@ mod tests {
                 Some(input.params_digest),
                 input.now_ms,
             ),
-            GateDecision::Ask { wait_owner: None, .. }
+            GateDecision::Deny { error_kind, requestable, .. }
+                if error_kind == KIND_PERMISSION_DENIED && !requestable
         ));
         match evaluate_and_park(&mut store, &input).unwrap() {
             GateActionOutcome::Denied { error } => assert_eq!(error.kind, KIND_PERMISSION_DENIED),

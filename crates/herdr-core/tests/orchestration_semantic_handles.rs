@@ -103,7 +103,7 @@ fn handles_resolve_and_survive_restart() {
     drop(conn);
     s.json(&["server", "stop"]);
     start(&s);
-    let status = s.connect().call(7, "decision.status", json!({"node_uuid": "node-1"}));
+    let status = s.connect().call(7, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
     assert_eq!(status["result"]["cursor"]["current_question_id"], "q1", "{status}");
 }
 

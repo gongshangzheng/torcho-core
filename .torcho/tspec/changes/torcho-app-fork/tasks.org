@@ -29,6 +29,18 @@
 :RECORDED_AT: 2026-12-27T03:31:24.351Z
 :END:
 Audited /Volumes/LEGION_PSSD/code/torcho-app (origin/master@d53c7fe, remote git@github.com:gongshangzheng/torcho-app.git, upstream https://github.com/herdrdev/herdr-app.git push disabled) without running Cargo or editing Rust files. Verified commit 11ca88ff7f968cf7bb6503b9707893ebb7b53bef is an ancestor of HEAD, LICENSE and THIRD-PARTY-NOTICES exist, and ~tspec change validate --all --strict --no-cache~ passed 9/9 (0 failed). Kept TODO because owner confirmation on the pending release defaults and the repo URL are not yet written back to proposal.org/design.org.
+**** [PARTIAL] 2026-12-30T07:30:19.764Z Repo live at 78517d7 and installed on alien; owner confirmation of release defaults remains open
+:PROPERTIES:
+:ID: 6e17b871-fe83-4311-b8c4-b727d9c79d7a
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: b83ed4c58a1a125de4b3c86b0d421aaeddf8a5167127058c9680f8c0071d0adb
+:RECORDED_AT: 2026-12-30T07:30:19.764Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-app@78517d7. The repository is live at git@github.com:gongshangzheng/torcho-app.git (HEAD 78517d78597403ca433a19b7c11a87290861b07b), contains baseline ancestor 11ca88ff7f968cf7bb6503b9707893ebb7b53bef with LICENSE and THIRD-PARTY-NOTICES, and is recorded in proposal.org:93 and design.org:10/85. torcho-app 0.1.21 is installed on alien at ~%USERPROFILE%\AppData\Local\Programs\torcho-app~ and the herdr-app install directory is absent. The leaf remains TODO because proposal.org:81-89 still marks the recommended release defaults as 待发布阶段确认 and records no owner confirmation or correction. Ownership: owner confirmation; torcho-app implementation is not the blocker.
 * TODO Wave 1: torcho-core 删除侧边栏注入层（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: c50abfd5-7c97-4fd1-9c11-faae74e086a4
@@ -57,6 +69,18 @@ cargo test -p herdr-core --lib cli 通过且 config 组件清单不再包含 her
 :RECORDED_AT: 2026-12-27T02:08:25.835Z
 :END:
 Audited origin/master@812c1c17 without running Cargo or editing Rust files. packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent (5112196b and a05c0e0a are ancestors of 812c1c17), and git grep shows zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-sidebar, install-sidebar, or sheet-side-roles across crates/herdr-core/src/, scripts/, distribution/, .github/, README.md, and skills/. Kept TODO: Wave 0 (5cbf8c87) owner confirmation and external torcho-app repo URL are still open in design.org, and cargo test -p herdr-core --lib cli was not run.
+**** [PARTIAL] 2026-12-30T07:30:20.446Z Sidebar files and refs absent on 05bda295; cargo test -p herdr-core --lib cli remains unrun
+:PROPERTIES:
+:ID: eb40da40-4b39-42d1-868c-8d728f30dc24
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: d11b25f167305c9d05b09108ab56074cae99ca55666ce0db4169ddf8e21459bb
+:RECORDED_AT: 2026-12-30T07:30:20.446Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core@05bda295. packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent; rg shows zero HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-sidebar, install-sidebar, or sheet-side-roles matches in crates/herdr-core/src, scripts, distribution, .github, README.md, and skills. cargo test -p herdr-core --lib cli was not run in this docs/tspec-only pass, so the leaf remains TODO. Ownership: torcho-core, gated on the Cargo criterion.
 ** TODO 清理安装器、发布归档与回滚流程中的侧边栏步骤
 :PROPERTIES:
 :ID: 697b6bcf-0b1c-4383-9682-901070c9b528
@@ -78,6 +102,18 @@ sh -n scripts/install-local.sh scripts/package distribution/install.sh scripts/r
 :RECORDED_AT: 2026-12-27T02:08:26.222Z
 :END:
 Audited origin/master@812c1c17 without running Cargo or editing Rust files. sh -n passed on scripts/install-local.sh, scripts/package, distribution/install.sh, and scripts/rollback-local.sh; zero matches for install-sidebar, herdr-sidebar, or HC_INSTALL_NO_SIDEBAR exist in scripts/, distribution/, or .github/. Kept TODO: Wave 0 (5cbf8c87) owner confirmation and external torcho-app repo URL are still open in design.org.
+**** [PARTIAL] 2026-12-30T07:30:21.358Z Script syntax and refs clean on 05bda295; Wave 0 dependency and archive wording remain open
+:PROPERTIES:
+:ID: ab919da6-0316-4123-b448-91f63a99506e
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: b23f81e0768c11cdd13c8b5e080b35fb8915ab721d988479a9c17d510abad3b0
+:RECORDED_AT: 2026-12-30T07:30:21.358Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core@05bda295. sh -n passes on scripts/install-local.sh, scripts/package, distribution/install.sh, and scripts/rollback-local.sh; rg shows zero install-sidebar, herdr-sidebar, or HC_INSTALL_NO_SIDEBAR matches in scripts, distribution, and .github. scripts/package archives herdr-core, torcho, LICENSE, THIRD-PARTY-NOTICES, and on macOS also the Torcho Core.app wrapper; release.yml stages herdr-core.exe, torcho.exe, conpty, LICENSE, and THIRD-PARTY-NOTICES. The leaf remains TODO because DEPENDS_ON 5cbf8c87 is still TODO and the archive-list wording requires owner reconciliation for the macOS app wrapper. Ownership: torcho-core.
 * TODO Wave 2: torcho-core 测试与手册清理
 :PROPERTIES:
 :ID: 584ec663-8e14-48a3-bb23-d981f2dcac85
@@ -106,6 +142,18 @@ cargo test -p herdr-core --test config_cli --test cli_docs --test distribution -
 :RECORDED_AT: 2026-12-27T02:08:26.592Z
 :END:
 Audited origin/master@812c1c17 without running Cargo or editing Rust files. crates/herdr-core/tests/sidebar_install.rs and sidebar_install_windows.rs are absent (a05c0e0a is ancestor of 812c1c17), and zero sidebar deployment refs remain in README.md, skills/, or crates/herdr-core/src/. Kept TODO: DEPENDS_ON Wave 1 leaves remain TODO pending Wave 0 (5cbf8c87), and cargo test -p herdr-core --test config_cli --test cli_docs --test distribution --test skill were not run.
+**** [PARTIAL] 2026-12-30T07:30:22.200Z Sidebar tests and docs absent on 05bda295; cargo test suite remains unrun
+:PROPERTIES:
+:ID: 17dfe82f-0259-4dba-826a-68c1ab559a6e
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: dbd31c236d6d4674f224f71e9a65a5a4221acbe3801162c0959e309274820b02
+:RECORDED_AT: 2026-12-30T07:30:22.200Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core@05bda295. crates/herdr-core/tests/sidebar_install.rs and sidebar_install_windows.rs are absent; README.md, skills, and crates/herdr-core/src contain no sidebar deployment instructions, HC_INSTALL_NO_SIDEBAR, HERDR_APP_CONFIG_DIR, or sheet-side-roles matches. cargo test -p herdr-core --test config_cli --test cli_docs --test distribution --test skill was not run in this docs/tspec-only pass, so the leaf remains TODO. Ownership: torcho-core, gated on the Cargo criterion.
 * TODO Wave 3: torcho-app 独立仓 fork 基线与品牌替换
 :PROPERTIES:
 :ID: ba933902-183d-4bab-87be-23d9eae7de94
@@ -134,6 +182,18 @@ Audited origin/master@812c1c17 without running Cargo or editing Rust files. crat
 :RECORDED_AT: 2026-12-27T03:31:25.019Z
 :END:
 Audited torcho-app@d53c7fe: Cargo.toml:12 declares name = torcho-app, README.md:7,9 records baseline 11ca88ff7f968cf7bb6503b9707893ebb7b53bef, Apache-2.0 LICENSE, and TORCHO_APP_CONFIG_DIR (~/.config/torcho-app), src/mods.rs:64-74 uses TORCHO_APP_CONFIG_DIR, and src/ has zero HERDR_APP_CONFIG_DIR matches. Gaps: actual packaging uses Torcho.app (not torcho-app.app) and distribution/macos/ rather than packaging/macos/Info.plist (dev.torcho.app asserted in .github/workflows/release.yml:170); runtime --version check under isolated config root was not run (no Cargo). Kept TODO.
+**** [PARTIAL] 2026-12-30T07:30:23.060Z torcho-app 78517d7 live and installed; Info.plist criterion still mismatches the shipped layout
+:PROPERTIES:
+:ID: 0d0d1780-f360-4983-aa76-f8727ae4f9ee
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: e0ed8c64e6a93fdc551453b63fd04227140f83ea3420e41f38e0323ef037aa83
+:RECORDED_AT: 2026-12-30T07:30:23.060Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-app@78517d7 (installed on alien as torcho-app 0.1.21). Cargo.toml declares version 0.1.21; README.md records baseline 11ca88ff7f968cf7bb6503b9707893ebb7b53bef, Apache-2.0 LICENSE, and TORCHO_APP_CONFIG_DIR; src/mods.rs uses TORCHO_APP_CONFIG_DIR and src contains zero HERDR_APP_CONFIG_DIR matches; assets/icons/torcho-app.png and defaults/frame/welcome/torcho.png exist. TORCHO_APP_CONFIG_DIR=<temporary directory> torcho-app --version prints torcho-app 0.1.21 and writes no config files. The leaf remains TODO because the criterion requires packaging/macos/Info.plist with CFBundleName torcho-app, while the shipped layout inlines Info.plist in scripts/package with CFBundleName Torcho and no standalone packaging/macos/Info.plist; the criterion and design.org:34 disagree. Ownership: torcho-app; criterion reconciliation required before acceptance.
 * TODO Wave 4: torcho-app 内置侧边栏、预留扩展点与发布流程（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: f062a844-4d62-4a21-97bb-fdc738a5d352
@@ -162,6 +222,18 @@ Audited torcho-app@d53c7fe: Cargo.toml:12 declares name = torcho-app, README.md:
 :RECORDED_AT: 2026-12-27T03:31:25.561Z
 :END:
 Audited torcho-app@d53c7fe: defaults/mods/sheet-side-roles/ (15 files incl. main.js, sidebar.js, roles-model.js, permission-roles.js) and defaults/layouts/torcho.json exist, and src/ has zero MyConf, install-sidebar, or herdr-sidebar matches. Gaps: :FILES: lists sidebar/mods/... and main-roles.json/settings-fragment.json rather than defaults/mods/sheet-side-roles/ and defaults/layouts/torcho.json; runtime first-launch and non-overwrite checks were not run (no Cargo). Kept TODO.
+**** [PARTIAL] 2026-12-30T07:30:24.041Z Built-in sidebar preset present on 78517d7; runtime first-launch checks remain unrun
+:PROPERTIES:
+:ID: ac81c42a-dd37-48a8-89a1-f5c24e1a85eb
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 19c22fbd3154444cee8e54d352e4df2a3ca91b45cf2d223ae963025617464aa1
+:RECORDED_AT: 2026-12-30T07:30:24.041Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-app@78517d7. defaults/mods/sheet-side-roles contains 15 runtime files including permission-roles.js and no jsconfig.json; defaults/layouts/torcho.json exists; defaults, src, scripts, and packaging contain no MyConf, herdr-app check, or herdr-app layout.switch references. The runtime first-launch and user-modification-non-overwrite checks were not run in this docs/tspec-only pass, so the leaf remains TODO. Ownership: torcho-app.
 ** TODO 预留 Bot 区域与 live-task-graph 视图扩展点（非 MVP）
 :PROPERTIES:
 :ID: e1d2fb5e-dba5-4bae-871f-50570634199d
@@ -184,6 +256,18 @@ MVP 构建产物中不存在 Bot 列表、状态或控制界面与 live-task-gra
 :RECORDED_AT: 2026-12-27T03:31:26.088Z
 :END:
 Audited torcho-app@d53c7fe: src/extensions/{mod.rs,bot_region.rs,task_graph.rs,task_graph_host.rs,webview.rs} and docs/extensions.md exist. docs/extensions.md marks Bot region (phase 2 WebView) and Task graph view (phase 3 GPUI panel consuming ~tspec graph~ snapshot contract) as post-MVP (synced in 0ae180b/f1f6db2). Gap: src/extensions/ includes task_graph_host.rs and webview.rs beyond the initial stub list; MVP build check not run (no Cargo). Kept TODO.
+**** [PARTIAL] 2026-12-30T07:30:24.737Z Extension slots and post-MVP docs present on 78517d7; MVP build-artifact check remains unrun
+:PROPERTIES:
+:ID: b2dc2409-b399-4e25-a4f1-798872dc0a62
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 614ec7027288ac4285b700e8f618076f8dcbbe7b31c4e838f808b97100ece3c1
+:RECORDED_AT: 2026-12-30T07:30:24.737Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-app@78517d7. src/extensions/{mod,bot_region,task_graph,task_graph_host,webview,session_graph}.rs and docs/extensions.md exist; docs/extensions.md marks the Bot region and task graph view as post-MVP. The MVP build-artifact check for absent Bot list/status/control UI and live-task-graph frontend resources was not run (no Cargo), so the leaf remains TODO. Ownership: torcho-app.
 ** TODO 建立 torcho-app 独立发布与签名流程
 :PROPERTIES:
 :ID: a59862a7-cdba-460d-a8d6-8f2c0bf741d0
@@ -206,3 +290,15 @@ torcho-app 的发布工作流在无签名凭据时仍能产出临时签名归档
 :RECORDED_AT: 2026-12-27T03:31:41.177Z
 :END:
 Audited torcho-app@d53c7fe: .github/workflows/release.yml checks dev.torcho.app and Torcho.app/Contents/MacOS/torcho-app with zero install-sidebar/herdr-sidebar matches; distribution/install.sh and install.ps1 exist; docs/signing.md and docs/macos-tcc.md cover dev.torcho.app, tccutil reset, and xattr -dr com.apple.quarantine ~/Applications/Torcho.app. Gaps: :FILES: names scripts/install.sh rather than distribution/install.{sh,ps1}, artifact is Torcho.app rather than torcho-app.app, and unsigned release workflow execution was not run. Kept TODO.
+**** [PARTIAL] 2026-12-30T07:30:25.445Z Release and TCC docs present on 78517d7; unsigned release run remains unrun
+:PROPERTIES:
+:ID: 6f4ac568-42d2-4084-b20c-457135231adb
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: b909c616d4419a943d8313b844739b087ad2d36cd8dd665bcdd02d9625a823fb
+:RECORDED_AT: 2026-12-30T07:30:25.445Z
+:STAGE: independent
+:RECORDER: verifier-a1-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-app@78517d7. .github/workflows/release.yml, distribution/install.sh, distribution/install.ps1, distribution/uninstall.ps1, scripts/package, docs/signing.md, and docs/macos-tcc.md exist; docs contain xattr -dr com.apple.quarantine, dev.torcho.app, and tccutil reset instructions; release.yml contains no install-sidebar or herdr-sidebar entries. The unsigned release-workflow execution was not run, so the leaf remains TODO. Ownership: torcho-app.

@@ -953,3 +953,190 @@ fn monitor_revive_failure_keeps_stopped_state_and_rate_limits_retries() {
     let retry = torcho_json(&s, &["group", "monitor", &board, "--revive"]);
     assert!(retry["revives"].as_array().is_none_or(Vec::is_empty), "revive is rate-limited: {retry}");
 }
+
+#[test]
+fn swarm_roster_requires_gate_and_bound_run_verifies_identity_and_historical_grant() {
+    let s = common::orchestration::session_stopped();
+    common::orchestration::seed(&s, "executing", &[]);
+    s.json(&["server", "stop"]);
+    wait_until("core stops before patching bound run", || !s.connect_ok());
+
+    let core_path = s.root.join("state/herdr-core/test/orchestration/core-state.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&core_path).unwrap()).unwrap();
+    doc["agents"]["owner"] = json!({
+        "agent_uuid": "owner",
+        "handle": "owner",
+        "display_name": "owner",
+        "revision": 0,
+        "state": "ready",
+        "window_mode": "visible",
+    });
+    doc["runs"]["run1"]["role"] = json!("worker");
+    doc["runs"]["run1"]["work_role"] = json!("executor");
+    std::fs::write(&core_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    start(&s);
+
+    let board = torcho_json(&s, &["group", "create", "--group", "auth", "--mode", "hierarchical", "--owner", "owner"])
+        ["group"]["board_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    torcho_json(&s, &["group", "join", &board, "--name", "lead", "--terminal", "t-lead"]);
+    torcho_json(&s, &["group", "send", &board, "--author", "lead", "--body", "pre-join-secret", "--no-wake"]);
+    torcho_json(&s, &["group", "join", &board, "--name", "worker", "--terminal", "t1"]);
+
+    let mut conn = s.connect();
+    let roster_denied = conn.call(1, "swarm.roster", json!({"board_id": board}));
+    assert_eq!(roster_denied["error"]["data"]["kind"], "role_denied", "{roster_denied}");
+    let roster_ok = conn.call(
+        2,
+        "swarm.roster",
+        json!({"board_id": board, "coordinator_token": common::orchestration::COORDINATOR}),
+    );
+    assert_eq!(roster_ok["result"]["members"].as_array().unwrap().len(), 2, "{roster_ok}");
+
+    let grant_swarm = conn.call(
+        3,
+        "authority.issue",
+        json!({
+            "coordinator_token": common::orchestration::COORDINATOR,
+            "child": {
+                "grant_id": "g-swarm-worker",
+                "parent_grant_id": null,
+                "issuer": {"kind": "human", "id": "owner"},
+                "grantee": {"kind": "agent", "id": "agent-run1"},
+                "domain": "scoped_grant",
+                "rules": [
+                    {"action": "operation:swarm_post", "scope": "*", "tier": "allow"},
+                    {"action": "operation:swarm_wait", "scope": "*", "tier": "allow"}
+                ],
+                "expires_at_ms": u64::MAX / 8,
+                "budget_limit": null,
+                "revocation_epoch": 0,
+                "one_time": false,
+                "consumed": false,
+                "status": "active",
+                "bound_params_digest": null,
+                "preset": null,
+                "source": null,
+                "content_digest": null
+            }
+        }),
+    );
+    assert!(grant_swarm.get("error").is_none(), "{grant_swarm}");
+
+    let bound_roster = conn.call(
+        4,
+        "swarm.roster",
+        json!({
+            "board_id": board,
+            "run_capability": common::orchestration::TOKEN,
+            "run_generation": 1
+        }),
+    );
+    assert_eq!(bound_roster["result"]["members"].as_array().unwrap().len(), 2, "{bound_roster}");
+
+    let spoof_post = conn.call(
+        5,
+        "swarm.post",
+        json!({
+            "board_id": board,
+            "author": "lead",
+            "body": "spoofed",
+            "no_wake": true,
+            "run_capability": common::orchestration::TOKEN,
+            "run_generation": 1
+        }),
+    );
+    assert_eq!(spoof_post["error"]["data"]["kind"], "permission_denied", "{spoof_post}");
+
+    let own_post = conn.call(
+        6,
+        "swarm.post",
+        json!({
+            "board_id": board,
+            "author": "worker",
+            "body": "authentic",
+            "no_wake": true,
+            "run_capability": common::orchestration::TOKEN,
+            "run_generation": 1
+        }),
+    );
+    assert_eq!(own_post["result"]["message"]["author"], "worker", "{own_post}");
+
+    let spoof_wait = conn.call(
+        7,
+        "swarm.wait",
+        json!({
+            "board_id": board,
+            "member": "lead",
+            "since": 0,
+            "all_messages": true,
+            "timeout": 0.2,
+            "run_capability": common::orchestration::TOKEN,
+            "run_generation": 1
+        }),
+    );
+    assert_eq!(spoof_wait["error"]["data"]["kind"], "permission_denied", "{spoof_wait}");
+
+    let denied_hist = conn.call(
+        8,
+        "swarm.wait",
+        json!({
+            "board_id": board,
+            "member": "worker",
+            "since": 0,
+            "all_messages": true,
+            "timeout": 0.2,
+            "historical_read_grant": true,
+            "run_capability": common::orchestration::TOKEN,
+            "run_generation": 1
+        }),
+    );
+    assert_eq!(denied_hist["error"]["data"]["kind"], "historical_read_denied", "{denied_hist}");
+
+    let grant_hist = conn.call(
+        9,
+        "authority.issue",
+        json!({
+            "coordinator_token": common::orchestration::COORDINATOR,
+            "child": {
+                "grant_id": "g-swarm-hist",
+                "parent_grant_id": null,
+                "issuer": {"kind": "human", "id": "owner"},
+                "grantee": {"kind": "agent", "id": "agent-run1"},
+                "domain": "scoped_grant",
+                "rules": [
+                    {"action": "swarm:historical_read", "scope": board, "tier": "allow"}
+                ],
+                "expires_at_ms": u64::MAX / 8,
+                "budget_limit": null,
+                "revocation_epoch": 0,
+                "one_time": false,
+                "consumed": false,
+                "status": "active",
+                "bound_params_digest": null,
+                "preset": null,
+                "source": null,
+                "content_digest": null
+            }
+        }),
+    );
+    assert!(grant_hist.get("error").is_none(), "{grant_hist}");
+
+    let allowed_hist = conn.call(
+        10,
+        "swarm.wait",
+        json!({
+            "board_id": board,
+            "member": "worker",
+            "since": 0,
+            "all_messages": true,
+            "timeout": 0.2,
+            "historical_read_grant": true,
+            "run_capability": common::orchestration::TOKEN,
+            "run_generation": 1
+        }),
+    );
+    assert_eq!(allowed_hist["result"]["messages"][0]["body"], "pre-join-secret", "{allowed_hist}");
+}
