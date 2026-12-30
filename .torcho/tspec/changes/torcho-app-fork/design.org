@@ -12,7 +12,7 @@
 - MVP 范围：只包含重命名、品牌与图标替换、独立配置根、内置侧边栏预设、以及对接 ~torcho-core~ 的既有终端能力；~Bot~ 区域与 ~web/live-task-graph~ 视图不进入 MVP，仅预留扩展点。
 - 不保留历史兼容：侧边栏预设完整迁入 ~torcho-app~ 作为内置默认布局；~torcho-core~ 删除侧边栏注入层（~packaging/herdr-sidebar~、~scripts/install-sidebar.sh~、~scripts/install-sidebar.ps1~ 以及 ~crates/herdr-core/src/cli/config.rs~ 中 ~herdr-sidebar~ 组件与注入/状态核查逻辑），并清理安装器、发布归档、回滚、手册与测试中的引用。~torcho-core~ 不保留对她的任何兼容注入路径。
 
-以下为推荐默认值，待发布阶段确认；若主人另行裁定，只修改对应 spec 与叶任务：
+以下默认值已于 2026-12-30 在 ~proposal.org~ 确认（若主人后续另行裁定，只修改对应 spec 与叶任务）：
 
 - 签名与公证：开发期沿用本地自签身份 ~Torcho Local Dev~；公开发布使用临时签名但不公证；macOS 包标识符取 ~dev.torcho.app~。
 - 侧边栏内置程度：保留模组加载、克隆与 ~mod.open~ / ~layout.clone~ 语义；出厂 ~sheet-side-roles~ 是可被用户覆盖的模组快照，首次启动时写入 ~torcho-app~ 配置根，不硬编码进可执行文件。
@@ -33,7 +33,7 @@
 - 应用名与可执行名：可执行名 ~torcho-app~，显示名与 macOS 包名统一为 ~Torcho~ / ~Torcho.app~；配置根实现位于 ~src/mods.rs~（~config_dir~），配置模板文件名沿用上游模式并写入 ~torcho-app~ 配置根。
 - macOS 包元数据：由 ~scripts/package~ 内联生成 ~Info.plist~（无独立 ~packaging/macos/Info.plist~），~CFBundleName~ 与 ~CFBundleDisplayName~ 为 ~Torcho~，~CFBundleExecutable~ 为 ~torcho-app~，~CFBundleIdentifier~ 为 ~dev.torcho.app~。本仓 ~distribution/macos-Info.plist~ 的 ~dev.herdr.core~ 属于 ~herdr-core~ 运行时，不被 ~torcho-app~ 复用。
 - 配置根：新增 ~TORCHO_APP_CONFIG_DIR~，默认 ~$HOME/.config/torcho-app~；~torcho-app~ 不读取 ~HERDR_APP_CONFIG_DIR~，不探测 ~$HOME/.config/herdr-app~。
-- 图标与欢迎区域：应用图标位于 ~assets/icons/torcho-app.{icns,ico,png,svg}~；欢迎图位于 ~defaults/frame/welcome/torcho.png~（待清理 ~defaults/mods/sheet-side/main.js~ 对 ~frame/welcome/herdr.png~ 的残留引用）；~icons/~ 下默认工具图标沿用上游集合并保留许可文件。
+- 图标与欢迎区域：应用图标位于 ~assets/icons/torcho-app.{icns,ico,png,svg}~；欢迎图位于 ~defaults/frame/welcome/torcho.png~（~src/~ 与 ~defaults/~ 下已无 ~herdr.png~ 引用）；~icons/~ 下默认工具图标沿用上游集合并保留许可文件。
 - 主题与默认设置：~torcho-app~ 首次启动写入自己的 ~settings.json~、~layouts/~ 与 ~mods/~ 到 ~$HOME/.config/torcho-app~，不读取 ~herdr-app~ 的已有配置。
 
 * 内置侧边栏预设
