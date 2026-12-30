@@ -393,6 +393,10 @@ async fn supervise(core: Arc<Core>, machine: Machine) {
                 _ => LineState::Unreachable { since_ms, why },
             };
             st.lines.insert(id.clone(), state);
+            st.mirror_bytes.remove(&id);
+            for (address, record) in st.mirrors.remove(&id).unwrap_or_default() {
+                core.deliver(st, "removed", &address, json!({}), &record, Some(&record));
+            }
             if !unchanged {
                 core.reconcile_runs(st, Some(&id));
                 core.changed.notify_waiters();
