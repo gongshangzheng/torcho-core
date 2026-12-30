@@ -453,7 +453,7 @@ Core ~adb14aa~ 已合入并安装；Orca ~ctx_4e34896da851~ 核验安装来源�
 :VERIFICATION_MODE: manual
 :END:
 2026-12-31 重查。Mac 安装：~/.local/share/torcho-core/current -> active/Torcho Core.app，CFBundleName/DisplayName Torcho Core，id dev.herdr.core，version 0.1.23；~/.local/bin/torcho 与 hc 均指向 current/Contents/MacOS。torcho 与 hc 的 --version 均为 0.1.23；隔离 HC_SESSION 的 hc server start --json 返回 version 0.1.23、pid 与 torcho_startup_reconciled=true。torcho --skill 的 SHA-256 196e99f5e9b3a0929dfb5665b5cda616e318bebf3ae11d26a9aef8b9034bd0ea 与 HEAD crates/herdr-core/src/skill/supervision.md 相同，全局 ~/.agents/skills/torcho/SKILL.md 的 managed-by sha256 也相同。未通过：安装目录 versions/d280776b134fc4f3f201e4c748f21e9f 只有 Info.plist，install.lock 为空，没有源提交记录；active 安装时间 Dec 30 23:18 早于 HEAD f201fb94 的提交时间，无法把安装包映射到 f201fb94。全局 ~/.agents/skills/tspec/SKILL.md SHA-256 0d6d78a5c6bde2fbe9e17d9001f3e88267c9be967d569b45940cafa638d8a2d4（60 行）与 tspec 29f18dda 期望的 f7135b8d0688855f77812cf6d2f6b8dfdb138f00040f07455ee0ef95529ce1ad（75 行）不一致。事项保留。
-* TODO Item 218：补已安装 tspec 模板验收
+* DONE Item 218：补已安装 tspec 模板验收
 :PROPERTIES:
 :ID: c47e54ab-7de1-408d-81d2-074dddc22538
 :HANDLE: item-218-tspec
@@ -490,6 +490,28 @@ tspec ~10d63062~ 已合入 ~main~，Orca ~ctx_b3f76dc5dc70~ 检查实际使用�
 :VERIFICATION_MODE: manual
 :END:
 2026-12-31 重查安装版 tspec。CLI：/opt/homebrew/bin/tspec -> ~/.local/share/tspec/versions/0.1.0-29f18dda/install/node_modules/torcho-spec/bin/tspec.js，PROVENANCE.json 记录 sourceCommit 29f18dda80c063ca2821cfffb2d70ccf506b0921，tspec --version 输出 0.1.0。在隔离目录 /var/tmp/tmb-reverify-20261231.kIZLRg/project 实跑：tspec init --tools none --language zh-CN --no-animation rc 0；tspec change new demo --clarified --artifacts proposal,specs,design,tasks rc 0，生成 .tspec.yaml、proposal.org、design.org、specs/demo/spec.org、tasks.org；tspec change validate demo --strict --no-cache --json 返回 passed 1 failed 0；tspec instruction apply --json rc 0 返回 id apply，tspec instruction --list --json 包含 apply、proposal、role-contract.verifier。包内 expectedSkillFiles 生成的 tspec SKILL.md 为 75 行、SHA-256 f7135b8d0688855f77812cf6d2f6b8dfdb138f00040f07455ee0ef95529ce1ad，但全局 ~/.agents/skills/tspec/SKILL.md 仍是 60 行、SHA-256 0d6d78a5c6bde2fbe9e17d9001f3e88267c9be967d569b45940cafa638d8a2d4；installGlobalSkills dry-run 返回 unchanged=false，~/.agents/.skill-lock.json 仍指向 Fission-AI/OpenSpec。模板、instruction 与 strict 校验通过，全局 skill 安装物未更新，事项保留。
+*** [PASS] 2026-12-30T17:26:14.640Z 安装版 tspec 模板、instruction、skill 与 strict 全部通过
+:PROPERTIES:
+:ID: 6f038e0b-919e-4a6a-a3d8-285b75601bbb
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: e8bcffa231c8ef2a3f4502d10a507765d313b938d599416b44212b81405a2076
+:RECORDED_AT: 2026-12-30T17:26:14.640Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-31
+:VERIFICATION_MODE: manual
+:END:
+2026-12-31 第三次复核。CLI：=/opt/homebrew/bin/tspec= -> ~/.local/share/tspec/versions/0.1.0-29f18dda/install/node_modules/torcho-spec/bin/tspec.js，PROVENANCE.json 的 sourceCommit 为 29f18dda80c063ca2821cfffb2d70ccf506b0921，~tspec --version~ 输出 0.1.0。在隔离目录 =/var/tmp/tmb-218-reverify.SGS18g= 实跑：~tspec init --tools none --language zh-CN --no-animation~ rc 0；~tspec change new demo --clarified --artifacts proposal,specs,design,tasks~ rc 0，生成 proposal.org、specs/demo/spec.org、design.org（含 Context、Architecture & Module Breakdown、Approach、Risks & Boundaries）与 tasks.org；~tspec change new demo2 --clarified --artifacts proposal~ 后，~tspec change init demo2 design,tasks~ 与 ~tspec change init demo2 specs~ 均 rc 0 并生成官方模板；~tspec change validate demo --strict --no-cache~ 与 ~tspec change validate demo2 --strict --no-cache~ 均为 passed 1 failed 0。instruction：~tspec instruction apply --json~ rc 0 返回 id apply；~tspec instruction --list --json~ 包含 apply、proposal、role-contract.verifier 等 25 项。Skill：安装包 expectedSkillContents(0.1.0) 生成的 tspec SKILL.md 与全局 ~/.agents/skills/tspec/SKILL.md 经 cmp 完全相同，SHA-256 f7135b8d0688855f77812cf6d2f6b8dfdb138f00040f07455ee0ef95529ce1ad，75 行，包含 ~tspec instruction~ 与 ~tspec change init~。四项标准全部满足，不存在安装版本落后项。
+*** [PASS] 2026-12-30T17:26:28.381Z Accepted by verifier-mainline-2026-12-31
+:PROPERTIES:
+:ID: 14bb16e1-75eb-47a7-bc48-11628c0c46f9
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: e8bcffa231c8ef2a3f4502d10a507765d313b938d599416b44212b81405a2076
+:RECORDED_AT: 2026-12-30T17:26:28.381Z
+:RECORDER: verifier-mainline-2026-12-31
+:END:
+Accepted by verifier-mainline-2026-12-31 after independent verification.
 * DONE Item 220：补安装版 JSON 诊断验收
 :PROPERTIES:
 :ID: a713fafa-7614-4ae6-9123-fde170df22e1
