@@ -393,7 +393,7 @@ pub async fn git_lock_fact_async(path: &Path, error_kind: &'static str) -> Resul
             RpcError::new(
                 error_kind,
                 format!("cannot list {}: {e}", common.display()),
-                "inspect the directory, then run `torcho workspace preflight` again".into(),
+                "inspect the directory, then run `torcho workspace preflight` again",
             )
         })?;
         for entry in entries.flatten() {
@@ -406,7 +406,7 @@ pub async fn git_lock_fact_async(path: &Path, error_kind: &'static str) -> Resul
         Ok(locks)
     })
     .await
-    .map_err(|e| RpcError::new(error_kind, format!("lock scan task failed: {e}"), "retry preflight".into()))?
+    .map_err(|e| RpcError::new(error_kind, format!("lock scan task failed: {e}"), "retry preflight"))?
 }
 
 /// The main worktree for a common directory: the first entry of

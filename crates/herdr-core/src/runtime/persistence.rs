@@ -137,11 +137,6 @@ impl RegistryWriter {
         self.save_with(Payload::Deferred(Box::new(produce)), false)
     }
 
-    /// Called under the core lock: snapshots enter the queue and fsync the parent directory.
-    pub fn save_sync_dir(&self, bytes: Vec<u8>) -> u64 {
-        self.save_with(Payload::Bytes(bytes), true)
-    }
-
     fn save_with(&self, payload: Payload, sync_dir: bool) -> u64 {
         let (mutex, changed, _) = &*self.queue;
         let mut pending = mutex.lock().unwrap();

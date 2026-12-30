@@ -59,7 +59,7 @@ fn binding(st: &State, run_id: &str, attempt: u32) -> Result<u32, RpcError> {
     let original = st.reg.terminals.get(&id).is_some_and(|t| {
         t.is_live()
             && t.address == address
-            && is_original_program(t, bound_pid, bound_started_ms)
+            && terminal::is_original_program(t, bound_pid, bound_started_ms)
             && st.link(id).is_some()
     });
     if !original {

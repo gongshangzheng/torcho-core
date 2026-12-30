@@ -1288,7 +1288,21 @@ fn recovery_wait_broken_attempt_and_exit_without_acceptance() {
     use herdr_core::runtime::TerminalObservation;
     use herdr_core::terminals::{NewTerminal, Registry};
 
-    let s = session_stopped();
+    let mut s = session_stopped();
+    let fake_bin = s.root.join("fake-bin");
+    std::fs::create_dir_all(&fake_bin).unwrap();
+    let fake_sh = fake_bin.join("sh");
+    std::fs::write(
+        &fake_sh,
+        "#!/bin/sh\ncase \"$2\" in\n  *cpu_free*)\n    printf 'load1 0.1\\nload5 0.1\\ncpus 10\\navailable 34359738368\\ncpu_free 100\\n'\n    exit 0\n    ;;\nesac\nexec /bin/sh \"$@\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    prepend_path(&mut s, &fake_bin);
     let repo = scratch_repo_with_tspec(&s.root);
     start(&s);
     let repo_s = repo.display().to_string();

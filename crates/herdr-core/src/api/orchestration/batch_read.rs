@@ -1025,7 +1025,7 @@ fn readable_terminal(st: &State, run: &Run) -> Option<u32> {
     let (Some(bound_pid), Some(bound_started_ms)) = (run.bound_pid, run.bound_started_ms) else {
         return None;
     };
-    super::terminal_io::is_original_program(terminal, bound_pid, bound_started_ms).then_some(id)
+    crate::api::terminal_io::is_original_program(terminal, bound_pid, bound_started_ms).then_some(id)
 }
 
 /// Resolve a run's latest attempt and its local or remote terminal binding
