@@ -120,6 +120,18 @@ Code-only pass on 2026-12-30 (no Cargo build/check/test run; task remains TODO).
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on 2d992576 (incorporating 6b4a2383 and the kill --force test fix in 2d992576). Inspected batch_dispatch.rs (admit enforces write_scope_covers on To items via shared stage.rs::claim_for_item; promote_queued_node_in restores parent_terminal via queued_parent_terminal) and tests/orchestration_cli_convergence_dispatch.rs:219 (kill --force). Counted 16 tests in batch_dispatch/tests.rs and 6 tests in orchestration_cli_convergence_dispatch.rs matching coordinator-supplied serial green evidence on 2d992576 (cargo check exit 0, --lib 1088 passed/0 failed/1 ignored, batch_dispatch 16/16, orchestration_cli_convergence_dispatch 6/6); Cargo was not re-run in this docs/tspec-only pass. Task remains TODO because batch_dispatch/stage.rs:398 still inserts a synthetic AgentRow for Cmd targets (contradicting the cmd-creates-no-Agent criterion) and admission::gather_agent_scopes (admission/mod.rs:399-407) omits agents without non-terminal runs.
+*** [PARTIAL] 2026-12-30T17:01:46.501Z 8c189a81 closed cmd synthetic AgentRow and idle write_scope gaps (batch_dispatch 18/18); convergence dispatch E2E unrun
+:PROPERTIES:
+:ID: d4e5d188-6bd8-420c-a3b8-2487cc4109f6
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 325a17ed0417ab4e733fbede9917898f755d6562bf26026d47faa4751dd6262c
+:RECORDED_AT: 2026-12-30T17:01:46.501Z
+:STAGE: independent
+:RECORDER: verifier-f201fb94
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 8c189a81 removed synthetic AgentRow/Run creation for Cmd targets in batch_dispatch/stage.rs:372-398 (binding.agent_uuid = None) and added idle_agents write_scope lookup in batch_dispatch.rs:262-275; supplied green evidence on f201fb94 reports batch_dispatch 18/18, batch_finish 1/1, orchestration_unified_state 4/4, and cli_output_slimming 1/1. Kept TODO because tests/orchestration_cli_convergence_dispatch.rs (updated by 8c189a81 to query get <node_uuid> and assert empty agents/runs for cmd) and tests/orchestration_cli_convergence.rs are not in the supplied f201fb94 green test list.
 
 * TODO Update manuals, CLI docs and regenerated schema for the converged surface
 :PROPERTIES:
