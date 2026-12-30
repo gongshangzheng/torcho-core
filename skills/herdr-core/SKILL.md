@@ -12,4 +12,4 @@ If not, ask the user once this session whether to use hc for this work.
 
 Before using hc, run `hc --skill` and follow it.
 For the Torcho window (spaces, tabs, layouts, mods, what's shown), use
-`herdr-app --skill`, an independent external tool.
+`torcho-app --skill`, an independent external tool.

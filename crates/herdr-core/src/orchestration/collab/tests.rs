@@ -1,5 +1,5 @@
 use super::*;
-use crate::orchestration::core_sm::{AgentWindowMode, QueueReservation};
+use crate::orchestration::core_sm::{AgentWindowMode, QueueEntry, QueueReservation};
 use crate::orchestration::sandbox::EnforcementState;
 
 fn sample_node(id: &str, state: NodeState, reserved: bool) -> NodeRow {
@@ -83,6 +83,40 @@ fn group_creation_requires_acceptance_gate_for_claim_board_and_best_of_n() {
     .unwrap();
     assert!(hier.member_agent_uuids.contains("owner"));
     assert_eq!(hier.joined_seq.get("owner"), Some(&0));
+}
+
+#[test]
+fn claim_affinity_is_derived_from_authoritative_nodes_edges_and_queue() {
+    let mut nodes = BTreeMap::new();
+    nodes.insert("ready".into(), sample_node("ready", NodeState::Ready, false));
+    let mut dependency = sample_node("dep", NodeState::Completed, false);
+    dependency.code_writers.insert("a1".into());
+    nodes.insert("dep".into(), dependency);
+    let edge = RuntimeEdge {
+        edge_uuid: "e1".into(),
+        kind: RuntimeEdgeKind::DependsOn,
+        from_node_uuid: "ready".into(),
+        to_node_uuid: "dep".into(),
+        created_ms: 1,
+        origin: "test".into(),
+    };
+    let agent = sample_agent("a1", AgentState::Active);
+    let shared = claim_affinity_from_state(&nodes, &[edge.clone()], &agent, "ready", true);
+    assert!(!shared.has_dependency_link);
+    assert!(shared.shared_module_or_file_affinity);
+    check_claim_board_affinity(&shared).unwrap();
+
+    let unrelated = claim_affinity_from_state(&nodes, &[], &agent, "ready", true);
+    assert_eq!(check_claim_board_affinity(&unrelated).unwrap_err().kind, KIND_AFFINITY_MISMATCH);
+
+    let mut queued = sample_agent("a2", AgentState::Active);
+    queued.node_queue.push(QueueEntry { node_uuid: "dep".into(), admission_id: "adm".into(), expected_attempt: 0 });
+    let dependent = claim_affinity_from_state(&nodes, &[edge.clone()], &queued, "ready", true);
+    assert!(dependent.has_dependency_link);
+    check_claim_board_affinity(&dependent).unwrap();
+
+    let unauthorized = claim_affinity_from_state(&nodes, &[edge], &agent, "ready", false);
+    assert_eq!(check_claim_board_affinity(&unauthorized).unwrap_err().kind, KIND_AFFINITY_MISMATCH);
 }
 
 #[test]

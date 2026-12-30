@@ -131,7 +131,11 @@ fn full_node_agent_group_conformance_matrices() {
                     }
                 }
                 (
-                    NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Verifying,
+                    NodeState::Pending
+                    | NodeState::Ready
+                    | NodeState::Active
+                    | NodeState::Waiting
+                    | NodeState::Verifying,
                     NodeEvent::HumanPause | NodeEvent::RequirementsChanged,
                 ) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {

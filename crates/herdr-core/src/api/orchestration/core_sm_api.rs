@@ -12,8 +12,9 @@ use crate::api::types::{
     NodeBlockParams, NodeConfirmScopeParams, NodeConfirmScopeResult, NodePauseParams, NodeRecordReleaseParams,
     NodeRequirementsChangedParams, NodeResumeParams,
 };
+use crate::orchestration::authority::{Principal, WriteScope, write_scope};
 use crate::orchestration::collab::{
-    ClaimAffinityInput, CreateGroupSpec, check_claim_board_affinity, create_group, validate_claim_board_claim,
+    CreateGroupSpec, check_claim_board_affinity, claim_affinity_from_state, create_group, validate_claim_board_claim,
 };
 use crate::orchestration::core_store::{AdmissionTx, ConfirmationStatus};
 use crate::orchestration::identity;
@@ -504,6 +505,7 @@ pub(in crate::api) async fn group_create(core: Ctx<'_>, p: GroupCreateParams) ->
 
 pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> Result<GroupClaimResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
+    let authority = super::load_authority_store(&super::orch_dir(core))?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
@@ -520,11 +522,20 @@ pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> R
         .get(&node_uuid)
         .ok_or_else(|| RpcError::new("not_found", format!("node {} not found", node_uuid), "check node_uuid"))?;
     validate_claim_board_claim(group, node, &claimant)?;
-    check_claim_board_affinity(&ClaimAffinityInput {
-        has_dependency_link: p.has_dependency_link,
-        shared_module_or_file_affinity: p.shared_module_or_file_affinity,
-        permission_matches: p.permission_matches,
+    let claimant_agent = st.orchestration.core.state().agents.get(&claimant).ok_or_else(|| {
+        RpcError::new("not_found", format!("agent {claimant} not found"), "check claimant_agent_uuid")
     })?;
+    let permission_matches = !matches!(
+        write_scope(&authority.snapshot_for(&Principal::Agent(claimant.clone()), crate::runtime::now_ms())),
+        WriteScope::Empty
+    );
+    check_claim_board_affinity(&claim_affinity_from_state(
+        &st.orchestration.core.state().nodes,
+        &st.orchestration.core.state().edges,
+        claimant_agent,
+        &node_uuid,
+        permission_matches,
+    ))?;
     let receipt = st.orchestration.core.tx_admission(AdmissionTx {
         node_uuid,
         expected_node_revision: p.expected_node_revision,

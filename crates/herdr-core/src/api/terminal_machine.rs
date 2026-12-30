@@ -267,32 +267,36 @@ pub(super) fn from_afar(core: Ctx<'_>) -> bool {
 
 pub(super) async fn file_read(core: Ctx<'_>, p: FileReadParams) -> Result<FileReadResult, RpcError> {
     let afar = from_afar(core);
+    guard_raw_file_access(core, &p.at, afar, "read", false)?;
     blocking(move || crate::files::read(p, afar)).await
 }
 
 pub(super) async fn file_write(core: Ctx<'_>, p: FileWriteParams) -> Result<FileResult, RpcError> {
     let afar = from_afar(core);
-    if !afar {
-        guard_raw_file_write(core, &p.at)?;
-    }
+    guard_raw_file_access(core, &p.at, afar, "write", true)?;
     blocking(move || crate::files::write(p, afar)).await
 }
 
 pub(super) async fn file_edit(core: Ctx<'_>, p: FileEditParams) -> Result<FileResult, RpcError> {
     let afar = from_afar(core);
-    if !afar {
-        guard_raw_file_write(core, &p.at)?;
-    }
+    guard_raw_file_access(core, &p.at, afar, "edit", true)?;
     blocking(move || crate::files::edit(p, afar)).await
 }
 
-fn guard_raw_file_write(core: Ctx<'_>, at: &crate::api::FileAt) -> Result<(), RpcError> {
-    let target = std::path::Path::new(&crate::exec::folder(at.cwd.as_deref(), false)).join(&at.path);
-    if !target.is_absolute() {
-        return Ok(());
-    }
+fn guard_raw_file_access(
+    core: Ctx<'_>,
+    at: &crate::api::FileAt,
+    afar: bool,
+    operation: &str,
+    write: bool,
+) -> Result<(), RpcError> {
+    let target = std::path::Path::new(&crate::exec::folder(at.cwd.as_deref(), afar)).join(&at.path);
     let st = core.lock();
-    st.orchestration.core.guard_raw_write_inside_verifier_worktree(&target)
+    st.orchestration.core.guard_raw_file_inside_worktree(&target, operation)?;
+    if write && target.is_absolute() {
+        st.orchestration.core.guard_raw_write_inside_verifier_worktree(&target)?;
+    }
+    Ok(())
 }
 
 pub(super) async fn blocking<T: Send + 'static>(

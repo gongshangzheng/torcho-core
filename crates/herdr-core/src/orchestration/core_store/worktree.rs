@@ -1,18 +1,14 @@
-//! Persistence, CAS transitions, protected-checkout/swapped-directory guards,
-//! and explicit one-shot `workspaces.json` -> `WorktreeRecord` cutover inside
-//! `core-state.json` v5.
+//! Persistence, CAS transitions, and protected-checkout/swapped-directory guards.
 
 use super::{CoreStore, KIND_RECOVERY_REQUIRED, not_found};
 use crate::orchestration::core_sm::{AgentState, KIND_INVALID_TRANSITION, KIND_RESERVATION_CONFLICT};
 use crate::orchestration::session_root::{SessionState, WorktreeIdentity, require_unprotected_checkout};
-use crate::orchestration::types::{RepoRecord, WorkspaceFile, WorkspaceRecord};
+use crate::orchestration::types::{RepoRecord, WorkspaceRecord};
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::BTreeMap;
 
-pub const KIND_UNAVAILABLE: &str = "unavailable";
 pub const KIND_WORKSPACE_MISMATCH: &str = "workspace_mismatch";
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
@@ -63,19 +59,6 @@ impl WorktreeRecord {
         }
     }
 
-    fn matches_cutover(&self, candidate: &Self) -> bool {
-        self.worktree_uuid == candidate.worktree_uuid
-            && self.generation == candidate.generation
-            && self.repo_id == candidate.repo_id
-            && self.path == candidate.path
-            && self.branch == candidate.branch
-            && self.created_ms == candidate.created_ms
-            && self.common_dir == candidate.common_dir
-            && self.name == candidate.name
-            && self.machine_id == candidate.machine_id
-            && self.protected == candidate.protected
-    }
-
     fn has_blank_required_field(&self) -> bool {
         self.worktree_uuid.trim().is_empty()
             || self.repo_id.trim().is_empty()
@@ -84,17 +67,6 @@ impl WorktreeRecord {
             || self.name.trim().is_empty()
             || self.machine_id.trim().is_empty()
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkspaceCutoverReport {
-    pub migrated: usize,
-    pub skipped_existing: usize,
-    pub total: usize,
-}
-
-fn unavailable_workspaces(message: String) -> RpcError {
-    RpcError::new(KIND_UNAVAILABLE, message, "inspect workspaces.json and run `torcho doctor` before retrying")
 }
 
 fn generation_mismatch(worktree_uuid: &str, expected: u64, actual: u64) -> RpcError {
@@ -281,118 +253,6 @@ impl CoreStore {
         check_references_against(&self.state.worktrees, self)
     }
 
-    /// Explicitly cuts over a legacy `workspaces.json` file into
-    /// `CoreStore.worktrees` in one atomic in-memory swap. Never renames,
-    /// deletes, backs up, or writes back to `path`; fails closed on any
-    /// malformed record, duplicate/ambiguous mapping, dangling repo, or
-    /// unresolved reference in `CoreStore`.
-    pub fn cutover_workspaces_file(
-        &mut self,
-        path: &Path,
-        machine_id: &str,
-        protected_paths: &BTreeSet<String>,
-    ) -> Result<WorkspaceCutoverReport, RpcError> {
-        if machine_id.trim().is_empty() {
-            return Err(RpcError::invalid_params("machine_id must not be empty for workspace cutover"));
-        }
-        let bytes = std::fs::read(path).map_err(|e| {
-            unavailable_workspaces(format!("cannot read legacy workspaces table {}: {e}", path.display()))
-        })?;
-        let file: WorkspaceFile = serde_json::from_slice(&bytes).map_err(|e| {
-            unavailable_workspaces(format!("malformed legacy workspaces table {}: {e}", path.display()))
-        })?;
-
-        let mut candidate_repos = self.state.repos.clone();
-        let mut seen_common_dirs: BTreeMap<String, String> =
-            candidate_repos.values().map(|repo| (repo.common_dir.clone(), repo.repo_id.clone())).collect();
-        for (key, repo) in &file.repos {
-            if key != &repo.repo_id
-                || repo.repo_id.trim().is_empty()
-                || repo.name.trim().is_empty()
-                || repo.common_dir.trim().is_empty()
-            {
-                return Err(unavailable_workspaces(format!(
-                    "workspaces.json repo {key:?} has mismatched key or blank required field"
-                )));
-            }
-            if let Some(other_repo_id) = seen_common_dirs.get(&repo.common_dir)
-                && other_repo_id != &repo.repo_id
-            {
-                return Err(unavailable_workspaces(format!(
-                    "workspaces.json maps duplicate common_dir {} to both {other_repo_id} and {}",
-                    repo.common_dir, repo.repo_id
-                )));
-            }
-            if let Some(existing) = candidate_repos.get(&repo.repo_id) {
-                if existing != repo {
-                    return Err(unavailable_workspaces(format!(
-                        "workspaces.json conflicts with existing repo {}",
-                        repo.repo_id
-                    )));
-                }
-                continue;
-            }
-            seen_common_dirs.insert(repo.common_dir.clone(), repo.repo_id.clone());
-            candidate_repos.insert(repo.repo_id.clone(), repo.clone());
-        }
-
-        let mut candidate = self.state.worktrees.clone();
-        let mut seen_repo_path: BTreeMap<(String, String), String> = candidate
-            .values()
-            .map(|wt| ((wt.repo_id.clone(), wt.path.clone()), wt.worktree_uuid.clone()))
-            .collect();
-        let mut migrated = 0usize;
-        let mut skipped_existing = 0usize;
-
-        for (key, legacy) in &file.workspaces {
-            if key != &legacy.workspace_id {
-                return Err(unavailable_workspaces(format!(
-                    "workspaces.json key {key:?} does not match workspace_id {:?}",
-                    legacy.workspace_id
-                )));
-            }
-            if !file.repos.contains_key(&legacy.repo_id) {
-                return Err(unavailable_workspaces(format!(
-                    "workspaces.json workspace {} references missing repo {}",
-                    legacy.workspace_id, legacy.repo_id
-                )));
-            }
-            let wt = WorktreeRecord::from_legacy(legacy, machine_id, protected_paths.contains(&legacy.path));
-            if wt.has_blank_required_field() {
-                return Err(unavailable_workspaces(format!(
-                    "workspaces.json workspace {} has blank required field",
-                    legacy.workspace_id
-                )));
-            }
-            if let Some(other_uuid) = seen_repo_path.get(&(wt.repo_id.clone(), wt.path.clone()))
-                && other_uuid != &wt.worktree_uuid
-            {
-                return Err(unavailable_workspaces(format!(
-                    "workspaces.json maps duplicate (repo_id, path) ({}, {}) to both {other_uuid} and {}",
-                    wt.repo_id, wt.path, wt.worktree_uuid
-                )));
-            }
-            if let Some(existing) = candidate.get(&wt.worktree_uuid) {
-                if !existing.matches_cutover(&wt) {
-                    return Err(unavailable_workspaces(format!(
-                        "workspaces.json conflicts with existing worktree {}",
-                        wt.worktree_uuid
-                    )));
-                }
-                skipped_existing += 1;
-                continue;
-            }
-            seen_repo_path.insert((wt.repo_id.clone(), wt.path.clone()), wt.worktree_uuid.clone());
-            candidate.insert(wt.worktree_uuid.clone(), wt);
-            migrated += 1;
-        }
-
-        check_references_against(&candidate, self)?;
-        let total = candidate.len();
-        self.state.repos = candidate_repos;
-        self.state.worktrees = candidate;
-        Ok(WorkspaceCutoverReport { migrated, skipped_existing, total })
-    }
 }
 
 fn check_references_against(worktrees: &BTreeMap<String, WorktreeRecord>, store: &CoreStore) -> Result<(), RpcError> {

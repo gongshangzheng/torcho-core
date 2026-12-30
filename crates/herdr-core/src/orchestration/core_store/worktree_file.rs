@@ -13,7 +13,7 @@ use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -205,6 +205,25 @@ impl CoreStore {
                 ),
                 "raw file writes refuse read-only verifier material; use the verifier's <change>/workspace/<agent-handle>/ directory",
             ));
+        }
+        Ok(())
+    }
+
+    pub fn guard_raw_file_inside_worktree(&self, path: &Path, operation: &str) -> Result<(), RpcError> {
+        let target = resolve_raw_gate_path(path)?;
+        for worktree in self.state.worktrees.values() {
+            let root = resolve_raw_gate_path(Path::new(&worktree.path))?;
+            if target.starts_with(&root) {
+                return Err(RpcError::new(
+                    KIND_FORCE_UNAUTHORIZED,
+                    format!(
+                        "raw file {operation} of {} is inside managed worktree {}",
+                        path.display(),
+                        worktree.worktree_uuid
+                    ),
+                    "use worktree.file_read or worktree.file_write with caller authorization",
+                ));
+            }
         }
         Ok(())
     }
@@ -466,5 +485,43 @@ impl CoreStore {
             })?;
         }
         Ok(())
+    }
+}
+
+fn resolve_raw_gate_path(path: &Path) -> Result<PathBuf, RpcError> {
+    if path.to_string_lossy().contains('\0') {
+        return Err(RpcError::invalid_params("file path must not contain NUL"));
+    }
+    let mut suffix = Vec::new();
+    let mut cursor = path;
+    loop {
+        if cursor.exists() {
+            let mut resolved = cursor.canonicalize().map_err(|error| {
+                RpcError::new(
+                    KIND_FORCE_UNAUTHORIZED,
+                    format!("cannot resolve raw file path {}: {error}", path.display()),
+                    "retry with an accessible path outside managed worktrees",
+                )
+            })?;
+            for component in suffix.into_iter().rev() {
+                resolved.push(component);
+            }
+            return Ok(resolved);
+        }
+        let Some(component) = cursor.file_name() else {
+            return Err(RpcError::new(
+                KIND_FORCE_UNAUTHORIZED,
+                format!("raw file path {} has no existing ancestor", path.display()),
+                "retry with a path under an existing directory",
+            ));
+        };
+        suffix.push(component.to_os_string());
+        cursor = cursor.parent().ok_or_else(|| {
+            RpcError::new(
+                KIND_FORCE_UNAUTHORIZED,
+                format!("raw file path {} has no existing ancestor", path.display()),
+                "retry with a path under an existing directory",
+            )
+        })?;
     }
 }

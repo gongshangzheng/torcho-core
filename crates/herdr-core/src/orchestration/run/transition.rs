@@ -108,14 +108,6 @@ pub fn apply(
             "inspect the current execution rather than mutating an old attempt",
         ));
     }
-    if node.state == NodeState::Waiting && matches!(event, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) {
-        if event == NodeEvent::RequirementsChanged
-            && let Some(wait) = node.wait.as_ref()
-        {
-            store.record_pause(&node, event, wait, observed.now_ms)?;
-        }
-        return Ok(current);
-    }
     let mut effective = if event == NodeEvent::SignalReady {
         let wait = node.wait.clone().ok_or_else(|| {
             RpcError::new(

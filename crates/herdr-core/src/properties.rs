@@ -63,7 +63,11 @@ fn transition_matrix_is_closed_and_refusals_do_not_mutate() {
                     }
                 }
                 (
-                    NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Verifying,
+                    NodeState::Pending
+                    | NodeState::Ready
+                    | NodeState::Active
+                    | NodeState::Waiting
+                    | NodeState::Verifying,
                     NodeEvent::HumanPause | NodeEvent::RequirementsChanged,
                 ) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {

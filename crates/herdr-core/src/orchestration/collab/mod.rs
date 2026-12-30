@@ -5,8 +5,8 @@
 
 use crate::orchestration::core_sm::{
     AgentRow, AgentState, CollaborationSignals, GroupMode, GroupRow, GroupState, KIND_ACCEPTANCE_REQUIRED,
-    KIND_INVALID_TRANSITION, KIND_RESERVATION_CONFLICT, NodeRow, NodeState, SelectionRecommendation,
-    evaluate_collaboration_selection, validate_group_creation,
+    KIND_INVALID_TRANSITION, KIND_RESERVATION_CONFLICT, NodeRow, NodeState, RuntimeEdge, RuntimeEdgeKind,
+    SelectionRecommendation, evaluate_collaboration_selection, validate_group_creation,
 };
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
@@ -48,6 +48,33 @@ pub fn check_claim_board_affinity(input: &ClaimAffinityInput) -> Result<(), RpcE
         ));
     }
     Ok(())
+}
+
+pub fn claim_affinity_from_state(
+    nodes: &BTreeMap<String, NodeRow>,
+    edges: &[RuntimeEdge],
+    claimant: &AgentRow,
+    target_node_uuid: &str,
+    permission_matches: bool,
+) -> ClaimAffinityInput {
+    let queued: BTreeSet<&str> = claimant.node_queue.iter().map(|entry| entry.node_uuid.as_str()).collect();
+    let dependencies: Vec<&str> = edges
+        .iter()
+        .filter(|edge| edge.kind == RuntimeEdgeKind::DependsOn && edge.from_node_uuid == target_node_uuid)
+        .map(|edge| edge.to_node_uuid.as_str())
+        .collect();
+    let has_dependency_link = dependencies.iter().any(|dependency| {
+        queued.contains(dependency)
+            || nodes.get(*dependency).is_some_and(|node| {
+                node.queue_reservation.as_ref().is_some_and(|reservation| reservation.agent_uuid == claimant.agent_uuid)
+            })
+    });
+    let shared_module_or_file_affinity =
+        nodes.get(target_node_uuid).is_some_and(|node| node.code_writers.contains(&claimant.agent_uuid))
+            || dependencies.iter().any(|dependency| {
+                nodes.get(*dependency).is_some_and(|node| node.code_writers.contains(&claimant.agent_uuid))
+            });
+    ClaimAffinityInput { has_dependency_link, shared_module_or_file_affinity, permission_matches }
 }
 
 /// Emits at most one line (`<= 120` chars) only on the allowed low-token surfaces.

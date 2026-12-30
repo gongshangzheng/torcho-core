@@ -73,7 +73,10 @@ pub const KIND_AUDIT_UNAVAILABLE: &str = "audit_unavailable";
 
 /// Whether an execution in `state` still claims its task key and write domain.
 pub fn holds_claim(state: NodeState) -> bool {
-    matches!(state, NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Waiting)
+    matches!(
+        state,
+        NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Waiting | NodeState::Verifying
+    )
 }
 
 pub fn is_waiting(state: NodeState) -> bool {
@@ -1336,5 +1339,21 @@ mod tests {
         assert_eq!(acceptance, acceptance_id_for("run-1", 1, "commands", &binding, &coordinator));
         assert_ne!(acceptance, acceptance_id_for("run-1", 2, "commands", &binding, &coordinator));
         assert_ne!(acceptance, acceptance_id_for("run-1", 1, "other", &binding, &coordinator));
+    }
+
+    #[test]
+    fn verifying_holds_its_claim_until_terminal() {
+        for state in [
+            NodeState::Pending,
+            NodeState::Ready,
+            NodeState::Active,
+            NodeState::Waiting,
+            NodeState::Verifying,
+        ] {
+            assert!(holds_claim(state), "{state:?} still owns its task and write domain");
+        }
+        for state in [NodeState::Completed, NodeState::Failed, NodeState::Cancelled] {
+            assert!(!holds_claim(state), "{state:?} released its claim at terminal");
+        }
     }
 }
