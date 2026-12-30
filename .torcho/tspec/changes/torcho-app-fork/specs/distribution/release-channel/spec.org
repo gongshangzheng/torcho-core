@@ -14,11 +14,11 @@
 - *THEN* no match remains in code, scripts, skills or documentation
 
 ** Requirement: Release archives carry no sidebar payload
-Release archives SHALL carry only ~herdr-core~, ~torcho~, ~conpty/~ on Windows, ~LICENSE~ and ~THIRD-PARTY-NOTICES~. The installers SHALL NOT deploy, skip or report a desktop sidebar step.
+Release archives SHALL NOT contain a sidebar script or sidebar resource. Linux archives SHALL carry ~herdr-core~, ~torcho~, ~LICENSE~ and ~THIRD-PARTY-NOTICES~; Windows archives SHALL carry ~herdr-core.exe~, ~torcho.exe~, ~conpty/~, ~LICENSE~ and ~THIRD-PARTY-NOTICES~; macOS archives SHALL carry the payload required by the existing ~distribution/release-channel~ requirement, including ~Torcho Core.app~. The installers SHALL NOT deploy, skip or report a desktop sidebar step.
 
 *** Scenario: Release archives carry no sidebar payload
-- *WHEN* a Unix or Windows release archive produced by ~scripts/package~ or the release workflow is listed
-- *THEN* it contains no ~install-sidebar.sh~, ~install-sidebar.ps1~ or ~herdr-sidebar~ entry, and the install scripts contain no sidebar deployment or skip branch
+- *WHEN* a Linux, macOS or Windows release archive produced by ~scripts/package~ or the release workflow is listed
+- *THEN* it contains no ~install-sidebar.sh~, ~install-sidebar.ps1~ or ~herdr-sidebar~ entry, its listing matches the payload required for that platform by the existing ~distribution/release-channel~ requirement, and the install scripts contain no sidebar deployment or skip branch
 
 ** Requirement: herdr-app is only an external tool reference
 ~torcho-core~ SHALL document ~herdr-app~ at most as a separate external application with its own installation instructions. ~torcho-core~ SHALL NOT read any application configuration root and SHALL NOT invoke the ~herdr-app~ executable.

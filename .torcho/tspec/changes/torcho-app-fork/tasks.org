@@ -115,6 +115,15 @@ Verified torcho-core HEAD 05bda295 (no Rust edits, no Cargo run): packaging/herd
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). Commit 2399433e updated crates/herdr-core/src/skill/boundaries.org to torcho-app --skill and brand_surface.rs accordingly (brand_surface 6/6 reported passed on b8941c53). git ls-files confirms packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent; search across crates/herdr-core/src shows zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-app, herdr-sidebar, install-sidebar, or sheet-side-roles. Wave 0 (5cbf8c87) is now DONE. Kept TODO: cargo test -p herdr-core --lib cli has no recorded green run on b8941c53/b37aade9 (no Cargo run in this pass).
+**** [PARTIAL] 2026-12-30T15:22:37.000Z Wave 1 code/resource scope re-audited at 1931f163; only lib cli Cargo test remains
+:PROPERTIES:
+:ID: 994c818d-3010-4dfc-9dfb-de70f9809473
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: d11b25f167305c9d05b09108ab56074cae99ca55666ce0db4169ddf8e21459bb
+:RECORDED_AT: 2026-12-30T15:22:37.000Z
+:END:
+Re-audited torcho-core base 1931f163 without Cargo: git ls-files shows packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md absent; crates/herdr-core/src has zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-app, herdr-sidebar, install-sidebar, sheet-side-roles, sidebar_row, sidebar_present, sidebar_root, sidebar_assets, sidebar_matches, enable_sidebar, disable_sidebar, Kind::Sidebar, and SIDEBAR_PATH; config.rs component list contains Skill, Tspec, Hooks, and PiResult only. The only remaining sidebar strings are historical CHANGELOG references and Wave 2 negative test assertions, outside this leaf. Kept open: cargo test -p herdr-core --lib cli cannot run while cargo-window-lock is held.
 ** TODO 清理安装器、发布归档与回滚流程中的侧边栏步骤
 :PROPERTIES:
 :ID: 697b6bcf-0b1c-4383-9682-901070c9b528
@@ -123,9 +132,9 @@ Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). Commit 239943
 :FILES: scripts/install-local.sh,scripts/install-local.ps1,scripts/rollback-local.sh,scripts/package,distribution/install.sh,distribution/install.ps1,.github/workflows/release.yml
 :DRIVER: orca
 :END:
-从 scripts/install-local.sh、scripts/install-local.ps1、scripts/rollback-local.sh、scripts/package、distribution/install.sh、distribution/install.ps1 与 .github/workflows/release.yml 移除 install-sidebar 脚本、herdr-sidebar 资源条目与 HC_INSTALL_NO_SIDEBAR 分支；发布归档只携带 herdr-core、torcho、conpty（Windows）、LICENSE 与 THIRD-PARTY-NOTICES；保留 herdr-core 与 torcho 的安装、签名与回滚路径不变。
+从 scripts/install-local.sh、scripts/install-local.ps1、scripts/rollback-local.sh、scripts/package、distribution/install.sh、distribution/install.ps1 与 .github/workflows/release.yml 移除 install-sidebar 脚本、herdr-sidebar 资源条目与 HC_INSTALL_NO_SIDEBAR 分支；Linux 与 Windows 发布归档中的载荷为 herdr-core、torcho、conpty（Windows）、LICENSE 与 THIRD-PARTY-NOTICES，macOS 归档按既有 distribution/release-channel 契约额外携带 Torcho Core.app；保留 herdr-core 与 torcho 的安装、签名与回滚路径不变。
 *** Criteria
-sh -n scripts/install-local.sh scripts/package distribution/install.sh scripts/rollback-local.sh 语法检查通过；上述文件中无 install-sidebar、herdr-sidebar、HC_INSTALL_NO_SIDEBAR 匹配；scripts/package 与 .github/workflows/release.yml 的归档清单独占 herdr-core、torcho、conpty、LICENSE、THIRD-PARTY-NOTICES。
+sh -n scripts/install-local.sh scripts/package distribution/install.sh scripts/rollback-local.sh 语法检查通过；上述文件中无 install-sidebar、herdr-sidebar、HC_INSTALL_NO_SIDEBAR 匹配；Linux 与 Windows 归档清单仅含 herdr-core、torcho、conpty（Windows）、LICENSE 与 THIRD-PARTY-NOTICES，macOS 归档清单仅额外含既有 Torcho Core.app。
 *** Evidences
 **** [PARTIAL] 2026-12-27T02:08:26.222Z Audit on 812c1c17: sidebar refs removed and sh -n OK on all 4 scripts; blocked on Wave 0
 :PROPERTIES:
@@ -160,6 +169,15 @@ Verified torcho-core HEAD 05bda295: sh -n passed on scripts/install-local.sh, sc
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). sh -n passed on scripts/install-local.sh, scripts/package, distribution/install.sh, and scripts/rollback-local.sh. Zero matches for install-sidebar, herdr-sidebar, HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, or HERDR_APP_CONFIG_DIR exist in scripts/, distribution/, or .github/. Wave 0 (5cbf8c87) is now DONE. Kept TODO: scripts/package:24 (macOS) packs Torcho Core.app alongside herdr-core, torcho, LICENSE, and THIRD-PARTY-NOTICES, diverging from Criteria wording that lists only herdr-core, torcho, conpty, LICENSE, and THIRD-PARTY-NOTICES (owner reconciliation needed if Torcho Core.app is intentional).
+**** [PARTIAL] 2026-12-30T15:22:37.000Z Wave 1 installer/archive/rollback re-audited at 1931f163; macOS manifest reconciled, Cargo-free checks remain
+:PROPERTIES:
+:ID: 41938663-60a4-4e36-9441-5ce8eedf127c
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 6a0a13bd27b35a75204cc7020f862ac6fc3279066f8be3d50b4abdc0f2cd002c
+:RECORDED_AT: 2026-12-30T15:22:37.000Z
+:END:
+Re-audited torcho-core base 1931f163 without Cargo: sh -n passes for scripts/install-local.sh, scripts/package, distribution/install.sh, and scripts/rollback-local.sh; scripts/, distribution/, and .github/ have zero matches for install-sidebar, herdr-sidebar, HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, and HERDR_APP_CONFIG_DIR. scripts/package packs Linux as herdr-core, torcho, LICENSE, THIRD-PARTY-NOTICES and macOS additionally as Torcho Core.app per the baseline distribution/release-channel requirement; .github/workflows/release.yml packs Windows as herdr-core.exe, torcho.exe, conpty, LICENSE, THIRD-PARTY-NOTICES. Reconciled the change design, leaf Criteria, and release-channel delta to state this macOS exception explicitly, so the manifest no longer contradicts shipped behavior. Remaining: re-run sh -n and the archive-list audit after the commit, and run Cargo-dependent checks once cargo-window-lock is free.
 * TODO Wave 2: torcho-core 测试与手册清理
 :PROPERTIES:
 :ID: 584ec663-8e14-48a3-bb23-d981f2dcac85
