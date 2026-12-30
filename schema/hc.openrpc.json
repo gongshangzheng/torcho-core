@@ -7366,13 +7366,13 @@
               "null"
             ]
           },
-          "verification_commit": {
+          "title": {
             "type": [
               "string",
               "null"
             ]
           },
-          "title": {
+          "verification_commit": {
             "type": [
               "string",
               "null"
