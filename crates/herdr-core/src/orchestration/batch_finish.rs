@@ -389,11 +389,30 @@ pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) 
             .filter(|run| run.node_uuid == job.node_uuid && run.attempt == node.attempt)
             .max_by_key(|run| run.attempt)
             .cloned();
-        let Some(run) = run else {
-            eprintln!("core: cannot verify node {} attempt {}: no bound run record", job.node_uuid, node.attempt);
-            return;
+        let acceptance = match &run {
+            Some(run) => run.acceptance.clone(),
+            None => {
+                let item = state
+                    .batches
+                    .records
+                    .values()
+                    .flat_map(|record| record.items.iter())
+                    .find(|item| item.node_uuid.as_deref() == Some(job.node_uuid.as_str()));
+                let Some(item) = item else {
+                    eprintln!("core: cannot verify node {} attempt {}: no batch item", job.node_uuid, node.attempt);
+                    return;
+                };
+                if !matches!(item.target, BatchExecutionTarget::Cmd { .. }) {
+                    eprintln!(
+                        "core: cannot verify node {} attempt {}: no bound run record",
+                        job.node_uuid, node.attempt
+                    );
+                    return;
+                }
+                item.effective.accept.clone().map(|command| vec![command]).unwrap_or_default()
+            }
         };
-        (run.run_id.clone(), node.attempt, run.acceptance.clone())
+        (run.map(|run| run.run_id), node.attempt, acceptance)
     };
     let commands: Vec<crate::orchestration::report::DeclaredCommand> = acceptance
         .iter()
@@ -420,46 +439,61 @@ pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) 
         };
         if node.attempt != bound_attempt || node.state != NodeState::Verifying {
             eprintln!(
-                "core: cannot finish verification for run {run_uuid}: node {} moved to {} attempt {}",
+                "core: cannot finish verification for {}: node {} moved to {} attempt {}",
+                run_uuid.as_deref().unwrap_or(&job.node_uuid),
                 job.node_uuid,
                 node.state.name(),
                 node.attempt
             );
             return;
         }
-        let Some(mut run) = st.orchestration.core.state().runs.get(&run_uuid).cloned() else {
-            return;
-        };
-        if run.node_uuid != job.node_uuid || run.attempt != bound_attempt || run.acceptance != acceptance {
-            eprintln!("core: cannot finish verification for {run_uuid}: bound run changed");
-            return;
-        }
         let item = st.orchestration.core.state().batches.get(scope).ok().cloned().and_then(|record| {
             record.items.iter().find(|item| item.node_uuid.as_deref() == Some(job.node_uuid.as_str())).cloned()
         });
-        let commit =
-            crate::orchestration::git::verify_commit_blocking(std::path::Path::new(&job.workspace_path), "HEAD")
+        if let Some(run_uuid) = run_uuid.as_deref() {
+            let Some(mut run) = st.orchestration.core.state().runs.get(run_uuid).cloned() else {
+                return;
+            };
+            if run.node_uuid != job.node_uuid || run.attempt != bound_attempt || run.acceptance != acceptance {
+                eprintln!("core: cannot finish verification for {run_uuid}: bound run changed");
+                return;
+            }
+            let commit =
+                crate::orchestration::git::verify_commit_blocking(std::path::Path::new(&job.workspace_path), "HEAD")
+                    .unwrap_or_default();
+            crate::orchestration::report::record_acceptance(&mut run, &commit, &outcomes, now);
+            run.verify = Some(crate::orchestration::run::VerifyRecord {
+                commit: commit.clone(),
+                summary: failure_reason.clone().unwrap_or_default(),
+                entered_ms: Some(now),
+                notified_ms: None,
+            });
+            run.history.push(crate::orchestration::run::Edge {
+                event: if success { NodeEvent::VerificationPassed } else { NodeEvent::Fail },
+                from: Some(NodeState::Verifying),
+                to: if success { NodeState::Completed } else { NodeState::Failed },
+                skip: false,
+                ms: now,
+                note: failure_reason.clone().unwrap_or_default(),
+                basis: String::new(),
+            });
+            run.updated_ms = now;
+            if let Err(error) = st.orchestration.core.put_run(run) {
+                eprintln!("core: cannot record verification for {run_uuid}: {}", error.message);
+                return;
+            }
+        } else {
+            let item_acceptance = item
+                .as_ref()
+                .and_then(|item| item.effective.accept.clone())
+                .map(|command| vec![command])
                 .unwrap_or_default();
-        crate::orchestration::report::record_acceptance(&mut run, &commit, &outcomes, now);
-        run.verify = Some(crate::orchestration::run::VerifyRecord {
-            commit: commit.clone(),
-            summary: failure_reason.clone().unwrap_or_default(),
-            entered_ms: Some(now),
-            notified_ms: None,
-        });
-        run.history.push(crate::orchestration::run::Edge {
-            event: if success { NodeEvent::VerificationPassed } else { NodeEvent::Fail },
-            from: Some(NodeState::Verifying),
-            to: if success { NodeState::Completed } else { NodeState::Failed },
-            skip: false,
-            ms: now,
-            note: failure_reason.clone().unwrap_or_default(),
-            basis: String::new(),
-        });
-        run.updated_ms = now;
-        if let Err(error) = st.orchestration.core.put_run(run) {
-            eprintln!("core: cannot record verification for {run_uuid}: {}", error.message);
-            return;
+            if !item.as_ref().is_some_and(|item| matches!(item.target, BatchExecutionTarget::Cmd { .. }))
+                || item_acceptance != acceptance
+            {
+                eprintln!("core: cannot finish verification for node {}: command acceptance changed", job.node_uuid);
+                return;
+            }
         }
         let event = if success { NodeEvent::VerificationPassed } else { NodeEvent::Fail };
         let ctx = if success {

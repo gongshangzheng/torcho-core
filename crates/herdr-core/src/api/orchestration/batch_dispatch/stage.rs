@@ -372,8 +372,6 @@ pub(super) fn stage_entities(
                 )?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
-                let agent_uuid = crate::platform::random_hex();
-                let agent_handle = snapshot.core.allocate_agent_handle("cmd")?;
                 snapshot.core.insert_node(NodeRow {
                     node_uuid: node_uuid.clone(),
                     handle: node_handle,
@@ -395,39 +393,8 @@ pub(super) fn stage_entities(
                     &node_uuid,
                     &format!("batch_dispatch:{admission_id}"),
                 )?;
-                snapshot.core.insert_agent(AgentRow {
-                    agent_uuid: agent_uuid.clone(),
-                    handle: agent_handle,
-                    display_name: format!("cmd ({})", &agent_uuid[..agent_uuid.len().min(8)]),
-                    revision: 0,
-                    state: AgentState::Ready,
-                    parent_agent_uuid: None,
-                    worktree_uuid: None,
-                    node_queue: Vec::new(),
-                    inbox: Vec::new(),
-                    worktree_retention_intent_key: None,
-                    revocation_epoch: 0,
-                    sandbox_state: EnforcementState::Disabled,
-                    window_mode: AgentWindowMode::Headless,
-                    terminal_address: None,
-                    session: None,
-                })?;
-                stage_dispatch_run(
-                    snapshot,
-                    graphs,
-                    &repo_id,
-                    claims,
-                    normalized_item,
-                    &task,
-                    &node_uuid,
-                    &agent_uuid,
-                    worktree_uuid.as_deref(),
-                    WorkRole::Executor,
-                    0,
-                    caller_terminal,
-                )?;
                 binding.node_uuid = Some(node_uuid);
-                binding.agent_uuid = Some(agent_uuid);
+                binding.agent_uuid = None;
                 binding.attempt = Some(0);
             }
             batch::BatchExecutionTarget::To { handle } => {

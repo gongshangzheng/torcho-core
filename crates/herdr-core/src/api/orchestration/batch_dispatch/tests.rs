@@ -206,6 +206,137 @@ fn write_scope_out_of_scope_refuses_before_tx_admission_and_creates_no_run() {
 }
 
 #[test]
+fn cmd_item_stages_only_a_node_without_agent_run_or_admission_transaction() {
+    let input = BatchCommitInput {
+        batch_id: "batch-cmd".into(),
+        scope: BatchScopeKey::new("core", "store", "req-cmd"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults::default(),
+        items: vec![BatchCommitItem {
+            task: None,
+            overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+            claim: None,
+            target: batch::BatchExecutionTarget::Cmd { shell: "true".into() },
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+    let mut snapshot = DispatchSnapshot { core: CoreStore::empty() };
+    let (items, transactions) =
+        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), Some("t1"), &BTreeMap::new())
+            .unwrap();
+    assert!(items.is_empty());
+    assert!(transactions.is_empty());
+    assert_eq!(snapshot.core.state().nodes.len(), 1);
+    assert!(snapshot.core.state().agents.is_empty());
+    assert!(snapshot.core.runs().is_empty());
+    let node_uuid = prepared.input.items[0].node_uuid.as_deref().expect("cmd node binding");
+    assert!(prepared.input.items[0].agent_uuid.is_none());
+    assert_eq!(prepared.input.items[0].attempt, Some(0));
+    assert_eq!(snapshot.core.state().nodes[node_uuid].node_kind, crate::orchestration::core_sm::NodeKind::Command);
+}
+
+#[test]
+fn idle_to_target_uses_idle_agent_write_scope_when_no_run_scope_exists() {
+    let mut base_store = CoreStore::empty();
+    base_store
+        .insert_agent(AgentRow {
+            agent_uuid: "a-target".into(),
+            handle: "worker-1".into(),
+            display_name: "worker-1".into(),
+            revision: 0,
+            state: AgentState::Idle,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("w1".into()),
+            node_queue: vec![],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    let input = BatchCommitInput {
+        batch_id: "batch-idle-scope".into(),
+        scope: BatchScopeKey::new("core", "store", "req-idle-scope"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some("executor".into()), program: Some("true".into()), ..Default::default() },
+        items: vec![BatchCommitItem {
+            task: None,
+            overrides: BatchItemOverride { prompt: Some("follow up".into()), ..Default::default() },
+            claim: Some(ClaimSnapshot {
+                scope: crate::orchestration::run::ClaimScope::Proven,
+                files: vec!["docs/a.md".into()],
+                resources: Vec::new(),
+                position: None,
+            }),
+            target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+    let mut snapshot = DispatchSnapshot { core: base_store };
+    let (items, transactions) =
+        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), Some("t1"), &BTreeMap::new())
+            .unwrap();
+    assert!(items.is_empty());
+    let before = snapshot.core.state().clone();
+    let sample = Ok(Sample {
+        host: None,
+        load1: 0.1,
+        load5: 0.1,
+        cpus: 8,
+        available_bytes: 16 << 30,
+        cpu_free_percent: 100,
+        live_run_terminals: Some(0),
+        sampled_ms: 1000,
+    });
+    let facts = Facts {
+        now_ms: 1000,
+        startup_reconciled: true,
+        idle_agents: vec![admission::IdleAgentFact {
+            agent_uuid: "a-target".into(),
+            worktree_uuid: "w1".into(),
+            holder_agent_uuid: None,
+            write_scope: crate::orchestration::authority::WriteScope::Patterns(vec!["crates/**".into()]),
+        }],
+        ..Default::default()
+    };
+    let context = AdmissionContext {
+        targets: &[],
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items,
+        transactions: &transactions,
+    };
+    let err = with_lock(|| admit(&mut snapshot, &prepared, &context, |_| panic!("refusal must not persist")))
+        .expect_err("idle to target must be checked against its write scope");
+    assert_eq!(err.kind, "write_scope_out_of_scope");
+    assert!(err.message.contains("docs/a.md"), "{}", err.message);
+    assert_eq!(snapshot.core.state(), &before);
+    assert!(snapshot.core.state().batches.is_empty());
+    assert!(snapshot.core.state().agents["a-target"].node_queue.is_empty());
+}
+
+#[test]
 fn concurrent_same_key_commits_once_and_reports_in_progress() {
     let (prepared, snapshot, items, transactions, targets, facts, sample) = fixture();
     let snapshot = Arc::new(Mutex::new(snapshot));

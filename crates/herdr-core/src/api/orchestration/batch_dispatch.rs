@@ -262,7 +262,16 @@ pub(super) fn admit(
         admission::fresh(sample, context.facts.now_ms)?;
     }
     let check_scope = |agent_uuid: &str, claim: Option<ClaimSnapshot>| -> Result<(), RpcError> {
-        let Some(scope) = context.facts.agent_scopes.get(agent_uuid) else { return Ok(()) };
+        let Some(scope) = context.facts.agent_scopes.get(agent_uuid).or_else(|| {
+            context
+                .facts
+                .idle_agents
+                .iter()
+                .find(|agent| agent.agent_uuid.as_str() == agent_uuid)
+                .map(|agent| &agent.write_scope)
+        }) else {
+            return Ok(());
+        };
         if matches!(scope, crate::orchestration::authority::WriteScope::Empty) {
             return Ok(());
         }

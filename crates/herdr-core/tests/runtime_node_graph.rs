@@ -674,8 +674,7 @@ fn cmd_timeout_records_timeout_and_keeps_first_observation() {
     assert_eq!(state["nodes"][node_uuid]["node_kind"], "command", "{state}");
     assert_eq!(state["nodes"][node_uuid]["state"], "failed", "{state}");
 
-    let run_uuid = item["run_uuid"].as_str().expect("run uuid");
-    let run = torcho_ok(&s, &["--json", "get", run_uuid]);
+    let run = torcho_ok(&s, &["--json", "get", node_uuid]);
     assert_eq!(run["outcome"], "failed", "{run}");
     assert_eq!(run["termination_reason"], "timeout", "{run}");
     assert_eq!(run["failure_reason"], "timeout", "{run}");
@@ -757,23 +756,9 @@ fn cmd_cancel_and_first_terminal_observation_win() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     assert_eq!(running["attempt"], 1, "{running}");
-    let (run_uuid, attempt, terminal) = node_run(&s, &node_uuid);
-    assert_eq!(attempt, 1);
-    assert_eq!(running["terminal"], terminal.as_str(), "{running}");
-    assert_eq!(running["run_uuid"], run_uuid.as_str(), "{running}");
-
-    let mut conn = long_conn(&s);
-    let kill_params = json!({"run_id": run_uuid, "attempt": attempt, "coordinator_token": COORDINATOR});
-    let cancelled = rpc(&mut conn, 1, "run.kill", kill_params.clone());
-    assert!(cancelled.get("result").is_some(), "run.kill failed: {cancelled}");
-    let view = &cancelled["result"];
-    assert_eq!(view["run_id"], run_uuid.as_str(), "{view}");
-    assert_eq!(view["terminal"], terminal.as_str(), "{view}");
-    assert_eq!(view["state"], "cancelled", "{view}");
-    assert_eq!(view["outcome"], "cancelled", "{view}");
-    assert_eq!(view["termination_reason"], "canceled", "{view}");
-    assert_eq!(view["failure_reason"], "cancelled", "{view}");
-    assert!(view.get("exit_code").is_none() || view["exit_code"].is_null(), "{view}");
+    assert!(running["run_uuid"].is_null(), "cmd has no Run: {running}");
+    let terminal = running["terminal"].as_str().expect("cmd terminal").to_string();
+    s.json(&["kill", "--force", &terminal]);
 
     let ended = wait_batch_item(&s, "req-cmd-cancel");
     assert_eq!(ended["ended"], true, "{ended}");
@@ -790,8 +775,7 @@ fn cmd_cancel_and_first_terminal_observation_win() {
 
     std::thread::sleep(std::time::Duration::from_millis(300));
     let before = std::fs::read(core_state_path(&s)).expect("core-state bytes");
-    let repeated = rpc(&mut conn, 2, "run.kill", kill_params);
-    assert_eq!(repeated["result"], cancelled["result"], "repeated kill is idempotent");
+    s.json(&["kill", "--force", &terminal]);
     let after = std::fs::read(core_state_path(&s)).expect("core-state bytes");
     assert_eq!(after, before, "repeated cancel of an ended command must not rewrite core-state");
 
@@ -811,19 +795,9 @@ fn cmd_cancel_and_first_terminal_observation_win() {
     assert_eq!(race["outcome"], "succeeded", "{race}");
     assert_eq!(race["termination_reason"], "succeeded", "{race}");
     assert_eq!(race["exit_code"], 0, "{race}");
-    let (race_run, race_attempt, _) = node_run(&s, &race_node);
-    let late_kill = rpc(
-        &mut conn,
-        3,
-        "run.kill",
-        json!({"run_id": race_run, "attempt": race_attempt, "coordinator_token": COORDINATOR}),
-    );
-    assert!(late_kill.get("result").is_some(), "late kill failed: {late_kill}");
-    let late = &late_kill["result"];
-    assert_ne!(late["state"], "cancelled", "late kill must not cancel a succeeded command: {late}");
-    assert_eq!(late["outcome"], "succeeded", "{late}");
-    assert_eq!(late["termination_reason"], "succeeded", "{late}");
-    assert_eq!(late["exit_code"], 0, "{late}");
+    assert!(race["run_uuid"].is_null(), "cmd has no Run: {race}");
+    let race_terminal = race["terminal"].as_str().expect("race terminal");
+    s.json(&["kill", "--force", race_terminal]);
     let settled = core_state(&s);
     assert_ne!(settled["nodes"][&race_node]["state"], "cancelled", "{settled}");
     let result = &settled["deterministic_results"][&race_node];
@@ -868,7 +842,6 @@ fn cmd_cwd_env_override_and_validation_zero_side_effects() {
         ],
     );
     let node_uuid = dispatched["items"][0]["node_uuid"].as_str().expect("node uuid").to_string();
-    let run_uuid = dispatched["items"][0]["run_uuid"].as_str().expect("run uuid").to_string();
     let item = wait_batch_item(&s, "req-cmd-cwd-env");
     assert_eq!(item["outcome"], "succeeded", "{item}");
     assert_eq!(item["exit_code"], 0, "{item}");
@@ -894,7 +867,7 @@ fn cmd_cwd_env_override_and_validation_zero_side_effects() {
     assert!(!terminals_text.contains("short-secret"), "terminals.json must not persist cmd env values");
     assert!(!terminals_text.contains("visible-ok-value"), "terminals.json must not persist cmd env values");
 
-    let run = torcho_ok(&s, &["--json", "get", &run_uuid]);
+    let run = torcho_ok(&s, &["--json", "get", &node_uuid]);
     assert_eq!(run["cwd"], nested_canon.as_str(), "{run}");
     assert_eq!(run["env_keys"], json!(["CMD_ALPHA", "CMD_BETA"]), "{run}");
     let run_text = run.to_string();
@@ -1205,22 +1178,6 @@ fn wait_node_state(s: &common::Session, node_uuid: &str, want: &str) {
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-}
-
-fn node_run(s: &common::Session, node_uuid: &str) -> (String, u32, String) {
-    let state = core_state(s);
-    let run = state["runs"]
-        .as_object()
-        .expect("runs")
-        .values()
-        .filter(|run| run.get("node_uuid").and_then(Value::as_str) == Some(node_uuid))
-        .max_by_key(|run| run.get("attempt").and_then(Value::as_u64).unwrap_or(0))
-        .unwrap_or_else(|| panic!("no run bound to node {node_uuid}: {state}"));
-    (
-        run["run_uuid"].as_str().expect("run_uuid").to_string(),
-        u32::try_from(run["attempt"].as_u64().expect("attempt")).expect("attempt fits u32"),
-        run["terminal"].as_str().expect("terminal").to_string(),
-    )
 }
 
 fn graph_node(graph: &Value, node_uuid: &str) -> Value {

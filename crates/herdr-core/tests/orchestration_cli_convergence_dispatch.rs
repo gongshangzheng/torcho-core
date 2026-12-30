@@ -59,19 +59,17 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     let result: Value = serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|_| panic!("dispatch json: stderr={}", String::from_utf8_lossy(&out.stderr)));
     let node_uuid = result["items"][0]["node_uuid"].as_str().expect("node uuid").to_string();
-    let run_uuid = result["items"][0]["run_uuid"].as_str().expect("run uuid").to_string();
-    let agent_uuid = result["items"][0]["agent_uuid"].as_str().expect("cmd agent identity");
-    assert_ne!(agent_uuid, run_uuid, "cmd agent is distinct from its run: {result}");
+    assert!(result["items"][0]["run_uuid"].is_null(), "cmd has no Run: {result}");
+    assert!(result["items"][0]["agent_uuid"].is_null(), "cmd has no Agent: {result}");
     wait_until("cmd success settles", 20, || {
-        let out = torcho(&s, &["--json", "get", &run_uuid]);
+        let out = torcho(&s, &["--json", "get", &node_uuid]);
         out.status.success()
             && serde_json::from_slice::<Value>(&out.stdout)
                 .ok()
                 .is_some_and(|value| value["state"] == "completed" && value["outcome"] == "succeeded")
     });
-    let detail = torcho_ok(&s, &["--json", "get", &run_uuid]);
+    let detail = torcho_ok(&s, &["--json", "get", &node_uuid]);
     assert_eq!(detail["node_uuid"], node_uuid.as_str(), "{detail}");
-    assert_eq!(detail["agent_uuid"], agent_uuid, "{detail}");
     assert_eq!(detail["ended"], true, "{detail}");
     assert_eq!(detail["outcome"], "succeeded", "{detail}");
     assert_eq!(detail["exit_code"], 0, "{detail}");
@@ -88,6 +86,15 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     assert!(summary.len() <= 1024, "output summary is bounded: {}", summary.len());
     assert!(!summary.contains(secret), "output summary redacts long secrets: {summary}");
     assert!(summary.contains("[redacted]"), "output summary marks redacted tokens: {summary}");
+    let state = core_state(&s);
+    assert!(
+        state["agents"].as_object().is_none_or(|agents| agents.is_empty()),
+        "cmd must not create an Agent: {state}"
+    );
+    assert!(
+        state["runs"].as_object().is_none_or(|runs| runs.is_empty()),
+        "cmd must not create a Run: {state}"
+    );
 
     let resource_conflict = json!([
         {
@@ -128,13 +135,12 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     );
     let bad_batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-bad"]);
     let bad_node = bad_batch["items"][0]["node_uuid"].as_str().expect("bad node").to_string();
-    let bad_run = bad_batch["items"][0]["run_uuid"].as_str().expect("bad run").to_string();
     wait_until("cmd failure settles", 20, || {
-        let out = torcho(&s, &["--json", "get", &bad_run]);
+        let out = torcho(&s, &["--json", "get", &bad_node]);
         out.status.success()
             && serde_json::from_slice::<Value>(&out.stdout).ok().is_some_and(|value| value["state"] == "failed")
     });
-    let bad_detail = torcho_ok(&s, &["--json", "get", &bad_run]);
+    let bad_detail = torcho_ok(&s, &["--json", "get", &bad_node]);
     assert_eq!(bad_detail["ended"], true, "{bad_detail}");
     assert_eq!(bad_detail["outcome"], "failed", "{bad_detail}");
     assert_eq!(bad_detail["exit_code"], 3, "{bad_detail}");
@@ -159,15 +165,14 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     );
     let timeout_batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-timeout"]);
     let timeout_node = timeout_batch["items"][0]["node_uuid"].as_str().expect("timeout node").to_string();
-    let timeout_run = timeout_batch["items"][0]["run_uuid"].as_str().expect("timeout run").to_string();
     wait_until("cmd timeout settles", 20, || {
-        let out = torcho(&s, &["--json", "get", &timeout_run]);
+        let out = torcho(&s, &["--json", "get", &timeout_node]);
         out.status.success()
             && serde_json::from_slice::<Value>(&out.stdout)
                 .ok()
                 .is_some_and(|value| value["state"] == "failed" && value["failure_reason"] == "timeout")
     });
-    let timeout_detail = torcho_ok(&s, &["--json", "get", &timeout_run]);
+    let timeout_detail = torcho_ok(&s, &["--json", "get", &timeout_node]);
     assert_eq!(timeout_detail["node_uuid"], timeout_node.as_str(), "{timeout_detail}");
     assert_eq!(timeout_detail["outcome"], "failed", "{timeout_detail}");
     assert_eq!(timeout_detail["ended"], true, "{timeout_detail}");
@@ -195,7 +200,6 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     );
     let cancel_batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-cancel"]);
     let cancel_node = cancel_batch["items"][0]["node_uuid"].as_str().expect("cancel node").to_string();
-    let cancel_run = cancel_batch["items"][0]["run_uuid"].as_str().expect("cancel run").to_string();
     let terminal = cancel_batch["items"][0]["terminal"]
         .as_str()
         .unwrap_or_else(|| panic!("cancel terminal missing: {cancel_batch}"))
@@ -218,11 +222,11 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     );
     s.json(&["kill", "--force", &terminal]);
     wait_until("cmd cancel settles", 20, || {
-        let out = torcho(&s, &["--json", "get", &cancel_run]);
+        let out = torcho(&s, &["--json", "get", &cancel_node]);
         out.status.success()
             && serde_json::from_slice::<Value>(&out.stdout).ok().is_some_and(|value| value["state"] == "cancelled")
     });
-    let cancel_detail = torcho_ok(&s, &["--json", "get", &cancel_run]);
+    let cancel_detail = torcho_ok(&s, &["--json", "get", &cancel_node]);
     assert_eq!(cancel_detail["ended"], true, "{cancel_detail}");
     assert_eq!(cancel_detail["outcome"], "cancelled", "{cancel_detail}");
     assert_eq!(cancel_detail["failure_reason"], "cancelled", "{cancel_detail}");

@@ -23,7 +23,7 @@ fn scratch_workspace(s: &common::Session) -> String {
 }
 
 #[test]
-fn cmd_dispatch_creates_one_run_with_independent_identities_and_acceptance_evidence() {
+fn cmd_dispatch_creates_node_without_agent_or_run_and_applies_acceptance() {
     let s = session_stopped();
     start(&s);
     let workspace_id = scratch_workspace(&s);
@@ -43,40 +43,45 @@ fn cmd_dispatch_creates_one_run_with_independent_identities_and_acceptance_evide
         ],
     );
     let item = &dispatched["items"][0];
-    let run_uuid = item["run_uuid"].as_str().expect("run_uuid on dispatch item").to_string();
     let node_uuid = item["node_uuid"].as_str().expect("node_uuid").to_string();
-    assert_ne!(run_uuid, node_uuid);
+    assert!(item["run_uuid"].is_null(), "cmd has no Run: {dispatched}");
+    assert!(item["agent_uuid"].is_null(), "cmd has no Agent: {dispatched}");
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    let agent_uuid = loop {
-        let view = torcho_json(&s, &["--json", "get", &run_uuid]);
+    loop {
+        let view = torcho_json(&s, &["--json", "get", &node_uuid]);
         if view["state"] == "completed" {
-            assert_eq!(view["run_uuid"], run_uuid.as_str());
             assert_eq!(view["node_uuid"], node_uuid.as_str());
-            let view_agent = view["agent_uuid"].as_str().expect("agent_uuid").to_string();
-            assert_ne!(view_agent, run_uuid);
-            assert_ne!(view_agent, node_uuid);
-            break view_agent;
+            assert_eq!(view["outcome"], "succeeded");
+            assert_eq!(view["exit_code"], 0);
+            break;
         }
         assert!(std::time::Instant::now() < deadline, "cmd did not complete: {view}");
         std::thread::sleep(Duration::from_millis(150));
-    };
+    }
     let core = s.root.join("state/herdr-core/test/orchestration/core-state.json");
     let doc: Value = serde_json::from_slice(&std::fs::read(core).expect("core-state")).expect("core json");
     assert_eq!(doc["format_version"], 6);
-    assert_eq!(doc["runs"].as_object().map(|runs| runs.len()), Some(1), "one admitted candidate has one Run: {doc}");
+    assert!(
+        doc["runs"].as_object().is_none_or(|runs| runs.is_empty()),
+        "cmd creates no Run: {doc}"
+    );
+    assert!(
+        doc["agents"].as_object().is_none_or(|agents| agents.is_empty()),
+        "cmd creates no Agent: {doc}"
+    );
     assert!(doc.get("executions").is_none(), "executions mirror is gone: {doc}");
-    let run = doc["runs"].get(&run_uuid).unwrap_or_else(|| panic!("run row: {doc}"));
-    assert_eq!(run["node_uuid"], node_uuid.as_str());
-    assert_eq!(run["agent_uuid"], agent_uuid.as_str());
-    assert_eq!(run["acceptance"], json!(["true"]));
-    assert_eq!(run["evidence"]["recorded"], true, "{run}");
-    assert_eq!(run["history"].as_array().unwrap().last().unwrap()["event"], "verification_passed");
-    assert!(doc["nodes"][&node_uuid].get("acceptance_gate").is_none(), "acceptance belongs to Run");
-
-    let by_node = torcho(&s, &["--json", "get", &node_uuid]);
-    assert_eq!(by_node.status.code(), Some(3), "node_uuid must not alias run_uuid");
-    let err: Value = serde_json::from_slice(&by_node.stderr).expect("error json");
-    assert_eq!(err["error"]["kind"], "not_found");
+    assert_eq!(doc["nodes"][&node_uuid]["state"], "completed", "{doc}");
+    assert!(
+        doc["nodes"][&node_uuid]["deterministic_receipt"]
+            .as_str()
+            .is_some_and(|receipt| receipt.starts_with("exit_code=0 duration_ms=")),
+        "{doc}"
+    );
+    assert_eq!(doc["deterministic_results"][&node_uuid]["outcome"], "succeeded", "{doc}");
+    assert!(
+        doc["nodes"][&node_uuid].get("acceptance_gate").is_none(),
+        "acceptance stays on the batch item"
+    );
 }
 
 #[test]
@@ -155,7 +160,7 @@ fn get_and_wait_project_pending_decisions_and_reject_identity_aliases() {
 }
 
 #[test]
-fn cmd_dispatch_failed_acceptance_records_fail_edge_on_run() {
+fn cmd_dispatch_failed_acceptance_marks_deterministic_result_failed() {
     let s = session_stopped();
     start(&s);
     let workspace_id = scratch_workspace(&s);
@@ -175,11 +180,10 @@ fn cmd_dispatch_failed_acceptance_records_fail_edge_on_run() {
         ],
     );
     let item = &dispatched["items"][0];
-    let run_uuid = item["run_uuid"].as_str().expect("run_uuid on dispatch item").to_string();
     let node_uuid = item["node_uuid"].as_str().expect("node_uuid").to_string();
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let view = torcho_json(&s, &["--json", "get", &run_uuid]);
+        let view = torcho_json(&s, &["--json", "get", &node_uuid]);
         if view["state"] == "failed" {
             assert_eq!(view["failure_reason"], "acceptance_failed", "{view}");
             break;
@@ -190,11 +194,13 @@ fn cmd_dispatch_failed_acceptance_records_fail_edge_on_run() {
     let core = s.root.join("state/herdr-core/test/orchestration/core-state.json");
     let doc: Value = serde_json::from_slice(&std::fs::read(core).expect("core-state")).expect("core json");
     assert_eq!(doc["nodes"][&node_uuid]["state"], "failed", "{doc}");
-    let run = doc["runs"].get(&run_uuid).unwrap_or_else(|| panic!("run row: {doc}"));
-    let last_edge = run["history"].as_array().unwrap().last().unwrap();
-    assert_eq!(last_edge["event"], "fail", "{run}");
-    assert_eq!(last_edge["from"], "verifying", "{run}");
-    assert_eq!(last_edge["to"], "failed", "{run}");
+    assert!(
+        doc["runs"].as_object().is_none_or(|runs| runs.is_empty()),
+        "cmd creates no Run: {doc}"
+    );
+    let result = &doc["deterministic_results"][&node_uuid];
+    assert_eq!(result["outcome"], "failed", "{result}");
+    assert_eq!(result["failure_reason"], "acceptance_failed", "{result}");
 }
 
 #[test]
