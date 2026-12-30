@@ -233,7 +233,7 @@ fn policy_cfg_err(label: &str, message: impl Into<String>) -> RpcError {
     RpcError::new(
         KIND_INVALID_CONFIG,
         format!("{label}: {}", message.into()),
-        "use valid policy.yaml with rules: [{name, when: {command_prefix: [...]}, effect, reason}]",
+        "use valid policy.yaml with rules using when.command_prefix or joint when.action + when.path_glob",
     )
 }
 
@@ -421,6 +421,29 @@ fn parse_yaml_flow_list(raw: &str, label: &str, line_no: usize) -> Result<Vec<St
     }
 }
 
+fn parse_yaml_string_list(
+    lines: &[YamlLine<'_>],
+    idx: &mut usize,
+    key_indent: usize,
+    val: &str,
+    label: &str,
+    line_no: usize,
+) -> Result<Vec<String>, RpcError> {
+    if !val.is_empty() {
+        return parse_yaml_flow_list(val, label, line_no);
+    }
+    let mut items = Vec::new();
+    while *idx < lines.len() && lines[*idx].indent >= key_indent {
+        let item_line = &lines[*idx];
+        let Some(after_dash) = item_line.text.strip_prefix('-').filter(|r| r.is_empty() || r.starts_with(' ')) else {
+            break;
+        };
+        items.push(parse_yaml_scalar(after_dash, label, item_line.no)?);
+        *idx += 1;
+    }
+    Ok(items)
+}
+
 fn parse_yaml_when(
     lines: &[YamlLine<'_>],
     idx: &mut usize,
@@ -428,10 +451,12 @@ fn parse_yaml_when(
     label: &str,
 ) -> Result<PolicySelector, RpcError> {
     if *idx >= lines.len() || lines[*idx].indent <= when_indent {
-        return Err(policy_cfg_err(label, "when selector must contain command_prefix"));
+        return Err(policy_cfg_err(label, "when selector must contain command_prefix or action + path_glob"));
     }
     let key_indent = lines[*idx].indent;
     let mut command_prefix: Option<Vec<String>> = None;
+    let mut action: Option<String> = None;
+    let mut path_glob: Option<Vec<String>> = None;
     while *idx < lines.len() && lines[*idx].indent == key_indent {
         let line = &lines[*idx];
         *idx += 1;
@@ -441,22 +466,18 @@ fn parse_yaml_when(
                 if command_prefix.is_some() {
                     return Err(policy_cfg_err(label, format!("line {}: duplicate command_prefix", line.no)));
                 }
-                if !val.is_empty() {
-                    command_prefix = Some(parse_yaml_flow_list(val, label, line.no)?);
-                } else {
-                    let mut items = Vec::new();
-                    while *idx < lines.len() && lines[*idx].indent >= line.indent {
-                        let item_line = &lines[*idx];
-                        let Some(after_dash) =
-                            item_line.text.strip_prefix('-').filter(|r| r.is_empty() || r.starts_with(' '))
-                        else {
-                            break;
-                        };
-                        items.push(parse_yaml_scalar(after_dash, label, item_line.no)?);
-                        *idx += 1;
-                    }
-                    command_prefix = Some(items);
+                command_prefix = Some(parse_yaml_string_list(lines, idx, line.indent, val, label, line.no)?);
+            }
+            "action" => {
+                if action.replace(parse_yaml_scalar(val, label, line.no)?).is_some() {
+                    return Err(policy_cfg_err(label, format!("line {}: duplicate action", line.no)));
                 }
+            }
+            "path_glob" => {
+                if path_glob.is_some() {
+                    return Err(policy_cfg_err(label, format!("line {}: duplicate path_glob", line.no)));
+                }
+                path_glob = Some(parse_yaml_string_list(lines, idx, line.indent, val, label, line.no)?);
             }
             other => {
                 return Err(policy_cfg_err(label, format!("line {}: unsupported selector {other:?}", line.no)));
@@ -466,9 +487,11 @@ fn parse_yaml_when(
     if *idx < lines.len() && lines[*idx].indent > key_indent {
         return Err(policy_cfg_err(label, format!("line {}: unexpected indentation in when", lines[*idx].no)));
     }
-    let command_prefix =
-        command_prefix.ok_or_else(|| policy_cfg_err(label, "when selector missing required command_prefix"))?;
-    Ok(PolicySelector { command_prefix })
+    Ok(PolicySelector {
+        command_prefix: command_prefix.unwrap_or_default(),
+        action,
+        path_glob: path_glob.unwrap_or_default(),
+    })
 }
 
 fn parse_yaml_effect(raw: &str, label: &str, line_no: usize) -> Result<PolicyEffect, RpcError> {
@@ -1049,5 +1072,51 @@ rules:
         assert!(bundle.validate(false).is_err());
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn policy_yaml_parses_file_write_action_and_path_glob_and_rejects_invalid_combos() {
+        let yaml = concat!(
+            "rules:\n",
+            "  - name: critical-path-escalate\n",
+            "    when:\n",
+            "      action: file.write\n",
+            "      path_glob: [\"infra/**\", \"migrations/**\"]\n",
+            "    effect: escalate_parent\n",
+            "    reason: \"修改关键目录需上报协调者\"\n",
+        );
+        let parsed = parse_policy_yaml(yaml, "policy.yaml", PolicyLayer::Project).unwrap();
+        assert_eq!(parsed.rules.len(), 1);
+        assert_eq!(parsed.rules[0].when.action.as_deref(), Some("file.write"));
+        assert_eq!(parsed.rules[0].when.path_glob, vec!["infra/**", "migrations/**"]);
+        assert_eq!(parsed.rules[0].effect, PolicyEffect::EscalateParent);
+
+        for bad in [
+            "rules:\n  - name: r\n    when:\n      action: file.write\n    effect: deny\n    reason: x\n",
+            "rules:\n  - name: r\n    when:\n      path_glob: [\"infra/**\"]\n    effect: deny\n    reason: x\n",
+            concat!(
+                "rules:\n  - name: r\n    when:\n",
+                "      action: file.write\n",
+                "      action: file.write\n",
+                "      path_glob: [\"infra/**\"]\n",
+                "    effect: deny\n    reason: x\n",
+            ),
+            concat!(
+                "rules:\n  - name: r\n    when:\n",
+                "      action: file.read\n",
+                "      path_glob: [\"infra/**\"]\n",
+                "    effect: deny\n    reason: x\n",
+            ),
+            concat!(
+                "rules:\n  - name: r\n    when:\n",
+                "      command_prefix: [\"gh\"]\n",
+                "      action: file.write\n",
+                "      path_glob: [\"infra/**\"]\n",
+                "    effect: deny\n    reason: x\n",
+            ),
+        ] {
+            let err = parse_policy_yaml(bad, "bad.yaml", PolicyLayer::Project).unwrap_err();
+            assert_eq!(err.kind, KIND_INVALID_CONFIG, "expected invalid_config for {bad:?}");
+        }
     }
 }

@@ -9,8 +9,8 @@
 
 use crate::orchestration::authority::{
     AuthorityDomain, AuthorityStore, CommandInput, GateDecision, KIND_NEEDS_AUTHORITY, OneTimeGrantRequest,
-    PermissionTier, PolicyApprovalMatch, PolicyEffect, PolicyRule, PolicyRuleMatch, Principal, RevocationOutcome,
-    evaluate_policy_rules, is_global_deny_action, normalize_scope, permission_denied_error,
+    PermissionTier, PolicyApprovalMatch, PolicyEffect, PolicyInput, PolicyRule, PolicyRuleMatch, Principal,
+    RevocationOutcome, evaluate_policy_input, is_global_deny_action, normalize_scope, permission_denied_error,
     policy_bound_params_digest, policy_rules_digest, scope_covers,
 };
 use crate::rpc::RpcError;
@@ -231,6 +231,16 @@ pub struct PolicyGateInput<'a> {
     pub verified_parent: Option<&'a Principal>,
 }
 
+#[derive(Clone, Debug)]
+pub struct FileWritePolicyGateInput<'a> {
+    pub gate: GateCheckInput<'a>,
+    pub action: &'a str,
+    pub normalized_path: &'a str,
+    pub global_rules: &'a [PolicyRule],
+    pub project_rules: &'a [PolicyRule],
+    pub verified_parent: Option<&'a Principal>,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct PolicyGateResult {
     pub outcome: GateActionOutcome,
@@ -248,8 +258,45 @@ pub fn evaluate_with_policy_and_park(
     store: &mut AuthorityStore,
     input: &PolicyGateInput<'_>,
 ) -> Result<PolicyGateResult, RpcError> {
-    let Some(matched_rule) = evaluate_policy_rules(input.global_rules, input.project_rules, &input.command)? else {
-        return Ok(PolicyGateResult { outcome: evaluate_and_park(store, &input.gate)?, matched_rule: None });
+    let policy_input = PolicyInput::Command(input.command.clone());
+    evaluate_matched_rule_and_park(
+        store,
+        &input.gate,
+        &policy_input,
+        input.global_rules,
+        input.project_rules,
+        input.verified_parent,
+    )
+}
+
+/// Evaluates declarative global and project `file.write` path rules before
+/// grant consumption or waiting. When no rule matches, delegates unchanged to
+/// [`evaluate_and_park`].
+pub fn evaluate_file_write_with_policy_and_park(
+    store: &mut AuthorityStore,
+    input: &FileWritePolicyGateInput<'_>,
+) -> Result<PolicyGateResult, RpcError> {
+    let policy_input = PolicyInput::FileWrite { action: input.action, path: input.normalized_path };
+    evaluate_matched_rule_and_park(
+        store,
+        &input.gate,
+        &policy_input,
+        input.global_rules,
+        input.project_rules,
+        input.verified_parent,
+    )
+}
+
+fn evaluate_matched_rule_and_park(
+    store: &mut AuthorityStore,
+    gate: &GateCheckInput<'_>,
+    policy_input: &PolicyInput<'_>,
+    global_rules: &[PolicyRule],
+    project_rules: &[PolicyRule],
+    verified_parent: Option<&Principal>,
+) -> Result<PolicyGateResult, RpcError> {
+    let Some(matched_rule) = evaluate_policy_input(global_rules, project_rules, policy_input)? else {
+        return Ok(PolicyGateResult { outcome: evaluate_and_park(store, gate)?, matched_rule: None });
     };
     if matched_rule.effect == PolicyEffect::Deny {
         return Ok(PolicyGateResult {
@@ -258,7 +305,6 @@ pub fn evaluate_with_policy_and_park(
         });
     }
 
-    let gate = &input.gate;
     let Ok(norm_scope) = normalize_scope(gate.scope) else {
         return Ok(PolicyGateResult {
             outcome: GateActionOutcome::Denied {
@@ -284,7 +330,7 @@ pub fn evaluate_with_policy_and_park(
         });
     }
 
-    let rules_digest = policy_rules_digest(input.global_rules, input.project_rules)?;
+    let rules_digest = policy_rules_digest(global_rules, project_rules)?;
     let bound_digest =
         policy_bound_params_digest(gate.params_digest, gate.policy_revision, &rules_digest, matched_rule.effect);
     if let Some(grant_id) = store.find_effective_policy_one_time_grant(&PolicyApprovalMatch {
@@ -294,7 +340,7 @@ pub fn evaluate_with_policy_and_park(
         domain: gate.domain,
         bound_params_digest: &bound_digest,
         effect: matched_rule.effect,
-        verified_parent: input.verified_parent,
+        verified_parent,
         now_ms: gate.now_ms,
     }) {
         store.consume_one_time_grant(&grant_id, gate.action, &norm_scope, &bound_digest, gate.now_ms)?;
@@ -320,8 +366,7 @@ pub fn evaluate_with_policy_and_park(
         PolicyEffect::AskHuman => {
             store.find_human_adjudicator(gate.domain, gate.action, &norm_scope, Some(gate.requester), gate.now_ms)
         }
-        PolicyEffect::EscalateParent => input
-            .verified_parent
+        PolicyEffect::EscalateParent => verified_parent
             .filter(|parent| {
                 *parent != gate.requester
                     && store.is_eligible_adjudicator(parent, gate.domain, gate.action, &norm_scope, gate.now_ms)
@@ -922,6 +967,7 @@ mod tests {
             name: name.into(),
             when: crate::orchestration::authority::PolicySelector {
                 command_prefix: prefixes.iter().map(|s| (*s).into()).collect(),
+                ..Default::default()
             },
             effect,
             reason: reason.into(),

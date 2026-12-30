@@ -1076,6 +1076,7 @@ impl AuthorityStore {
     }
 }
 
+pub const POLICY_ACTION_FILE_WRITE: &str = "file.write";
 pub const POLICY_ASK_HUMAN_DIGEST_PREFIX: &str = "policy:ask_human:";
 pub const POLICY_ESCALATE_PARENT_DIGEST_PREFIX: &str = "policy:escalate_parent:";
 
@@ -1120,29 +1121,152 @@ pub enum CommandInput<'a> {
     ShellLine(&'a str),
 }
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PolicyInput<'a> {
+    Command(CommandInput<'a>),
+    FileWrite { action: &'a str, path: &'a str },
+}
+
+fn segment_glob_matches(pattern: &str, text: &str) -> bool {
+    if pattern == "*" {
+        return true;
+    }
+    let (p, t) = (pattern.as_bytes(), text.as_bytes());
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut matched) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == b'*' {
+            star = Some(pi);
+            matched = ti;
+            pi += 1;
+        } else if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if let Some(star_idx) = star {
+            pi = star_idx + 1;
+            matched += 1;
+            ti = matched;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// Matches a normalized slash-separated relative path against a glob pattern
+/// where `*` matches within one segment and `**` matches zero or more segments.
+pub fn path_glob_matches(pattern: &str, rel_path: &str) -> bool {
+    if pattern.is_empty()
+        || rel_path.is_empty()
+        || rel_path.starts_with('/')
+        || rel_path.contains('\\')
+        || rel_path.split('/').any(|seg| seg.is_empty() || seg == "..")
+    {
+        return false;
+    }
+    let pat: Vec<&str> = pattern.split('/').collect();
+    let path: Vec<&str> = rel_path.split('/').collect();
+    let (mut pi, mut si) = (0usize, 0usize);
+    let (mut star, mut matched) = (None, 0usize);
+    while si < path.len() {
+        if pi < pat.len() && pat[pi] == "**" {
+            star = Some(pi);
+            matched = si;
+            pi += 1;
+        } else if pi < pat.len() && segment_glob_matches(pat[pi], path[si]) {
+            pi += 1;
+            si += 1;
+        } else if let Some(star_idx) = star {
+            pi = star_idx + 1;
+            matched += 1;
+            si = matched;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == "**" {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PolicySelector {
+    #[serde(default)]
     pub command_prefix: Vec<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub path_glob: Vec<String>,
 }
 
 impl PolicySelector {
     pub fn validate(&self, layer: PolicyLayer, rule_name: &str) -> Result<(), RpcError> {
-        if self.command_prefix.is_empty() {
+        let has_cmd = !self.command_prefix.is_empty();
+        let has_action = self.action.is_some();
+        let has_glob = !self.path_glob.is_empty();
+        if has_cmd && (has_action || has_glob) {
             return Err(invalid_policy_error(
                 layer,
-                format!("rule {rule_name:?} must specify a nonempty when.command_prefix list"),
+                format!("rule {rule_name:?} cannot combine command_prefix with action/path_glob"),
             ));
         }
-        for prefix in &self.command_prefix {
-            if prefix.split_whitespace().next().is_none() {
+        if has_cmd {
+            for prefix in &self.command_prefix {
+                if prefix.split_whitespace().next().is_none() {
+                    return Err(invalid_policy_error(
+                        layer,
+                        format!("rule {rule_name:?} contains a blank when.command_prefix alternative"),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        if has_action || has_glob {
+            let Some(action) = self.action.as_deref() else {
                 return Err(invalid_policy_error(
                     layer,
-                    format!("rule {rule_name:?} contains a blank when.command_prefix alternative"),
+                    format!("rule {rule_name:?} must specify when.action alongside when.path_glob"),
+                ));
+            };
+            if action != POLICY_ACTION_FILE_WRITE {
+                return Err(invalid_policy_error(
+                    layer,
+                    format!("rule {rule_name:?} has unsupported when.action {action:?}"),
                 ));
             }
+            if !has_glob {
+                return Err(invalid_policy_error(
+                    layer,
+                    format!("rule {rule_name:?} must specify a nonempty when.path_glob list"),
+                ));
+            }
+            for pattern in &self.path_glob {
+                let invalid = pattern.trim().is_empty()
+                    || pattern.starts_with('/')
+                    || pattern.contains('\\')
+                    || pattern.split('/').any(|seg| {
+                        seg.is_empty() || seg == ".." || (seg.contains("**") && seg != "**")
+                    });
+                if invalid {
+                    return Err(invalid_policy_error(
+                        layer,
+                        format!("rule {rule_name:?} contains invalid when.path_glob pattern {pattern:?}"),
+                    ));
+                }
+            }
+            return Ok(());
         }
-        Ok(())
+        Err(invalid_policy_error(
+            layer,
+            format!(
+                "rule {rule_name:?} must specify nonempty when.command_prefix or joint when.action and when.path_glob"
+            ),
+        ))
     }
 
     pub fn matches_command(&self, command: &CommandInput<'_>) -> bool {
@@ -1162,6 +1286,19 @@ impl PolicySelector {
                 }
             }
         })
+    }
+
+    pub fn matches_file_write(&self, action: &str, rel_path: &str) -> bool {
+        self.action.as_deref() == Some(action)
+            && !self.path_glob.is_empty()
+            && self.path_glob.iter().any(|pattern| path_glob_matches(pattern, rel_path))
+    }
+
+    pub fn matches(&self, input: &PolicyInput<'_>) -> bool {
+        match input {
+            PolicyInput::Command(command) => self.matches_command(command),
+            PolicyInput::FileWrite { action, path } => self.matches_file_write(action, path),
+        }
     }
 }
 
@@ -1223,7 +1360,7 @@ fn invalid_policy_error(layer: PolicyLayer, message: String) -> RpcError {
     RpcError::new(
         crate::orchestration::config::KIND_INVALID_CONFIG,
         format!("{} policy: {message}", layer.name()),
-        "fix the declarative authority policy rules (name, reason, when.command_prefix, and effect)",
+        "fix the declarative authority policy rules (name, reason, when selector, and effect)",
     )
 }
 
@@ -1242,17 +1379,17 @@ pub fn validate_policy_rules(layer: PolicyLayer, rules: &[PolicyRule]) -> Result
 /// Validates both layers before evaluating any match, then folds across every
 /// match with `Deny > AskHuman > EscalateParent`. On equal effect, global wins
 /// over project, and earlier declaration order wins within a layer.
-pub fn evaluate_policy_rules(
+pub fn evaluate_policy_input(
     global_rules: &[PolicyRule],
     project_rules: &[PolicyRule],
-    command: &CommandInput<'_>,
+    input: &PolicyInput<'_>,
 ) -> Result<Option<PolicyRuleMatch>, RpcError> {
     validate_policy_rules(PolicyLayer::Global, global_rules)?;
     validate_policy_rules(PolicyLayer::Project, project_rules)?;
     let mut winner: Option<PolicyRuleMatch> = None;
     for (layer, rules) in [(PolicyLayer::Global, global_rules), (PolicyLayer::Project, project_rules)] {
         for rule in rules {
-            if !rule.when.matches_command(command) {
+            if !rule.when.matches(input) {
                 continue;
             }
             if winner.as_ref().is_none_or(|current| rule.effect > current.effect) {
@@ -1266,6 +1403,14 @@ pub fn evaluate_policy_rules(
         }
     }
     Ok(winner)
+}
+
+pub fn evaluate_policy_rules(
+    global_rules: &[PolicyRule],
+    project_rules: &[PolicyRule],
+    command: &CommandInput<'_>,
+) -> Result<Option<PolicyRuleMatch>, RpcError> {
+    evaluate_policy_input(global_rules, project_rules, &PolicyInput::Command(command.clone()))
 }
 
 pub fn policy_rules_digest(global_rules: &[PolicyRule], project_rules: &[PolicyRule]) -> Result<String, RpcError> {
@@ -1286,6 +1431,11 @@ pub fn policy_rules_digest(global_rules: &[PolicyRule], project_rules: &[PolicyR
                 for token in tokens {
                     hash_part(&mut hasher, token);
                 }
+            }
+            hash_part(&mut hasher, rule.when.action.as_deref().unwrap_or(""));
+            hash_part(&mut hasher, &rule.when.path_glob.len().to_string());
+            for pattern in &rule.when.path_glob {
+                hash_part(&mut hasher, pattern);
             }
         }
     }

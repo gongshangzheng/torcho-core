@@ -1173,13 +1173,16 @@ fn cmd_dispatch_policy_gate_requires_human_for_gh_pr_create_and_blocks_project_w
 
     let global_rules = [PolicyRule {
         name: "pr-requires-owner".into(),
-        when: PolicySelector { command_prefix: vec!["gh pr create".into(), "gh pr merge".into()] },
+        when: PolicySelector {
+            command_prefix: vec!["gh pr create".into(), "gh pr merge".into()],
+            ..Default::default()
+        },
         effect: PolicyEffect::AskHuman,
         reason: "owner must approve PR mutations".into(),
     }];
     let project_rules = [PolicyRule {
         name: "pr-requires-owner".into(),
-        when: PolicySelector { command_prefix: vec!["gh pr create".into()] },
+        when: PolicySelector { command_prefix: vec!["gh pr create".into()], ..Default::default() },
         effect: PolicyEffect::EscalateParent,
         reason: "project tries to weaken".into(),
     }];
