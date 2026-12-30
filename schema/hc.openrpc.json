@@ -6698,6 +6698,84 @@
         ],
         "type": "object"
       },
+      "RunLogResult": {
+        "properties": {
+          "end_line": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "incomplete": {
+            "type": "boolean"
+          },
+          "lines_returned": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_range": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunLogSegmentRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start_line": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "total_lines": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text",
+          "start_line",
+          "end_line",
+          "lines_returned",
+          "truncated",
+          "incomplete",
+          "state"
+        ],
+        "type": "object"
+      },
+      "RunLogSegmentRef": {
+        "properties": {
+          "limit": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "offset": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset",
+          "limit"
+        ],
+        "type": "object"
+      },
       "RunReadBatchRequestParams": {
         "additionalProperties": false,
         "properties": {
@@ -16154,6 +16232,215 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/ReadResult"
+        }
+      }
+    },
+    {
+      "description": "Read a bounded segment of a settled run's captured result log without exposing filesystem paths.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "denied"
+          },
+          "message": "denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "permission_denied"
+          },
+          "message": "permission_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "needs_authority"
+          },
+          "message": "needs_authority"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "out_of_range"
+          },
+          "message": "out_of_range"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_text"
+          },
+          "message": "not_text"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "machine_unknown"
+          },
+          "message": "machine_unknown"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unavailable"
+          },
+          "message": "unavailable"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "run.log",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "head",
+          "required": false,
+          "schema": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "lines",
+          "required": false,
+          "schema": {
+            "default": null,
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "max_bytes",
+          "required": false,
+          "schema": {
+            "default": null,
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "tail",
+          "required": false,
+          "schema": {
+            "default": null,
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/RunLogResult"
         }
       }
     },

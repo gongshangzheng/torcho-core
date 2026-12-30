@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, attach_tspec_bin, session_stopped, start, torcho_bin};
+use common::orchestration::{
+    COORDINATOR, attach_tspec_bin, session_stopped, start, torcho_bin, workspace_create as rpc_workspace_create,
+};
 use common::{Conn, Session};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -139,9 +141,7 @@ fn write_tspec_change(repo: &Path, files: Option<&str>) {
 }
 
 fn workspace_create(s: &Session, repo: &Path, name: &str, branch: &str) -> Value {
-    let out = torcho(s, &["--json", "workspace", "create", &repo.display().to_string(), name, branch, "HEAD"]);
-    assert!(out.status.success(), "workspace create {name}: {}", String::from_utf8_lossy(&out.stderr));
-    serde_json::from_slice(&out.stdout).expect("workspace json")
+    rpc_workspace_create(s, &repo.display().to_string(), name, branch, "HEAD")
 }
 
 fn create_idle_agent(workspace: &Value) -> Value {

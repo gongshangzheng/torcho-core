@@ -33,11 +33,11 @@ all six gates pass (`uncommitted` including untracked files, `unmerged`,
 `git lock`, `occupancy`, `lease`, `barrier`):
 
 ```sh
-torcho workspace preflight <workspace_id> <target>
-torcho workspace remove <workspace_id> <target>
+torcho worktree preflight <worktree-handle>...
+torcho worktree remove <worktree-handle> <target>
 ```
 
-`torcho workspace remove` is the only deletion path for a torcho-managed
+`torcho worktree remove` is the only deletion path for a torcho-managed
 worktree; never use bare `git worktree remove` or `rm -rf`. Orca-owned
 worktrees use Orca's own removal after its preview, and Orca cleanup must not
 touch torcho-registered worktrees or mix metadata.
@@ -57,7 +57,7 @@ torcho wait <run_id> --timeout 30
 
 As in the normal flow, internal completion touches only execution records.
 The coordinator removes the torcho-managed worktree through
-`torcho workspace preflight` and `torcho workspace remove` once every gate
+`torcho worktree preflight` and `torcho worktree remove` once every gate
 holds after merge or recorded abandonment; the worker only reports and never
 deletes the worktree.
 
@@ -80,8 +80,8 @@ tree.
 
 An orphan handover retains the worktree and branch intact for its successor.
 When no successor is needed and the work is merged or abandoned, the
-coordinator still owns physical removal through `torcho workspace preflight`
-and `torcho workspace remove` after all six gates hold; the `when_done` policy
+coordinator still owns physical removal through `torcho worktree preflight`
+and `torcho worktree remove` after all six gates hold; the `when_done` policy
 never deletes the worktree.
 
 ### Deterministic command: dispatch, get
@@ -97,16 +97,16 @@ torcho get <node_uuid>
 torcho get --batch <request_id>
 ```
 
-### Provisioned workspace: create, preflight, merge-remove
+### Provisioned worktree: dispatch, preflight, merge, remove
 
-Create a sparse or full provisioned worktree with a per-run `per-task`
-partition, inspect `preserved` external links in preflight, merge and remove
-the worktree in one command while keeping shared roots and `results/<run_id>/`
-intact:
+Provision a sparse or full worktree through `torcho dispatch` or the
+`workspace.create` RPC, inspect `preserved` external links in preflight, merge
+the worktree, and remove it explicitly while keeping shared roots and
+`results/<run_id>/` intact:
 
 ```sh
-torcho workspace create <checkout> <name> <branch> <base> --checkout-mode sparse --run-id run-1 --write-domain src
-torcho workspace preflight <workspace_id> <target> --json
-torcho workspace merge <workspace_id> <main_checkout> --remove
-torcho workspace remove <workspace_id> <target>
+torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --accept 'cargo test' -- sh -c 'run-agent'
+torcho worktree preflight <worktree-handle> --json
+torcho worktree merge <worktree-handle> --target-branch main
+torcho worktree remove <worktree-handle> main
 ```

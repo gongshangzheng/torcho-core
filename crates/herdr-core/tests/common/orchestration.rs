@@ -240,6 +240,30 @@ pub fn start(s: &Session) {
     super::wait_until("isolated direct core starts", || s.connect_ok());
 }
 
+pub fn workspace_create(s: &Session, checkout: &str, name: &str, branch: &str, base: &str) -> Value {
+    workspace_create_with(
+        s,
+        json!({
+            "checkout": checkout,
+            "name": name,
+            "branch": branch,
+            "base": base,
+        }),
+    )
+}
+
+pub fn workspace_create_with(s: &Session, mut params: Value) -> Value {
+    if let Some(map) = params.as_object_mut() {
+        map.entry("coordinator_token").or_insert(json!(COORDINATOR));
+    }
+    let mut conn = s.connect();
+    let reply = conn.call(1, "workspace.create", params);
+    reply
+        .get("result")
+        .cloned()
+        .unwrap_or_else(|| panic!("workspace.create failed: {reply}"))
+}
+
 pub fn seed(s: &Session, state: &str, acceptance: &[String]) -> Value {
     s.json(&["server", "stop"]);
     let repo = s.root.join("repo");

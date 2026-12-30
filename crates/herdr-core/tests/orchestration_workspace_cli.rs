@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, start, torcho_bin};
+use common::orchestration::{COORDINATOR, start, torcho_bin, workspace_create_with};
 use common::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -102,53 +102,70 @@ source = ".env.local"
 }
 
 #[test]
-fn workspace_provision_plan_cli_is_retired() {
+fn workspace_domain_is_retired_and_worktree_help_lists_target_verbs() {
     let (s, _repo, _shared) = provisioned_session();
-    let out = torcho_raw(&s, &["workspace", "provision-plan", "/tmp/repo", "ws"]);
-    assert!(!out.status.success(), "retired workspace provision-plan CLI must be rejected");
-    let help = torcho_raw(&s, &["workspace", "--help"]);
-    assert!(help.status.success());
-    assert!(
-        !String::from_utf8_lossy(&help.stdout).contains("provision-plan"),
-        "workspace --help must not list the retired provision-plan command"
-    );
+    let removed = torcho_raw(&s, &["workspace", "--help"]);
+    assert_eq!(removed.status.code(), Some(2), "workspace must be rejected before RPC");
+    assert!(removed.stdout.is_empty(), "removed workspace help must not print to stdout");
+
+    let worktree_help = torcho_raw(&s, &["worktree", "--help"]);
+    assert!(worktree_help.status.success());
+    let help_text = String::from_utf8_lossy(&worktree_help.stdout);
+    for expected in ["list", "show", "preflight", "merge", "remove"] {
+        assert!(help_text.contains(expected), "worktree --help missing {expected}: {help_text}");
+    }
+    for retired in ["create", "provision-plan", "cleanup-output"] {
+        assert!(!help_text.contains(retired), "worktree --help must omit {retired}: {help_text}");
+    }
 }
 
 #[test]
-fn workspace_merge_remove_merges_then_preflights_and_removes_worktree() {
+fn worktree_merge_keeps_the_worktree_until_explicit_remove() {
     let (s, repo, _shared) = provisioned_session();
     let repo_s = repo.display().to_string();
-    let created = torcho_ok(
+    let created = workspace_create_with(
         &s,
-        &["workspace", "create", &repo_s, "ws-merge", "feat/merge", "main", "--run-id", "run-merge", "--json"],
+        json!({
+            "checkout": repo_s,
+            "name": "ws-merge",
+            "branch": "feat/merge",
+            "base": "main",
+            "run_id": "run-merge",
+        }),
     );
     let ws_id = created["workspace_id"].as_str().unwrap().to_string();
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
     git(&ws_path, &["config", "user.email", "t@t.t"]);
     git(&ws_path, &["config", "user.name", "t"]);
-    std::fs::write(
-        ws_path.join("merged.txt"),
-        "merged
-",
-    )
-    .unwrap();
+    std::fs::write(ws_path.join("merged.txt"), "merged\n").unwrap();
     git(&ws_path, &["add", "merged.txt"]);
     git(&ws_path, &["commit", "-qm", "work"]);
 
-    let merged = torcho_ok(&s, &["workspace", "merge", &ws_id, &repo_s, "--remove", "--json"]);
+    let merged = torcho_ok(&s, &["worktree", "merge", &ws_id, "--json"]);
     assert_eq!(merged["workspace_id"], ws_id);
-    assert_eq!(merged["removed"]["workspace_id"], ws_id);
     assert_eq!(std::fs::read_to_string(repo.join("merged.txt")).unwrap(), "merged\n");
-    assert!(!ws_path.exists(), "merge --remove must remove the worktree after preflight");
+    assert!(ws_path.exists(), "merge must not remove the worktree implicitly");
+
+    let removed = torcho_ok(&s, &["worktree", "remove", &ws_id, "main", "--json"]);
+    assert_eq!(removed["workspace_id"], ws_id);
+    assert!(!ws_path.exists(), "explicit worktree remove deletes the worktree");
 }
 
 #[test]
-fn workspace_create_preflight_and_remove_e2e() {
+fn worktree_list_show_preflight_and_remove_e2e() {
     let (s, repo, shared) = provisioned_session();
     let repo_s = repo.display().to_string();
 
-    let created =
-        torcho_ok(&s, &["workspace", "create", &repo_s, "ws-a", "feat/a", "main", "--run-id", "run-a", "--json"]);
+    let created = workspace_create_with(
+        &s,
+        json!({
+            "checkout": repo_s,
+            "name": "ws-a",
+            "branch": "feat/a",
+            "base": "main",
+            "run_id": "run-a",
+        }),
+    );
     let ws_id = created["workspace_id"].as_str().unwrap().to_string();
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
 
@@ -158,13 +175,22 @@ fn workspace_create_preflight_and_remove_e2e() {
     assert!(!ws_path.join(".worktree.json").exists(), "worktree root must never contain .worktree.json");
     assert_eq!(std::fs::read_to_string(ws_path.join(".env.local")).unwrap(), "APP_MODE=test\n");
 
+    let listed = torcho_ok(&s, &["worktree", "list", "--json"]);
+    assert!(
+        listed["workspaces"].as_array().unwrap().iter().any(|row| row["workspace_id"] == ws_id),
+        "worktree list includes the created worktree: {listed}"
+    );
+    let shown = torcho_ok(&s, &["worktree", "show", &ws_id, "--json"]);
+    assert_eq!(shown["workspace_id"], ws_id);
+    assert_eq!(shown["name"], "ws-a");
+
     let output_record = &created["provisioning"]["per_task_outputs"][0];
     let output_path = PathBuf::from(output_record["output_path"].as_str().unwrap());
     assert_eq!(output_record["partition_key"], "run-a");
     std::fs::write(ws_path.join("results/artifact.txt"), "run-a-result\n").unwrap();
     assert_eq!(std::fs::read_to_string(output_path.join("artifact.txt")).unwrap(), "run-a-result\n");
 
-    let preflight = torcho_ok(&s, &["workspace", "preflight", &ws_id, "--json"]);
+    let preflight = torcho_ok(&s, &["worktree", "preflight", &ws_id, "--json"]);
     assert_eq!(preflight["worktree_uuid"], ws_id);
     assert_eq!(preflight["state"], "retained");
     let gates = preflight["preflight"].as_array().expect("six preflight gates");
@@ -175,7 +201,7 @@ fn workspace_create_preflight_and_remove_e2e() {
     assert!(gates.iter().all(|gate| gate["blocked"] == false), "{preflight}");
     assert!(gates[5]["fact"].as_str().unwrap().contains(".recovery-barrier.json"), "{preflight}");
 
-    let removed = torcho_ok(&s, &["workspace", "remove", &ws_id, "main", "--json"]);
+    let removed = torcho_ok(&s, &["worktree", "remove", &ws_id, "main", "--json"]);
     assert_eq!(removed["workspace_id"], ws_id);
     assert!(!ws_path.exists(), "git worktree remove must remove the worktree directory");
     assert_eq!(
@@ -191,28 +217,24 @@ fn workspace_create_preflight_and_remove_e2e() {
 }
 
 #[test]
-fn workspace_preflight_batch_reports_ignored_blockers_and_refuses_on_barrier() {
+fn worktree_preflight_reports_ignored_blockers_and_refuses_on_barrier() {
     let (s, repo, _shared) = provisioned_session();
     let repo_s = repo.display().to_string();
-    let created = torcho_ok(
+    let created = workspace_create_with(
         &s,
-        &[
-            "workspace",
-            "create",
-            &repo_s,
-            "ws-preflight",
-            "feat/preflight",
-            "main",
-            "--run-id",
-            "run-preflight",
-            "--json",
-        ],
+        json!({
+            "checkout": repo_s,
+            "name": "ws-preflight",
+            "branch": "feat/preflight",
+            "base": "main",
+            "run_id": "run-preflight",
+        }),
     );
     let ws_id = created["workspace_id"].as_str().unwrap().to_string();
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
 
     std::fs::write(ws_path.join("undeclared.tmp"), "rogue\n").unwrap();
-    let blocked = torcho_ok(&s, &["workspace", "preflight", &ws_id, "--json"]);
+    let blocked = torcho_ok(&s, &["worktree", "preflight", &ws_id, "--json"]);
     let gates = blocked["preflight"].as_array().expect("six preflight gates");
     assert_eq!(gates.len(), 6, "{blocked}");
     let ignored = gates.iter().find(|gate| gate["name"] == "ignored").expect("ignored gate");
@@ -225,7 +247,7 @@ fn workspace_preflight_batch_reports_ignored_blockers_and_refuses_on_barrier() {
     let barrier = s.root.join("state/herdr-core/test/orchestration/.recovery-barrier.json");
     std::fs::create_dir_all(barrier.parent().unwrap()).unwrap();
     std::fs::write(&barrier, "{}").unwrap();
-    let out = torcho_raw(&s, &["workspace", "preflight", &ws_id, "--json"]);
+    let out = torcho_raw(&s, &["worktree", "preflight", &ws_id, "--json"]);
     assert!(!out.status.success(), "barrier must refuse preflight before target resolution");
     let error: Value = serde_json::from_slice(&out.stderr).expect("json error");
     assert_eq!(error["error"]["kind"], "recovery_required", "{error}");
@@ -237,27 +259,21 @@ fn workspace_preflight_batch_reports_ignored_blockers_and_refuses_on_barrier() {
 }
 
 #[test]
-fn workspace_create_sparse_mode_checks_out_only_write_domain_and_read_only_paths() {
+fn workspace_create_rpc_sparse_mode_checks_out_only_write_domain_and_read_only_paths() {
     let (s, repo, _shared) = provisioned_session();
     let repo_s = repo.display().to_string();
 
-    let created = torcho_ok(
+    let created = workspace_create_with(
         &s,
-        &[
-            "workspace",
-            "create",
-            &repo_s,
-            "ws-sparse",
-            "feat/sparse",
-            "main",
-            "--checkout-mode",
-            "sparse",
-            "--run-id",
-            "run-sparse",
-            "--write-domain",
-            "src",
-            "--json",
-        ],
+        json!({
+            "checkout": repo_s,
+            "name": "ws-sparse",
+            "branch": "feat/sparse",
+            "base": "main",
+            "checkout_mode": "sparse",
+            "run_id": "run-sparse",
+            "write_domains": ["src"],
+        }),
     );
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
     assert_eq!(created["provisioning"]["checkout_mode"], "sparse");
@@ -267,17 +283,18 @@ fn workspace_create_sparse_mode_checks_out_only_write_domain_and_read_only_paths
 }
 
 #[test]
-fn cli_help_and_openrpc_discover_expose_new_workspace_methods_without_changing_hc() {
+fn cli_help_and_openrpc_discover_expose_worktree_methods_without_changing_hc() {
     let (s, _repo, _shared) = provisioned_session();
 
-    let ws_help = torcho_raw(&s, &["workspace", "--help"]);
-    assert!(ws_help.status.success());
-    let help_text = String::from_utf8_lossy(&ws_help.stdout);
-    for expected in ["create", "preflight", "merge", "remove"] {
-        assert!(help_text.contains(expected), "workspace --help missing {expected}: {help_text}");
+    let worktree_help = torcho_raw(&s, &["worktree", "--help"]);
+    assert!(worktree_help.status.success());
+    let help_text = String::from_utf8_lossy(&worktree_help.stdout);
+    for expected in ["list", "show", "preflight", "merge", "remove"] {
+        assert!(help_text.contains(expected), "worktree --help missing {expected}: {help_text}");
     }
-    assert!(!help_text.contains("provision-plan"), "workspace --help must omit provision-plan: {help_text}");
-    assert!(!help_text.contains("cleanup-output"), "workspace --help must omit cleanup-output: {help_text}");
+    assert!(!help_text.contains("create"), "worktree --help must omit create: {help_text}");
+    assert!(!help_text.contains("provision-plan"), "worktree --help must omit provision-plan: {help_text}");
+    assert!(!help_text.contains("cleanup-output"), "worktree --help must omit cleanup-output: {help_text}");
 
     let hc_help = s.cmd().arg("--help").output().expect("hc --help runs");
     assert!(hc_help.status.success());
@@ -288,6 +305,15 @@ fn cli_help_and_openrpc_discover_expose_new_workspace_methods_without_changing_h
     let discover = conn.call(1, "rpc.discover", json!({}));
     let methods: Vec<&str> =
         discover["result"]["methods"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    for method in [
+        "workspace.create",
+        "workspace.list",
+        "workspace.preflight_batch",
+        "workspace.merge",
+        "workspace.remove",
+    ] {
+        assert!(methods.contains(&method), "workspace.* RPC {method} must remain registered");
+    }
     assert!(!methods.contains(&"workspace.provision_plan"), "rpc.discover must omit retired workspace.provision_plan");
     assert!(!methods.contains(&"workspace.cleanup_output"), "rpc.discover must omit retired workspace.cleanup_output");
 }

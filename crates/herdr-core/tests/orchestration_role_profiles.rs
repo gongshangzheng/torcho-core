@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, attach_tspec_bin, delegate_call, session_stopped, start, torcho_bin};
+use common::orchestration::{
+    COORDINATOR, attach_tspec_bin, delegate_call, session_stopped, start, torcho_bin, workspace_create,
+};
 use common::{Conn, Session, wait_until, wait_until_for};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -532,21 +534,7 @@ fn caller_terminal_environment_inherits_parent_without_a_parent_flag() {
     let help = s.program(torcho_bin()).args(["dispatch", "--help"]).output().expect("torcho help");
     assert!(help.status.success(), "help failed: {}", String::from_utf8_lossy(&help.stderr));
     assert!(!String::from_utf8_lossy(&help.stdout).contains("--parent"), "dispatch must not expose --parent");
-    let created = s
-        .program(torcho_bin())
-        .args([
-            "--json",
-            "workspace",
-            "create",
-            &repo.display().to_string(),
-            "ws-parent",
-            "branch/ws-parent",
-            "HEAD",
-        ])
-        .output()
-        .expect("workspace create");
-    assert!(created.status.success(), "workspace create failed: {}", String::from_utf8_lossy(&created.stderr));
-    let workspace: Value = serde_json::from_slice(&created.stdout).expect("workspace json");
+    let workspace = workspace_create(&s, &repo.display().to_string(), "ws-parent", "branch/ws-parent", "HEAD");
     let workspace_id = workspace["workspace_id"].as_str().expect("workspace id").to_string();
 
     let out = s

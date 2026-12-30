@@ -999,7 +999,7 @@ pub(super) async fn launch_for_item(
             .as_deref()
             .and_then(|program| program.split_whitespace().next())
             .is_some_and(|first| matches!(first, "claude" | "pi" | "codex" | "opencode" | "acp"));
-    let (argv, line, prompt, _auto_result) =
+    let (argv, line, prompt) =
         result_launch(effective.program.as_deref(), effective.prompt.as_deref(), fork_agent_program);
     let mut run_params = RunParams {
         argv,
@@ -1082,42 +1082,14 @@ pub(super) fn result_launch(
     program: Option<&str>,
     prompt: Option<&str>,
     fork_agent_program: bool,
-) -> (Vec<String>, Option<String>, Option<String>, bool) {
-    let result_extension = crate::cli::pi_result_extension_path();
-    result_launch_with(program, prompt, fork_agent_program, result_extension.as_deref())
-}
-
-pub(super) fn result_launch_with(
-    program: Option<&str>,
-    prompt: Option<&str>,
-    fork_agent_program: bool,
-    result_extension: Option<&Path>,
-) -> (Vec<String>, Option<String>, Option<String>, bool) {
+) -> (Vec<String>, Option<String>, Option<String>) {
     let argv = if fork_agent_program {
         program.map(|program| program.split_whitespace().map(str::to_string).collect()).unwrap_or_default()
     } else {
         Vec::new()
     };
-    let line = if fork_agent_program {
-        None
-    } else {
-        result_extension
-            .as_ref()
-            .and_then(|path| crate::orchestration::role_adapters::pi_result_command(program?, path))
-            .or_else(|| program.map(str::to_string))
-    };
-    let auto_result = !fork_agent_program
-        && line.is_some()
-        && result_extension.as_ref().is_some_and(|path| {
-            crate::orchestration::role_adapters::pi_result_command(program.unwrap_or_default(), path).is_some()
-        });
-    let hint = "When this dispatched task is successfully finished, send your complete final assistant reply to the direct parent once by running: torcho send --parent '<final assistant message>'.";
-    let prompt = if auto_result {
-        prompt.map(str::to_string)
-    } else {
-        prompt.map(|prompt| format!("{prompt}\n\n{hint}"))
-    };
-    (argv, line, prompt, auto_result)
+    let line = if fork_agent_program { None } else { program.map(str::to_string) };
+    (argv, line, prompt.map(str::to_string))
 }
 
 pub(super) async fn start_item(

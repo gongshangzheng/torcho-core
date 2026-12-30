@@ -81,11 +81,11 @@ settle run records only and never delete a physical worktree or branch.
 Remove a worktree only after the branch is merged into the target (or an
 abandonment is recorded with patch and report preserved outside the worktree),
 its terminals and processes have exited, its write lease is released, and its
-report is disposed. For torcho-managed workspaces the coordinator runs
-`torcho workspace preflight <workspace_id> <target>` and removes only when all
+report is disposed. For torcho-managed worktrees the coordinator runs
+`torcho worktree preflight <worktree-handle>...` and removes only when all
 six gates pass: `uncommitted` (includes untracked files), `unmerged`,
 `git lock`, `occupancy`, `lease`, and `barrier`. Only
-`torcho workspace remove <workspace_id> <target>` deletes a torcho-managed
+`torcho worktree remove <worktree-handle> <target>` deletes a torcho-managed
 worktree and merged branch. Never use bare `git worktree remove` or `rm -rf`,
 and never let Orca cleanup remove a torcho-registered worktree or mix Orca and
 torcho worktree metadata. Keep untracked reports and deliverables outside the

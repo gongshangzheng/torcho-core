@@ -196,7 +196,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     RpcError::new(
                         crate::orchestration::workspace::KIND_NOT_REGISTERED,
                         format!("repository for {} is not registered", checkout.display()),
-                        "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
+                        "register the worktree through `torcho dispatch` or the `workspace.create` RPC first",
                     )
                 })?;
                 crate::orchestration::workspace::workspace_path(&root, &repo.name, &ws_name)?
@@ -282,7 +282,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                     return Err(RpcError::new(
                         crate::orchestration::workspace::KIND_NOT_REGISTERED,
                         format!("repository for {} is not registered", checkout.display()),
-                        "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
+                        "register the worktree through `torcho dispatch` or the `workspace.create` RPC first",
                     ));
                 };
                 if st.orchestration.core.runs().values().any(|r| {
@@ -331,7 +331,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                             RpcError::new(
                                 crate::orchestration::workspace::KIND_NOT_REGISTERED,
                                 format!("repository for {} is not registered", checkout.display()),
-                                "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
+                                "register the worktree through `torcho dispatch` or the `workspace.create` RPC first",
                             )
                         },
                     )?
@@ -417,7 +417,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 return Err(RpcError::new(
                     crate::orchestration::workspace::KIND_NOT_FOUND,
                     format!("workspace {ws_id} path {} does not exist on disk", ws.path),
-                    "inspect `torcho workspace list`",
+                    "inspect `torcho worktree list`",
                 ));
             }
             let common_ws = crate::orchestration::workspace::canonical_or_self(Path::new(&ws.common_dir));

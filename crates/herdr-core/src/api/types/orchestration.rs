@@ -1,5 +1,6 @@
 use super::cli_seconds;
 use crate::orchestration::occupancy::AdvisoryDiagnostic;
+use crate::orchestration::report::RunLogSegmentRef;
 use crate::orchestration::types::{CheckoutMode, PreservedLink, ProvisioningReceipt};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -939,6 +940,43 @@ pub struct RunReadParams {
     pub lines: usize,
     #[arg(skip)]
     pub caller: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RunLogParams {
+    #[serde(alias = "run_uuid", alias = "run")]
+    pub run_id: String,
+    #[serde(default)]
+    pub tail: Option<u32>,
+    #[serde(default)]
+    pub head: Option<u32>,
+    #[serde(default)]
+    pub lines: Option<[u32; 2]>,
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
+    #[serde(default)]
+    pub caller: Option<String>,
+    #[serde(default)]
+    pub coordinator_token: Option<String>,
+    #[serde(default)]
+    pub run_capability: Option<String>,
+    #[serde(default)]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct RunLogResult {
+    pub text: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub lines_returned: usize,
+    pub total_lines: Option<u64>,
+    pub truncated: bool,
+    pub incomplete: bool,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_range: Option<RunLogSegmentRef>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]

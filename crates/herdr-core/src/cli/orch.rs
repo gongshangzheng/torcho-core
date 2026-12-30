@@ -7,8 +7,7 @@ use super::role::RoleArgs;
 use super::{Out, call, print, to, usage_message};
 use crate::api::{
     HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunAcceptParams, RunIdParams,
-    RunListParams, RunRecoverParams, RunSettleParams, RunWaitParams, WorkspaceCreateParams, WorkspaceMergeParams,
-    WorkspaceRemoveParams,
+    RunListParams, RunRecoverParams, RunSettleParams, RunWaitParams,
 };
 use crate::client;
 use crate::paths::Paths;
@@ -16,7 +15,7 @@ use crate::rpc::RpcError;
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(name = "torcho", version, about = "torcho: dispatch and supervise agent runs over herdr-core")]
@@ -37,7 +36,7 @@ enum Cmd {
     Read(ReadBatchArgs),
     /// Dispatch one task or a batch of items with idempotency, per-item targets and results.
     Dispatch(DispatchArgs),
-    /// Run attempts: list, cancel, accept, or settle.
+    /// Run attempts: list, log, cancel, accept, or settle.
     Run {
         #[command(subcommand)]
         action: RunCmd,
@@ -54,10 +53,10 @@ enum Cmd {
     Wait(RunWaitParams),
     /// Reconcile the whole layer: prints a plan by default, --apply acts.
     Recover(RecoverArgs),
-    /// Repository workspaces.
-    Workspace {
+    /// Managed repository worktrees: list, show, preflight, merge, or remove.
+    Worktree {
         #[command(subcommand)]
-        action: WorkspaceCmd,
+        action: worktree::WorktreeCmd,
     },
     /// Confined Worktree working-file read and write (routed through grants and write-domain checks).
     File {
@@ -111,6 +110,8 @@ enum RunCmd {
     List(LsArgs),
     /// Cancel a run without retiring its agent.
     Cancel(RunIdParams),
+    /// Read a bounded segment of a settled run's captured result log.
+    Log(run_log::RunLogArgs),
     /// Run the frozen acceptance commands for a live attempt and record the result.
     Accept(RunAcceptParams),
     /// Settle an accepted live attempt as coordinator, keeping its terminal alive.
@@ -129,20 +130,6 @@ enum ChildCmd {
     Interrupt(child::ChildInterruptArgs),
     /// Retire one or more idle direct children.
     Kill(child::ChildKillArgs),
-}
-
-#[derive(Subcommand)]
-enum WorkspaceCmd {
-    /// Register a repository and create a workspace branch worktree.
-    Create(WorkspaceCreateParams),
-    /// List registered repositories and workspaces.
-    List,
-    /// Evaluate worktree preflight snapshots in bulk without mutating anything.
-    Preflight(WorkspacePreflightBatchArgs),
-    /// Merge a workspace branch into the main checkout.
-    Merge(WorkspaceMergeArgs),
-    /// Remove a workspace after a passing preflight in the same call.
-    Remove(WorkspaceRemoveParams),
 }
 
 #[derive(Subcommand)]
@@ -497,15 +484,6 @@ struct AuthoritySnapshotArgs {
 }
 
 #[derive(clap::Args)]
-struct WorkspaceMergeArgs {
-    #[command(flatten)]
-    params: WorkspaceMergeParams,
-    /// After a successful merge, run preflight and remove the workspace worktree.
-    #[arg(long)]
-    remove: bool,
-}
-
-#[derive(clap::Args)]
 struct RecoverArgs {
     #[command(subcommand)]
     action: Option<RecoverCmd>,
@@ -599,13 +577,6 @@ struct ReadBatchArgs {
     /// Maximum rendered characters per line; 0 disables clipping (default 200).
     #[arg(long = "max-width", value_name = "N")]
     max_width: Option<usize>,
-}
-
-#[derive(clap::Args)]
-struct WorkspacePreflightBatchArgs {
-    /// Worktree UUIDs to snapshot, in output order.
-    #[arg(required = true, value_name = "WORKTREE_UUID")]
-    worktree_uuids: Vec<String>,
 }
 
 #[derive(clap::Args)]
@@ -889,6 +860,7 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
                 }
             }
             RunCmd::Cancel(p) => one(&paths, "run.kill", to(&p))?,
+            RunCmd::Log(args) => run_log::run(&paths, args)?,
             RunCmd::Accept(p) => one(&paths, "run.accept", to(&p))?,
             RunCmd::Settle(p) => one(&paths, "run.settle", to(&p))?,
         },
@@ -953,46 +925,7 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
                 Out { human, json: r }
             }
         },
-        Cmd::Workspace { action } => match action {
-            WorkspaceCmd::Create(p) => one(&paths, "workspace.create", to(&p))?,
-            WorkspaceCmd::List => one(&paths, "workspace.list", json!({}))?,
-            WorkspaceCmd::Preflight(p) => {
-                let params = add_auth_keys(json!({"worktree_uuids": p.worktree_uuids}));
-                let single = p.worktree_uuids.len() == 1;
-                let r = call(&paths, "workspace.preflight_batch", with_caller(&paths, params))?;
-                let payload = cli_items_payload(&r, single);
-                Out { human: describe_workspace_preflight_batch(&payload, single), json: payload }
-            }
-            WorkspaceCmd::Merge(args) => {
-                if !args.remove {
-                    one(&paths, "workspace.merge", to(&args.params))?
-                } else {
-                    let mut params = args.params;
-                    let target = match params.target_branch.clone() {
-                        Some(target) => target,
-                        None => current_git_branch(&params.main_checkout)?,
-                    };
-                    if params.target_branch.is_none() {
-                        params.target_branch = Some(target.clone());
-                    }
-                    let mut merged = call(&paths, "workspace.merge", with_caller(&paths, to(&params)))?;
-                    let remove = WorkspaceRemoveParams {
-                        workspace_id: params.workspace_id,
-                        target,
-                        caller: None,
-                        coordinator_token: None,
-                        run_capability: None,
-                        run_generation: None,
-                    };
-                    let removed = call(&paths, "workspace.remove", with_caller(&paths, to(&remove)))?;
-                    if let Some(map) = merged.as_object_mut() {
-                        map.insert("removed".into(), removed);
-                    }
-                    json_out(merged)
-                }
-            }
-            WorkspaceCmd::Remove(p) => one(&paths, "workspace.remove", to(&p))?,
-        },
+        Cmd::Worktree { action } => worktree::run(&paths, action)?,
         Cmd::Handoff { action } => match action {
             HandoffCmd::Request(args) => one(&paths, "handoff.request", to(&handoff_request_params(args)?))?,
             HandoffCmd::Conversation(args) => one(&paths, "handoff.request", to(&handoff_conversation_params(args)?))?,
@@ -1053,31 +986,6 @@ fn json_out(value: Value) -> Out {
 
 fn pretty_json(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
-}
-
-fn current_git_branch(main_checkout: &str) -> Result<String, RpcError> {
-    let out = std::process::Command::new("git")
-        .args(["-C", main_checkout, "symbolic-ref", "--quiet", "--short", "HEAD"])
-        .output()
-        .map_err(|error| {
-            RpcError::new(
-                "unavailable",
-                format!("cannot read the checked-out branch of {main_checkout}: {error}"),
-                "pass --target-branch <branch>",
-            )
-        })?;
-    let branch = String::from_utf8(out.stdout)
-        .map_err(|error| RpcError::invalid_params(format!("git printed a non-UTF-8 branch: {error}")))?
-        .trim()
-        .to_string();
-    if !out.status.success() || branch.is_empty() {
-        return Err(RpcError::new(
-            "unavailable",
-            format!("{main_checkout} is not on a branch"),
-            "check out the target branch or pass --target-branch <branch>",
-        ));
-    }
-    Ok(branch)
 }
 
 fn describe_recover(result: &Value) -> String {
@@ -1429,6 +1337,8 @@ mod error;
 mod file;
 mod format;
 mod role_cmd;
+mod run_log;
+mod worktree;
 #[cfg(test)]
 mod tests;
 

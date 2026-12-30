@@ -49,7 +49,7 @@ pub(super) async fn resolve_delegate_mode(
                 return Err(RpcError::new(
                     crate::orchestration::workspace::KIND_NOT_REGISTERED,
                     format!("repository for {} is not registered", checkout.display()),
-                    "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
+                    "register the worktree through `torcho dispatch` or the `workspace.create` RPC first",
                 ));
             }
             let role_title = title.clone().unwrap_or_else(|| task_id.clone());
@@ -70,7 +70,7 @@ pub(super) async fn resolve_delegate_mode(
                 return Err(RpcError::new(
                     crate::orchestration::workspace::KIND_NOT_REGISTERED,
                     format!("repository for {} is not registered", checkout.display()),
-                    "run `torcho workspace create <checkout> <name> <branch> <base>` to register it first",
+                    "register the worktree through `torcho dispatch` or the `workspace.create` RPC first",
                 ));
             }
             let steps = resolve_direct_chain(raw)?;

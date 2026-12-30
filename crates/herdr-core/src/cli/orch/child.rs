@@ -156,7 +156,7 @@ fn kill(paths: &Paths, args: ChildKillArgs) -> Result<(Out, i32), RpcError> {
     Ok((Out { human, json: payload }, if failed { 1 } else { 0 }))
 }
 
-fn resolve_run(paths: &Paths, child: &str) -> Result<(String, u32), RpcError> {
+pub(super) fn resolve_run(paths: &Paths, child: &str) -> Result<(String, u32), RpcError> {
     let result = call(paths, "run.list", with_caller(paths, json!({})))?;
     let runs = result["runs"].as_array().map(Vec::as_slice).unwrap_or_default();
     if let Some(run) = runs.iter().find(|run| run_matches(run, child)) {

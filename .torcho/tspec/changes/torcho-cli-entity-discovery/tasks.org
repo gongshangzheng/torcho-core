@@ -502,7 +502,7 @@ Settlement: verifier；确认交付/处置后任务仍由 tspec Criterion 结算
 :END:
 在 ~crates/herdr-core/src/cli/{orch,agent,swarm,core_sm,skill,config}.rs~ 与新增 ~cli/{run,child,file,instructions}.rs~ 按 ~design.org~ 目标树迁移：~run list/log/cancel/accept/settle~、~child list/show/send/interrupt/kill~、现有 ~node pause/requirements-changed/block/confirm-scope/record-release/resume~ 加 ~node show~、~file read/write --worktree~、~group list/show/search~、~worktree list/show/preflight/merge/remove~、~authority grant~、~instructions~、~automation register/list/show/tick/emit~、~handoff conversation/list~ 与 ~recover barrier clear~；删除顶层 ~ls/kill/send/accept/settle/barrier/conversation/report~、本地 authority 直写和模型 ~--full~。~get~/~read~/~wait~ 保持顶层，~get --batch~ 与批次审计唯一。所有命令一次 CLI 调用至多一个服务端业务动作（必要的显示读取除外），不保留兼容别名。
 
-现有 ~pi-result-extension.mjs~ 与 managed launch fallback prompt 仍调用已删除的 ~torcho send --parent~；后续切片必须按 C-05 把回传迁入 Core 共享通知路径并删除这两个旧调用点，不得恢复顶层 ~send~、增加隐藏别名或新增平行的回传 RPC。
+Slice 2 已删除 ~pi-result-extension.mjs~ 与 managed launch fallback prompt 中调用已删除 ~torcho send --parent~ 的两个旧调用点；剩余工作按 C-05 统一 Core 共享通知行为，不得恢复顶层 ~send~、增加隐藏别名或新增平行的回传 RPC。
 
 按 C-11 复用 ~terminal.list/get/send/interrupt/kill~ 或对应内部实现，禁止新增逐一映射的 ~child.*~ RPC。验证终端入口与 Torcho 命令共享 Principal、父子关系、当前绑定与空闲退役门禁；裸终端调用无法绕过这些门禁。Agent 退役仍由 Agent 状态机处理。
 ** Criteria

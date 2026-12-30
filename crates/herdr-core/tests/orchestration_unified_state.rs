@@ -1,7 +1,7 @@
 #![cfg(unix)]
 mod common;
 
-use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin};
+use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin, workspace_create};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -17,8 +17,7 @@ fn torcho_json(s: &common::Session, args: &[&str]) -> Value {
 
 fn scratch_workspace(s: &common::Session) -> String {
     let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
-    let created =
-        torcho_json(s, &["--json", "workspace", "create", &repo.display().to_string(), "w1", "branch/w1", "HEAD"]);
+    let created = workspace_create(s, &repo.display().to_string(), "w1", "branch/w1", "HEAD");
     created["workspace_id"].as_str().expect("workspace id").to_string()
 }
 

@@ -247,7 +247,7 @@ pub(in crate::api) async fn workspace_create(
                         "path {target_text} is already workspace {} on branch {}",
                         existing.workspace_id, existing.branch
                     ),
-                    "run `torcho workspace list` to see it, or choose another name",
+                    "run `torcho worktree list` to see it, or choose another name",
                 ));
             }
             if let Some(held) = st
@@ -260,7 +260,7 @@ pub(in crate::api) async fn workspace_create(
                 return Err(RpcError::new(
                     crate::orchestration::workspace::KIND_BRANCH_HELD,
                     format!("branch {} is already held by workspace {} at {}", p.branch, held.workspace_id, held.path),
-                    format!("run `torcho workspace list` and work in {}, or choose another branch", held.path),
+                    format!("run `torcho worktree list` and work in {}, or choose another branch", held.path),
                 ));
             }
             let record = WorkspaceRecord {

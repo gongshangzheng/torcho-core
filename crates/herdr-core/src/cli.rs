@@ -28,7 +28,6 @@ mod streams;
 mod swarm;
 mod update;
 use file::*;
-pub(crate) use config::pi_result_extension_path;
 use machine::*;
 use network::*;
 use output::*;

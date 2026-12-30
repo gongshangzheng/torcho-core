@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin};
+use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin, workspace_create as rpc_workspace_create};
 use herdr_core::orchestration::authority::{
     ACTION_CODE_WRITE, AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
 };
@@ -572,9 +572,7 @@ fn cmd_dispatch_captures_separated_bounded_redacted_stdout_and_stderr_logs() {
     let s = session_stopped();
     start(&s);
     let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
-    let ws_out = torcho_cmd(&s, &["--json", "workspace", "create", &repo.display().to_string(), "wcmd", "branch/wcmd", "HEAD"]);
-    assert!(ws_out.status.success(), "stderr={}", String::from_utf8_lossy(&ws_out.stderr));
-    let ws_json: Value = serde_json::from_slice(&ws_out.stdout).unwrap();
+    let ws_json = rpc_workspace_create(&s, &repo.display().to_string(), "wcmd", "branch/wcmd", "HEAD");
     let ws_id = ws_json["workspace_id"].as_str().unwrap();
 
     let shell = format!(
@@ -1207,7 +1205,7 @@ fn stop_core(s: &common::Session) {
 }
 
 fn workspace_create(s: &common::Session, repo: &std::path::Path, name: &str, branch: &str) -> Value {
-    torcho_ok(s, &["--json", "workspace", "create", &repo.display().to_string(), name, branch, "HEAD"])
+    rpc_workspace_create(s, &repo.display().to_string(), name, branch, "HEAD")
 }
 
 fn seed_edge_state(s: &common::Session, rows: &[Value]) {

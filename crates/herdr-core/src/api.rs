@@ -279,6 +279,9 @@ methods! { Ctx<'_>;
     "run.read" => orchestration::run_read, RunReadParams => ReadResult,
         "Read the original live local terminal bound to a run attempt.",
         errors ["denied", "not_found", "run_unbound", "run_not_executing", "binding_lost", "invalid_params", "internal"];
+    "run.log" => orchestration::run_log, RunLogParams => RunLogResult,
+        "Read a bounded segment of a settled run's captured result log without exposing filesystem paths.",
+        errors ["denied", "role_denied", "permission_denied", "needs_authority", "recovery_required", "not_found", "out_of_range", "not_text", "invalid_params", "machine_unknown", "unavailable", "internal"];
     "run.read_batch" => run_read_batch, RunReadBatchParams => RunReadBatchResult,
         "Read terminal tails for up to 64 run IDs (max 1 MiB response) in input order, authorizing each resolved target and returning `{id, ok, ...}` or `{id, ok: false, error}` per item.",
         errors ["denied", "permission_denied", "not_found", "response_too_large", "invalid_params", "internal"];
