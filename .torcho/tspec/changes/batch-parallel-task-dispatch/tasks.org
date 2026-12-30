@@ -32,9 +32,9 @@
 :DRIVER: orca
 :ACCEPTANCE: tspec change validate batch-parallel-task-dispatch --strict
 :END:
-外部实施前置门禁：等待 ~item 168~（~2d3a35f~）子变更 ~core-engine~ 与 ~core-wiring~ 合入主线并通过验收后，再将本节点标记完成并启动 Wave 1–5 编码，避免在将被删除的旧 ~runs~/~leases~ 层重复开发。
+本叶任务负责核对 ~torcho-core-state-machine-impl~（~item 168~）的合入与验收记录。以该 Change 的 ~wire-backend-api-onto-core-engine-and-retire-legacy-state-and-lease-layers~ 和 ~run-isolated-end-to-end-acceptance-and-crash-recovery-verification~ 定位证据；检查主线同时具备 ~core-engine~ 与 ~core-wiring~，并确认验收通过。任一证据缺失时保留本叶任务未完成，Wave 1–5 继续由本叶任务阻塞。Wave 0 的契约核验可先执行。
 *** Criteria
-主线已存在 ~core-engine~ 单快照提交与 ~core-wiring~ 新实体面（~Node~、~Agent~、~Group~、~Worktree~），且旧 ~lease.*~ 替代契约已生效。
+记录目标主线的提交 SHA 与对应上游验收结果。该提交包含 ~core-engine~ 单快照提交与 ~core-wiring~ 新实体面（~Node~、~Agent~、~Group~、~Worktree~），且旧 ~lease.*~ 替代契约已生效。
 
 * TODO Wave 1：核心底座并行实施（3 路文件互斥）
 :PROPERTIES:
