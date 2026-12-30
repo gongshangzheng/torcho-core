@@ -17,24 +17,24 @@ Valid =AUDIENCE= values: =model=, =operator=, =internal=.
 | torcho | send | model | rename-or-merge | -> torcho child send (remove top-level send synonym; confirm --parent route); origin: add-torcho-run-terminal-io, target in torcho-cli-entity-discovery |
 | torcho | wait | model | keep | Wait for terminal Run state or undelivered direct children; origin: initial torcho CLI (c37929da), subagent-auto-return-and-wait |
 | torcho | kill | model | rename-or-merge | -> torcho run cancel (keep run.kill RPC; do not retire Agent); origin: initial torcho CLI (c37929da), target in kill-command-ownership and torcho-cli-entity-discovery |
-| torcho | accept | operator | pending-decision | Live attempt frozen acceptance command; origin: settle-live-run-for-reuse (50dac3bf); omitted from torcho-cli-entity-discovery inventory; decide keep as operator, move under run, or remove |
-| torcho | settle | operator | pending-decision | Live attempt coordinator settlement keeping terminal alive; origin: settle-live-run-for-reuse (50dac3bf); omitted from torcho-cli-entity-discovery inventory; decide keep as operator, move under run, or remove |
-| torcho | recover | operator | keep | Reconcile layer (plan by default, --apply acts); origin: initial torcho CLI (c37929da), torcho-cli-entity-discovery |
+| torcho | accept | operator | rename-or-merge | -> torcho run accept <run> (owner-approved 2026-12-30); origin: settle-live-run-for-reuse (50dac3bf) |
+| torcho | settle | operator | rename-or-merge | -> torcho run settle <run> (owner-approved 2026-12-30); origin: settle-live-run-for-reuse (50dac3bf) |
+| torcho | recover | operator | keep | Reconcile layer (plan by default, --apply acts; absorbs barrier write action); origin: initial torcho CLI (c37929da), torcho-cli-entity-discovery |
 | torcho | workspace | operator | rename-or-merge | -> torcho worktree (list/show/preflight/merge/remove; drop model create, keep workspace.* RPCs); origin: initial torcho CLI (c37929da), target in torcho-cli-entity-discovery |
 | torcho | file | model | keep | Confined Worktree file read/write via worktree.file_read/file_write; origin: session-worktree-execution-root (245db303), confirmed by torcho-cli-entity-discovery |
 | torcho | doctor | operator | keep | Read-only observed runtime facts; origin: initial torcho CLI (c37929da), hc-doctor-barrier-convergence (2064573c) |
-| torcho | barrier | operator | keep | Explicit recovery barrier write (barrier clear), separated from read-only doctor; origin: hc-doctor-barrier-convergence (2064573c) |
+| torcho | barrier | operator | rename-or-merge | -> torcho recover domain (operator recovery write action; owner-approved 2026-12-30); origin: hc-doctor-barrier-convergence (2064573c) |
 | torcho | authority | model | keep | Grants, revoke, approve, role-switch, snapshot (operator: migrate-legacy); origin: torcho-authority-and-permissions, torcho-cli-entity-discovery |
 | torcho | role | model | rename-or-merge | Live CLI exposes catalog/self; target is role list/show (self moves to authority snapshot); origin: torcho-role-calibration (1c621bc1), target in torcho-cli-entity-discovery |
 | torcho | decision | model | keep | Static decision trees and cursors (operator: tree-put, tick); origin: torcho-decision-tree (6a9a102b), torcho-cli-entity-discovery |
 | torcho | node | model | keep | Node attention waits and resume (target adds node show); origin: torcho-human-attention-node-fsm (53e2f59b), torcho-cli-entity-discovery |
-| torcho | group | model | keep | Mode-bound Groups and board (operator: join/state/monitor; target adds list/show); origin: native-torcho-swarm (6a9a102b, de231960), torcho-cli-entity-discovery |
-| torcho | conversation | model | pending-decision | Read-only search/show over group boards and Codex sessions; origin: torcho-conversation-search (3a7edde9); omitted from torcho-cli-entity-discovery target surface; decide keep, merge into group, or scope as operator |
+| torcho | group | model | keep | Mode-bound Groups and board (operator: join/state/monitor; target adds list/show/search); origin: native-torcho-swarm (6a9a102b, de231960), torcho-cli-entity-discovery |
+| torcho | conversation | model | rename-or-merge | -> torcho group search (owner-approved 2026-12-30); origin: torcho-conversation-search (3a7edde9) |
 | torcho | agent | model | remove | -> torcho child list (no model agent scope; keep agent.list RPC for machine consumers); origin: torcho-agent-ls (3ec1f69b, 6a9a102b), target in torcho-cli-entity-discovery |
 | torcho | handoff | operator | keep | Agent handoff transactions (rename handoff ls -> handoff list); origin: torcho-handoff (72bbbde3), torcho-handoff-portable, torcho-cli-entity-discovery |
 | torcho | config | operator | keep | Optional components, skills, digest, peer sync (hidden apply-bundle internal); origin: torcho-cli-convergence (cli/config.rs), torcho-cli-entity-discovery |
-| torcho | automation | operator | pending-decision | Read/register/tick/emit automation-v1 definitions; origin: automation-trigger-runtime (616e49db); omitted from torcho-cli-entity-discovery target surface; decide keep as operator, move under config, or merge with tspec automation |
-| torcho | run | model | planned | Target scope: run list, run log, run cancel (replaces top-level ls and kill); origin: torcho-cli-entity-discovery |
+| torcho | automation | operator | keep | Runtime daemon domain owned by torcho-core, not tspec (owner-approved 2026-12-30); origin: automation-trigger-runtime (616e49db) |
+| torcho | run | model | planned | Target scope: run list, run log, run cancel, run accept, run settle (replaces top-level ls, kill, accept, settle); origin: torcho-cli-entity-discovery, owner-approved 2026-12-30 |
 | torcho | child | model | planned | Target scope: child list, child show, child send, child interrupt, child kill (replaces agent ls and top-level send); origin: torcho-cli-entity-discovery |
 | torcho | worktree | model | planned | Target scope: worktree list, worktree show, worktree preflight, worktree merge, worktree remove (replaces workspace, no model create); origin: torcho-cli-entity-discovery |
 | torcho | instructions | model | planned | Offline semantic-key guidance lookup (--list, --content, no --full); origin: torcho-cli-entity-discovery |
@@ -75,7 +75,7 @@ Valid =AUDIENCE= values: =model=, =operator=, =internal=.
 | tspec | change | model | keep | new, show, validate, archive |
 | tspec | spec | model | keep | list, show, validate, search |
 | tspec | fsm | model | keep | list, show, create, edit, rename, remove |
-| tspec | automation | operator | keep | list, show; shares name with torcho automation (pending-decision) |
+| tspec | automation | operator | keep | list, show; separate from torcho automation (runtime daemon domain owned by torcho-core) |
 | tspec | config | operator | keep | path, list, set |
 | tspec | schema | operator | keep | which, validate, fork |
 | tspec | task | model | keep | next, show, create, submit |
