@@ -1,0 +1,17 @@
+#+TITLE: Proposal — Declarative authority gate policy rules
+
+* Why
+Users need to require approval for planned operations such as creating a pull request and to route changes to critical paths to the coordinating parent. The current run authority gate evaluates grants by action and scope; it has no declarative command-prefix or path-glob selectors.
+
+* What Changes
+Add static global user and project repository rules to the existing authority gate. Phase 1 adds command-prefix matching and the three restrictive effects. Phase 2 adds action and path-glob matching for confined Worktree writes. The gate applies the strictest matching rule while preserving existing authorization checks.
+
+* Non-Goals
+No policy daemon, model-based judgment, new Node state, or new top-level CLI command. The change covers the named Torcho execution boundaries; arbitrary terminal input and subprocess activity are outside this policy's coverage.
+
+* Capabilities
+** New Capabilities
+- ~authority-gate-policy-rules~: declarative restrictions layered over grant evaluation.
+
+* Impact
+Future implementation affects authority evaluation, Run wait and parent routing, policy configuration, deterministic batch command launch, and confined Worktree writes. This Change records the design and implementation plan.

@@ -1,0 +1,76 @@
+#+TITLE: Spec Delta — authority-gate-policy-rules
+
+* Purpose
+Apply declarative restrictions to Torcho-managed operations at the existing authority gate.
+
+* ADDED Requirements
+** Requirement: Declarative command rules use verified operation facts
+Each layer SHALL accept a YAML ~rules~ list. Each rule MUST have a nonblank ~name~ and ~reason~, a supported ~when~ selector, and an ~effect~ of ~ask_human~, ~escalate_parent~, or ~deny~. Phase 1 SHALL accept ~when.command_prefix~ as a nonempty list of alternatives, matching complete leading tokens of the original command before launcher wrapping. Shell-line matching uses literal leading words.
+
+#+BEGIN_SRC yaml
+rules:
+  - name: pr-requires-owner
+    when:
+      command_prefix: ["gh pr create", "gh pr merge"]
+    effect: ask_human
+    reason: "创建或合并 PR 必须先经上层确认"
+#+END_SRC
+
+*** Scenario: Command prefixes match whole leading tokens before launch
+- *GIVEN* the example rule and otherwise authorized deterministic commands
+- *WHEN* Torcho evaluates ~gh pr create --draft~, ~gh pr merge 42~, ~gh pr create-preview~, and ~gh pr view~
+- *THEN* only the first two require human approval before launch, independent of the launcher wrapper
+
+*** Scenario: Invalid policy blocks the covered operation
+- *WHEN* a configured global or repository policy file is unreadable or contains an unknown field, unsupported selector, invalid effect, or empty selector
+- *THEN* the existing config surface reports ~invalid_config~ with the source and the gate blocks the covered operation before any launch or write
+
+** Requirement: Rules from both layers can only restrict authorization
+The gate SHALL evaluate the global user rules and the rules for the operation's registered repository together. It MUST choose ~deny > ask_human > escalate_parent > allow~ across all matches. Here ~allow~ means no rule-imposed restriction; it does not grant authority. A missing optional layer contributes no rules. Project rules MUST NOT weaken global rules, including when rule names coincide. Existing hard denials, scope checks and grant requirements remain in force.
+
+*** Scenario: Project policy tightens without shadowing global matches
+- *GIVEN* otherwise authorized commands with overlapping rules in both layers, including equal rule names
+- *WHEN* a project escalation matches a global human approval, a project human approval matches a global denial, or a project denial matches a global human approval
+- *THEN* the outcomes are human approval, denial and denial respectively, regardless of declaration order
+
+*** Scenario: No matching policy preserves the grant decision
+- *WHEN* no rule matches, including when both optional policy layers are absent
+- *THEN* an authorized operation keeps its existing outcome and an operation with no covering grant remains denied
+
+** Requirement: Rule effects reuse existing authorization outcomes
+The gate SHALL report the selected rule's ~name~ and ~reason~. ~ask_human~ SHALL use ~Waiting~ / ~needs_you~ with a named authorized human. ~escalate_parent~ SHALL send the blocked request through the verified direct parent route; delivery grants no authority. ~deny~ and an approval route without an eligible recipient or a bound wait context MUST return a non-requestable ~permission_denied~ without parking or notifying anyone.
+
+*** Scenario: Human approval is visible and bound to one operation
+- *WHEN* ~ask_human~ wins and an eligible human exists
+- *THEN* the Node enters ~Waiting~, exposes an authority ~needs_you~ item with the rule reason, and the operation remains unexecuted
+- *AND* an approval for the current action, scope, parameters and policy revision can satisfy the rule once through ~torcho authority approve~; agent approval, a stale approval, or replay cannot satisfy it
+
+*** Scenario: Parent escalation targets the verified direct parent
+- *WHEN* ~escalate_parent~ wins and a verified eligible direct parent exists
+- *THEN* the parent receives the blocked request and reason over the bound parent route, and the action remains unexecuted until the applicable authority checks are satisfied
+
+*** Scenario: Unavailable approval route and hard denial leave no pending approval
+- *WHEN* the winning route has no eligible recipient or bound wait context, or ~deny~ wins even though a recipient or prior one-time approval exists
+- *THEN* the gate returns a non-requestable ~permission_denied~ with the rule reason, without an action side effect, new wait, notification, or approval consumption
+
+** Requirement: Confined file writes support action and path rules
+Phase 2 SHALL add ~when.action~ and ~when.path_glob~ as a joint selector: ~file.write~ MUST equal the trusted operation action and at least one path pattern MUST match the normalized, repository-relative path. Patterns use slash-separated paths; ~*~ matches within one segment and ~**~ as a segment matches zero or more path segments. Existing confinement and write-domain checks MUST remain in force.
+
+#+BEGIN_SRC yaml
+rules:
+  - name: critical-path-escalate
+    when:
+      action: file.write
+      path_glob: ["infra/**", "migrations/**"]
+    effect: escalate_parent
+    reason: "修改关键目录需上报协调者"
+#+END_SRC
+
+*** Scenario: Critical writes escalate while unrelated operations retain their outcome
+- *GIVEN* the example rule and a verified eligible parent
+- *WHEN* Torcho receives writes to ~infra/prod/settings.toml~ and ~migrations/001.sql~, a write to ~docs/infra/guide.org~, and a read of ~infra/prod/settings.toml~
+- *THEN* only the first two operations escalate before changing file contents; the unrelated write and the read retain their existing authorization outcomes
+
+*** Scenario: Invalid paths remain outside policy authorization
+- *WHEN* a write targets an escaping path or violates the existing confinement or write-domain checks
+- *THEN* the write is rejected and cannot proceed through policy approval
