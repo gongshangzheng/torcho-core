@@ -78,7 +78,7 @@
 - *THEN* 事务失败且不落盘该边，读取端只返回已定义枚举值
 
 ** Requirement: Runtime graph read returns one persisted snapshot of selected nodes and edges
-守护进程 SHALL 提供只读 ~node.graph~，在认证主体的 Session 或 Worktree 范围读取完整可见因果切片。指定节点时读取其可见主父链与可见后代；只返回两端可见的边。授权投影不得泄露隐藏端点、命令正文或私有结果路径。响应稳定排序；既有 ~torcho graph~ 保持 OpenSpec 任务图语义。Core 235 定义 CLI 暴露，读取 MUST NOT 修改状态或推导边。
+守护进程 SHALL 提供只读 ~node.graph~，在认证主体的 Session 或 Worktree 范围读取完整可见因果切片。指定节点时读取其可见主父链与可见后代；只返回两端可见的边。授权投影不得泄露隐藏端点、命令正文或私有结果路径。响应稳定排序；既有 ~graph.list~ RPC 保持 OpenSpec 任务图语义（CLI ~torcho graph~ 已退役）。Core 235 定义 CLI 暴露，读取 MUST NOT 修改状态或推导边。
 
 *** Scenario: Reading a node returns its complete causal slice
 - *WHEN* 调用方有权读取一个 Node 的完整上游链及下游子树并请求该图
@@ -88,9 +88,9 @@
 - *WHEN* 对不含某领域事实的节点重复读取运行时图
 - *THEN* 响应不创建、修复或推导任何边，也不改变任何 Node 状态或元数据
 
-*** Scenario: Existing OpenSpec graph command keeps its contract
-- *WHEN* 用户运行 ~torcho graph <change...>~ 读取 OpenSpec 变更图
-- *THEN* 命令仍读取 OpenSpec 图并返回相应字段；运行时图由独立 ~node.graph~ 提供
+*** Scenario: Existing OpenSpec graph RPC keeps its contract
+- *WHEN* 客户端调用 ~graph.list~ RPC 读取 OpenSpec 变更图
+- *THEN* RPC 仍读取 OpenSpec 图并返回相应字段；CLI ~torcho graph~ 保持退役，运行时图由独立 ~node.graph~（~torcho get --graph [<node>]~）提供
 
 ** Requirement: Graph slices resolve an authorized Session or Worktree root
 

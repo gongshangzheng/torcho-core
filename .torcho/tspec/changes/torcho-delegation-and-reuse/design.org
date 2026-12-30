@@ -2,7 +2,7 @@
 
 * Context
 
-本 Change 基于 ~master~ ~4916fb8~，在 ~torcho-authority-and-permissions~（统一 ~Principal~、单调衰减、三档权限）、~torcho-dispatch-scope~（~DispatchScope~ 与 Worktree 双向一对一独占）与 ~torcho-handoff~（未合入的 delta 规格）之上，补四项契约：委派权限两级分层、写域认领准入前移、~torcho delegate --fork~ 派发参数与 Handoff 私有的 ~compact_control~ helper、Handoff 双模式。Fork 与 Compact 的传输通道在原理上不同：Fork 是派发新 Agent，因此作为 ~delegate~ 的显式参数复用既有准入、独立 worktree、~write_scope~ 收窄与委派权衰减流程；Compact 是对运行中会话的原地控制消息，不派发新 Agent，因此不做成顶层命令，只作为 ~handoff --mode compact~ 内部调用的私有 helper。对外只保留 ~delegate [--fork <source>]~ 与 ~handoff --mode <full|compact>~ 两个入口。
+本 Change 基于 ~master~ ~4916fb8~，在 ~torcho-authority-and-permissions~（统一 ~Principal~、单调衰减、三档权限）、~torcho-dispatch-scope~（~DispatchScope~ 与 Worktree 双向一对一独占）与 ~torcho-handoff~（未合入的 delta 规格）之上，补四项契约：委派权限两级分层、写域认领准入前移、~torcho dispatch --fork~ 派发参数与 Handoff 私有的 ~compact_control~ helper、Handoff 双模式。Fork 与 Compact 的传输通道在原理上不同：Fork 是派发新 Agent，因此作为 ~dispatch~ 的显式参数复用既有准入、独立 worktree、~write_scope~ 收窄与委派权衰减流程；Compact 是对运行中会话的原地控制消息，不派发新 Agent，因此不做成顶层命令，只作为 ~handoff --mode compact~ 内部调用的私有 helper。对外只保留 ~dispatch [--fork <source>]~ 与 ~handoff --mode <full|compact>~ 两个入口。
 
 ** Goals / Non-Goals
 
@@ -10,7 +10,7 @@
 
 - 用两个独立动作键 ~can_delegate~ 与 ~can_grant_delegation~ 表达委派权，复用现有 ~AuthorityStore::evaluate~ 三档评估，不新增评估路径。
 - 把 ~task.files ⊆ agent.write_scope~ 的检查前移到候选入窗之前，在 ~graph.list~ 与 ~claim~ 两个入口以同一纯函数执行。
-- 为 ~torcho delegate~ 与 ~run.delegate~ 新增 ~--fork~ 参数，复用同一套准入与衰减流程。
+- 为 ~torcho dispatch~ 与 ~run.delegate~ 新增 ~--fork~ 参数，复用同一套准入与衰减流程。
 - 把 compact 严格限定为 ~handoff --mode compact~ 内部调用的私有 helper ~compact_control~，不暴露顶层 CLI 或 RPC；日常压缩继续用既有 ~send "~/compact"~。
 - Handoff 新增 ~mode~ 与 ~source_session~，Mode A 内部走 ~--fork~ 派发路径，Mode B 内部调用 ~compact_control~。
 - 把“写域对齐复用 idle Agent”限定为默认关闭的实验开关。
@@ -117,7 +117,7 @@ pub struct ExperimentalConfig {
 
 开关关闭时 ~plan~ 的行为与现状一致。开关开启时，在 ~write_scope_covers~ 通过之后、~capacity~ 之前，查找满足 ~AgentState::Idle~、~worktree_uuid~ 绑定为 ~Leased~ 且持有者为本 Agent、~write_scope ⊇ task.files~ 的 Agent；命中则经 ~check_worktree_exclusivity~ 的 ~SoleHolderMatched~ 分支与 ~first_conflict~ 后把候选排入该 Agent 的 ~node_queue~，~Admission~ 记录 ~reused_agent_uuid~。任一检查失败退回新建路径并在 ~Admission.reuse_refused~ 记录原因。~plan_batch~ 同样适用。
 
-*** 4. Fork 参数：~torcho delegate --fork~
+*** 4. Fork 参数：~torcho dispatch --fork~
 
 **** 请求字段
 
@@ -181,7 +181,7 @@ pub struct SessionRef {
 
 **** 边界
 
-~compact_control~ 是 ~orchestration/session_ops.rs~ 内的纯决策函数加一个 IO 边界，只被 ~api/orchestration/handoff.rs~ 的 Mode B 路径调用。它不挂载到 ~api.rs~ 的方法表，也不进入 ~cli/orch.rs~ 的子命令表。用户与模型的日常压缩直接用既有 ~torcho send <terminal> "/compact"~。
+~compact_control~ 是 ~orchestration/session_ops.rs~ 内的纯决策函数加一个 IO 边界，只被 ~api/orchestration/handoff.rs~ 的 Mode B 路径调用。它不挂载到 ~api.rs~ 的方法表，也不进入 ~cli/orch.rs~ 的子命令表。用户与模型的日常压缩直接用既有 ~torcho child send <child-handle> "/compact"~。
 
 **** 输入与输出
 

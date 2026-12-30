@@ -10,7 +10,7 @@
 
 - *对齐 ~item 156~ 任务读取与状态批量接口，不重复造第二套格式*：~torcho~ 复用 ~tspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~、~tspec task next --runnable --waves [--full] --json~ 与 ~tspec task batch --action start|done --task id:<org-id>~；不解析 Org 文本，不生成仓内 ~task-graph.json~ 或 ~graph.json~。
 - *修复图读取漏字段风险*：~crates/herdr-core/src/orchestration/graph.rs~ 通过内部只读桥接读取投影图，OpenSpec CLI 路径必须显式传入 ~--full~；两种路径均解析 ~sourceSha256~、~entry~ 与 ~delivery~，缺少关键准入字段（如 ~files~、~resources~）时显式拒绝，避免 ~#[serde(default)]~ 静默置空引发写域冲突漏检。
-- *补齐 ~torcho~ 批量读取与批量控制入口*：新增或扩展 ~torcho get <id...> [--full]~（~run.get_batch~）、~torcho batch <request-id...>~（~batch.get~）、~torcho graph <change...> [--full]~（~graph.list~）、~torcho read <id...> [--tail <n>]~（~run.read_batch~）、~torcho workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~），以及 ~kill~、~close~、~reap~ 的显式多 ID 批量控制和遵循 ~Group~ 约束的多目标 ~send~。旧单项入口保持兼容。
+- *补齐 ~torcho~ 批量读取与批量控制入口*：新增或扩展 ~torcho get <id...> [--full]~（~run.get_batch~）、~torcho get --batch <request-id...>~（~batch.get~；顶层 ~torcho batch~ 已退役）、~graph.list~ RPC（CLI ~torcho graph~ 已退役）、~torcho read <id...> [--tail <n>]~（~run.read_batch~）、~torcho workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~），以及取消（现为单目标 ~torcho run cancel~；早期草案中的 ~close~、~reap~ 已退役）与遵循 ~Group~ 约束的 ~torcho child send~ / ~torcho group send~（顶层 ~torcho send~ 已退役）。旧单项入口保持兼容。
 - *对齐 ~item 168~ 统一批量派发（~batch.dispatch~）*：
   - 要求调用方提供持久化幂等标识 ~request_id~，支持批级默认配置与项级覆盖（覆盖后字段全部纳入服务端计算的 SHA-256 ~content_fingerprint~）；调用方不可提供或覆盖指纹。
   - 首版支持同仓跨 ~change~ 与 OpenSpec/direct 混合来源（对齐 ~item 128~），统一使用稳定身份（OpenSpec ~orgId~ 与 direct 任务键）；跨仓整批拒绝；重复、非法或缺失选择器整批提交前原子拒绝（退出码 ~12~）。

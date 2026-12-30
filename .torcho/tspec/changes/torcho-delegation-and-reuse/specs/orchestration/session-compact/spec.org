@@ -11,7 +11,7 @@
 
 *** Scenario: No top-level compact command exists
 - *WHEN* 用户执行 ~torcho --help~ 或查询 OpenRPC 方法表
-- *THEN* 不存在 ~compact~ 子命令或 ~session.compact~ 方法；日常压缩通过既有 ~torcho send <terminal> "/compact"~ 完成
+- *THEN* 不存在 ~compact~ 子命令或 ~session.compact~ 方法；日常压缩通过既有 ~torcho child send <child-handle> "/compact"~ 完成
 
 ** Requirement: compact_control sends a control message over the existing terminal channel
 源 Agent 的 agent 种类广告 compact 且处于 ~Active~ 或 ~Idle~ 时，~compact_control~ SHALL 经 ~run.send~ 的既有 PTY 通道向源终端粘贴 ~~/compact~ 并回车，以 OSC 7501 的 ~working → idle~ 判定完成，返回 ~outcome = native~。该步骤 MUST NOT 创建 Agent 或 worktree。

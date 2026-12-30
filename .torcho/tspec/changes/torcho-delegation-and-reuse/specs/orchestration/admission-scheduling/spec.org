@@ -58,7 +58,7 @@ every other leaf.
 - *THEN* 该候选以 ~WriteScopeOutOfScope~ 挂起并命名 ~docs/**~，不占用窗口槽位，也不进入写冲突判定
 
 ** Requirement: Readiness and conflict reporting
-~graph.list~ (~torcho graph~) SHALL run OpenSpec CLI reads and host sampling
+~graph.list~ SHALL run OpenSpec CLI reads and host sampling
 asynchronously outside ~Core.state~ and return read-only per-leaf readiness,
 blockers, write-domain conflicts, checkout tokens, resource verdicts, and
 non-admission reasons. When ~startup_reconciled~ is false, ~graph.list~ SHALL

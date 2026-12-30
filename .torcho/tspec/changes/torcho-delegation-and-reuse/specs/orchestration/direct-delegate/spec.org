@@ -2,15 +2,15 @@
 
 * Purpose
 
-为 ~torcho delegate~ 与 ~run.delegate~ 新增显式 ~--fork <source>~ 参数：派发复用同一套准入、独立 worktree、~write_scope~ 收窄与委派权衰减流程，但新 Agent 的启动参数由 fork 适配器生成，复制源的 agent 种类、模型与 accountHome 以命中 prompt cache。Compact 保持为独立的会话控制命令，因为它是对已有运行中会话的原地操作。
+为 ~torcho dispatch~ 与 ~run.delegate~ 新增显式 ~--fork <source>~ 参数：派发复用同一套准入、独立 worktree、~write_scope~ 收窄与委派权衰减流程，但新 Agent 的启动参数由 fork 适配器生成，复制源的 agent 种类、模型与 accountHome 以命中 prompt cache。Compact 保持为独立的会话控制命令，因为它是对已有运行中会话的原地操作。
 
 * ADDED Requirements
 
 ** Requirement: Delegate accepts an explicit fork source
-~run.delegate~ SHALL 接受可选字段 ~fork~（源 Agent 的 handle 或 UUID，以及可选 ~through~ 切点），CLI 为 ~torcho delegate --fork <source-handle-or-id> [--fork-through <item>]~。给出 ~fork~ 时，派发 SHALL 走与普通派发相同的准入（两键委派检查、~task.files ⊆ agent.write_scope~、写冲突、Worktree 独占）、独立 worktree 新建、~write_scope~ 收窄与委派权衰减；新 Agent 的 ~parent_agent_uuid~ SHALL 指向源，~session~ SHALL 复制源的 ~SessionRef~。适配层 SHALL 按 agent 种类生成 fork 启动参数，MUST NOT 改写模型参数。
+~run.delegate~ SHALL 接受可选字段 ~fork~（源 Agent 的 handle 或 UUID，以及可选 ~through~ 切点），CLI 为 ~torcho dispatch --fork <source-handle-or-id> [--fork-through <item>]~。给出 ~fork~ 时，派发 SHALL 走与普通派发相同的准入（两键委派检查、~task.files ⊆ agent.write_scope~、写冲突、Worktree 独占）、独立 worktree 新建、~write_scope~ 收窄与委派权衰减；新 Agent 的 ~parent_agent_uuid~ SHALL 指向源，~session~ SHALL 复制源的 ~SessionRef~。适配层 SHALL 按 agent 种类生成 fork 启动参数，MUST NOT 改写模型参数。
 
 *** Scenario: Delegate forks a Planner into an independent worktree
-- *WHEN* 协调者执行 ~torcho delegate <leaf> --role planner --fork planner-abc123~
+- *WHEN* 协调者执行 ~torcho dispatch <leaf> --role planner --fork planner-abc123~
 - *THEN* 系统以普通派发的准入与衰减流程创建新 Planner（~parent_agent_uuid~ 为源），从源 worktree HEAD 新建独立 worktree，新终端以源的 agent 种类、模型与 accountHome 启动，源 Agent 的状态、队列与绑定不变
 
 *** Scenario: Fork source without a session is refused
@@ -18,7 +18,7 @@
 - *THEN* 派发以 ~fork_unsupported~ 拒绝，不创建 Run、Agent、worktree 或终端
 
 *** Scenario: Fork still requires delegation authority
-- *WHEN* Planner 运行以 ~--fork <planner-source> --role planner~ 调用 ~torcho delegate~
+- *WHEN* Planner 运行以 ~--fork <planner-source> --role planner~ 调用 ~torcho dispatch~
 - *THEN* 请求以 ~permission_denied~ 拒绝并命名 ~can_grant_delegation~，与不带 ~--fork~ 时一致
 
 ** Requirement: Fork derives an independent worktree from the source HEAD and narrows write scope

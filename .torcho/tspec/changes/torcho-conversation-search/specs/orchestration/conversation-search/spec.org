@@ -8,7 +8,7 @@
 * ADDED Requirements
 
 ** Requirement: Unified read-only conversation API has explicit scope and target
-~orchestration.conversation.search~、~orchestration.conversation.show~ 与对应的 ~torcho conversation search~、~torcho conversation show~ SHALL 接受显式 ~scope~（~group~ 或 ~subagent~）及目标句柄或稳定 UUID，并通过类型化错误拒绝缺失、歧义或未知作用域。两个 RPC SHALL 是只读的，不追加消息、不唤醒成员、不修改 provider 会话、不触发压缩、不写入任何权威记录。
+~orchestration.conversation.search~ 与 ~orchestration.conversation.show~（Group Board 检索 CLI 为 ~torcho group search <group-handle>~；顶层 ~torcho conversation~ 已在 ~88a0281a~ 移除）SHALL 接受显式 ~scope~（~group~ 或 ~subagent~）及目标句柄或稳定 UUID，并通过类型化错误拒绝缺失、歧义或未知作用域。两个 RPC SHALL 是只读的，不追加消息、不唤醒成员、不修改 provider 会话、不触发压缩、不写入任何权威记录。
 
 *** Scenario: Search requires an explicit scope
 - *WHEN* 调用方省略 ~scope~ 或传入未知值
@@ -30,7 +30,7 @@
 - *THEN* 服务端返回 ~invalid_params~，不静默忽略过滤字段或扩大结果集
 
 ** Requirement: Search results are compact and carry stable locators
-默认结果 SHALL 只返回少量匹配摘要、来源、目标、时间、角色、匹配片段和稳定定位，不默认返回完整消息正文。~search~ 默认 SHALL 最多返回 20 条，每条摘要 SHALL 最多保留 240 个 Unicode 字符。每一结果 SHALL 带有可用于后续 ~show~ 读取完整上下文的定位句柄；完整内容 SHALL 通过 ~orchestration.conversation.show~、~torcho conversation show~ 或既有读取接口读取，不把搜索结果默认变成全文输出。~show~ 默认 SHALL 只返回目标正文与零条相邻上下文，~before~、~after~ 各 SHALL 不超过 50，~full=true~ SHALL 只取消本地摘要截断，不绕过权限、来源一致性或读取边界。
+默认结果 SHALL 只返回少量匹配摘要、来源、目标、时间、角色、匹配片段和稳定定位，不默认返回完整消息正文。~search~ 默认 SHALL 最多返回 20 条，每条摘要 SHALL 最多保留 240 个 Unicode 字符。每一结果 SHALL 带有可用于后续 ~show~ 读取完整上下文的定位句柄；完整内容 SHALL 通过 ~orchestration.conversation.show~ RPC 或既有读取接口读取，不把搜索结果默认变成全文输出。~show~ 默认 SHALL 只返回目标正文与零条相邻上下文，~before~、~after~ 各 SHALL 不超过 50，~full=true~ SHALL 只取消本地摘要截断，不绕过权限、来源一致性或读取边界。
 
 *** Scenario: Default output stays compact
 - *WHEN* 一条很长的 group 消息或 Codex item 匹配查询

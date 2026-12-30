@@ -55,7 +55,7 @@ common directory 的父目录名或 common directory 末段名计算，名称冲
 路径层级。
 
 登记作用域仍是单个 Core 的 ~orchestration/workspaces.json~。查询命令为
-~torcho workspace ls~，手工登记入口为 ~torcho workspace create~；两者的
+~torcho workspace list~，手工登记入口为 ~torcho workspace create~；两者的
 仓库记录来自同一张表。
 
 *** 不扩大的入口

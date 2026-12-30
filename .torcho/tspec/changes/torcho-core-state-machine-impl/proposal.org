@@ -32,7 +32,7 @@
 
 遵循 ~docs/design-principles.org~「只保留必需信息、不复制可变状态」的原则，新核心状态机将 ~parent_agent_uuid: Option<UUID>~ 作为 ~Agent~ 实体的一等不可变持久化字段写入 HC 底层单写者存储（根 Agent 为 ~None~，派生的 Subagent 在准入创建时原子写入其父 Agent UUID）。父查子列表一律由持久化 ~parent_agent_uuid~ 关系索引或扫描派生，不另存易漂移的冗余子列表；该父子树同时作为 ~Agent~ 生命周期观测、~PermissionGrant~ 级联撤销以及父退出后 ~ephemeral_parent~ 资源清理的同一事实源，不再依赖外部终端标签或临时文件拼凑。
 
-现有统一只读接口 ~agent.list~（CLI ~torcho agent ls~）取代原拟定的独立 ~agent.children~ 与 ~agent.parent~ RPC：它通过调用者作用域返回直接子 Agent 的紧凑行，~--all~ 包含已结束的直接子 Agent，~--parent~ 等显式选项投影父 Agent 句柄、状态、绑定工作树与关联运行信息，根 Agent 的父引用为 ~None~。不新增独立的父子查询 RPC。
+现有统一只读接口 ~agent.list~（CLI ~torcho child list~，原 ~torcho agent ls~ 已移除）取代原拟定的独立 ~agent.children~ 与 ~agent.parent~ RPC：它通过调用者作用域返回直接子 Agent 的紧凑行，~--all~ 包含已结束的直接子 Agent，~--parent~ 等显式选项投影父 Agent 句柄、状态、绑定工作树与关联运行信息，根 Agent 的父引用为 ~None~。不新增独立的父子查询 RPC。
 
 在守护进程崩溃或重启后的启动对账阶段，核心层须校验三项恢复一致性不变量：所有非空 ~parent_agent_uuid~ 均指向已持久化的合法 ~Agent~ 行且无环（发现悬空引用或环立即显式报错进入恢复屏障，不静默修复）；子 Subagent 的存活与执行状态按 ~holder~ 观测重新对齐；权限级联撤销与父退出清理在重启后仍基于同一份持久化 ~parent_agent_uuid~ 树继续收敛。
 
@@ -60,7 +60,7 @@
 
 遵循低 Token 原则，系统不在 Agent 启动时把整本多智能体协作手册塞进系统提示词，而是在核心状态机内引入轻量的「协作选型状态机」。该状态机只消费当前已观测信号进行转移点判断，包括可并行且无冲突的 ~ready~ 叶子数量、是否存在明确的客观验收门、任务是否强前后依赖、是否出现多轮探索分歧或失败重试，以及是否存在跨子代理共享契约。
 
-当 Agent 调用 ~torcho graph~、~torcho delegate~、~torcho ls~ 以及联动的 ~tspec task next~ / ~tspec task done~ 等 CLI 命令，且上述信号命中对应选型转移点时，CLI 在常规返回结果末尾附带一句简短提示词，由 Agent 自主决定是否执行协作模式转移（保持单代理、派生单个子代理、创建或加入 ~claim_board~ ~Group~，或创建 ~best_of_n~ ~Group~）。该提示词仅提供建议触发，不替代硬性权限门禁或验收前提。
+当 Agent 调用 ~torcho dispatch~、~torcho run list~（~torcho graph~ 已退役，~graph.list~ 为 RPC-only）以及联动的 ~tspec task next~ / ~tspec task done~ 等 CLI 命令，且上述信号命中对应选型转移点时，CLI 在常规返回结果末尾附带一句简短提示词，由 Agent 自主决定是否执行协作模式转移（保持单代理、派生单个子代理、创建或加入 ~claim_board~ ~Group~，或创建 ~best_of_n~ ~Group~）。该提示词仅提供建议触发，不替代硬性权限门禁或验收前提。
 
 ** 与已合入主干能力的衔接及分阶段实施波次
 
@@ -107,7 +107,7 @@
 | 四源角色模板合并、~identity_prompt~ 与只读 ~derived_prompt~ 展示渲染 | Torcho 上层 | 纯配置解析与文本派生，不构成运行时权限硬约束 |
 | ~torcho~ 面向人类与代理的复合命令面（~doctor~、~role~、~skill~、~graph~、帮助文案） | Torcho 上层 | 命令组合与离线展示逻辑，无须守护进程状态 |
 | 跨仓协作政策（最小原子任务粒度指导、~openspec-master-plan~ 联动、工作项拆解） | Torcho 上层 / 规划文档 | 属于工作流与人类/主代理决策职责，不属于底层运行时原语 |
-| 协作选型短提示词文案与 CLI 输出拼装（~torcho graph~ / ~delegate~ / ~ls~ 及联动 ~tspec task next/done~） | Torcho 上层（消费 HC 观测信号） | 状态与原子认领在底层判定，单句按需提示词属低 Token CLI 交互展示层，不写入系统提示词 |
+| 协作选型短提示词文案与 CLI 输出拼装（~graph.list~ RPC / ~torcho dispatch~ / ~torcho run list~ 及联动 ~tspec task next/done~） | Torcho 上层（消费 HC 观测信号） | 状态与原子认领在底层判定，单句按需提示词属低 Token CLI 交互展示层，不写入系统提示词 |
 
 * 四、Open Questions（留待所有者确认）
 
