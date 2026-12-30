@@ -13,6 +13,19 @@
 ** Criteria
 记录所有者批准的流程、原提交与测试产物的对应方式、失败处理和待验证事项恢复条件。
 三仓流程分列；Core 记录全机 Cargo 锁；候选失败后能恢复为待合。
+** Evidences
+*** [PARTIAL] 2026-12-30T10:05:22.043Z 未发现所有者批准的合入前流程；候选保持待合
+:PROPERTIES:
+:ID: 717991e7-db91-4246-82a2-a597d570cb15
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: a99558069b7121e541191027216668b989b8bdadfaf1d1a66d2f1b371e81e671
+:RECORDED_AT: 2026-12-30T10:05:22.043Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+阻塞证据（只读核对，2026-12-30）。~proposal.org:43~ 写明“主分支构建限制下的合入前 E2E 流程尚未确定”，~design.org:16~ 写明“未合候选等待所有者批准主分支验收流程”。本轮重新检索本 Change 与相关 tasks，未发现所有者批准的三仓流程、原提交到测试产物的对应规则、失败处理或候选恢复条件；只存在 Core 全机 Cargo 锁与“只在 master 工作树构建”的约束。三仓流程没有分列成文，候选失败后的待合恢复也没有记录。未运行构建或合入，未修改候选。结论：阻塞，等待所有者批准流程后补记。
 * TODO Item 202：主分支验收 agy → pi 交接
 :PROPERTIES:
 :ID: ab5f0d24-387c-4a03-aab1-1a47d723f064
@@ -89,7 +102,23 @@ Core ~gongshangzheng/task-subagent-continuation~（~eb1a017~）未合入 ~master
 App ~gongshangzheng/webview-react-flow~（~82ba530~）指向 ~master~，tspec ~gongshangzheng/spec-viz-webview-bundle~（~173f2f4e~）指向 ~main~。两者均未合入，当前为设计包。
 ** Criteria
 取得 Can 的上游裁决，复核两仓职责与 macOS/Windows 验收；批准实现前不排构建。
-* TODO Item 204：复核人类决策与唤醒实施计划
+** Evidences
+*** [PARTIAL] 2026-12-30T10:05:03.979Z 两仓职责已复核；Can 上游裁决未取得
+:PROPERTIES:
+:ID: 3572ede0-1c2c-4385-9b14-3b35228cdb94
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 04b4bd78b8954008d1e11462db05183945fe1e3e9c06eb3fae0f1748ff0501b8
+:RECORDED_AT: 2026-12-30T10:05:03.979Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 分支：App ~gongshangzheng/webview-react-flow@82ba530~ 不是 ~torcho-app@2aff89c~ 的祖先；tspec ~gongshangzheng/spec-viz-webview-bundle@173f2f4e~ 不是 ~torcho-spec@7eb36782~ 的祖先。
+- 职责复核：App 拥有 workspace task-graph mod、React Flow/菜单入口、WKWebView 宿主、本地只读文件桥与页面资产打包；tspec 拥有浏览器纯计算 ~ComputeRequestV1~、~GraphSnapshot~ schema 与 standalone 离线页面，App 逐字复制该契约。
+- 待裁决：App design 要求 Can 批准窄原生宿主扩展与旧 task_graph 命令兼容处理，并要求 Windows owner 决定 WebView2 或显式 unsupported；macOS 需真实 GUI 验收。
+- 状态：App ~torcho-workspace-task-graph~ 顶层 WAITING，REASON 指向上游契约未冻结与 Can 裁决未完成；tspec ~browser-task-graph-compute~ 仍为设计包。未排构建。
+* DONE Item 204：复核人类决策与唤醒实施计划
 :PROPERTIES:
 :ID: 2eac68c8-b645-41b6-a97c-480c89941d59
 :HANDLE: item-204
@@ -98,7 +127,34 @@ App ~gongshangzheng/webview-react-flow~（~82ba530~）指向 ~master~，tspec ~g
 Core ~gongshangzheng/docs-update-design-principles~（~b2abd96~）未合入 ~master~。设计冻结后形成实施计划；相关历史保留、过期和唤醒载荷仍待裁决。
 ** Criteria
 完成独立复核，明确仍待所有者裁决的任务与合入门槛；设计文档不排运行时构建。
-* TODO Item 214：复核会话检索设计
+** Evidences
+*** [PASS] 2026-12-30T10:03:15.421Z 人类决策与唤醒实施计划独立复核完成
+:PROPERTIES:
+:ID: 66cca6b1-038a-41a2-9b36-d120768a83cd
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 8ac1ec4a5d0c0d0237b64bf09d5b289444bbee926e3c5414df9a01c2e2b0f8d2
+:RECORDED_AT: 2026-12-30T10:03:15.421Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 冻结：~torcho-human-attention/design.org:177-197~ 记录主人 2026-12-23“确认冻结，进入实现规划”，冻结基线为 ~5571fe4~ 加冻结处置。
+- 待所有者裁决：历史保留上界、过期确认的判定、过期确认的后续处理、唤醒载荷持久化位置；受影响任务明确“未确认对应决定前不得合并”。
+- 合入门槛：实施顺序与子 Change 分工存在，设计文档不排运行时构建；待裁决事项影响 Task 2/5/7。
+- 状态：~torcho-human-attention~ 8 个叶任务中 1 DONE、2 VERIFY、5 TODO；子 Change ~torcho-human-attention-node-fsm~ 4/4 DONE 且 state completed。
+- 复核结论：仍待所有者裁决的任务与合入门槛已明确；本轮未运行 Cargo、未构建、未改动运行时。
+*** [PASS] 2026-12-30T10:03:16.004Z Accepted by verifier-mainline-2026-12-30
+:PROPERTIES:
+:ID: ef550d49-7329-489c-bc4f-4d42071258ab
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 8ac1ec4a5d0c0d0237b64bf09d5b289444bbee926e3c5414df9a01c2e2b0f8d2
+:RECORDED_AT: 2026-12-30T10:03:16.004Z
+:RECORDER: verifier-mainline-2026-12-30
+:END:
+Accepted by verifier-mainline-2026-12-30 after independent verification.
+* DONE Item 214：复核会话检索设计
 :PROPERTIES:
 :ID: 6c0490ce-a5b3-4e5a-92ca-79b714f821a3
 :HANDLE: item-214
@@ -107,7 +163,34 @@ Core ~gongshangzheng/docs-update-design-principles~（~b2abd96~）未合入 ~mas
 Core ~gongshangzheng/conversation-search-change~（~da74b60~）未合入 ~master~。旧 Board 策略和取消隐式建板行为仍待裁决。
 ** Criteria
 独立复核权限、分页和 Board 关联契约；记录所有者裁决与设计冻结状态，批准实现前不排构建。
-* TODO Item 206：核对任务证据设计剩余变更
+** Evidences
+*** [PASS] 2026-12-30T10:03:16.714Z 会话检索权限、分页与 Board 关联契约独立复核完成
+:PROPERTIES:
+:ID: 3648e8c3-85f5-491b-b01a-a9927720d352
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: f755690aef166f364b6d8c85cd38d365a8c28e3dd24085f6a7745c4627e317a4
+:RECORDED_AT: 2026-12-30T10:03:16.714Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 权限：~design.org:73-79~ 复用 Group 成员 ~joined_seq~ 与 ~historical_read_denied~，在结果、计数和分页前过滤无权目标；~design.org:140-153~ 要求每页重新认证，撤权/过期/收窄返回 ~stale_cursor~ 且不泄露条目、计数或 ~has_more~。
+- 分页：~design.org:43-45~ 规定 ~limit~ 默认 20、范围 1-100，不透明游标绑定目标、作用域、过滤、排序、页大小与来源版本，响应含 ~next_cursor~/~has_more~/~source_version~。
+- Board 关联：~design.org:57-79~ 以 ~GroupRow.board_id~ 为唯一权威不可变关联，所有 Board 读写先经归属校验，孤立、缺失、重复或跨组返回 ~unresolved~/~invalid_binding~。
+- 所有者裁决：~Owner decisions~（design.org:167-186）记录 D1/D2 已于 2026-12-30 由主人最终确认：拒绝旧记录迁移、移除隐式建板。
+- 冻结状态：design.org 未见显式“设计冻结”声明；Change state active，12 个叶任务 6 DONE、2 VERIFY、4 TODO。批准实现前未排构建。
+*** [PASS] 2026-12-30T10:03:17.333Z Accepted by verifier-mainline-2026-12-30
+:PROPERTIES:
+:ID: 46225bfb-f78c-43c8-b961-93ab748d09fd
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: f755690aef166f364b6d8c85cd38d365a8c28e3dd24085f6a7745c4627e317a4
+:RECORDED_AT: 2026-12-30T10:03:17.333Z
+:RECORDER: verifier-mainline-2026-12-30
+:END:
+Accepted by verifier-mainline-2026-12-30 after independent verification.
+* DONE Item 206：核对任务证据设计剩余变更
 :PROPERTIES:
 :ID: 9256002a-046a-49eb-b8f0-ace296102772
 :HANDLE: item-206
@@ -123,6 +206,32 @@ tspec ~gongshangzheng/tspec-audit-proposal~（~7c12feb6~）未合入 ~main~。�
 :SLUG: ledger-sync-20261227-02
 :END:
 ~torcho-spec~ now has ~reasoning-evidence-records~ (7/7 DONE), ~task-criterion-evidence-contract~ (5/5 DONE), and all 5 ~research-*~ child packages 2/2 DONE (~research-acceptance-integration~, ~research-cli-and-guidance~, ~research-domain-and-question~, ~research-hypothesis-experiment-fsm~, ~research-org-entity-model~; ~2050d8c1~). Kept TODO because ~torcho-spec~ ~torcho-research~ (0/2) and ~torcho-core~ ~task-submit-verifier-runtime~ (0/2) remain open.
+*** [PASS] 2026-12-30T10:03:17.964Z 已合入范围与剩余设计证据独立确认完成
+:PROPERTIES:
+:ID: 86811667-7bb6-43b0-a022-aa035ca45c7c
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 14706b1c2040bb365485c52c5f028c7a00798090bf764342f55a078e66b4f98c
+:RECORDED_AT: 2026-12-30T10:03:17.964Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 目标 ~torcho-spec@7eb36782~ 已完成范围：~reasoning-evidence-records~ 7/7 completed，~human-decision-authorization-contract~ 6/6 completed，~cli-instruction-registry~ 4/4 completed，~task-criterion-evidence-contract~ 5/5 completed，~change-quick~ 4/4 completed。
+- 未完成：~task-verify-state~ 9/13 active；~torcho-research~ 0/2 active，依赖 ~lean-inference-kernel~。
+- 审计分支：~gongshangzheng/tspec-audit-proposal@7c12feb6~ 基于 ~217fed0a~，7 个提交的增量为 ~docs/design-principles-summary.org~ 与三个设计包草案。
+- 对照：目标主分支已包含这三个包且均为 completed，内容较审计分支更完整；例如 cli-instruction-registry 目标有 design/spec/tasks，审计分支仅 proposal；reasoning 目标 design/spec/tasks 与 FSM 已扩展。
+- 结论：未发现只在审计分支存在且需要实施的设计证据；决定不从审计分支进入实现，保留为历史草案；本步不排构建。
+*** [PASS] 2026-12-30T10:03:18.554Z Accepted by verifier-mainline-2026-12-30
+:PROPERTIES:
+:ID: 1a45ffe7-632f-4095-915c-c18e2920c1d6
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 14706b1c2040bb365485c52c5f028c7a00798090bf764342f55a078e66b4f98c
+:RECORDED_AT: 2026-12-30T10:03:18.554Z
+:RECORDER: verifier-mainline-2026-12-30
+:END:
+Accepted by verifier-mainline-2026-12-30 after independent verification.
 * TODO Item 211：确认角色徽章与权限候选
 :PROPERTIES:
 :ID: 8cbd612a-ceae-44d6-aaba-cab4dedba7f3
@@ -150,7 +259,7 @@ Core ~gongshangzheng/role-badge-authority~ 的 ~734bebd~ 已是 ~master~ 祖先�
 :SLUG: ledger-sync-20261227-03
 :END:
 ~core-executable-self-autostart~ is now 2/2 DONE (~8f3e48d4~/~d471cd5e~, ~state: completed~ in ~1645d7c6~); ~workspace-empty-preflight-machine-guard~ is 1/2 (~wpg00002~ open). Kept TODO because installed-binary local/remote placement gate remains open.
-* TODO Item 203：补安装版组消息验收
+* DONE Item 203：补安装版组消息验收
 :PROPERTIES:
 :ID: 423d116f-4900-4726-b224-c1f7bc1f6878
 :HANDLE: item-203
@@ -166,6 +275,35 @@ Core ~3d879a5~ 已合入，不重复合入；Orca ~ctx_eac3853a090a~ 补实跑�
 :SLUG: ledger-sync-20261227-04
 :END:
 ~group-send-mentions~ has 3/3 raw DONE headings (~3d879a5~; ~tspec~ reports 2/3). Kept TODO because installed-binary acceptance remains open.
+*** [PASS] 2026-12-30T10:02:50.386Z 安装版组消息寻址、群发、去重与拒绝路径验收通过
+:PROPERTIES:
+:ID: 2dcfe273-2fa9-4083-bb58-f50ad91c60e7
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 94b063d731ada96d4b04a787643403b013678a0483c08406cd7fffa9b806add9
+:RECORDED_AT: 2026-12-30T10:02:50.386Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 环境：~HC_SESSION=tmbgroupfinal~，~HOME~/~TMPDIR~/~XDG_RUNTIME_DIR~/~XDG_STATE_HOME~/~XDG_CONFIG_HOME~ 全部位于 ~/var/tmp/tmb-group-final~；使用安装版 ~torcho/hc 0.1.23~ 与临时 64 位十六进制 coordinator token；owner agent 预置在隔离 ~orchestration/core-state.json~。
+- 创建 hierarchical Group board ~d3c6117f894d8ede993df69c0d901525~；verifier 绑定真实终端 t1，writer-a、idle、dead 入组；idle=stopped，dead=killed。
+- 发送 ~@writer-a @verifier @verifier @ghost~：mentions 去重为 [writer-a, verifier, ghost]，targets 排除作者后为 [verifier, ghost]，verifier 状态 delivered/t1，ghost 为 undelivered/member_not_found，needs_authority=true。
+- 发送 ~@all~：targets [idle, verifier]，idle 为 member_stopped，verifier delivered。
+- ~--no-wake~ 的 targets 与 deliveries 均为空；~@dead~ 返回 member_killed。
+- 未知 board：send 返回 rc 3 not_found，wait 返回 rc 1 member_not_found，roster 返回 rc 0 空成员（记录实际行为，不作为拒绝路径）。
+- 空 TORCHO_COORDINATOR_TOKEN 下 worker send rc 0，worker state rc 1 role_denied；~hc read t1~ 文本含两条 ~[swarm]~ 唤醒通知。
+- 结论：多名成员寻址、群发、去重、停止/终止/缺失拒绝路径与隔离环境均通过。
+*** [PASS] 2026-12-30T10:02:58.923Z Accepted by verifier-mainline-2026-12-30
+:PROPERTIES:
+:ID: a0704404-4012-4963-b5d4-34f188dd2219
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 94b063d731ada96d4b04a787643403b013678a0483c08406cd7fffa9b806add9
+:RECORDED_AT: 2026-12-30T10:02:58.923Z
+:RECORDER: verifier-mainline-2026-12-30
+:END:
+Accepted by verifier-mainline-2026-12-30 after independent verification.
 * TODO Item 205：区分 Wiki 设计和功能验收
 :PROPERTIES:
 :ID: fa59175c-fa4e-4ac3-9daf-3cd5e9a5f6b5
@@ -182,7 +320,22 @@ tspec ~094182b1~ 已合入冻结设计；Orca ~ctx_366e907c039e~ 核验真实 Ap
 :SLUG: ledger-sync-20261227-05
 :END:
 ~wiki-core-boundary~ is 1/2 (~wcb00002~ open) and ~torcho-spec~ ~task-graph-design-wiki~ is 4/9. Kept TODO pending App frontend entry, Windows check, and installed verification.
-* TODO Item 208：补安装版首次派发验收
+*** [PARTIAL] 2026-12-30T10:05:23.614Z Wiki 页面未交付；剩余 App 入口与安装版验收
+:PROPERTIES:
+:ID: f1548556-f946-4893-83ca-02c2cc02646a
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 1475bc617c7636ce343028efe9e587c26af54b34c4899a3fdac782c8e4bb47d7
+:RECORDED_AT: 2026-12-30T10:05:23.614Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- Core：~wiki-core-boundary~ 已 completed 2/2（wcb00001 embedded design principles output，wcb00002 installed package surfaces）。
+- App：target ~torcho-app@2aff89c~ 的 ~torcho-viewer-wiki-entry~ state active；顶层 WAITING“确认冻结 Wiki 上游实现完成与宿主入口冲突裁决”，另有 5 个 TODO 叶（会话启动链、多视图/React Flow/菜单路由、宿主只读保护与回收、隔离 WKWebView 三入口验收、最终安装版结清），0/6 DONE。
+- 实际页面：未发现已交付的 Wiki 页面或宿主路由；剩余工作即上述 App 入口、宿主保护和安装版验收。
+- 关闭门槛：目标版本页面可达且内容与权威文档一致尚未满足。未构建、未改 App。
+* DONE Item 208：补安装版首次派发验收
 :PROPERTIES:
 :ID: 6bba371a-e81c-42b5-a14b-bd1efde8b347
 :HANDLE: item-208
@@ -198,6 +351,34 @@ Core ~fc4cef2~ 已合入，不重复合入；Orca ~ctx_a4b8a263b6ff~ 使用隔�
 :SLUG: ledger-sync-20261227-06
 :END:
 ~dispatch-first-repo~ has 2/2 raw DONE headings (~fc4cef2~; ~tspec~ reports 1/2). Kept TODO because installed-binary acceptance remains open.
+*** [PASS] 2026-12-30T10:03:12.982Z 安装版首次登记、重复派发、已登记仓库与失败路径验收通过
+:PROPERTIES:
+:ID: c9612497-a882-477c-9f58-a6e474e564de
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: f9cd21884051e33030c90e6d88b4286151311bd85616d33778ab2f558a42aaf6
+:RECORDED_AT: 2026-12-30T10:03:12.982Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 环境：~HC_SESSION=tmbdispatchfinal~，临时 XDG 与 ~TORCHO_WORKTREE_ROOT=/var/tmp/tmb-dispatch-final/worktrees~；使用安装版 ~torcho/hc 0.1.23~ 与临时 coordinator token；合成 git 仓库位于 ~/var/tmp/tmb-dispatch-final/repo~。
+- 首次登记：~torcho workspace create <repo> tmb-ws tmb-ws-branch <BASE>~ rc 0，返回 workspace_id ~e1ff3cb14592e59a92d0fa5b~ 与 worktree 路径；重复同一 create rc 0 且 reused=true；~workspace ls~ 同时列出已登记 repo 与 workspace。
+- 首次派发：~torcho dispatch <repo> req-tmb-1 --task direct:x --whole-repo --cmd 'printf ok' --cwd <abs repo>~ rc 0，outcome committed，run_uuid ~e5cd79c0a4dd0aa776a2ad3411df9c99~，exit_code 0，stdout_summary ok，terminal t1。
+- 重复派发：相同 request id rc 0，outcome replayed，batch_id 与 run_uuid 不变。
+- 失败路径：未知 checkout 派发 rc 12 git_failed refused。
+- 资源：采样时 10 CPU 合计 647.2%；此前 966.8% 时本机 admission 不通过。
+- 未验项：派发 item 使用绝对 cwd，未绑定 workspace worktree_uuid；真实 agent worktree 落位与并发窗口未测。
+*** [PASS] 2026-12-30T10:03:13.616Z Accepted by verifier-mainline-2026-12-30
+:PROPERTIES:
+:ID: 57547652-2119-4df2-b2f4-7c3cc6350a27
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: f9cd21884051e33030c90e6d88b4286151311bd85616d33778ab2f558a42aaf6
+:RECORDED_AT: 2026-12-30T10:03:13.616Z
+:RECORDER: verifier-mainline-2026-12-30
+:END:
+Accepted by verifier-mainline-2026-12-30 after independent verification.
 * TODO Item 217：验收本机 Core 与全局 skill
 :PROPERTIES:
 :ID: abd472fc-6105-4a9b-8a67-0470831cb391
@@ -207,6 +388,23 @@ Core ~fc4cef2~ 已合入，不重复合入；Orca ~ctx_a4b8a263b6ff~ 使用隔�
 Core ~adb14aa~ 已合入并安装；Orca ~ctx_4e34896da851~ 核验安装来源、运行行为及两个 skill 真源。以 tspec 主线对照，不能只与旧检出对照。
 ** Criteria
 核对安装 SHA、运行 CLI、验证状态输出及全局 torcho/tspec skill 与批准来源一致，记录未通过的项目。
+** Evidences
+*** [PARTIAL] 2026-12-30T10:05:22.358Z CLI 与 torcho skill 通过；安装源 SHA 与 tspec skill 不一致
+:PROPERTIES:
+:ID: aab87f97-06a7-4496-9dba-dc4e822d7bd6
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: f39775ec3f961853e7d7c002b6a8661c7cab848007c7ac4da10837c25bada0d0
+:RECORDED_AT: 2026-12-30T10:05:22.358Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 安装二进制：~/.local/bin/torcho~ 与 ~/.local/bin/hc~ 均 0.1.23，SHA-256 分别为 b24ede79c7bb9a8c9ce57c398ee9446bd707e6bdec47481aafca10039e2d4908 与 1ca70373c50886288e6742615ac48193fe84d9653e3e6cede4798a1aebcef36a；两者指向 ~/.local/share/torcho-core/current/Contents/MacOS~，Core bundle ~Torcho Core.app~ 为 0.1.23。
+- CLI 运行：~torcho --version~、~hc --version~ 均输出 0.1.23；隔离 ~hc server start/status --json~ 返回 version 0.1.23、pid 与 torcho_startup_reconciled=true。
+- torcho skill 真源一致：~torcho --skill~ 的 SHA-256 196e99f5e9b3a0929dfb5665b5cda616e318bebf3ae11d26a9aef8b9034bd0ea 等于目标 ~crates/herdr-core/src/skill/supervision.md~；全局 ~/.agents/skills/torcho/SKILL.md~ 的 managed-by sha256 也是 196e99f5e9b3a0929dfb5665b5cda616e318bebf3ae11d26a9aef8b9034bd0ea。
+- 未通过项：安装 Core 未嵌入 git source SHA，versions/ 目录只有内容哈希，无法把安装版映射到 05bda295 或其他提交；全局 ~/.agents/skills/tspec/SKILL.md~ SHA-256 0d6d78a5c6bde2fbe9e17d9001f3e88267c9be967d569b45940cafa638d8a2d4（60 行）与安装源提交 a6621d84 及目标 7eb36782 的 fe768d0160b93cec9354233b9cd1452e42cd9280523d1b609c3937a650dab4ac（68 行）不一致。
+- 结论：CLI 与 torcho skill 通过，安装 SHA 与 tspec 全局 skill 两项失败，事项保留。
 * TODO Item 218：补已安装 tspec 模板验收
 :PROPERTIES:
 :ID: c47e54ab-7de1-408d-81d2-074dddc22538
@@ -216,7 +414,23 @@ Core ~adb14aa~ 已合入并安装；Orca ~ctx_4e34896da851~ 核验安装来源�
 tspec ~10d63062~ 已合入 ~main~，Orca ~ctx_b3f76dc5dc70~ 检查实际使用的 CLI 与生成物。
 ** Criteria
 用实际 CLI 验证模板、instructions、skill 与 strict 校验；发现安装版本落后时保留事项并写明差距。
-* TODO Item 220：补安装版 JSON 诊断验收
+** Evidences
+*** [PARTIAL] 2026-12-30T10:05:22.674Z tspec 模板通过；安装 CLI 落后 25 提交且全局 skill 不一致
+:PROPERTIES:
+:ID: 9d760685-f2bf-4eee-9be5-1bf25d5453c0
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: e8bcffa231c8ef2a3f4502d10a507765d313b938d599416b44212b81405a2076
+:RECORDED_AT: 2026-12-30T10:05:22.674Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- CLI 来源：/opt/homebrew/bin/tspec -> ~/.local/share/tspec/versions/0.1.0-a6621d84/install/node_modules/torcho-spec/bin/tspec.js~；~tspec --version~ 输出 0.1.0；源提交 a6621d84（2026-12-27），比目标 7eb36782 落后 25 个提交。
+- 实跑：在 ~/var/tmp/tmb-tspec-final/project~ 执行 ~tspec init --tools none --language zh-CN --no-animation~ rc 0；~tspec change new demo --clarified --artifacts proposal,specs,design,tasks~ rc 0，生成 .tspec.yaml、proposal.org、design.org、specs/demo/spec.org、tasks.org；~tspec change validate demo --strict --no-cache --json~ 通过 1/0；~tspec instructions apply --change demo --json~ 返回 key=apply 与描述。
+- 未通过项：全局 tspec skill SHA-256 0d6d78a5c6bde2fbe9e17d9001f3e88267c9be967d569b45940cafa638d8a2d4（60 行）与安装源提交 a6621d84/target 7eb36782 的 fe768d0160b93cec9354233b9cd1452e42cd9280523d1b609c3937a650dab4ac（68 行）不一致。
+- 结论：模板、instructions 与 strict 校验通过；安装 CLI 落后 target 25 提交且全局 skill 与源不一致，事项保留并写明差距。
+* DONE Item 220：补安装版 JSON 诊断验收
 :PROPERTIES:
 :ID: a713fafa-7614-4ae6-9123-fde170df22e1
 :HANDLE: item-220-json
@@ -232,6 +446,35 @@ Core ~20aef68~ 已合入，不重复合入；Orca ~ctx_03d2a4d46101~ 执行安�
 :SLUG: ledger-sync-20261227-07
 :END:
 ~cli-json-diagnostic-convergence~ is 3/3 DONE (~6ebeae7f~/~9b9ee5f6~, ~state: completed~ in ~1645d7c6~). Kept TODO because installed-binary Pi regression remains open.
+*** [PASS] 2026-12-30T10:03:14.250Z 安装版 JSON 错误、退出码、普通与帮助输出验收通过
+:PROPERTIES:
+:ID: 18728b0b-4bd7-4dc8-ae45-847f9c095eea
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 8e68e18daef4595f72ed51c833c9e01bec911610f1bd7f740840f2bec7e18ea3
+:RECORDED_AT: 2026-12-30T10:03:14.250Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 环境：安装版 torcho/hc 0.1.23，~HC_SESSION=tmbjsonfinal/tmbjson2~，临时 XDG。
+- usage：~torcho --json~ 无子命令 rc 2，stdout 空，stderr 单行 JSON kind=usage；~torcho --json --definitely-not-a-flag~ 同为 rc 2 usage。
+- unknown_harness：~torcho --json dispatch <repo> req --task direct:x --harness nope~ rc 2，JSON kind=unknown_harness、field=harness、status=refused；普通模式 rc 2、两行 error/hint。
+- not_found：~torcho get no-such-run~ JSON rc 3 not_found，普通 rc 3 两行。
+- 参数错误：~torcho get~ 缺参数 rc 6 invalid_params；dispatch 冲突预检 rc 12 invalid_params（记录实际映射）。
+- role_denied：空 token 的 group create JSON rc 1 role_denied，普通 rc 1 两行。
+- unavailable：HC_SOCKET 与实际 core 不一致时 JSON rc 5 unavailable，普通 rc 5 两行。
+- 帮助与版本：torcho --help、hc --help、torcho --version、hc --version 均 rc 0；所有 JSON 错误 stdout 为空。普通无子命令打印完整帮助并 rc 2（记录实际）。
+*** [PASS] 2026-12-30T10:03:14.832Z Accepted by verifier-mainline-2026-12-30
+:PROPERTIES:
+:ID: 484b563c-7645-43b3-be9b-ae24a287c05a
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 8e68e18daef4595f72ed51c833c9e01bec911610f1bd7f740840f2bec7e18ea3
+:RECORDED_AT: 2026-12-30T10:03:14.832Z
+:RECORDER: verifier-mainline-2026-12-30
+:END:
+Accepted by verifier-mainline-2026-12-30 after independent verification.
 * TODO Items 187 / 194 / 196 / 197 / 199：补安装版 Core 回归
 :PROPERTIES:
 :ID: bc9de97b-fc11-4660-85f9-930ae7661186
@@ -254,6 +497,23 @@ Core ~20aef68~ 已合入，不重复合入；Orca ~ctx_03d2a4d46101~ 执行安�
 :SLUG: 2026-12-27-ledger-sync-4-torcho-core-35a4318c
 :END:
 torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho-handoff-portable (5/5), and torcho-cli-output-slimming (9/9) after batch-1/2/3 merges (core_sm_engine 7/7, dead code deleted in ab58dd2d). Installed-binary Core regression gates remain honestly TODO.
+*** [PARTIAL] 2026-12-30T10:05:22.970Z Core 回归与持久化通过；委派回传与运行期门禁未验
+:PROPERTIES:
+:ID: 181e6179-fb04-4b0e-bdff-f9aa76e4b8b7
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: a3170680a5390c8a55d27198e1ac97207f23e2897e13717d6c2f2c0c0d0e384d
+:RECORDED_AT: 2026-12-30T10:05:22.970Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 变状态：~torcho-delegation-and-reuse~ 6/9（3 TODO），~torcho-cli-convergence~ 2/5（3 TODO），~run-recovery-acceptance-separation~ 0/2；~reuse-and-retarget-subagent~ 5/5、~unify-run-node-agent-state~ 7/7、~batch-terminal-identity-binding~ 2/2、~subagent-auto-return-and-wait~ 3/3、~torcho-run-store-incremental-persistence~ 2/2，均 state completed。
+- 委派权限：~torcho role catalog --checkout <scratch repo> --json~ rc 0；Architect 的 can_delegate=allow，Executor 的 can_delegate=deny。完整委派与复用合同仍受 6/9 剩余 3 个 TODO 影响，未验。
+- when_done 回传：~torcho send --help~ 暴露 ~--parent <TEXT>~；~subagent-auto-return-and-wait~ 3/3 completed。本轮未启动真实子代理，未执行 live child→parent 回传，未验。
+- 批量合同：派发 replay 后 ~torcho get --batch req-tmb-1 --json~ rc 0 返回持久化 batch audit；错误 batch id rc 3 not_found。
+- Run 持久化：~torcho get <run>~ rc 0 在隔离 core stop/start 前后一致，record 为 completed；~torcho ls --all~ 显示该 run，~torcho agent ls~ 显示 cmd-1。
+- 结论：批量合同与 Run 持久化/重启通过；完整委派复用、真实 when_done 回传与 run recovery 仍为未验，事项保留。
 
 * TODO Item 188：补双仓已安装品牌核验
 :PROPERTIES:
@@ -277,6 +537,21 @@ torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho
 :SLUG: 2026-12-27-ledger-sync-2-torcho-core-f4f8cbca-torcho-app-f1f6db2
 :END:
 ~torcho-debrand-herdr~ is now 6/6 DONE and ~state: completed~ (~65870e60~/~f4f8cbca~; ~5e6f7a8b~ accepted in ~1b16e53a~, ~6f7a8b9c~ accepted in ~65870e60~). ~torcho-app@f1f6db2~ (~0ae180b~) synced the ~Torcho Core.app~ baseline decision. Kept TODO pending dual-repo installed brand verification.
+*** [PARTIAL] 2026-12-30T10:05:23.265Z 两仓品牌与版本已核验；GUI 场景与源提交映射未验
+:PROPERTIES:
+:ID: e17eafaa-233f-4461-82f9-fadc62db7e5e
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 06d2a2d2860b90f4f5f3f383b98b7875da5827f111dd7a8307f015fa15a2a29b
+:RECORDED_AT: 2026-12-30T10:05:23.265Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- Mac：~/.local/share/torcho-core/current -> active/Torcho Core.app~，display/name Torcho Core，id dev.herdr.core，version 0.1.23，executable herdr-core；~/Applications/Torcho.app~ display/name Torcho，id dev.torcho.app，version 0.0.1。
+- Windows（alien）：~%LOCALAPPDATA%\Programs\herdr-core~ 的 hc.exe/torcho.exe 均 0.1.23，4 个 herdr-core 进程；torcho-app.exe 0.1.21，实时 torcho-app 进程；开始菜单 Torcho.lnk；HKCU Uninstall DisplayName Torcho、DisplayVersion 0.1.21、Publisher Torcho, Inc.、InstallLocation ...\Programs\torcho-app；当前 MainWindowTitle 为空。
+- HC 协议入口：hc 0.1.23 --help/--version、torcho --skill 正常；未观察协议改名。
+- 未验/缺口：安装包到源提交的映射未建立（Mac App 0.0.1 与 Windows 0.1.21 不同版本）；GUI 场景未实测：窗口标题/About/菜单/图标、Mac 权限说明、Windows 安装/卸载 UI、开始菜单启动、Core 托盘/通知、跨机配对。事项保留。
 
 * TODO Items 192 / 200：补安装版 tspec 行为验收
 :PROPERTIES:
@@ -294,6 +569,21 @@ torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho
 :SLUG: ledger-sync-20261227-10
 :END:
 ~torcho-spec~ ~task-criterion-evidence-contract~ (5/5 DONE) and ~change-quick~ (4/4 DONE) are complete; ~torcho-spec~ ~task-verify-state~ is 9/13 and ~torcho-core~ ~task-submit-verifier-runtime~ is 0/2. Kept TODO pending Core runtime gate and installed-binary acceptance.
+*** [PARTIAL] 2026-12-30T10:05:23.914Z tspec 行为通过；Core 运行期门禁 0/2 未验
+:PROPERTIES:
+:ID: e48aedb8-9b66-435a-bd0b-b1fcc6573c94
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: e9e02f78e5a6ca40922bf8643e445af026b42439543446452bf57857c9bd4172
+:RECORDED_AT: 2026-12-30T10:05:23.914Z
+:STAGE: independent
+:RECORDER: verifier-mainline-2026-12-30
+:VERIFICATION_MODE: manual
+:END:
+- 独立验收：demo 叶 verify-deployment-prerequisites 设 driver=orca；start DOING、submit VERIFY；~task accept --recorder orca~（与 driver 相同）rc 1 recorder_matches_driver 且 tasks.org 字节不变；~task reject --recorder verifier-mainline-2026-12-30 --reason ...~ rc 0 回到 DOING 并写 RESULT=fail；随后 ~task evidence --result pass --stage independent~、submit、~task accept --recorder verifier-mainline-2026-12-30~ rc 0 到 DONE。
+- quick：q1 create rc 0（skipSpecs=true），q1 --apply rc 0 归档为 2026-12-30-q1；q2 在未跟踪 src/guard.ts 下 --apply rc 1 quick_boundary_violation，q2 仍 planning，specs/fsms 哈希不变，archive 文件数 3→3，JSON 含 violations。
+- Core 门禁：~task-submit-verifier-runtime~ 为 active 0/2（501dbca2、c0f8ab03 TODO），未提供运行期主体强制/自验拒绝，因此 Core 门禁只能记录为未验；tspec 仅做离线结构校验（Option A）。
+- 结论：tspec 独立验收、quick --apply、拒绝后不写入与 JSON 诊断通过；Core 运行期门禁未验，事项保留。
 * TODO Recheck Core branch candidates f8e437d and a12d407
 :PROPERTIES:
 :ID: tmb00002-0000-4000-8000-000000000002
