@@ -2,16 +2,16 @@
 
 * Purpose
 
-定义 ~--cmd~ 确定性终端命令 Node：对标 bash 工具能力提供异步不阻塞提交、工作目录或绑定 worktree、作用域环境变量、超时、分离的 stdout/stderr 持久日志与脱敏摘要、观察到的退出码与闭集终止原因、主动取消/停止，并把节点与结果完整呈现在运行时图中。命令 Node 不创建 Agent，仍遵循既有 Node 状态机与验收流程。
+定义 ~--cmd~ 确定性终端命令 Node：对标 bash 工具能力提供异步不阻塞提交、工作目录或绑定 worktree、作用域环境变量、超时、分离的 stdout/stderr 持久日志与脱敏摘要、观察到的退出码与闭集终止原因、主动取消/停止，并把节点与结果完整呈现在运行时图中。命令 Node 不创建 Agent 或 Run，仍遵循既有 Node 状态机与验收流程。
 
 * ADDED Requirements
 
-** Requirement: --cmd admits a command Node asynchronously without an Agent
-~torcho dispatch~ 的 ~--cmd <shell>~ 与批量项 ~cmd~ SHALL 创建 ~node_kind=command~ 的运行时 Node，MUST NOT 创建 ~Agent~。提交 SHALL 在参数与准入校验通过并启动终端后异步返回节点身份（~node_uuid~、句柄与终端地址），MUST NOT 等待命令结束。空命令、非法 ~cwd~、非法 ~env~、非正 ~timeout_ms~、未知或越界 worktree SHALL 在创建任何 Node、终端、边或副作用前以参数拒绝（退出码 ~12~）。启动阶段进程启动失败 SHALL 作为已结束的失败结果提交。命令 Node SHALL 沿用既有 Node 生命周期、队列/写域/lease 与验收流程；退出码 ~0~ 时写非空确定性回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~ 由验收结算，非零退出、启动失败、超时或取消 MUST NOT 伪造成功或绕过验收。
+** Requirement: --cmd admits a command Node asynchronously without an Agent or Run
+~torcho dispatch~ 的 ~--cmd <shell>~ 与批量项 ~cmd~ SHALL 创建 ~node_kind=command~ 的运行时 Node，MUST NOT 创建 ~Agent~ 或 ~Run~。提交 SHALL 在参数与准入校验通过并启动终端后异步返回节点身份（~node_uuid~、句柄与终端地址），MUST NOT 等待命令结束。非法参数 SHALL 在创建任何 Node、终端、边或副作用前以退出码 ~12~ 拒绝。启动失败 SHALL 提交为已结束失败。Node SHALL 沿用既有生命周期、队列/写域/lease 与验收；退出码 ~0~ 时记录确定性回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~；结束观察时仍在 ~Ready~ 的 Node SHALL 先应用 ~Activate~。非零退出、启动失败、超时或取消 MUST NOT 伪造成功或绕过验收。
 
 *** Scenario: Submission returns before a long-running command finishes
 - *WHEN* 调用方通过 ~--cmd~ 提交一个运行时间明显长于提交调用的命令
-- *THEN* JSON/可读响应在命令结束前返回该 command Node 的 ~node_uuid~、句柄与终端地址，此时读取节点可见其处于运行路径，随后命令结束才提交终态结果
+- *THEN* JSON/可读响应在命令结束前返回该 command Node 的 ~node_uuid~、句柄与终端地址；读取节点可见其处于运行路径，或在快速命令已结束时可见已提交的终态与验收状态
 
 *** Scenario: Invalid command parameters create no records
 - *WHEN* 调用方提交空命令、非法环境变量、非正超时、未知 worktree 或 worktree 外的工作目录
@@ -19,7 +19,7 @@
 
 *** Scenario: Zero exit enters Verifying with deterministic receipt
 - *WHEN* command Node 的子进程被观察到以退出码 ~0~ 结束
-- *THEN* 节点在提交结果的同时记录非空确定性回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~，不直接伪造验收完成
+- *THEN* 节点在提交结果的同时记录非空确定性回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~；若节点仍在 ~Ready~，先应用 ~Activate~，不直接伪造验收完成
 
 *** Scenario: Non-zero exit or spawn failure fails without DeterministicCompleted
 - *WHEN* command Node 的进程以非零退出码结束，或终端启动进程失败
@@ -75,11 +75,11 @@
 - *THEN* 先提交的终态观察决定 ~termination_reason~、~exit_code~ 与 Node 终态，后到的观察只读回已有结果，不覆盖已持久化字段
 
 ** Requirement: --cmd supports active cancel and stop without leaving children
-CMD SHALL 绑定单次 Run 尝试而无 Agent。Run 取消通过 ~kill-command-ownership~ 校验主体和目标，将取消意图交给 command Node；观察终止后结算 ~canceled~ 和 ~Cancelled~。先请求正常终止，宽限期后终止目标进程组；受管 Shell 保持存活。启动前取消不创建进程；重复取消不改写既有结果。
+CMD SHALL 通过 command Node 绑定终端执行且不创建 ~Agent~ 或 ~Run~。经既有终端停止入口授权后，取消意图作用于该 command Node 的终端；观察终止后结算 ~canceled~ 和 ~Cancelled~。先请求正常终止，宽限期后终止目标进程组；受管 Shell 保持存活。启动前取消不创建进程；重复取消不改写既有结果。
 
-*** Scenario: Cancel targets the command attempt
-- *WHEN* 授权协调者请求取消某 command Node
-- *THEN* Core 唯一解析目标并执行一次取消；无 Agent 退役、队列清除或其它命令取消
+*** Scenario: Cancel targets the command terminal
+- *WHEN* 授权协调者停止绑定到某 command Node 的终端
+- *THEN* Core 唯一解析该 command Node 的终端并执行一次停止；无 Agent 退役、Run 取消或队列清除
 
 *** Scenario: Active command is stopped and recorded as canceled
 - *WHEN* 协调者对正在运行的 command Node 执行取消/停止
@@ -94,7 +94,7 @@ CMD SHALL 绑定单次 Run 尝试而无 Agent。Run 取消通过 ~kill-command-o
 - *THEN* 节点记录 ~canceled~ 终态且没有启动子进程或留下孤儿进程
 
 ** Requirement: Command Nodes and their results appear in the runtime graph
-每个 command Node SHALL 以 ~node_kind=command~ 和其可见主父边进入授权运行时图。图按权限投影元数据与已观察的退出、时长、终止原因和有界脱敏摘要，MUST NOT 泄露命令正文、私有路径或环境值。未观察事实保持缺失。命令可有执行尝试，但不创建 Agent 绑定。
+每个 command Node SHALL 以 ~node_kind=command~ 和其可见主父边进入授权运行时图。图按权限投影元数据与已观察的退出、时长、终止原因和有界脱敏摘要，MUST NOT 泄露命令正文、私有路径或环境值。未观察事实保持缺失。Node 生命周期可记录执行尝试，但不创建 Run 或 Agent 绑定。
 
 *** Scenario: Running and finished command Nodes are visible in the graph
 - *WHEN* 调用方在命令运行中与结束后分别读取包含该命令的运行时图
