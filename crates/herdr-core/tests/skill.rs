@@ -452,13 +452,13 @@ fn supervision_manual_limits_description_pointers_and_reference_details() {
     let description: String = serde_json::from_str(line).expect("quoted YAML description");
     assert!(description.chars().count() < 1024, "description chars: {}", description.chars().count());
     for needle in [
-        "supervised multi-agent state-machine actions",
-        "delegate",
+        "supervised multi-agent actions",
+        "dispatch tasks",
         "isolated worktrees",
-        "track runs",
-        "ls/get",
+        "track Runs and Children",
+        "list/show/log/send/interrupt/kill",
         "decision trees",
-        "groups and group messages",
+        "manage groups",
     ] {
         assert!(description.contains(needle), "description misses {needle:?}");
     }
