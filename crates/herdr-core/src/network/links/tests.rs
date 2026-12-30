@@ -380,7 +380,7 @@ async fn remote_invite_rpc_allows_live_admin_and_denies_non_admin_and_demoted() 
         host_addr: EndpointAddr,
     ) -> (iroh::endpoint::Connection, iroh::endpoint::SendStream, BufReader<iroh::endpoint::RecvStream>) {
         let conn = ep.connect(host_addr, SHARED_CORE_ALPN).await.unwrap();
-        let hello = serde_json::json!({"jsonrpc":"2.0","id":0,"method":"hello","params":{"framed":true,"core":{"id":ep.id().to_string(),"name":"test"}}});
+        let hello = serde_json::json!({"jsonrpc":"2.0","id":0,"method":"hello","params":{"framed":true,"core":{"id":ep.id().to_string(),"name":"test"},"features":crate::api::FEATURES}});
         let (mut late, mut old) = conn.open_bi().await.unwrap();
         late.write_all(hello.to_string().as_bytes()).await.unwrap();
         let (mut tx, rx) = conn.open_bi().await.unwrap();

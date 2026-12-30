@@ -26,6 +26,7 @@ pub const FEATURES: &[&str] = &[
     "restart_environment",
     "put_chunks",
     crate::network::FEATURE,
+    crate::stream::FEATURE,
     "orchestration",
 ];
 

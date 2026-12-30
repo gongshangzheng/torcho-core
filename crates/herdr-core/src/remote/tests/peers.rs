@@ -39,7 +39,7 @@ async fn routes_follow_the_network_key_through_first_dial_and_rename() {
     let core = start(&root);
     let net = format!("net:{}", iroh::SecretKey::generate().public());
     let machine: Machine = serde_json::from_value(json!({
-        "name":"away","id":net,"target":net,"host":"","version":""
+        "name":"away","id":net,"target":net,"host":"","version":"","via":false,"temporary":false
     }))
     .unwrap();
     core.lock().machines.push(machine.clone());
@@ -109,7 +109,7 @@ async fn subscriptions_follow_renames_before_and_after_the_first_mirror() {
     let root = crate::test_tmp().join(crate::platform::random_hex());
     let core = start(&root);
     let machine: Machine = serde_json::from_value(json!({
-        "name":"away","id":"remote","target":"away","host":"","version":"test"
+        "name":"away","id":"remote","target":"away","host":"","version":"test","via":false,"temporary":false
     }))
     .unwrap();
     core.lock().machines.push(machine.clone());
