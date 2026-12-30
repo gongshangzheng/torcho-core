@@ -234,6 +234,18 @@ fork 派发五步任一失败时无新 Agent、worktree 或终端；衰减失败
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (incorporates 3447761c via cd05b215 and b8941c53; docs/tspec-only, no Cargo, no Rust edits). Confirmed present: DelegateParams.{fork, fork_through} (api/types/orchestration.rs:517,521), resolve_fork/derive_fork_grant/persist_fork_grant (delegate/fork.rs), write_scope_covers outside tx_admission (delegate/run_delegate.rs:679), ForkLaunch (api/run.rs:12), Requested->Compacting audit order for Mode B (core_store/handoff.rs:391-395), compact_control IO calling run_send "/compact" with only_if Idle, wait true, timeout 30.0 and fallback_summary (api/orchestration/handoff.rs:406-481), handoff_compact_unavailable error (api/orchestration/handoff.rs:359), TORCHO_HANDOFF_MODE and Mode-A-only TORCHO_HANDOFF_SESSION (api/orchestration/handoff.rs:736-740), zero compact RPC methods in api.rs, and zero compact subcommand in cli/orch.rs. Remaining gaps keeping task TODO: (1) orchestration/handoff.rs:55-71 mode_a_compatible treats omitted target_spec.{model,provider,account_home} as unconstrained via is_some_and rather than requiring exact match on all four fields, and core_store/handoff.rs:246 checks it only at request time (not on p.target_spec retry override in handoff_launch at api/orchestration/handoff.rs:608-611). (2) api/orchestration/handoff.rs:713-721 handoff_launch spawns via RunParams with role_adapters::fork_args (ignoring Err via if let Ok) instead of driving the --fork run_delegate path. (3) Integration tests (orchestration_handoff, orchestration_delegate, m0 schema) have no recorded green run on b8941c53/b37aade9 (only targeted 34/34 lib unit tests recorded in 3447761c note; Cargo not run here).
+*** [PARTIAL] 2026-12-30T17:01:43.158Z 248ff3bd closed Mode A exact-match and ForkLaunch on f201fb94; delegate tests unrun in supplied evidence
+:PROPERTIES:
+:ID: a82e7d11-dbb0-4196-bad4-0deec1e7552b
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 021ecf6c42d92a4159b055216d5bae5465377f13a29f673a37b27e634de6d1a1
+:RECORDED_AT: 2026-12-30T17:01:43.158Z
+:STAGE: independent
+:RECORDER: verifier-f201fb94
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Confirmed 248ff3bd and de6ba6eb in HEAD: DelegateParams.{fork, fork_through} present (api/types/orchestration.rs:517,521), HandoffRequest and HandoffAuditRecord carry mode and source_session (orchestration/handoff.rs:30,35,254-255), Requested->Compacting phase order recorded (core_store/handoff.rs:394-397), mode_a_compatible requires exact match on agent/model/provider/account_home with omitted fields rejected as handoff_mode_unsupported (orchestration/handoff.rs:61-86), Mode A launch uses delegate::prepare_fork_launch and RoleCarrier.fork (api/orchestration/handoff.rs:523-531,623-628,769-772) while copying parent_agent_uuid and SessionRef (core_store/handoff.rs:647-661), compact_control IO and TORCHO_HANDOFF_MODE/TORCHO_HANDOFF_SESSION env are wired, and api.rs/cli mount no compact method. Supplied green evidence on f201fb94 covers core_store::tests::handoff 5/5, orchestration_handoff 7/7, and m0 13/13. Kept TODO because orchestration_delegate (updated by de6ba6eb), api::orchestration::delegate::tests, and orchestration::handoff::tests are not in the supplied f201fb94 green test list.
 
 * DONE Add the experimental idle-agent reuse switch
 :PROPERTIES:

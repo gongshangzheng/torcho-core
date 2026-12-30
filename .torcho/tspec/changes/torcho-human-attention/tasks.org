@@ -233,6 +233,18 @@ Independent verification on 2d992576 (incorporating 99f6b4f2). The CoreStore::re
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). resume_paused_node authority check (99f6b4f2) is in HEAD. Kept TODO: require_coordinator in api/orchestration/{core_sm_api.rs,handoff.rs,shared_scope.rs,worktree_file.rs} still checks coordinator.token rather than AuthorityStore grants (29 matches across 4 files), and full Node/API/CLI revocation enforcement before every action remains unproven.
+*** [PARTIAL] 2026-12-30T17:01:44.298Z 0258ed50 revocation parking verified (authority_gate 8/8, orchestration_authority 4/4); require_coordinator gap remains
+:PROPERTIES:
+:ID: 08fe56e3-ea6e-47b8-9981-8d385b6627af
+:SLUG: record-7
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-30T17:01:44.298Z
+:STAGE: independent
+:RECORDER: verifier-f201fb94
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 0258ed50 updated orchestration/run/authority_gate.rs so revoked actions park for a named adjudicator and deny when none remains; supplied green evidence on f201fb94 reports authority_gate 8/8 and orchestration_authority 4/4. Kept TODO because require_coordinator in api/orchestration/{core_sm_api.rs,handoff.rs,shared_scope.rs,worktree_file.rs} still checks coordinator.token rather than AuthorityStore grants (29 matches across 4 files), so full Node/API/CLI enforcement before every action remains incomplete.
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d
@@ -359,6 +371,18 @@ Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Added pure read-
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). project_human_acceptance_summary and format_human_acceptance_summary in api/orchestration/batch_read.rs:730,780 remain marked #[allow(dead_code)]; cli/orch.rs:880,1130 (project_run_acceptance_lines) only renders Out.human for torcho get --full; live spec.org scenario-title lookup from disk is not implemented (spec.org appears only in orchestration/graph/tests.rs); and unit tests were not run in this pass.
+*** [PARTIAL] 2026-12-30T17:01:45.611Z 0258ed50 wired shared acceptance summary helpers (human_acceptance 3/3); view projection hardcodes None fields
+:PROPERTIES:
+:ID: b82c8d03-8d58-4103-b9a7-566ca2bbfccd
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 35c19e416e3b44f6863b59bb7b0bb0236a505b7d33a358cf57e703d906871f8a
+:RECORDED_AT: 2026-12-30T17:01:45.611Z
+:STAGE: independent
+:RECORDER: verifier-f201fb94
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 0258ed50 removed #[allow(dead_code)] from batch_read.rs acceptance summary helpers, re-exported them in api.rs:50, and called them from cli/orch.rs:1138-1140; supplied green evidence on f201fb94 reports human_acceptance 3/3 (batch_read/tests.rs). Kept TODO because human_acceptance_facts_from_view (batch_read.rs:783-791) hardcodes exit_signal, verification_commit, and acceptance_recorded to None (so CLI --full cannot project passed from acceptance_recorded, acceptance_not_passed, signal failures, or verification_commit), live spec.org scenario lookup is not implemented (spec_ref points to tasks.org#<leaf>), and cli/orch/tests.rs::get_full_human_projection_renders_acceptance_summary_without_copying_spec is not in the supplied green list.
 * TODO Record information and sign-off events that gate wait release
 :PROPERTIES:
 :ID: bf059b2a-7d51-4964-af35-80a1d9341e48

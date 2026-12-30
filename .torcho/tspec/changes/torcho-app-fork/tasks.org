@@ -63,7 +63,7 @@ Verified on torcho-core HEAD b37aade9 and /Volumes/LEGION_PSSD/code/torcho-app H
 :RECORDER: verifier-b37aade9
 :END:
 Accepted by verifier-b37aade9 after independent verification.
-* TODO Wave 1: torcho-core 删除侧边栏注入层（2 路文件互斥，可并行）
+* DOING Wave 1: torcho-core 删除侧边栏注入层（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: c50abfd5-7c97-4fd1-9c11-faae74e086a4
 :HANDLE: wave-1-torcho-core-2
@@ -124,7 +124,19 @@ Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). Commit 239943
 :RECORDED_AT: 2026-12-30T15:22:37.000Z
 :END:
 Re-audited torcho-core base 1931f163 without Cargo: git ls-files shows packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md absent; crates/herdr-core/src has zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-app, herdr-sidebar, install-sidebar, sheet-side-roles, sidebar_row, sidebar_present, sidebar_root, sidebar_assets, sidebar_matches, enable_sidebar, disable_sidebar, Kind::Sidebar, and SIDEBAR_PATH; config.rs component list contains Skill, Tspec, Hooks, and PiResult only. The only remaining sidebar strings are historical CHANGELOG references and Wave 2 negative test assertions, outside this leaf. Kept open: cargo test -p herdr-core --lib cli cannot run while cargo-window-lock is held.
-** TODO 清理安装器、发布归档与回滚流程中的侧边栏步骤
+**** [PARTIAL] 2026-12-30T17:01:47.856Z Wave 1 sidebar code/resource removal re-verified on f201fb94; --lib cli not in supplied f201fb94 evidence
+:PROPERTIES:
+:ID: e065a901-cfed-47df-b140-a11c711cb6fe
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: d11b25f167305c9d05b09108ab56074cae99ca55666ce0db4169ddf8e21459bb
+:RECORDED_AT: 2026-12-30T17:01:47.856Z
+:STAGE: independent
+:RECORDER: verifier-f201fb94
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). git ls-files confirms packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent; git grep across crates/herdr-core/src/ returned zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-app, herdr-sidebar, install-sidebar, sheet-side-roles, sidebar_row, sidebar_present, sidebar_root, sidebar_assets, sidebar_matches, enable_sidebar, disable_sidebar, Kind::Sidebar, and SIDEBAR_PATH. cli/config.rs and skill/mod.rs were last modified in 401893bd (ancestor of 2d992576), but cargo test -p herdr-core --lib cli is not in the supplied f201fb94 green test list. Kept TODO.
+** DONE 清理安装器、发布归档与回滚流程中的侧边栏步骤
 :PROPERTIES:
 :ID: 697b6bcf-0b1c-4383-9682-901070c9b528
 :HANDLE: 697b6bcf-0b1c-4383-9682-901070c9b528
@@ -178,6 +190,28 @@ Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). sh -n passed 
 :RECORDED_AT: 2026-12-30T15:22:37.000Z
 :END:
 Re-audited torcho-core base 1931f163 without Cargo: sh -n passes for scripts/install-local.sh, scripts/package, distribution/install.sh, and scripts/rollback-local.sh; scripts/, distribution/, and .github/ have zero matches for install-sidebar, herdr-sidebar, HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, and HERDR_APP_CONFIG_DIR. scripts/package packs Linux as herdr-core, torcho, LICENSE, THIRD-PARTY-NOTICES and macOS additionally as Torcho Core.app per the baseline distribution/release-channel requirement; .github/workflows/release.yml packs Windows as herdr-core.exe, torcho.exe, conpty, LICENSE, THIRD-PARTY-NOTICES. Reconciled the change design, leaf Criteria, and release-channel delta to state this macOS exception explicitly, so the manifest no longer contradicts shipped behavior. Remaining: re-run sh -n and the archive-list audit after the commit, and run Cargo-dependent checks once cargo-window-lock is free.
+**** [PASS] 2026-12-30T17:01:37.638Z Wave 1 installer, archive, and rollback sidebar cleanup verified on f201fb94
+:PROPERTIES:
+:ID: 403ef3c8-316f-4912-b36e-6c6424db4810
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 6a0a13bd27b35a75204cc7020f862ac6fc3279066f8be3d50b4abdc0f2cd002c
+:RECORDED_AT: 2026-12-30T17:01:37.638Z
+:STAGE: independent
+:RECORDER: verifier-f201fb94
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core f201fb94 (docs/tspec-only; no Rust edits, no Cargo required). sh -n passed on scripts/install-local.sh, scripts/package, distribution/install.sh, and scripts/rollback-local.sh. git grep across scripts/, distribution/, and .github/ returned zero matches for install-sidebar, herdr-sidebar, HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, and HERDR_APP_CONFIG_DIR. Archive manifests verified: scripts/package:26 (Linux) packs herdr-core, torcho, LICENSE, THIRD-PARTY-NOTICES; scripts/package:24 (macOS) additionally packs Torcho Core.app per the reconciled manifest; .github/workflows/release.yml:139 (Windows) packs herdr-core.exe, torcho.exe, conpty, LICENSE, THIRD-PARTY-NOTICES. DEPENDS_ON 5cbf8c87 is DONE.
+**** [PASS] 2026-12-30T17:01:41.544Z Accepted by verifier-f201fb94
+:PROPERTIES:
+:ID: 9a146874-3a5c-4e8a-acae-8751093e003d
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: 6a0a13bd27b35a75204cc7020f862ac6fc3279066f8be3d50b4abdc0f2cd002c
+:RECORDED_AT: 2026-12-30T17:01:41.544Z
+:RECORDER: verifier-f201fb94
+:END:
+Accepted by verifier-f201fb94 after independent verification.
 * TODO Wave 2: torcho-core 测试与手册清理
 :PROPERTIES:
 :ID: 584ec663-8e14-48a3-bb23-d981f2dcac85
