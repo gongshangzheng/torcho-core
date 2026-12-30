@@ -196,7 +196,7 @@ impl CoreStore {
         authority: &AuthorityStore,
         now_ms: u64,
     ) -> Result<(), RpcError> {
-        let mut record = record;
+        let record = record;
         record.request.validate()?;
         if let Some(spec) = &target_spec {
             spec.validate()?;
@@ -244,9 +244,6 @@ impl CoreStore {
             && let Some(spec) = &target_spec
         {
             mode_a_compatible(&record.request.source_session, spec)?;
-        }
-        if record.request.mode == HandoffMode::Compact {
-            record.phase = HandoffPhase::Compacting;
         }
         let req = &record.request;
         if self.state.handoffs.contains_key(&req.handoff_id) {
@@ -377,7 +374,8 @@ impl CoreStore {
                 ));
             }
         }
-        self.update_handoff(HandoffTransaction {
+        let enter_compact = record.request.mode == HandoffMode::Compact;
+        let mut tx = HandoffTransaction {
             record,
             attempt,
             target_spec,
@@ -389,7 +387,12 @@ impl CoreStore {
                 target_session: None,
                 delivery: None,
             }),
-        });
+        };
+        if enter_compact {
+            self.update_handoff(tx.clone());
+            tx.record.phase = HandoffPhase::Compacting;
+        }
+        self.update_handoff(tx);
         Ok(())
     }
 
