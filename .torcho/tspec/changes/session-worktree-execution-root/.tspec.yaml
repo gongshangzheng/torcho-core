@@ -3,6 +3,3 @@ id: 381a0d51-eeb4-4069-9fad-b93caba2006f
 slug: session-worktree-execution-root
 state: active
 created: 2026-12-23
-depends_on:
-  - 02b34a13-0482-4eeb-b9ca-c392e9147ca8 # baseline-specs-sync
-  - 9b906898-8991-4b52-ac59-85a4c0c699b1 # workspace-empty-preflight-machine-guard

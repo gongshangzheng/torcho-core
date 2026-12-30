@@ -9,7 +9,7 @@
 :HANDLE: rename-torcho-core-host-directory-package-and-entry-to-torcho-viewer
 :DRIVER: orca
 :END:
-把 ~torcho-core~ 的 ~web/task-graph-host~ 一次性改名为 ~web/torcho-viewer~，包名、启动入口与文档说明统一为 ~torcho-viewer~，宿主路由前缀切换为 ~/api/viewer/v1~；删除旧目录、旧包名、旧入口与旧路由别名，并同步更新根 README、忽略规则、测试与所有引用。
+把 ~torcho-core~ 的 ~web/task-graph-host~ 一次性改名为 ~web/torcho-viewer~，包名、启动入口与文档说明统一为 ~torcho-viewer~，宿主路由前缀切换为 ~/api/viewer/v1~；删除旧目录、旧包名、旧入口与旧路由别名，并同步更新根 README、忽略规则、测试与所有引用。可独立准备 Core 侧变更，合入前与 ~torcho-app-fork~ 的 ~readme~ 叶任务对齐根 README 并核对跨仓入口切换。
 ** Criteria
 工作区不再存在 ~web/task-graph-host~、~torcho-task-graph-host~、~task-graph-host~ 入口或 ~/api/graph/v1~ 别名；~web/torcho-viewer~ 的测试、类型检查与启动说明使用新名称并通过；文档引用全部指向 ~web/torcho-viewer~。
 * TODO Extend torcho-viewer host with multi-view snapshots, runtime overlay and Roles endpoints
@@ -32,11 +32,21 @@
 在 ~torcho-spec~ 的 ~spec-viz~ 与 ~torcho-viewer~ 前端实现全部 WebView 多视图：侧栏 Change 切换、全局基线 Spec 视图、全局 FSM 视图、单 Change delta Spec/FSM/Task 图、运行时 Node 图（含确定性 ~--cmd~ 结果）、Agent 组织架构图、Worktree 拓扑图、Group 视图、DecisionTree 引用展示、Terminal/Machine 拓扑，以及读写 ~/.config/torcho-core/roles/ 的 Roles 管理界面；全局与 Change 上下文分区，图视图只读，不实现 ~BatchRecord~ 图与 ~PermissionGrant~ 图。
 ** Criteria
 组件与端到端测试覆盖上述全部视图、侧栏上下文切换、Node 命令结果状态与退出码展示、HandoffRecord 关联与 Group 独立关系、DecisionTree 仅引用展示、Roles 校验保存与非法输入错误态；视图集合与快照映射中不存在 ~BatchRecord~ 图或 ~PermissionGrant~ 图。
+* TODO Verify the torcho-app extension and packaging baseline
+:PROPERTIES:
+:ID: ecd016d7-81d0-4711-a167-ad3e7a9d4a49
+:HANDLE: verify-torcho-app-extension-and-packaging-baseline
+:DEPENDS_ON: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
+:DRIVER: orca
+:END:
+在修改 ~torcho-app~ 前，核对 ~torcho-app-fork~ 的 ~bot-live-task-graph-mvp~ 与 ~torcho-app-3~ 两个叶任务；分别确认现有 WebView 扩展槽位和独立打包流程已合入目标分支。Core 宿主更名与多视图开发可先在独立工作树进行；跨仓入口切换随端到端验收统一交付。
+** Criteria
+记录 ~torcho-app~ 目标分支的提交 SHA、两个上游叶任务的验收记录、现有 WebView 宿主入口及独立打包入口。任一项缺失时保留本任务未完成，阻塞 App 接线及其后续任务。
 * TODO Switch torcho-app WebView host integration to torcho_viewer entry
 :PROPERTIES:
 :ID: 2d647e4d-f63c-4c88-ba24-1745c14add53
 :HANDLE: switch-torcho-app-web-view-host-integration-to-torcho-viewer-entry
-:DEPENDS_ON: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
+:DEPENDS_ON: ecd016d7-81d0-4711-a167-ad3e7a9d4a49
 :DRIVER: orca
 :END:
 在 ~torcho-app~ 把 WebView 宿主模块与命令入口一次性改为 ~src/extensions/torcho_viewer.rs~ 的 ~torcho_viewer.open~、~torcho_viewer.close~、~torcho_viewer.status~，由新入口启动 ~torcho-viewer~ 宿主并保留本地网络许可与 DOM 状态探针；删除 ~task_graph_host~ 与 ~task_graph.*~ 旧文件、旧命令和别名，更新打包与命令文档。
