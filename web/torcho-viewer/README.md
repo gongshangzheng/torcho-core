@@ -1,24 +1,43 @@
 # torcho-viewer
 
-Read-only host for the torcho viewer. It is a consumer of two things it does not own:
+Loopback host for the torcho viewer. It consumes five sources it does not own:
 
-- the **snapshot**, produced only by `torcho-spec`'s `./org-task-graph` export (`loadProjectedOrgTaskGraph` in readonly mode, replacing the retired `tspec task graph --change <id> --json` CLI), and
-- the **viewer**, the prebuilt `dist/` of the optional `spec-viz` subpackage in the `torcho-spec` repository.
+- the **snapshot**, produced only by `torcho-spec`'s `./org-task-graph` export (`loadProjectedOrgTaskGraph` in readonly mode, replacing the retired `tspec task graph --change <id> --json` CLI);
+- the **spec and FSM views**, produced by `torcho-spec`'s Org spec parser and state-machine parser;
+- the **viewer**, the prebuilt `dist/` of the optional `spec-viz` subpackage in the `torcho-spec` repository;
+- the **runtime overlay**, written by `torcho-core`; and
+- the **user role profiles** under the fixed `torcho-core/roles/` config directory.
 
-The host adds one optional document of its own: a runtime **overlay**. It derives no graph model and renders nothing.
+The host derives no graph model and renders nothing. Graph, spec, FSM and runtime views are read-only; the only write surface is an explicit role-profile save.
 
 ## Endpoints
 
-All endpoints are GET/HEAD only and bind to `127.0.0.1`. CORS is granted to loopback origins only.
+All endpoints bind to `127.0.0.1`. Read endpoints accept GET/HEAD and OPTIONS; role save accepts PUT. CORS is granted to loopback origins only.
 
 | Route | Returns |
 |---|---|
 | `GET /healthz` | `{ ok, changes, dist, overlay }` |
-| `GET /api/viewer/v1/changes` | the served change ids |
-| `GET /api/viewer/v1/changes/<id>/snapshot` | the snapshot (ETag = revision) |
+| `GET /api/viewer/v1/changes` | `{ changes: [id], entries: [{ id, title, revision }] }` |
+| `GET /api/viewer/v1/global/specs` | baseline specs: `{ scope: "global", specs: [{ id, title, path, purpose, requirements }] }` |
+| `GET /api/viewer/v1/global/fsms` | baseline FSMs: `{ scope: "global", fsms: [{ id, kind, title, lifecycle, mode, path, nodes, edges }] }` |
+| `GET /api/viewer/v1/global/events` | SSE: one `specs` and one `fsms` event on connect, then a new pair after each planning-file refresh |
+| `GET /api/viewer/v1/changes/<id>/snapshot` | the task-graph snapshot (ETag = revision) |
+| `GET /api/viewer/v1/changes/<id>/specs` | delta specs: `{ scope: "change", change, specs: [{ capability, path, deltaOperations }] }` |
+| `GET /api/viewer/v1/changes/<id>/fsms` | Change-local FSMs in the same graph shape as the global view |
 | `GET /api/viewer/v1/changes/<id>/overlay` | the overlay (404 when none is configured, 409 when it does not match the snapshot) |
-| `GET /api/viewer/v1/changes/<id>/events` | SSE: one `snapshot` event on connect, a new one after each refresh |
+| `GET /api/viewer/v1/changes/<id>/events` | SSE: one `snapshot` event on connect, then `snapshot`, `overlay`, `specs` and `fsms` events after refreshes |
+| `GET /api/viewer/v1/roles` | `{ legalRoles, roles: [{ role, exists, permission, skills, error? }] }` |
+| `GET /api/viewer/v1/roles/<role>` | the parsed profile plus raw `content` and `path`; an absent file returns `exists: false` with empty fields |
+| `PUT /api/viewer/v1/roles/<role>` | validates and atomically replaces the profile; body accepts `{ permission?, skills, body }` |
 | `GET /<file>` | the prebuilt `dist/` (`index.html` at `/`); anything under `/api/` that is not a route above is 404 |
+
+## Scope separation
+
+Global routes read the planning root's `specs/` and `fsms/` directories. Change routes read `changes/<id>/specs/` and `changes/<id>/fsms/`. The host wraps the parsers' output without merging the two scopes. The task graph remains the only source for the Task view and is served unchanged through the snapshot envelope.
+
+`/api/viewer/v1/changes` discovers every directory under `changes/` and also keeps the explicit `--change` ids. A discovered change that cannot load is omitted; an explicit `--change` that cannot load fails host startup.
+
+`BatchRecord` and `PermissionGrant` graph endpoints, node types and edge types are absent.
 
 ## Snapshot
 
@@ -34,9 +53,56 @@ The overlay is a separate document written by the runtime side (torcho run state
   "change": { "id": "demo", "title": "Wave 0: demo wave" },
   "baseRevision": "<snapshot revision>",
   "producedAt": "2026-01-01T00:00:00.000Z",
-  "nodes": { "<node id>": { "state": "active", "assignment": "worker-1" } }
+  "nodes": {
+    "<task id>": {
+      "state": "active",
+      "attempt": 2,
+      "waitReason": "queued behind another leaf",
+      "acceptance_gate": "pnpm test",
+      "deterministic_receipt": "tests passed",
+      "command": {
+        "outcome": "success",
+        "exit_code": 0,
+        "observed_at": "2026-01-01T00:00:05.000Z"
+      },
+      "decision_tree": {
+        "tree_id": "tree-1",
+        "current_question": "Ship it?",
+        "chosen_path": ["approve"],
+        "deadline": "2026-01-02T00:00:00.000Z",
+        "leaf_action": "apply"
+      }
+    }
+  },
+  "agents": [{ "agent_uuid": "agent-1", "handle": "worker", "display_name": "Worker One", "state": "active", "parent_agent_uuid": "agent-parent", "worktree_uuid": "worktree-1" }],
+  "worktrees": [{ "worktree_uuid": "worktree-1", "repo_id": "repo-1", "branch": "feature/viewer", "active_agents": ["agent-1"], "retention_intents": [], "preflight": { "gates": [] } }],
+  "groups": [{ "group_uuid": "group-1", "mode": "best_of_n", "state": "active", "owner_agent_uuid": "agent-1", "member_agent_uuids": ["agent-1"], "acceptance_gate": "pnpm test" }],
+  "decisionTrees": [{ "tree_id": "tree-1", "current_question": "Ship it?" }],
+  "terminals": [{ "terminal_id": "terminal-1", "machine_name": "localhost", "alive": true, "pid": 4321, "exit_code": null, "signal": null, "reason": "running", "osc7501": "active" }],
+  "machines": [{ "machine_name": "localhost", "summary": "local machine" }]
 }
 ```
+
+Each Node key is the task id the snapshot uses. Runtime identity fields stay in the entity records (`node_uuid`, `agent_uuid`, `worktree_uuid`, `group_uuid`, `tree_id`, terminal id, machine name). Agent parent edges use `parent_agent_uuid`; Group member lists remain separate.
+
+The deterministic command result may sit under `command` or use the same flat fields on the Node record. `outcome` accepts `success`, `failure`, `timeout` and `cancelled`. `exit_code` is an integer or null/absent. A timeout or cancellation carrying a numeric exit code is refused. `completed` is a Node lifecycle state and does not itself make a command successful or accepted.
+
+## Spec and FSM views
+
+`src/views.ts` calls `torcho-spec`'s own `listSpecs`, `readOrgMainSpec`, `readOrgDelta` and state-machine parser, resolved from `TSPEC_BIN` or `tspec` on `PATH`. Global specs keep requirements and scenario text. Change specs keep `ADDED`, `MODIFIED`, `REMOVED` and `RENAMED` operations with their raw Org blocks. Global and Change FSMs keep tspec's states and transitions, lifecycle and mode. Invalid files return an explicit `502`; the host does not substitute defaults.
+
+## Roles
+
+The legal user roles are `architect`, `planner`, `executor`, `reviewer`, `explorer`, `tester`, `writer`, `researcher` and `worker`. The profile root is `$XDG_CONFIG_HOME/torcho-core/roles/`, falling back to `$HOME/.config/torcho-core/roles/`. Each profile is `<role>.md`.
+
+`GET /roles/<role>` returns 422 for an unreadable or malformed existing profile. `PUT /roles/<role>` accepts `{ permission?, skills, body }`, where `skills` is an array or comma-separated string. Before writing, the host checks:
+
+- the role name is one of the nine legal roles;
+- `permission` is `planner`, `reviewer` or `worker` and does not exceed the role ceiling;
+- every skill entry has a legal shape and contains no control character or `..` traversal segment;
+- the resulting markdown reparses under the core frontmatter syntax.
+
+The save writes a temporary file in the same role directory and renames it over the target. An invalid request or an unknown role leaves the original file unchanged. The host never writes project `.torcho/roles/`, core state, audit records or arbitrary paths.
 
 ## Viewer
 
@@ -48,7 +114,7 @@ pnpm --dir spec-viz/packages/spec-viz install
 pnpm --dir spec-viz/packages/spec-viz build
 ```
 
-Then point the host at `spec-viz/packages/spec-viz/dist`. Do not track `torcho-spec` `main`, and do not vendor the source into this repository (no subtree, no second copy). The viewer loads its data from the endpoints above through `spec-viz`'s `createFetchDataSource({ snapshotUrl, overlayUrl })`.
+Then point the host at `spec-viz/packages/spec-viz/dist`. Do not track `torcho-spec` `main`, and do not vendor the source into this repository (no subtree, no second copy). The existing task view loads its data through `spec-viz`'s `createFetchDataSource({ snapshotUrl, overlayUrl })`; the additional spec, FSM and Roles surfaces read the routes above directly.
 
 ## Run
 
@@ -56,7 +122,7 @@ Then point the host at `spec-viz/packages/spec-viz/dist`. Do not track `torcho-s
 pnpm --dir web/torcho-viewer start -- --cwd <repo> --change <id> [--dist <dir>] [--overlay <file>] [--port <n>]
 ```
 
-An installed package exposes the same entry as `torcho-viewer`. Without `--dist` only the API is served; without `--overlay` the overlay endpoint returns 404 and the snapshot renders standalone.
+An installed package exposes the same entry as `torcho-viewer`. Without `--dist` only the API is served; without `--overlay` the overlay endpoint returns 404 and the snapshot renders standalone. Roles resolve from `XDG_CONFIG_HOME` or `HOME/.config`, and planning files resolve from `TSPEC_DIR` or `.torcho/tspec`.
 
 ## No compatibility
 

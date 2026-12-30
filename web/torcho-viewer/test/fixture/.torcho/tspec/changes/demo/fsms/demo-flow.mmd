@@ -1,0 +1,10 @@
+%% tspec-fsm: mode=full slug=demo-flow lifecycle=persistent
+stateDiagram-v2
+    direction TB
+
+    state "Flow: Pending" as F_Pending
+    state "Flow: Active" as F_Active
+
+    [*] --> F_Pending : open
+    F_Pending --> F_Active : activate
+    F_Active --> [*] : finish

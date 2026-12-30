@@ -1,0 +1,12 @@
+%% tspec-fsm: mode=full slug=sample lifecycle=terminating
+stateDiagram-v2
+    direction TB
+
+    state "Sample: Idle" as S_Idle
+    state "Sample: Running" as S_Running
+    state "Sample: Done" as S_Done
+
+    [*] --> S_Idle : start
+    S_Idle --> S_Running : run / begin
+    S_Running --> S_Done : finish
+    S_Done --> [*]

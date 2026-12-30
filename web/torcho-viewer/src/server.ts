@@ -2,12 +2,14 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { watch, type FSWatcher } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { existsSync, watch, type FSWatcher } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULT_PLANNING_DIR, SnapshotReadError, isChangeId, loadSnapshot, type Snapshot } from './snapshotSource.ts';
 import { checkOverlay, type Overlay } from './overlay.ts';
+import { LEGAL_ROLES, assertLegalRole, listRoleProfiles, readRoleProfile, saveRoleProfile } from './roles.ts';
+import { loadChangeFsms, loadChangeSpecs, loadGlobalFsms, loadGlobalSpecs, type ChangeFsms, type ChangeSpecs, type GlobalFsms, type GlobalSpecs } from './views.ts';
 
 export const API_PREFIX = '/api/viewer/v1';
 const LOOPBACK_HOST = '127.0.0.1';
@@ -30,6 +32,10 @@ export type HostOptions = {
   distDir?: string;
   /** Overlay JSON file that the runtime side rewrites; re-read on every request. Absent means no overlay. */
   overlayFile?: string;
+  /** Planning directory relative to cwd; defaults to TSPEC_DIR, then .torcho/tspec. */
+  planningDir?: string;
+  /** Environment used to resolve HOME/XDG_CONFIG_HOME, TSPEC_BIN and TSPEC_DIR. Defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
   port?: number;
 };
 
@@ -37,22 +43,39 @@ type Route =
   | { kind: 'health' }
   | { kind: 'changes' }
   | { kind: 'static' }
+  | { kind: 'global_specs' | 'global_fsms' | 'global_events' }
+  | { kind: 'roles' }
+  | { kind: 'role'; role: string }
   | { kind: 'snapshot' | 'overlay' | 'events'; changeId: string }
+  | { kind: 'specs' | 'fsms'; changeId: string }
   | { kind: 'not_found' };
 
 export function matchRoute(method: string, pathname: string): Route | { kind: 'method_not_allowed' } {
+  const roleMatch = method === 'PUT' || method === 'OPTIONS' || method === 'GET' || method === 'HEAD'
+    ? /^\/api\/viewer\/v1\/roles\/([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(pathname)
+    : null;
+  if (roleMatch) return { kind: 'role', role: roleMatch[1]! };
+  if (method === 'PUT') return { kind: 'method_not_allowed' };
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') return { kind: 'method_not_allowed' };
   if (pathname === '/healthz') return { kind: 'health' };
   if (pathname === `${API_PREFIX}/changes`) return { kind: 'changes' };
+  if (pathname === `${API_PREFIX}/global/specs`) return { kind: 'global_specs' };
+  if (pathname === `${API_PREFIX}/global/fsms`) return { kind: 'global_fsms' };
+  if (pathname === `${API_PREFIX}/global/events`) return { kind: 'global_events' };
+  if (pathname === `${API_PREFIX}/roles`) return { kind: 'roles' };
   // Anything under /api/ is either a known endpoint or a 404; it never falls through to the static dist.
   if (pathname.startsWith('/api/')) {
-    const match = /^\/api\/viewer\/v1\/changes\/([A-Za-z0-9][A-Za-z0-9._-]*)\/(snapshot|overlay|events)$/.exec(pathname);
-    return match ? { kind: match[2] as 'snapshot' | 'overlay' | 'events', changeId: match[1]! } : { kind: 'not_found' };
+    const match = /^\/api\/viewer\/v1\/changes\/([A-Za-z0-9][A-Za-z0-9._-]*)\/(snapshot|overlay|events|specs|fsms)$/.exec(pathname);
+    return match ? { kind: match[2] as 'snapshot' | 'overlay' | 'events' | 'specs' | 'fsms', changeId: match[1]! } : { kind: 'not_found' };
   }
   return { kind: 'static' };
 }
 
-export type SseEvent = { event: 'snapshot'; data: Snapshot } | { event: 'overlay'; data: Overlay };
+export type SseEvent =
+  | { event: 'snapshot'; data: Snapshot }
+  | { event: 'overlay'; data: Overlay }
+  | { event: 'specs'; data: GlobalSpecs | ChangeSpecs }
+  | { event: 'fsms'; data: GlobalFsms | ChangeFsms };
 
 export type ChangeState = { snapshot: Snapshot; listeners: Set<(update: SseEvent) => void> };
 
@@ -60,11 +83,20 @@ export type Host = { server: Server; url: string; states: Map<string, ChangeStat
 
 export async function startHost(options: HostOptions): Promise<Host> {
   const states = new Map<string, ChangeState>();
+  const globalListeners = new Set<(update: SseEvent) => void>();
   const watchers: FSWatcher[] = [];
   const cancels: Array<() => void> = [];
-  for (const changeId of options.changeIds) states.set(changeId, { snapshot: await loadSnapshot({ cwd: options.cwd, changeId }), listeners: new Set() });
+  const planningRoot = resolvePlanningRoot(options);
+  const explicitChanges = new Set(options.changeIds);
+  for (const changeId of [...new Set([...options.changeIds, ...(await discoverChangeIds(planningRoot))])]) {
+    try {
+      states.set(changeId, { snapshot: await loadSnapshot({ cwd: options.cwd, changeId, env: options.env, planningDir: options.planningDir }), listeners: new Set() });
+    } catch (error) {
+      if (explicitChanges.has(changeId)) throw error;
+    }
+  }
   const server = createServer((request, response) => {
-    void handle(request, response, options, states).catch((error: unknown) => {
+    void handle(request, response, options, states, globalListeners).catch((error: unknown) => {
       sendError(response, error instanceof SnapshotReadError ? error.status : 500, error instanceof Error ? error.message : String(error));
     });
   });
@@ -75,12 +107,28 @@ export async function startHost(options: HostOptions): Promise<Host> {
   });
   const snapshotRefresh = debounce(async () => {
     await Promise.allSettled([...states.keys()].map((changeId) => refreshSnapshot(states, options, changeId)));
+    await Promise.allSettled([...states.keys()].map((changeId) => refreshChangeViews(states, options, changeId)));
   });
   cancels.push(snapshotRefresh.cancel);
-  const changesDir = path.join(path.resolve(options.cwd, process.env.TSPEC_DIR ?? DEFAULT_PLANNING_DIR), 'changes');
+  const changesDir = path.join(planningRoot, 'changes');
   const changesWatcher = watch(changesDir, { recursive: true }, () => snapshotRefresh.trigger());
   changesWatcher.on('error', () => {});
   watchers.push(changesWatcher);
+  const globalRefresh = debounce(async () => {
+    const [specs, fsms] = await Promise.allSettled([loadGlobalSpecs(viewOptions(options)), loadGlobalFsms(viewOptions(options))]);
+    for (const listener of globalListeners) {
+      if (specs.status === 'fulfilled') listener({ event: 'specs', data: specs.value });
+      if (fsms.status === 'fulfilled') listener({ event: 'fsms', data: fsms.value });
+    }
+  });
+  cancels.push(globalRefresh.cancel);
+  for (const directory of ['specs', 'fsms']) {
+    const target = path.join(planningRoot, directory);
+    if (!existsSync(target)) continue;
+    const watcher = watch(target, { recursive: true }, () => globalRefresh.trigger());
+    watcher.on('error', () => {});
+    watchers.push(watcher);
+  }
   if (options.overlayFile) {
     const overlayPath = path.resolve(options.cwd, options.overlayFile);
     const overlayRefresh = debounce(() => refreshOverlay(states, overlayPath));
@@ -99,10 +147,30 @@ export async function startHost(options: HostOptions): Promise<Host> {
     close: async () => {
       for (const watcher of watchers) watcher.close();
       for (const cancel of cancels) cancel();
+      globalListeners.clear();
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+function resolvePlanningRoot(options: HostOptions): string {
+  return path.resolve(options.cwd, options.planningDir ?? (options.env ?? process.env).TSPEC_DIR ?? DEFAULT_PLANNING_DIR);
+}
+
+async function discoverChangeIds(planningRoot: string): Promise<string[]> {
+  let entries;
+  try {
+    entries = await readdir(path.join(planningRoot, 'changes'), { withFileTypes: true });
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return [];
+    throw error;
+  }
+  return entries.filter((entry) => entry.isDirectory() && entry.name !== 'archive' && isChangeId(entry.name)).map((entry) => entry.name).sort();
+}
+
+function viewOptions(options: HostOptions): { cwd: string; env?: NodeJS.ProcessEnv; planningDir?: string } {
+  return { cwd: options.cwd, env: options.env, planningDir: options.planningDir };
 }
 
 function debounce(run: () => Promise<void>): { trigger(): void; cancel(): void } {
@@ -146,28 +214,53 @@ async function refreshOverlay(states: Map<string, ChangeState>, overlayPath: str
 export async function refreshSnapshot(states: Map<string, ChangeState>, options: HostOptions, changeId: string): Promise<Snapshot> {
   const state = states.get(changeId);
   if (!state) throw new SnapshotReadError(404, `unknown change: ${changeId}`);
-  state.snapshot = await loadSnapshot({ cwd: options.cwd, changeId });
+  state.snapshot = await loadSnapshot({ cwd: options.cwd, changeId, env: options.env, planningDir: options.planningDir });
   for (const listener of state.listeners) listener({ event: 'snapshot', data: state.snapshot });
   return state.snapshot;
 }
 
-async function handle(request: IncomingMessage, response: ServerResponse, options: HostOptions, states: Map<string, ChangeState>): Promise<void> {
+async function refreshChangeViews(states: Map<string, ChangeState>, options: HostOptions, changeId: string): Promise<void> {
+  const state = states.get(changeId);
+  if (!state) return;
+  const [specs, fsms] = await Promise.allSettled([loadChangeSpecs(changeId, viewOptions(options)), loadChangeFsms(changeId, viewOptions(options))]);
+  for (const listener of state.listeners) {
+    if (specs.status === 'fulfilled') listener({ event: 'specs', data: specs.value });
+    if (fsms.status === 'fulfilled') listener({ event: 'fsms', data: fsms.value });
+  }
+}
+
+async function handle(request: IncomingMessage, response: ServerResponse, options: HostOptions, states: Map<string, ChangeState>, globalListeners: Set<(update: SseEvent) => void>): Promise<void> {
   const cors = corsHeaders(request.headers.origin);
   if (!request.url) return sendError(response, 400, 'missing URL', cors);
   const url = new URL(request.url, `http://${LOOPBACK_HOST}`);
   const route = matchRoute(request.method ?? 'GET', url.pathname);
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204, { ...cors, Allow: 'GET, HEAD, OPTIONS, PUT' });
+    response.end();
+    return;
+  }
   switch (route.kind) {
     case 'method_not_allowed':
-      response.setHeader('Allow', 'GET, HEAD, OPTIONS');
-      return sendError(response, 405, 'host is read-only; only GET is allowed', cors);
+      response.setHeader('Allow', 'GET, HEAD, OPTIONS, PUT');
+      return sendError(response, 405, 'unsupported method for this route', cors);
     case 'health':
       return sendJson(response, 200, { ok: true, changes: [...states.keys()], dist: Boolean(options.distDir), overlay: Boolean(options.overlayFile) }, cors);
     case 'changes':
-      return sendJson(response, 200, { changes: [...states.keys()] }, cors);
+      return sendJson(response, 200, { changes: [...states.keys()], entries: [...states.values()].map((state) => ({ id: state.snapshot.change.id, title: state.snapshot.change.title, revision: state.snapshot.revision })) }, cors);
     case 'not_found':
       return sendError(response, 404, 'unknown route', cors);
     case 'static':
       return serveStatic(request, response, options.distDir, url.pathname, cors);
+    case 'global_specs':
+      return sendJson(response, 200, await loadGlobalSpecs(viewOptions(options)), cors);
+    case 'global_fsms':
+      return sendJson(response, 200, await loadGlobalFsms(viewOptions(options)), cors);
+    case 'global_events':
+      return serveGlobalEvents(request, response, options, globalListeners, cors);
+    case 'roles':
+      return sendJson(response, 200, { legalRoles: [...LEGAL_ROLES], roles: await listRoleProfiles(options) }, cors);
+    case 'role':
+      return serveRole(request, response, route.role, options, cors);
   }
   const state = states.get(route.changeId);
   if (!state) return sendError(response, 404, `unknown change: ${route.changeId}`, cors);
@@ -199,6 +292,59 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
       });
       return;
     }
+    case 'specs':
+      return sendJson(response, 200, await loadChangeSpecs(route.changeId, viewOptions(options)), cors);
+    case 'fsms':
+      return sendJson(response, 200, await loadChangeFsms(route.changeId, viewOptions(options)), cors);
+  }
+}
+
+async function serveGlobalEvents(request: IncomingMessage, response: ServerResponse, options: HostOptions, listeners: Set<(update: SseEvent) => void>, cors: Record<string, string>): Promise<void> {
+  const specs = await loadGlobalSpecs(viewOptions(options));
+  const fsms = await loadGlobalFsms(viewOptions(options));
+  if (request.method === 'HEAD') {
+    response.writeHead(200, sseHeaders(cors));
+    response.end();
+    return;
+  }
+  response.writeHead(200, sseHeaders(cors));
+  response.write(': connected\n\n');
+  writeEvent(response, 'specs', specs, 1);
+  writeEvent(response, 'fsms', fsms, 2);
+  let seq = 2;
+  const listener = (update: SseEvent) => {
+    if (update.event === 'specs' || update.event === 'fsms') writeEvent(response, update.event, update.data, ++seq);
+  };
+  listeners.add(listener);
+  const heartbeat = setInterval(() => response.write(': ping\n\n'), 15_000);
+  heartbeat.unref?.();
+  request.on('close', () => {
+    clearInterval(heartbeat);
+    listeners.delete(listener);
+  });
+}
+
+async function serveRole(request: IncomingMessage, response: ServerResponse, rawRole: string, options: HostOptions, cors: Record<string, string>): Promise<void> {
+  const role = assertLegalRole(rawRole);
+  if (request.method === 'PUT') {
+    const input = await readJsonBody(request);
+    const saved = await saveRoleProfile(role, input, options);
+    return sendJson(response, 200, { ...saved, written: true }, cors);
+  }
+  return sendJson(response, 200, await readRoleProfile(role, options), cors);
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  let text = '';
+  for await (const chunk of request) {
+    text += chunk;
+    if (text.length > 256 * 1024) throw new SnapshotReadError(413, 'role save body exceeds 256 KB');
+  }
+  if (!text.trim()) throw new SnapshotReadError(400, 'role save body is empty');
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new SnapshotReadError(400, 'role save body is not valid JSON');
   }
 }
 
@@ -223,8 +369,8 @@ function corsHeaders(origin: string | undefined): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': origin,
     Vary: 'Origin',
-    'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-    'Access-Control-Allow-Headers': 'If-None-Match, Last-Event-ID, Cache-Control, Accept',
+    'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS, PUT',
+    'Access-Control-Allow-Headers': 'If-None-Match, Last-Event-ID, Cache-Control, Accept, Content-Type',
     'Access-Control-Expose-Headers': 'ETag',
   };
 }
