@@ -910,8 +910,8 @@ mod tests {
             let node = st.orchestration.core.state().nodes.get("n-child").unwrap();
             assert_eq!(node.state, NodeState::Waiting);
             let wait = node.wait.as_ref().expect("node wait persisted");
-            assert_eq!(wait.wait_cause, crate::orchestration::core_sm::WaitReason::NeedsAuthority);
-            assert_eq!(wait.wait_owner, crate::orchestration::core_sm::WaitOwner::Agent("parent".into()));
+            assert_eq!(wait.wait_cause, crate::orchestration::types::WaitReason::NeedsAuthority);
+            assert_eq!(wait.wait_owner, crate::orchestration::types::WaitOwner::Agent("parent".into()));
             assert!(wait.needs_you_id.is_some());
             assert!(st.orchestration.core.state().wake_payloads.iter().any(|payload| {
                 payload.node_uuid == "n-child"

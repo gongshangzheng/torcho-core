@@ -586,8 +586,7 @@ pub(super) async fn bridge_authority_wait(
     now_ms: u64,
 ) -> Result<RpcError, RpcError> {
     use crate::orchestration::authority::{KIND_NEEDS_AUTHORITY, KIND_PERMISSION_DENIED, PolicyEffect, Principal};
-    use crate::orchestration::core_sm::{WaitOwner, WaitReason};
-    use crate::orchestration::types::{WakeDraft, WakeOption};
+    use crate::orchestration::types::{WaitOwner, WaitReason, WakeDraft, WakeOption};
 
     let rule_detail = matched_rule
         .map(|rule| format!("policy rule {:?} ({}): {}", rule.name, rule.layer.name(), rule.reason))

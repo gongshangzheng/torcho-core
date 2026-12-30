@@ -1224,9 +1224,9 @@ async fn cmd_authority_wait_bridge_blocks_ready_node_records_wake_and_reports_pa
         AuthorityDomain, AuthorityStore, GrantStatus, KIND_NEEDS_AUTHORITY, PermissionGrant, PermissionRule,
         PermissionTier, PolicyEffect, PolicyLayer, PolicyRule, PolicySelector, Principal,
     };
-    use crate::orchestration::core_sm::{NodeKind, WaitOwner, WaitReason};
+    use crate::orchestration::core_sm::NodeKind;
     use crate::orchestration::run::authority_gate::GateActionOutcome;
-    use crate::orchestration::types::WakeEventKind;
+    use crate::orchestration::types::{WaitOwner, WaitReason, WakeEventKind};
 
     let (core, root) = test_core();
     let orch_dir = root.join("state/orchestration");
