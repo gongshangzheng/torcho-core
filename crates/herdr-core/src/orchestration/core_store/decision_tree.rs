@@ -2,18 +2,20 @@
 //! per-`Node` `DecisionCursor`: start, answer, explicit escalate, timeout tick,
 //! and the read-only status projection.
 
-use super::{CoreStateFile, CoreStore, KIND_RECOVERY_REQUIRED, not_found};
+use super::{CoreStateFile, CoreStore, KIND_RECOVERY_REQUIRED, not_found, revision_conflict};
 use crate::orchestration::authority::Principal;
 use crate::orchestration::core_sm::{
-    KIND_INVALID_TRANSITION, NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, ResumeState,
-    apply_node_event, transition_handoff_release,
+    GroupState, KIND_INVALID_TRANSITION, KIND_SELF_VERIFICATION_DENIED, NodeEvent, NodeRow, NodeState,
+    NodeTransitionContext, NodeWaitInfo, ResumeState, apply_node_event, transition_handoff_release,
 };
 use crate::orchestration::decision_tree::{
-    AdvanceOutcome, DecisionCursor, DecisionPathOutcome, DecisionTree, LeafAction, OPTION_NEEDS_AUTHORITY,
-    RoutingAvailability, RoutingChoice,
+    AdvanceOutcome, DecisionCursor, DecisionPathOutcome, DecisionTree, KIND_DECISION_CLAIM_CONFLICT, LeafAction,
+    OPTION_NEEDS_AUTHORITY, RoutingAvailability, RoutingChoice,
 };
 use crate::orchestration::types::{ReleaseKind, ReleaseRecord, WaitOwner, WaitReason};
 use crate::rpc::RpcError;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecisionStatus {
@@ -27,6 +29,26 @@ pub struct DecisionAnswerReceipt {
     pub chosen_path: Vec<String>,
     pub leaf_action: Option<LeafAction>,
     pub pending_hint: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionRoutingRecord {
+    pub tree_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winner_agent_uuid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionGroupClaimReceipt {
+    pub group_uuid: String,
+    pub winner_agent_uuid: String,
+    pub node_revision: u64,
+    pub needs_you_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +69,10 @@ pub struct DecisionTickOutcome {
 
 fn pending_reason(tree_id: &str, question_id: &str) -> String {
     format!("{tree_id}/{question_id}")
+}
+
+fn routing_reason(reason: Option<&str>) -> Option<String> {
+    reason.map(str::trim).filter(|reason| !reason.is_empty()).map(str::to_string)
 }
 
 fn decision_return_point(tree_id: &str, chosen_path: &[String]) -> String {
@@ -92,7 +118,20 @@ fn routing_availability_for_state(state: &CoreStateFile, node: &NodeRow) -> Rout
             .is_some_and(|parent| state.agents.contains_key(parent)),
         _ => false,
     };
-    RoutingAvailability { has_parent }
+    RoutingAvailability { has_parent, has_group: active_group_for_owner(state, node).is_some() }
+}
+
+/// Routing carries no explicit Group target, so `post_group` is offered only when the owner's Active membership is unambiguous.
+fn active_group_for_owner(state: &CoreStateFile, node: &NodeRow) -> Option<String> {
+    let WaitOwner::Agent(owner) = node.wait.as_ref().map(|wait| &wait.wait_owner)? else {
+        return None;
+    };
+    let mut groups = state.groups.values().filter(|group| {
+        group.state == GroupState::Active
+            && (group.owner_agent_uuid == owner || group.member_agent_uuids.contains(owner))
+    });
+    let group_uuid = groups.next()?.group_uuid.clone();
+    groups.next().is_none().then_some(group_uuid)
 }
 
 pub(crate) fn pending_hint_for_state(
@@ -154,6 +193,7 @@ impl CoreStore {
             )));
         }
         let outcome = tree.follow_decision_path(now_ms, ttl_ms, decision_path);
+        self.state.decision_routing.remove(node_uuid);
         let cursor = match &outcome {
             DecisionPathOutcome::Pending { cursor } | DecisionPathOutcome::Leaf { cursor, .. } => cursor.clone(),
         };
@@ -208,6 +248,18 @@ impl CoreStore {
     ) -> Result<DecisionAnswerReceipt, RpcError> {
         let mut node = self.state.nodes.get(node_uuid).cloned().ok_or_else(|| not_found("node", node_uuid))?;
         let mut cursor = node.decision_cursor.clone().ok_or_else(|| not_found("decision cursor", node_uuid))?;
+        if self
+            .state
+            .decision_routing
+            .get(node_uuid)
+            .is_some_and(|record| record.group_uuid.is_some() && record.winner_agent_uuid.is_none())
+        {
+            return Err(RpcError::new(
+                KIND_DECISION_CLAIM_CONFLICT,
+                format!("Group decision for node {node_uuid} must be claimed before it can be answered"),
+                "claim the decision with the current revision; only the first claimant may answer it",
+            ));
+        }
         let tree = self
             .state
             .decision_trees
@@ -313,6 +365,68 @@ impl CoreStore {
                 }
                 let pending_hint = tree.pending_hint(&next_cursor);
                 let chosen_path = cursor.chosen_path.clone();
+                self.state.decision_routing.insert(
+                    node.node_uuid.clone(),
+                    DecisionRoutingRecord {
+                        tree_id: next_cursor.tree_id.clone(),
+                        group_uuid: None,
+                        winner_agent_uuid: None,
+                        reason: routing_reason(reason),
+                    },
+                );
+                self.state.nodes.insert(node.node_uuid.clone(), node.clone());
+                Ok(DecisionAnswerReceipt {
+                    cursor: Some(next_cursor),
+                    chosen_path,
+                    leaf_action: None,
+                    pending_hint: Some(pending_hint),
+                })
+            }
+            RoutingChoice::PostGroup => {
+                let group_uuid = active_group_for_owner(&self.state, node).ok_or_else(|| {
+                    decision_recovery(format!(
+                        "node {} has no single Active Group for routing owner",
+                        node.node_uuid
+                    ))
+                })?;
+                let group = self
+                    .state
+                    .groups
+                    .get(&group_uuid)
+                    .cloned()
+                    .ok_or_else(|| decision_recovery(format!("node {} routing lost group {group_uuid}", node.node_uuid)))?;
+                if !self.state.agents.contains_key(&group.owner_agent_uuid) {
+                    return Err(decision_recovery(format!(
+                        "node {} routing group {group_uuid} references missing owner {}",
+                        node.node_uuid, group.owner_agent_uuid
+                    )));
+                }
+                let next_cursor = DecisionCursor {
+                    tree_id: cursor.tree_id.clone(),
+                    current_question_id: tree.root_id.clone(),
+                    chosen_path: Vec::new(),
+                    expires_at: cursor.expires_at,
+                };
+                let wait = require_decision_pending_wait(&node.node_uuid, node.wait.as_mut())?;
+                wait.wait_owner = WaitOwner::Agent(group.owner_agent_uuid.clone());
+                wait.wait_detail = pending_reason(&next_cursor.tree_id, &next_cursor.current_question_id);
+                wait.needs_you_id = Some(self.allocate_needs_you_id());
+                node.decision_cursor = Some(next_cursor.clone());
+                node.revision = node.revision.saturating_add(1);
+                if let Some(wait) = node.wait.as_ref() {
+                    self.record_wake(node, wait, None, now_ms)?;
+                }
+                let pending_hint = tree.pending_hint(&next_cursor);
+                let chosen_path = cursor.chosen_path.clone();
+                self.state.decision_routing.insert(
+                    node.node_uuid.clone(),
+                    DecisionRoutingRecord {
+                        tree_id: next_cursor.tree_id.clone(),
+                        group_uuid: Some(group_uuid.clone()),
+                        winner_agent_uuid: None,
+                        reason: routing_reason(reason),
+                    },
+                );
                 self.state.nodes.insert(node.node_uuid.clone(), node.clone());
                 Ok(DecisionAnswerReceipt {
                     cursor: Some(next_cursor),
@@ -337,6 +451,83 @@ impl CoreStore {
                 })
             }
         }
+    }
+
+    pub fn claim_group_decision(
+        &mut self,
+        node_uuid: &str,
+        claimant_agent_uuid: &str,
+        expected_node_revision: u64,
+    ) -> Result<DecisionGroupClaimReceipt, RpcError> {
+        let mut node = self.state.nodes.get(node_uuid).cloned().ok_or_else(|| not_found("node", node_uuid))?;
+        if node.revision != expected_node_revision {
+            return Err(revision_conflict("node", node_uuid, expected_node_revision, node.revision));
+        }
+        let record = self
+            .state
+            .decision_routing
+            .get(node_uuid)
+            .cloned()
+            .ok_or_else(|| decision_recovery(format!("node {node_uuid} has no posted Group decision")))?;
+        let group_uuid = record.group_uuid.clone().ok_or_else(|| {
+            decision_recovery(format!("node {node_uuid} decision routing record has no group_uuid"))
+        })?;
+        let group = self
+            .state
+            .groups
+            .get(&group_uuid)
+            .ok_or_else(|| decision_recovery(format!("node {node_uuid} references missing group {group_uuid}")))?;
+        if group.state != GroupState::Active
+            || (group.owner_agent_uuid.as_str() != claimant_agent_uuid
+                && !group.member_agent_uuids.contains(claimant_agent_uuid))
+        {
+            return Err(RpcError::new(
+                KIND_INVALID_TRANSITION,
+                format!("agent {claimant_agent_uuid} is not an Active member of Group {group_uuid}"),
+                "claim only decisions in an Active Group that contains the claimant",
+            ));
+        }
+        if record.winner_agent_uuid.is_some() {
+            return Err(RpcError::new(
+                KIND_DECISION_CLAIM_CONFLICT,
+                format!("Group decision for node {node_uuid} is already claimed"),
+                "do not re-claim a decision that has a winner",
+            ));
+        }
+        if !self.state.agents.contains_key(claimant_agent_uuid) {
+            return Err(not_found("agent", claimant_agent_uuid));
+        }
+        if node.state == NodeState::Verifying && node.code_writers.contains(claimant_agent_uuid) {
+            return Err(RpcError::new(
+                KIND_SELF_VERIFICATION_DENIED,
+                format!("code writer {claimant_agent_uuid} cannot claim the verification decision for node {node_uuid}"),
+                "leave verification decisions to an independent Group member",
+            ));
+        }
+        if !self.state.agents.contains_key(&group.owner_agent_uuid) {
+            return Err(decision_recovery(format!(
+                "Group {group_uuid} owner {} is missing",
+                group.owner_agent_uuid
+            )));
+        }
+        let wait = require_decision_pending_wait(node_uuid, node.wait.as_mut())?;
+        let needs_you_id = self.allocate_needs_you_id();
+        wait.wait_owner = WaitOwner::Agent(claimant_agent_uuid.to_string());
+        wait.needs_you_id = Some(needs_you_id.clone());
+        node.revision = node.revision.saturating_add(1);
+        if let Some(wait) = node.wait.as_ref() {
+            self.record_wake(&node, wait, None, crate::runtime::now_ms())?;
+        }
+        let mut claimed = record;
+        claimed.winner_agent_uuid = Some(claimant_agent_uuid.to_string());
+        self.state.decision_routing.insert(node_uuid.to_string(), claimed);
+        self.state.nodes.insert(node_uuid.to_string(), node.clone());
+        Ok(DecisionGroupClaimReceipt {
+            group_uuid,
+            winner_agent_uuid: claimant_agent_uuid.to_string(),
+            node_revision: node.revision,
+            needs_you_id,
+        })
     }
 
     fn needs_authority_owner(&self, node: &NodeRow) -> Result<WaitOwner, RpcError> {
@@ -394,6 +585,7 @@ impl CoreStore {
         self.record_wake(&node, &wait, None, crate::runtime::now_ms())?;
         node.wait = Some(wait);
         node.revision = node.revision.saturating_add(1);
+        self.state.decision_routing.remove(node_uuid);
         self.state.nodes.insert(node.node_uuid.clone(), node);
         Ok(DecisionEscalation {
             tree_id: cursor.tree_id,
@@ -464,6 +656,41 @@ impl CoreStore {
                 return Err(decision_recovery(format!(
                     "node {} cursor references unknown question {:?}",
                     node.node_uuid, cursor.current_question_id
+                )));
+            }
+        }
+        for (node_uuid, record) in &self.state.decision_routing {
+            let node = self.state.nodes.get(node_uuid).ok_or_else(|| {
+                decision_recovery(format!("decision routing record references missing node {node_uuid}"))
+            })?;
+            let cursor = node.decision_cursor.as_ref().ok_or_else(|| {
+                decision_recovery(format!("decision routing record for node {node_uuid} has no cursor"))
+            })?;
+            if cursor.tree_id != record.tree_id {
+                return Err(decision_recovery(format!(
+                    "node {node_uuid} routing record tree {:?} does not match cursor tree {:?}",
+                    record.tree_id, cursor.tree_id
+                )));
+            }
+            let Some(group_uuid) = record.group_uuid.as_deref() else { continue };
+            let group = self.state.groups.get(group_uuid).ok_or_else(|| {
+                decision_recovery(format!("node {node_uuid} routing record references missing Group {group_uuid}"))
+            })?;
+            if group.state != GroupState::Active {
+                return Err(decision_recovery(format!(
+                    "node {node_uuid} routing record references non-Active Group {group_uuid}"
+                )));
+            }
+            let expected_owner = record.winner_agent_uuid.as_deref().unwrap_or(group.owner_agent_uuid.as_str());
+            if !self.state.agents.contains_key(expected_owner) {
+                return Err(decision_recovery(format!(
+                    "node {node_uuid} routing record owner {expected_owner} is missing"
+                )));
+            }
+            let expected_wait_owner = WaitOwner::Agent(expected_owner.to_string());
+            if node.wait.as_ref().map(|wait| &wait.wait_owner) != Some(&expected_wait_owner) {
+                return Err(decision_recovery(format!(
+                    "node {node_uuid} routing owner {expected_owner} is not its current wait_owner"
                 )));
             }
         }
@@ -560,6 +787,7 @@ impl CoreStore {
                 node.revision = node.revision.saturating_add(1);
             }
         }
+        self.state.decision_routing.remove(&node.node_uuid);
         Ok(())
     }
 }

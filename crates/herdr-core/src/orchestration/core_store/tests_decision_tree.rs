@@ -2,13 +2,16 @@ use super::tests::{agent, node, scratch};
 use super::*;
 use crate::orchestration::authority::Principal;
 use crate::orchestration::core_sm::{
-    KIND_DECISION_PENDING, NodeEvent, NodeTransitionContext, NodeWaitInfo, ResumeState, apply_node_event,
+    GroupMode, GroupRow, GroupState, KIND_DECISION_PENDING, NodeEvent, NodeTransitionContext, NodeWaitInfo, ResumeState,
+    apply_node_event,
 };
 use crate::orchestration::core_store::decision_tree::{DecisionStatus, DecisionTickOutcome};
 use crate::orchestration::decision_tree::{
-    DecisionCursor, DecisionTree, KIND_DECISION_TREE_CYCLE, KIND_UNKNOWN_DECISION_OPTION, LeafAction, NextTarget,
-    OPTION_FORWARD_PARENT, OPTION_NEEDS_AUTHORITY, OPTION_POST_GROUP, OPTION_UNKNOWN, QuestionNode,
+    DecisionCursor, DecisionTree, KIND_DECISION_CLAIM_CONFLICT, KIND_DECISION_TREE_CYCLE,
+    KIND_UNKNOWN_DECISION_OPTION, LeafAction, NextTarget, OPTION_FORWARD_PARENT, OPTION_NEEDS_AUTHORITY,
+    OPTION_POST_GROUP, OPTION_UNKNOWN, QuestionNode,
 };
+use crate::orchestration::swarm::BoardId;
 use crate::orchestration::types::{WaitOwner, WaitReason};
 
 fn decision_tree_fixture() -> DecisionTree {
@@ -53,6 +56,21 @@ fn store_with_started_decision() -> (CoreStore, Principal) {
     let owner = Principal::Human("owner-1".into());
     store.start_decision("n1", "triage", &owner, 1_000, 30_000).unwrap();
     (store, owner)
+}
+
+fn active_group(group_uuid: &str, owner_agent_uuid: &str, members: &[&str]) -> GroupRow {
+    GroupRow {
+        group_uuid: group_uuid.into(),
+        board_id: Some(BoardId::parse(&format!("board-{group_uuid}")).unwrap()),
+        revision: 0,
+        state: GroupState::Active,
+        mode: GroupMode::ClaimBoard,
+        owner_agent_uuid: owner_agent_uuid.into(),
+        member_agent_uuids: members.iter().map(str::to_string).collect(),
+        joined_seq: BTreeMap::new(),
+        acceptance_gate: Some("cargo test".into()),
+        history_ref: None,
+    }
 }
 
 #[test]
@@ -409,6 +427,102 @@ fn decision_unknown_routing_forwards_to_parent_and_persists_routing_stage() {
     assert_eq!(wait.wait_owner, WaitOwner::Agent("parent".into()));
     assert_eq!(wait.wait_detail, "triage/q1");
     assert_eq!(wait.needs_you_id.as_deref(), Some("needs-you-2"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn forward_parent_reason_persists_across_reload_and_clears_on_decision_exit() {
+    let dir = scratch("decision-routing-forward-reason");
+    let mut store = CoreStore::empty();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_agent(agent("parent", AgentState::Active, None, None)).unwrap();
+    store.insert_agent(agent("child", AgentState::Active, Some("parent"), None)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    store.start_decision("n1", "triage", &Principal::Agent("child".into()), 1_000, 30_000).unwrap();
+    store.answer_decision("n1", OPTION_UNKNOWN, None, 2_000).unwrap();
+
+    store.answer_decision("n1", OPTION_FORWARD_PARENT, Some("  child needs parent review  "), 3_000).unwrap();
+    let record = &store.state().decision_routing["n1"];
+    assert_eq!(record.tree_id, "triage");
+    assert_eq!(record.reason.as_deref(), Some("child needs parent review"));
+    assert_eq!(record.group_uuid, None);
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_owner, WaitOwner::Agent("parent".into()));
+
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(
+        reloaded.state().decision_routing["n1"].reason.as_deref(),
+        Some("child needs parent review")
+    );
+    let receipt = reloaded.answer_decision("n1", "finish_here", None, 4_000).unwrap();
+    assert_eq!(receipt.leaf_action, Some(LeafAction::Continue));
+    assert!(!reloaded.state().decision_routing.contains_key("n1"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn post_group_routes_to_active_group_and_claims_once_by_node_revision_cas() {
+    let dir = scratch("decision-routing-post-group");
+    let mut store = CoreStore::empty();
+    store.insert_agent(agent("lead", AgentState::Active, None, None)).unwrap();
+    store.insert_agent(agent("child", AgentState::Active, Some("lead"), None)).unwrap();
+    store.insert_agent(agent("peer", AgentState::Ready, Some("lead"), None)).unwrap();
+    store.insert_agent(agent("outsider", AgentState::Ready, None, None)).unwrap();
+    store.insert_group(active_group("g1", "lead", &["child", "peer"])).unwrap();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    store.start_decision("n1", "triage", &Principal::Agent("child".into()), 1_000, 30_000).unwrap();
+
+    let routing = store.answer_decision("n1", OPTION_UNKNOWN, None, 2_000).unwrap();
+    assert_eq!(
+        routing.pending_hint.as_deref(),
+        Some(
+            "decision routing: triage/q1 (1/3) | Pick a path | options: forward_parent, post_group, needs_authority | expires_at=31000"
+        )
+    );
+    let posted = store.answer_decision("n1", OPTION_POST_GROUP, Some("  needs group input  "), 3_000).unwrap();
+    assert_eq!(
+        posted.chosen_path,
+        vec![OPTION_UNKNOWN.to_string(), OPTION_POST_GROUP.to_string()]
+    );
+    assert_eq!(posted.cursor.as_ref().unwrap().current_question_id, "q1");
+    assert!(posted.cursor.as_ref().unwrap().chosen_path.is_empty());
+    store.save(&dir).unwrap();
+    let mut store = CoreStore::load(&dir).unwrap();
+    let expected_revision = store.state().nodes["n1"].revision;
+    assert_eq!(expected_revision, 3);
+    let record = &store.state().decision_routing["n1"];
+    assert_eq!(record.group_uuid.as_deref(), Some("g1"));
+    assert_eq!(record.winner_agent_uuid, None);
+    assert_eq!(record.reason.as_deref(), Some("needs group input"));
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_owner, WaitOwner::Agent("lead".into()));
+
+    let before = store.state().nodes["n1"].clone();
+    let err = store.answer_decision("n1", "finish_here", None, 3_100).unwrap_err();
+    assert_eq!(err.kind, KIND_DECISION_CLAIM_CONFLICT);
+    assert_eq!(store.state().nodes["n1"], before);
+
+    let err = store.claim_group_decision("n1", "outsider", expected_revision).unwrap_err();
+    assert_eq!(err.kind, crate::orchestration::core_sm::KIND_INVALID_TRANSITION);
+    assert_eq!(store.state().nodes["n1"], before);
+
+    let claimed = store.claim_group_decision("n1", "peer", expected_revision).unwrap();
+    assert_eq!(claimed.group_uuid, "g1");
+    assert_eq!(claimed.winner_agent_uuid, "peer");
+    assert_eq!(claimed.node_revision, expected_revision + 1);
+    assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().wait_owner, WaitOwner::Agent("peer".into()));
+
+    let after_claim = store.state().nodes["n1"].clone();
+    let err = store.claim_group_decision("n1", "child", expected_revision).unwrap_err();
+    assert_eq!(err.kind, crate::orchestration::core_sm::KIND_REVISION_CONFLICT);
+    assert_eq!(store.state().nodes["n1"], after_claim);
+
+    store.save(&dir).unwrap();
+    let mut reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.state().decision_routing["n1"].winner_agent_uuid.as_deref(), Some("peer"));
+    let receipt = reloaded.answer_decision("n1", "finish_here", None, 4_000).unwrap();
+    assert_eq!(receipt.leaf_action, Some(LeafAction::Continue));
+    assert!(!reloaded.state().decision_routing.contains_key("n1"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
