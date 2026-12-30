@@ -2,7 +2,7 @@
 #+STATUS: active
 
 本文档是 torcho skill 内嵌的边界参考，界定 ~direct~、~torcho~、~tspec~、
-~hc~、~herdr-app~、~orca-cli~、~orchestration~ 各自的职责。编排流程的现行
+~hc~、~torcho-app~、~orca-cli~、~orchestration~ 各自的职责。编排流程的现行
 权威是 ~torcho --skill~ 所打印的监督手册加上 ~tspec~ 的任务图与证据记录；
 本文档只说明谁负责哪一层，不复制监督手册的流程章节，也不复述已由 harness
 代码、测试与 ~.torcho/tspec/specs/~ 规格保证的约束。
@@ -96,7 +96,7 @@
 拒绝仍绑定活跃运行的终端并提示改用监督命令，~--force~ 会执行但运行因退出
 事实不可观察而停放。
 
-窗口、标签页、分屏窗格、布局拓扑与 mod 属于 ~herdr-app --skill~；两个命令面
+窗口、标签页、分屏窗格、布局拓扑与 mod 属于 ~torcho-app --skill~；两个命令面
 都不复制窗口手册。Torcho 桌面宿主不承担仓库 worktree 生命周期规则，也不做
 多任务派发仲裁。
 
@@ -125,7 +125,7 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 | ~direct~ | 主控会话层 | 单工作区读写、本地小改、任务拆解与最终验收 | 不为多任务并行做冲突仲裁，不跳过 worktree 与租约门禁 |
 | ~torcho~ | 监督运行与工作区层 | 运行准入与记录、worktree 生命周期、写租约、验收命令、人工裁定、交接、恢复与收割、skill 安装自查 | 不存 tspec 规格正文，不写任务状态，不提供波次命令，不自动解冲突 |
 | ~tspec~ | 规格与任务真源层 | 规格与变更文档、~tasks.org~ 任务树、依赖、状态与证据 CLI | 不拥有 worktree 生命周期、租约与 worker 进程启动 |
-| ~hc~ / ~torcho~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Torcho 窗口与布局由 ~herdr-app~ 负责 | 不替代 ~torcho workspace~ 管理 worktree，不替代 ~torcho dispatch~ 做任务图准入 |
+| ~hc~ / ~torcho~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Torcho 窗口与布局由 ~torcho-app~ 负责 | 不替代 ~torcho workspace~ 管理 worktree，不替代 ~torcho dispatch~ 做任务图准入 |
 | ~orca-cli~ | Orca 宿主资源层 | Orca 终端、文件夹上下文、worktree 评论、内置浏览器、远端环境通道 | 不绕过 ~torcho workspace~ 与租约混用裸 ~git worktree~ 或另一套元数据 |
 | ~orchestration~ | Orca 原生监督层 | Orca 多 worker 监督循环、~ask~ / ~reply~ 门与跨 agent 召唤 | 不直接消费 ~tasks.org~ 取代 ~torcho~，不写 tspec 证据 |
 
@@ -217,6 +217,6 @@ profile 只作为增量补充，不能替换基线契约或删除禁止事项；
 ~torcho-core/crates/herdr-core/src/skill/boundaries.org~，随
 ~torcho config skill install~ 原样物化到安装目录的 ~references/~ 下。宿主与用户级
 Skill 对齐边界时单向引用本文件路径或指向对应命令（终端面指向 ~hc --skill~，
-监督面指向 ~torcho --skill~，窗口面指向 ~herdr-app --skill~），不在各自正文
+监督面指向 ~torcho --skill~，窗口面指向 ~torcho-app --skill~），不在各自正文
 重复维护工作区生命周期、租约规则或派发仲裁指引。发现差异时以本文件与
 ~torcho --skill~ 监督手册为准，不反向用外部 Skill 文案解释 ~torcho~ 行为。

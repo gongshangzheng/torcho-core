@@ -78,9 +78,9 @@
 
 本阶段仅新增与更新 ~.torcho/tspec/changes/torcho-app-fork/~ 下的规划文档（~.openspec.yaml~、~proposal.org~、~design.org~、~specs/~、~tasks.org~），不修改任何业务代码、脚本、打包资源或 OpenRPC 快照，不执行 Cargo 构建，不触碰 ~master~。后续阶段将在独立 ~torcho-app~ 仓库实施品牌与侧边栏内置化，并在 ~torcho-core~ 删除侧边栏注入层；这是主人“不保留历史兼容、保持轻量”决定的直接结果，~torcho-core~ 不再提供任何 ~herdr-app~ 侧边栏部署能力。
 
-* 推荐默认值（待发布阶段确认）
+* 已确认发布默认值（2026-12-30）
 
-以下决定不属于主人已拍板范围，本 Change 给出明确推荐默认值并按此编写 design 与 specs；发布阶段若主人另行裁定，只修改对应 spec 与叶任务，不改变已批准决定：
+以下默认决定已于 2026-12-30 确认（~torcho-app~ 已作为 ~0.1.21~ 部署在 Mac 与 ~alien~，旧 ~herdr-app~ 已移除）；后续若需变更签名身份，只需修改发布脚本与文档，不改变已批准决定：
 
 - 签名与公证：默认沿用本仓 ~distribution/macos-signing.md~ 的既有两条路线——本机开发使用本地自签身份 ~Torcho Local Dev~，公开发布使用临时签名但不公证，包标识符取 ~dev.torcho.app~；若后续申请 Apple Developer 身份并公证，只需在发布阶段替换签名脚本与说明，不改 MVP 行为。
 - 侧边栏内置程度：默认保留模组加载、克隆与 ~mod.open~ / ~layout.clone~ 语义，内置的 ~sheet-side-roles~ 作为可被用户覆盖的出厂模组快照，并在首次启动时写入配置根而非硬编码进可执行文件。
