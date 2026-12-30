@@ -25,6 +25,7 @@ mod role;
 mod run;
 mod server;
 mod skill;
+mod streams;
 mod swarm;
 mod update;
 use file::*;
@@ -84,6 +85,26 @@ enum Cmd {
     Put(PutParams),
     /// Run one program without a terminal, here or on a machine: exactly what it wrote, and its exit code.
     Exec(ExecParams),
+    /// Stream binary stdin, stdout and stderr through Herdr Network.
+    Stream {
+        /// Herdr Network machine to run on.
+        #[arg(long, value_name = "MACHINE")]
+        on: String,
+        /// Directory on that machine (defaults to its home).
+        #[arg(long)]
+        cwd: Option<String>,
+        /// Program and arguments, or one quoted shell line.
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        argv: Vec<String>,
+    },
+    /// Forward a local loopback port to a Herdr Network machine.
+    Forward {
+        /// Herdr Network machine serving the remote port.
+        machine: String,
+        /// One port for both ends, or separate local and remote ports.
+        #[arg(value_name="PORT|LOCAL:REMOTE",value_parser=streams::ports)]
+        ports: (u16, u16),
+    },
     /// Read, write or edit a file here or on a machine: an agent's hands there.
     File {
         #[command(subcommand)]
@@ -522,6 +543,8 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             let human = r["path"].as_str().unwrap_or_default().to_string();
             Out { json: r, human }
         }
+        Cmd::Stream { on, cwd, argv } => streams::run(streams::command(paths, on, cwd, argv)),
+        Cmd::Forward { machine, ports } => streams::run(streams::forward(paths, machine, ports)),
         Cmd::Exec(mut p) => {
             if p.on.is_none() {
                 p.cwd = from_here(p.cwd);
@@ -808,6 +831,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("read", "terminal.read"),
     ("put", "terminal.put"),
     ("exec", "machine.exec"),
+    ("stream", "stream.open"),
+    ("forward", "stream.check"),
+    ("forward", "stream.open"),
     ("file read", "file.read"),
     ("file write", "file.write"),
     ("file edit", "file.edit"),

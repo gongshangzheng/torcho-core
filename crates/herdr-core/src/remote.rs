@@ -72,6 +72,7 @@ pub struct Line {
     /// The events subscription that keeps this machine's mirror: its call id,
     /// then its channel, and a line of events not yet whole.
     mirror: Mutex<(u64, Option<u32>, Vec<u8>)>,
+    network_peer: Option<crate::network::Peer>,
     closed: AtomicBool,
     /// Puts in pieces take turns on it.
     bulk: put::Lane,
@@ -80,8 +81,9 @@ pub struct Line {
 }
 
 impl Line {
-    fn new(frames: mpsc::UnboundedSender<Vec<u8>>) -> Arc<Line> {
+    fn new(frames: mpsc::UnboundedSender<Vec<u8>>, network_peer: Option<crate::network::Peer>) -> Arc<Line> {
         Arc::new(Line {
+            network_peer,
             frames,
             closed: AtomicBool::new(false),
             pending: Mutex::default(),
@@ -94,6 +96,9 @@ impl Line {
     }
 
     fn close(&self) {
+        if let Some(peer) = &self.network_peer {
+            peer.finish();
+        }
         let mut pending = lock(&self.pending);
         self.closed.store(true, Ordering::Relaxed);
         pending.clear();
@@ -230,6 +235,8 @@ pub enum LineState {
 pub struct MachineView {
     #[serde(flatten)]
     pub machine: Machine,
+    /// Stable selector for `on` and terminal addresses: `net:<member key>` or `core:<core id>`.
+    pub route_id: String,
     /// This machine is a member of your network.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub network: bool,
@@ -268,9 +275,11 @@ pub fn view(st: &State, m: &Machine) -> MachineView {
         Some(LineState::NeedsUpdate { since_ms }) => ("needs_update", Some(*since_ms), None),
         Some(LineState::Unreachable { since_ms, why }) => ("unreachable", Some(*since_ms), Some(why.clone())),
     };
+    let network = m.is_network();
     MachineView {
         machine: m.clone(),
-        network: m.is_network(),
+        route_id: if network { m.target.clone() } else { format!("{}{}", crate::addr::CORE_PREFIX, m.id) },
+        network,
         state: state.into(),
         since_ms,
         why,
@@ -320,9 +329,15 @@ pub fn start_all(core: &Arc<Core>) {
 /// Dials the machine, holds the line, and dials again after a drop (backing
 /// off to 30 s, or more slowly when a login is needed) until it is removed.
 pub fn keep_up(core: &Arc<Core>, id: String) {
-    let mut st = core.lock();
-    st.lines.insert(id.clone(), LineState::Connecting);
-    let task = tokio::spawn(supervise(core.clone(), id.clone()));
+    keep_up_locked(core, &mut core.lock(), id);
+}
+
+pub(crate) fn keep_up_locked(core: &Arc<Core>, st: &mut State, id: String) {
+    let Some(machine) = st.machines.iter().find(|m| m.id == id).cloned() else { return };
+    if let Some(LineState::Connected(old)) = st.lines.insert(id.clone(), LineState::Connecting) {
+        old.close();
+    }
+    let task = tokio::spawn(supervise(core.clone(), machine));
     if let Some(old) = st.line_tasks.insert(id, task.abort_handle()) {
         old.abort();
     }
@@ -348,26 +363,16 @@ pub fn forget(core: &Core, st: &mut State, id: &str) {
     }
 }
 
-async fn supervise(core: Arc<Core>, mut id: String) {
+async fn supervise(core: Arc<Core>, machine: Machine) {
     let mut backoff = Duration::from_millis(250);
     let mut login_backoff = Duration::ZERO;
     let mut attempt = 0u32;
-    let mut net_target: Option<String> = None;
     loop {
-        let Some(mut m) = core
-            .lock()
-            .machines
-            .iter()
-            .find(|m| m.id == id || net_target.as_deref().is_some_and(|t| m.target == t))
-            .cloned()
-        else {
-            return;
-        };
-        id.clone_from(&m.id);
-        if m.is_network() {
-            net_target = Some(m.target.clone());
-        }
+        let Some(mut m) = current(&core.lock(), &machine).cloned() else { return };
+        let mut id = m.id.clone();
         let down = |st: &mut State, why: String| {
+            let Some(saved) = current(st, &machine) else { return };
+            let id = saved.id.clone();
             let since_ms = match st.lines.get(&id) {
                 Some(
                     LineState::Unreachable { since_ms, .. }
@@ -388,6 +393,10 @@ async fn supervise(core: Arc<Core>, mut id: String) {
                 _ => LineState::Unreachable { since_ms, why },
             };
             st.lines.insert(id.clone(), state);
+            st.mirror_bytes.remove(&id);
+            for (address, record) in st.mirrors.remove(&id).unwrap_or_default() {
+                core.deliver(st, "removed", &address, json!({}), &record, Some(&record));
+            }
             if !unchanged {
                 core.reconcile_runs(st, Some(&id));
                 core.changed.notify_waiters();
@@ -504,7 +513,7 @@ async fn refresh_status(core: &Arc<Core>, m: &Machine, line: &Arc<Line>, interva
 /// Serves one open line until it closes.
 async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
     let (frames, mut out) = mpsc::unbounded_channel::<Vec<u8>>();
-    let line = Line::new(frames);
+    let line = Line::new(frames, d.network.clone());
     {
         let mut st = core.lock();
         st.lines.insert(m.id.clone(), LineState::Connected(line.clone()));
@@ -691,9 +700,6 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
     if let Some(mut child) = d.child {
         let _ = child.start_kill();
     }
-    if let Some(peer) = &d.network {
-        peer.finish();
-    }
 }
 
 /// CAN first: the line may have dropped mid-sequence, which would swallow this.
@@ -780,7 +786,7 @@ fn mirror_replace(core: &Core, m: &Machine, terminals: Vec<Value>) {
 }
 
 pub fn rename_mirror(core: &Core, st: &mut State, id: &str, old: &str, new: &str) {
-    let Some(records) = st.mirrors.remove(id) else { return };
+    let records = st.mirrors.remove(id).unwrap_or_default();
     let mut renamed = std::collections::BTreeMap::new();
     let mut total_bytes = 0usize;
     for record in records.values() {
@@ -798,6 +804,7 @@ pub fn rename_mirror(core: &Core, st: &mut State, id: &str, old: &str, new: &str
     for (address, record) in records {
         core.deliver(st, "removed", &address, json!({}), &record, Some(&record));
     }
+    st.events.rename_machine(old, new);
     for (address, record) in renamed {
         core.deliver(st, "created", &address, record.clone(), &record, None);
     }
@@ -1008,4 +1015,25 @@ async fn from_machine(
     {
         line.message(&crate::rpc::response(id.clone(), result));
     }
+}
+
+pub(crate) async fn stream_peer(core: &Core, on: &str) -> Result<crate::network::Peer, RpcError> {
+    let m = match route::named(core, &core.lock(), on) {
+        Ok(Some(To::Machine(m))) if m.is_network() => m,
+        _ => return Err(RpcError::new("denied", "streams require a Herdr Network machine", "hc machine ls")),
+    };
+    let line = route::line(core, &m).await?;
+    let peer = line
+        .network_peer
+        .as_ref()
+        .filter(|p| Some(p.remote_id()) == crate::network::peer_key(&m.target) && p.trusted())
+        .ok_or_else(|| RpcError::new("denied", "network access lost", ""))?;
+    if peer.session.is_none() {
+        return Err(RpcError::new(
+            "needs_update",
+            format!("update the remote Core on {on} for network streams"),
+            "hc update",
+        ));
+    }
+    Ok(peer.clone())
 }

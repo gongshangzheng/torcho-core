@@ -108,7 +108,7 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) -> bool {
         return false;
     }
     let (frames, mut out) = mpsc::unbounded_channel::<Vec<u8>>();
-    let line = Line::new(frames);
+    let line = Line::new(frames, None);
     let c = conn.clone();
     tokio::spawn(async move {
         while let Some(frame) = out.recv().await {
@@ -173,7 +173,12 @@ pub(crate) fn wire_parent(st: &State, record: &mut Value) {
 
 pub fn from_peer(core: &Core, conn: Option<&Arc<Conn>>, mut params: Value) -> Value {
     let Some(conn) = conn else { return params };
-    let Some(id) = conn.peer_id.get() else { return params };
+    let Some(id) = conn.peer_id.get() else {
+        if conn.network {
+            params["caller"] = Value::Null;
+        }
+        return params;
+    };
     let st = core.lock();
     let active = st.peer_lines.get(id).filter(|(current, _)| Arc::ptr_eq(current, conn));
     // Only the current connection can claim callers belonging to this core.
@@ -330,13 +335,30 @@ pub enum To {
     Peer { id: String, name: String },
 }
 
+/// Resolve only outbound machines. Typed selectors never fall back to names.
+pub(crate) fn outbound<'a>(st: &'a State, selector: &str, bare_ids: bool) -> Option<&'a Machine> {
+    if selector.starts_with(crate::network::TARGET) {
+        st.machines.iter().find(|m| m.target == selector && m.is_network())
+    } else if let Some(id) = selector.strip_prefix(crate::addr::CORE_PREFIX) {
+        if id.is_empty() || id.starts_with(crate::network::TARGET) {
+            return None;
+        }
+        st.machines.iter().find(|m| m.id == id)
+    } else {
+        st.machines.iter().find(|m| m.name == selector || (bare_ids && m.id == selector))
+    }
+}
+
 /// What an address prefix names: this core (`None`), a machine, or a peer.
-fn named(core: &Core, st: &State, prefix: &str) -> Result<Option<To>, RpcError> {
-    if prefix == core.info.id || prefix == core.info.name {
+pub(super) fn named(core: &Core, st: &State, prefix: &str) -> Result<Option<To>, RpcError> {
+    if crate::addr::is_local(prefix, &core.info.id, &core.info.name) {
         return Ok(None);
     }
-    if let Some(m) = st.machines.iter().find(|m| m.name == prefix || m.id == prefix) {
+    if let Some(m) = outbound(st, prefix, true) {
         return Ok(Some(To::Machine(m.clone())));
+    }
+    if prefix.starts_with(crate::network::TARGET) || prefix.starts_with(crate::addr::CORE_PREFIX) {
+        return Err(crate::machines::unknown(&st.machines, prefix));
     }
     match st.peers.iter().find(|(id, p)| *id == prefix || p.name == prefix) {
         Some((id, p)) => Ok(Some(To::Peer { id: id.clone(), name: p.name.clone() })),
@@ -392,28 +414,46 @@ pub fn route(core: &Core, method: &str, params: &Value) -> Result<Option<(To, Va
     Ok(Some((to, params)))
 }
 
+// A network handshake replaces the provisional id with the peer's core id.
+// Follow the same member, even if an SSH machine later claims that core id.
+pub(crate) fn current<'a>(st: &'a State, m: &Machine) -> Option<&'a Machine> {
+    if m.is_network() {
+        outbound(st, &m.target, false)
+    } else {
+        st.machines.iter().find(|saved| saved.id == m.id && !saved.is_network())
+    }
+}
+
 /// Returns once the machine's line is past dialing (or `machine_timeout` passed).
-pub async fn dialed(core: &Core, id: &str) {
+pub async fn dialed(core: &Core, m: &Machine) {
     let wait = crate::config::load(&core.paths.config).unwrap_or_default().machine_timeout();
     let deadline = tokio::time::Instant::now() + wait;
     loop {
         let changed = core.changed.notified();
         tokio::pin!(changed);
         changed.as_mut().enable();
-        if !matches!(core.lock().lines.get(id), Some(LineState::Connecting)) || tokio::time::Instant::now() >= deadline
         {
-            return;
+            let st = core.lock();
+            let state = current(&st, m).and_then(|saved| st.lines.get(&saved.id));
+            if !matches!(state, Some(LineState::Connecting)) || tokio::time::Instant::now() >= deadline {
+                return;
+            }
         }
         let _ = tokio::time::timeout_at(deadline, changed).await;
     }
 }
 
-/// The open line to `m` (waiting while it is first dialed), or why there is none.
 pub(super) async fn line(core: &Core, m: &Machine) -> Result<Arc<Line>, RpcError> {
-    dialed(core, &m.id).await;
+    connected(core, m).await.map(|(_, line)| line)
+}
+
+/// Take the current identity and its line together, since both can change during the first dial.
+pub(super) async fn connected(core: &Core, m: &Machine) -> Result<(Machine, Arc<Line>), RpcError> {
+    dialed(core, m).await;
     let st = core.lock();
+    let m = current(&st, m).ok_or_else(|| crate::machines::unknown(&st.machines, &m.name))?;
     match st.lines.get(&m.id) {
-        Some(LineState::Connected(line)) => Ok(line.clone()),
+        Some(LineState::Connected(line)) => Ok((m.clone(), line.clone())),
         Some(LineState::NeedsLogin { .. }) => Err(RpcError::new(
             "unavailable",
             format!("{} needs a login typed by a person", m.name),
@@ -484,13 +524,13 @@ async fn forward_waiting(core: &Core, m: &Machine, method: &str, mut params: Val
     let caller = params["caller"].clone();
     let mut target = params["terminal"].as_str().map(String::from);
     loop {
-        if tokio::time::Instant::now() >= deadline || !core.lock().machines.iter().any(|x| x.id == m.id) {
+        if tokio::time::Instant::now() >= deadline || current(&core.lock(), m).is_none() {
             return Err(first);
         }
         tokio::select! {
             biased;
             () = crate::server::request_cancelled() => return Err(crate::server::cancelled()),
-            () = dialed(core, &m.id) => {}
+            () = dialed(core, m) => {}
         }
         if line(core, m).await.is_err() {
             tokio::time::sleep(Duration::from_millis(200)).await;

@@ -5,6 +5,7 @@ mod cloud;
 #[path = "../common/mod.rs"]
 mod common;
 mod self_hosted;
+mod streams;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -258,6 +259,9 @@ fn hosted_login_invite_join_remote_run_access_narrowing_and_p2p_revoke_while_mir
     let blocked = b.json(&["machine", "block", "admin"]);
     assert_eq!(blocked["blocked"], true);
     assert_eq!(machine_state(&b, "admin").as_deref(), Some("blocked"));
+    let admin = &b.json(&["machine", "ls"])["machines"][0];
+    assert_eq!(admin["route_id"], admin["target"]);
+    b.err(&["--json", "exec", "--on", admin["route_id"].as_str().unwrap(), "true"]);
     let _ = b.err(&["--json", "exec", "--on", "admin", "--", "echo", "nope"]);
     wait_until("admin sees worker reject after block", || {
         !a.hc(&["--json", "exec", "--on", "worker", "--", "echo", "nope"]).status.success()
@@ -275,6 +279,8 @@ fn hosted_login_invite_join_remote_run_access_narrowing_and_p2p_revoke_while_mir
     let machines = a.json(&["machine", "ls"]);
     let worker = machines["machines"].as_array().unwrap().iter().find(|m| m["name"] == "worker").unwrap();
     assert_eq!(worker["temporary"], true, "{worker}");
+    assert_eq!(worker["state"], "inbound_only");
+    assert_eq!(worker["route_id"], worker["target"]);
     let from_worker = b.json(&["machine", "ls"]);
     let admin = from_worker["machines"].as_array().unwrap().iter().find(|m| m["name"] == "admin").unwrap();
     assert_eq!(admin["temporary"], false, "{admin}");
@@ -512,16 +518,52 @@ fn hosted_ticket_refresh_and_revoked_403() {
     assert!(refreshed_exp > initial_exp + 1800, "ticket_exp should advance: {initial_exp} -> {refreshed_exp}");
     assert_eq!(cloud.ticket_name(login["own_key"].as_str().unwrap()).as_deref(), Some("admin"));
 
-    // Flip mock cloud `/ticket` & `/chain` to 403 "caller is not a live network member"
-    // and reload -> core transitions cleanly to `removed` without crashing.
+    let b = Session::new();
+    let inv = a.json(&["invite", "--no-admin"]);
+    join_via_stdin(&b, inv["token"].as_str().unwrap(), "worker");
+    wait_connected(&b, "admin");
+
     cloud.set_force_403_not_live(true, 1);
-    let mut conn = a.connect();
-    let _ = conn.call(1, "network.reload", json!({}));
-    wait_until("device reports removed on 403 NotLiveMember", || {
-        a.json(&["network", "status"])["sync_state"] == "removed"
+    b.connect().call(1, "network.reload", json!({}));
+    wait_until("cloud refusal parks relays", || {
+        let st = b.json(&["network", "status"]);
+        st["relay_state"] == "cut" && st["sync_state"] == "offline"
     });
-    assert!(cloud.ticket_refresh_calls() >= 2, "reload should have hit /ticket and received 403");
-    assert!(a.json(&["server", "status"])["pid"].as_u64().is_some());
+    wait_connected(&b, "admin");
+    assert_eq!(exec_stdout(&b, "admin", &["echo", "direct"]).trim(), "direct");
+
+    a.json(&["machine", "rm", "worker"]);
+    let rev = a.json(&["network", "status"])["rev"].as_u64().unwrap();
+    wait_until("signed revocation removes worker", || {
+        let st = b.json(&["network", "status"]);
+        st["sync_state"] == "removed" && st["rev"] == rev
+    });
+}
+
+#[test]
+fn offline_worker_learns_signed_revocation_from_cloud() {
+    let rt = TestRuntime::new();
+    let signer = SecretKey::generate();
+    let relay = HostedRelay::start(&rt.handle(), signer.public());
+    let cloud = MockCloud::start(&rt.handle(), relay.url.clone(), signer);
+    let admin = Session::new();
+    let worker = Session::new();
+    admin.json(&["login", "--cloud", &cloud.url, "--name", "admin"]);
+    wait_until("admin connected", || admin.json(&["network", "status"])["sync_state"] == "connected");
+    let invite = admin.json(&["invite", "--no-admin"]);
+    join_via_stdin(&worker, invite["token"].as_str().unwrap(), "worker");
+    wait_connected(&worker, "admin");
+    worker.json(&["server", "stop"]);
+
+    admin.json(&["machine", "rm", "worker"]);
+    let rev = admin.json(&["network", "status"])["rev"].as_u64().unwrap();
+    // With the only peer offline, the signed entry must come from the mirror.
+    admin.json(&["server", "stop"]);
+    worker.json(&["server", "status"]);
+    wait_until("offline worker fetches signed revocation", || {
+        let status = worker.json(&["network", "status"]);
+        status["sync_state"] == "removed" && status["rev"] == rev
+    });
 }
 
 #[test]

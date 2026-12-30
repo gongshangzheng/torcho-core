@@ -36,6 +36,7 @@ pub mod server;
 pub mod skill;
 pub mod status;
 pub mod stitch;
+mod stream;
 pub mod sweep;
 pub mod templates;
 pub mod terminals;

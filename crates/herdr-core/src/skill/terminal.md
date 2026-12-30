@@ -28,8 +28,10 @@ of them and take over. Exact flags: `hc <command> --help`.
   message to you, a program exiting, or a line you're waiting for. Never use
   sleep or polling loops.
 - **Machines.** Another computer you reach over SSH (`hc machine add`).
-  The same commands work there with `--on <machine>`. If an SSH entry and a
-  herd device share a name, use `hc machine rm --ssh <name>` to remove the SSH entry.
+  The same commands work there with `--on <machine>`. To follow a machine across
+  renames, use its `route_id` from `hc machine ls --json` with `--on` or as the
+  prefix in `<route_id>/t7`. If an SSH entry and a herd device share a name,
+  use `hc machine rm --ssh <name>` to remove the SSH entry.
 
 ## Delegate work and collect it
 
@@ -110,6 +112,16 @@ hc ls --on vps                          # terminal addresses like vps/t7 (check 
 hc exec --on vps git status             # short command, exact output
 hc file edit --on vps /srv/app/x.rs --old 'a' --new 'b'
 ```
+
+### Herdr Network streams
+
+On a Herdr Network machine, `hc stream --on box -- cat` pipes binary stdin
+and stdout, with stderr separate and the remote exit code. Use `--cwd`
+before the command to change its working directory. Ctrl-C ends the process tree.
+`hc forward box 8080:80` listens on 127.0.0.1:8080 and connects each client
+to port 80 on box's loopback (IPv4 first, then IPv6). A single port uses
+the same number on both ends. It runs until Ctrl-C or the network line ends.
+Both commands require updated Cores on both ends and do not use SSH.
 
 ## Clean up and stay safe
 

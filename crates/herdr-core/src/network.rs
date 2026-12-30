@@ -3,6 +3,7 @@
 
 pub mod chain;
 pub(crate) mod client;
+mod dispatch;
 mod invites;
 mod join;
 mod links;
@@ -517,7 +518,6 @@ impl Network {
             crate::remote::forget(core, &mut st, &id);
         }
 
-        let mut added = Vec::new();
         let outgoing: Vec<(EndpointId, bool)> = view
             .state
             .members
@@ -572,7 +572,7 @@ impl Network {
                     keeps_running_after_logout: None,
                     logout_linger_user: None,
                 });
-                added.push(expected_id);
+                crate::remote::keep_up_locked(core, &mut st, expected_id);
             }
         }
 
@@ -586,9 +586,6 @@ impl Network {
         crate::remote::forget_network_peers(core, &mut st, &inbound);
         drop(st);
         drop(view);
-        for id in added {
-            crate::remote::keep_up(core, id);
-        }
         core.changed.notify_waiters();
         self.link_changed.notify_waiters();
     }
@@ -695,7 +692,7 @@ impl Network {
                 ));
             }
         };
-        let peer = self.keep(conn, true).map_err(|e| unavailable(e.to_string()))?;
+        let mut peer = self.keep(conn, true).map_err(|e| unavailable(e.to_string()))?;
         let peer_err = |e: &dyn std::fmt::Display| {
             links::close_reason_text(&peer.conn)
                 .map_or_else(|| unavailable(e.to_string()), |r| RpcError::new("unreachable", r, "hc machine ls"))
@@ -724,17 +721,21 @@ impl Network {
             let peer_info: crate::api::CoreInfo = serde_json::from_value(reply["result"]["core"].clone())
                 .map_err(|_| unavailable("network peer hello missing core identity".into()))?;
             self.bind_peer_core(core, key, &peer_info).map_err(unavailable)?;
+
             Ok((tx, output, reply["result"].clone()))
         };
         match tokio::time::timeout(Duration::from_secs(5), result).await {
-            Ok(Ok((tx, output, hello))) => Ok(Dialed {
-                child: None,
-                stdin: Box::new(tx),
-                stdout: output,
-                stderr: None,
-                hello,
-                network: Some(peer),
-            }),
+            Ok(Ok((tx, output, hello))) => {
+                peer.session = stream_session(&hello);
+                Ok(Dialed {
+                    child: None,
+                    stdin: Box::new(tx),
+                    stdout: output,
+                    stderr: None,
+                    hello,
+                    network: Some(peer),
+                })
+            }
             failure => {
                 peer.finish();
                 match failure {
@@ -783,6 +784,16 @@ pub(super) fn mirror_client_for(mode: &store::NetworkMode) -> io::Result<client:
             client::HttpClient::relay(mirror_url, pin).map_err(io::Error::from)
         }
     }
+}
+
+fn stream_session(hello: &Value) -> Option<String> {
+    if !crate::stream::supports(hello) {
+        return None;
+    }
+    hello["stream_session"]
+        .as_str()
+        .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -852,5 +863,33 @@ mod tests {
             ca_sha256: None,
         };
         assert_eq!(relay_endpoints_for(&self_hosted, &state), state.relays);
+    }
+
+    #[test]
+    fn stream_session_requires_feature_and_valid_session() {
+        let valid = "a".repeat(32);
+        assert_eq!(
+            stream_session(&serde_json::json!({
+                "features": ["network_stream_v1"],
+                "stream_session": valid,
+            })),
+            Some(valid.clone())
+        );
+        assert_eq!(stream_session(&serde_json::json!({"stream_session": valid})), None);
+        assert_eq!(stream_session(&serde_json::json!({"features": ["network_stream_v1"]})), None);
+        assert_eq!(
+            stream_session(&serde_json::json!({
+                "features": ["network_stream_v1"],
+                "stream_session": "too-short",
+            })),
+            None
+        );
+        assert_eq!(
+            stream_session(&serde_json::json!({
+                "features": ["network_stream_v1"],
+                "stream_session": "g".repeat(32),
+            })),
+            None
+        );
     }
 }

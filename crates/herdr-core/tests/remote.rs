@@ -981,3 +981,44 @@ fn a_machine_that_drops_off_is_shown_not_waited_on_and_comes_back() {
     wait_until("rohan back", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
     assert_eq!(addresses(&s.json(&["ls"])), ["rohan/t1"]);
 }
+
+#[test]
+fn a_mirrored_working_terminal_is_dropped_when_the_machine_goes_unreachable_and_returns() {
+    let (rohan, s) = with_rohan();
+    let mut all = s.connect();
+    all.call(1, "events.subscribe", json!({}));
+    let t = run(&s, &["--on", "rohan", "sh", "-c", &script(&s, "r state=working; sleep 100")]);
+    let working = next_params(&mut all, |e| {
+        e["type"] == "status" && e["terminal"] == t.as_str() && e["data"]["status"]["state"] == "working"
+    });
+    assert_eq!(working["data"]["status"]["state"], "working", "{working}");
+    let mirrored = |snap: &Value| {
+        snap["result"]["terminals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["address"] == t.as_str())
+            .and_then(|r| r["status"]["state"].as_str())
+            .map(str::to_owned)
+    };
+    let mut before = s.connect();
+    let snap = before.call(1, "events.subscribe", json!({}));
+    assert_eq!(mirrored(&snap).as_deref(), Some("working"), "the mirror holds the working word: {snap}");
+
+    std::fs::write(s.root.join("down"), "").unwrap();
+    rohan.hc(&["server", "restart"]);
+    wait_until("rohan unreachable", || s.json(&["machine", "ls"])["machines"][0]["state"] == "unreachable");
+    let removed = next_params(&mut all, |e| e["type"] == "removed" && e["terminal"] == t.as_str());
+    assert_eq!(removed["data"], json!({}), "the drop removes the mirrored terminal: {removed}");
+    let mut fresh = s.connect();
+    let snap = fresh.call(1, "events.subscribe", json!({}));
+    assert_eq!(mirrored(&snap), None, "the unreachable mirror is gone: {snap}");
+
+    std::fs::remove_file(s.root.join("down")).unwrap();
+    wait_until("rohan back", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
+    let created = next_params(&mut all, |e| e["type"] == "created" && e["terminal"] == t.as_str());
+    assert_eq!(created["data"]["status"]["state"], "working", "the live terminal comes back: {created}");
+    let mut back = s.connect();
+    let snap = back.call(1, "events.subscribe", json!({}));
+    assert_eq!(mirrored(&snap).as_deref(), Some("working"), "the mirror is resynced: {snap}");
+}
