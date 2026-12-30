@@ -4,11 +4,16 @@ mod common;
 
 use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin};
 use common::{Conn, Session};
+use herdr_core::orchestration::authority::{
+    ACTION_CODE_WRITE, AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+};
 use herdr_core::orchestration::core_sm::{AgentState, AgentWindowMode, NodeRow, NodeState};
 use herdr_core::orchestration::core_store::{CORE_STATE_FILE, CoreStore};
+use herdr_core::orchestration::persistence::AuthorityPersistence;
 use herdr_core::orchestration::sandbox::EnforcementState;
+use herdr_core::orchestration::types::AuthorityFile;
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 fn long_conn(s: &Session) -> Conn {
@@ -114,7 +119,77 @@ fn seed_core_state(s: &Session) {
             decision_cursor: None,
         })
         .unwrap();
+    store
+        .insert_node(NodeRow {
+            node_uuid: "node-dep".into(),
+            handle: "node-dep".into(),
+            node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+            title: "completed dependency".into(),
+            summary: "completed dependency".into(),
+            revision: 0,
+            state: NodeState::Completed,
+            attempt: 1,
+            queue_reservation: None,
+            wait: None,
+            park_cause: None,
+            code_writers: ["peer-1", "child-1"].into_iter().map(str::to_string).collect(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        })
+        .unwrap();
+    store
+        .insert_node(NodeRow {
+            node_uuid: "node-unrelated".into(),
+            handle: "node-unrelated".into(),
+            node_kind: herdr_core::orchestration::core_sm::NodeKind::Task,
+            title: "unrelated ready node".into(),
+            summary: "unrelated ready node".into(),
+            revision: 0,
+            state: NodeState::Ready,
+            attempt: 0,
+            queue_reservation: None,
+            wait: None,
+            park_cause: None,
+            code_writers: BTreeSet::new(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        })
+        .unwrap();
+    store
+        .append_typed_edge(
+            herdr_core::orchestration::core_sm::RuntimeEdgeKind::DependsOn,
+            "node-ready",
+            "node-dep",
+            "test:depends",
+        )
+        .unwrap();
     store.save(&dir).unwrap();
+    let persistence = AuthorityPersistence::new(&dir).expect("authority writer");
+    persistence.save_deferred(AuthorityFile {
+        grants: BTreeMap::from([(
+            "grant-peer".into(),
+            PermissionGrant {
+                grant_id: "grant-peer".into(),
+                parent_grant_id: None,
+                issuer: Principal::Human("owner".into()),
+                grantee: Principal::Agent("peer-1".into()),
+                domain: AuthorityDomain::ProjectAuthority,
+                rules: vec![PermissionRule::new(ACTION_CODE_WRITE, "crates/**", PermissionTier::Allow)],
+                expires_at_ms: Some(u64::MAX / 2),
+                budget_limit: None,
+                revocation_epoch: 0,
+                one_time: false,
+                consumed: false,
+                status: GrantStatus::Active,
+                bound_params_digest: None,
+                preset: None,
+                source: None,
+                content_digest: None,
+            },
+        )]),
+        ..AuthorityFile::default()
+    });
+    persistence.flush_blocking().expect("flush authority");
 }
 
 fn torcho_json(s: &Session, args: &[&str]) -> serde_json::Value {
@@ -166,23 +241,41 @@ fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_cla
     );
     assert_eq!(created["result"]["group"]["group_uuid"], "g-1", "{created}");
 
-    let no_affinity = conn.call(
+    let spoofed_unrelated = conn.call(
         6,
+        "group.claim",
+        json!({
+            "group_uuid": "g-1",
+            "node_uuid": "node-unrelated",
+            "expected_node_revision": 0,
+            "claimant_agent_uuid": "peer-1",
+            "expected_agent_revision": 0,
+            "admission_id": "adm-no-aff",
+            "has_dependency_link": true,
+            "shared_module_or_file_affinity": true,
+            "permission_matches": true,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(spoofed_unrelated["error"]["data"]["kind"], "affinity_mismatch", "{spoofed_unrelated}");
+
+    let spoofed_permission = conn.call(
+        61,
         "group.claim",
         json!({
             "group_uuid": "g-1",
             "node_uuid": "node-ready",
             "expected_node_revision": 0,
-            "claimant_agent_uuid": "peer-1",
+            "claimant_agent_uuid": "child-1",
             "expected_agent_revision": 0,
-            "admission_id": "adm-no-aff",
-            "has_dependency_link": false,
-            "shared_module_or_file_affinity": false,
+            "admission_id": "adm-no-permission",
+            "has_dependency_link": true,
+            "shared_module_or_file_affinity": true,
             "permission_matches": true,
             "coordinator_token": COORDINATOR,
         }),
     );
-    assert_eq!(no_affinity["error"]["data"]["kind"], "affinity_mismatch", "{no_affinity}");
+    assert_eq!(spoofed_permission["error"]["data"]["kind"], "affinity_mismatch", "{spoofed_permission}");
 
     let claimed_leaf = conn.call(
         7,
@@ -194,8 +287,9 @@ fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_cla
             "claimant_agent_uuid": "peer-1",
             "expected_agent_revision": 0,
             "admission_id": "adm-ok",
-            "has_dependency_link": true,
-            "permission_matches": true,
+            "has_dependency_link": false,
+            "shared_module_or_file_affinity": false,
+            "permission_matches": false,
             "coordinator_token": COORDINATOR,
         }),
     );

@@ -243,3 +243,102 @@ fn parent_send_accepts_only_the_bound_live_child_parent_pair() {
     drop(core);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn raw_file_rpcs_refuse_managed_worktree_paths_but_allow_outside_files() {
+    let root = crate::test_tmp().join(format!("hc-raw-file-gate-{}", crate::platform::random_hex()));
+    let worktree = root.join("wt");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let inside = worktree.join("secret.txt");
+    std::fs::write(&inside, "secret").unwrap();
+    let outside = root.join("outside.txt");
+    std::fs::write(&outside, "outside").unwrap();
+    let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().expect("dirs");
+    let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+    {
+        let mut st = core.lock();
+        st.orchestration
+            .core
+            .insert_worktree(crate::orchestration::core_store::WorktreeRecord {
+                worktree_uuid: "wt-1".into(),
+                generation: 1,
+                repo_id: "repo-1".into(),
+                path: worktree.display().to_string(),
+                branch: "main".into(),
+                created_ms: 1,
+                common_dir: root.join(".git").display().to_string(),
+                name: "wt".into(),
+                machine_id: "test".into(),
+                protected: false,
+                remote_identity: None,
+            })
+            .unwrap();
+    }
+    let call = Call { core: &core, conn: None, peer: None, plain: None, can_wait: false };
+    let at = |path: String| FileAt { path, cwd: Some(worktree.display().to_string()), on: None };
+    let read_inside = file_read(
+        &call,
+        FileReadParams { at: at("secret.txt".into()), offset: None, limit: None },
+    )
+    .await
+    .err()
+    .expect("raw read inside managed worktree is refused");
+    assert_eq!(read_inside.kind, "permission_denied", "{read_inside:?}");
+    let write_inside = file_write(
+        &call,
+        FileWriteParams { at: at("secret.txt".into()), data: crate::put::encode(b"changed") },
+    )
+    .await
+    .err()
+    .expect("raw write inside managed worktree is refused");
+    assert_eq!(write_inside.kind, "permission_denied", "{write_inside:?}");
+    let edit_inside = file_edit(
+        &call,
+        FileEditParams {
+            at: at("secret.txt".into()),
+            edits: vec![Edit { old: "secret".into(), new: "changed".into() }],
+            old: Vec::new(),
+            new: Vec::new(),
+        },
+    )
+    .await
+    .err()
+    .expect("raw edit inside managed worktree is refused");
+    assert_eq!(edit_inside.kind, "permission_denied", "{edit_inside:?}");
+    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "secret");
+    #[cfg(unix)]
+    {
+        let link = root.join("inside-link");
+        std::os::unix::fs::symlink(&inside, &link).unwrap();
+        let linked = file_read(
+            &call,
+            FileReadParams {
+                at: FileAt { path: link.display().to_string(), cwd: Some(root.display().to_string()), on: None },
+                offset: None,
+                limit: None,
+            },
+        )
+        .await
+        .err()
+        .expect("symlink into managed worktree is refused");
+        assert_eq!(linked.kind, "permission_denied", "{linked:?}");
+    }
+
+    let outside_read = file_read(
+        &call,
+        FileReadParams { at: at(outside.display().to_string()), offset: None, limit: None },
+    )
+    .await
+    .expect("raw read outside managed worktree still works");
+    assert_eq!(outside_read.text, "outside");
+    drop(call);
+    drop(core);
+    let _ = std::fs::remove_dir_all(&root);
+}

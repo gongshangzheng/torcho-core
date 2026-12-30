@@ -159,7 +159,7 @@ fn outer_docs_use_torcho_copy_and_keep_artifact_and_provenance() {
 fn skill_stubs_and_embedded_manuals_use_torcho_and_keep_technical_names() {
     let herdr_core_skill = read("skills/herdr-core/SKILL.md");
     for needle in
-        ["name: herdr-core", "Use herdr-core (its CLI is hc)", "Torcho window", "Torcho mods", "`herdr-app --skill`"]
+        ["name: herdr-core", "Use herdr-core (its CLI is hc)", "Torcho window", "Torcho mods", "`torcho-app --skill`"]
     {
         assert_contains("skills/herdr-core/SKILL.md", &herdr_core_skill, needle);
     }

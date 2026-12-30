@@ -155,7 +155,7 @@ fn malformed_persisted_waits_fail_closed_on_load() {
 }
 
 #[test]
-fn human_pause_is_idempotent_and_records_resume_state() {
+fn human_pause_on_a_waiting_node_updates_wait_and_records_pause() {
     let mut store = CoreStore::empty();
     store.insert_node(node("n1", NodeState::Pending)).unwrap();
     let paused = store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "review scope", 1_000).unwrap();
@@ -169,9 +169,11 @@ fn human_pause_is_idempotent_and_records_resume_state() {
     assert_eq!(store.pause_records_for("n1")[0].event, PauseKind::HumanPause);
 
     let repeated = store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "different text", 2_000).unwrap();
-    assert_eq!(repeated.revision, 1);
-    assert_eq!(repeated.wait, paused.wait);
-    assert_eq!(store.pause_records_for("n1").len(), 1);
+    assert_eq!(repeated.revision, 2);
+    let wait = repeated.wait.as_ref().unwrap();
+    assert_eq!(wait.wait_detail, "different text");
+    assert_eq!(wait.resume_state, ResumeState::Pending);
+    assert_eq!(store.pause_records_for("n1").len(), 2);
 
     let mut terminal = CoreStore::empty();
     terminal.insert_node(node("done", NodeState::Completed)).unwrap();
@@ -182,7 +184,7 @@ fn human_pause_is_idempotent_and_records_resume_state() {
 }
 
 #[test]
-fn requirements_change_on_a_waiting_node_appends_only_the_change_record() {
+fn requirements_change_on_a_waiting_node_updates_wait_and_records_change() {
     let mut store = CoreStore::empty();
     store.insert_node(node("n1", NodeState::Active)).unwrap();
     store
@@ -200,8 +202,11 @@ fn requirements_change_on_a_waiting_node_appends_only_the_change_record() {
     let after =
         store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope narrowed", 2_000).unwrap();
     assert_eq!(after.state, NodeState::Waiting);
-    assert_eq!(after.revision, before.revision);
-    assert_eq!(after.wait, before.wait);
+    assert_eq!(after.revision, before.revision + 1);
+    let wait = after.wait.as_ref().unwrap();
+    assert_eq!(wait.wait_cause, WaitReason::PausedByHuman);
+    assert_eq!(wait.wait_detail, "scope narrowed");
+    assert_eq!(wait.resume_state, before.wait.as_ref().unwrap().resume_state);
     let records = store.pause_records_for("n1");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].event, PauseKind::RequirementsChanged);

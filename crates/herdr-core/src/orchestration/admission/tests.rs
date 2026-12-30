@@ -397,7 +397,7 @@ fn a_running_run_conflicts_with_a_leaf_in_its_scope() {
 
 #[test]
 fn finished_runs_hold_neither_the_key_nor_the_write_domain() {
-    for state in [NodeState::Verifying, NodeState::Completed, NodeState::Completed] {
+    for state in [NodeState::Completed, NodeState::Failed, NodeState::Cancelled] {
         let targets = vec![target("c")];
         let graphs = BTreeMap::from([(
             "c".to_string(),
@@ -415,6 +415,26 @@ fn finished_runs_hold_neither_the_key_nor_the_write_domain() {
         );
         assert!(plan.targets[0].not_admitted.is_empty(), "{state:?}: {:?}", plan.targets[0].not_admitted);
     }
+}
+
+#[test]
+fn verifying_runs_hold_the_key_and_write_domain_until_completion() {
+    let targets = vec![target("c")];
+    let graphs = BTreeMap::from([(
+        "c".to_string(),
+        source(vec![leaf("1.1", &["crates/x/**"], &[]), leaf("1.7", &["crates/x/a.rs"], &[])]),
+    )]);
+    let mut verifying = run_fact("0123456789abcdef01234567", NodeState::Verifying, "c", "id-1.1");
+    verifying.claim = frozen(&["crates/x/**"], &[], "1.1");
+    let facts = Facts {
+        live: BTreeMap::from([("t1".to_string(), true)]),
+        repos: BTreeMap::from([("w1".to_string(), "repo1".to_string())]),
+        ..facts_of(vec![verifying])
+    };
+    let plan = derive(&targets, &facts, &graphs, &Ok(sample(8_192, 0.1, 0.1, 4, Some(1))));
+    assert_eq!(plan.admitted(), 0, "a verifying run still holds its key and write domain");
+    let held = &plan.targets[0].not_admitted[0];
+    assert_eq!(held.reason, HeldReason::WriteDomainConflict);
 }
 
 #[test]
@@ -534,7 +554,7 @@ fn reclaim_and_person_sets_are_read_from_the_records() {
     assert_eq!(
         plan.reclaim.iter().map(|reap| reap.run_id.as_str()).collect::<Vec<_>>(),
         vec!["e"],
-        "verifying records stay listed for automatic completion even though they hold no claim"
+        "verifying records stay listed for automatic completion"
     );
     assert_eq!(plan.awaiting_a_person.len(), 1);
     assert_eq!(plan.awaiting_a_person[0].run_id, "b");

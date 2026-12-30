@@ -571,7 +571,15 @@ pub fn transition_node(
             let next = resume.resume_state.node_state();
             Ok(NodeTransition { next_state: next, clear_wait: true, ..stay(next) })
         }
-        (NodeState::Waiting, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) => Ok(stay(NodeState::Waiting)),
+        (NodeState::Waiting, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) => {
+            let wait_info =
+                ctx.wait_info.as_ref().ok_or_else(|| invalid_transition("node", state.name(), event.name()))?;
+            wait_info.validate()?;
+            if wait_info.wait_cause != WaitReason::PausedByHuman {
+                return Err(invalid_transition("node", state.name(), event.name()));
+            }
+            Ok(stay(NodeState::Waiting))
+        }
         (NodeState::Waiting, NodeEvent::Cancel) => Ok(NodeTransition {
             next_state: NodeState::Cancelled,
             emit_head_ended: true,
@@ -649,18 +657,6 @@ pub fn apply_node_event(
         ));
     }
     reject_unresolved_decision_cursor(row, event)?;
-    if row.state == NodeState::Waiting && matches!(event, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) {
-        let wait_info = row.wait.as_ref().ok_or_else(|| invalid_transition("node", row.state.name(), event.name()))?;
-        wait_info.validate()?;
-        return Ok(NodeTransition {
-            next_state: NodeState::Waiting,
-            increment_attempt: false,
-            emit_head_ended: false,
-            emit_remove_queued_node: false,
-            clear_wait: false,
-            record_receipt: false,
-        });
-    }
     let effective_ctx = if row.state == NodeState::Waiting && event == NodeEvent::SignalReady && ctx.wait_info.is_none()
     {
         let mut owned = ctx.clone();

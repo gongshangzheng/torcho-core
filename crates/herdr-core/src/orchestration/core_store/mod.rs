@@ -39,7 +39,7 @@ pub use shared_scope::{
     ApproveWriteScopeRequestReceipt, ApproveWriteScopeRequestTx, ApprovedOverlapRecord, QueueWriteScopeRequestReceipt,
     QueueWriteScopeRequestTx, SharedAdmissionItem, SharedAdmissionReceipt, SharedAdmissionTx, TaskWriteClaim,
 };
-pub use worktree::{WorkspaceCutoverReport, WorktreeRecord};
+pub use worktree::WorktreeRecord;
 pub use worktree_file::{FileAccessOp, GrantWorktreeFileTx, WorktreeFileAuthResult, WorktreeFileGrant};
 
 pub use handoff::{
@@ -1173,23 +1173,6 @@ impl CoreStore {
         let old_state = node.state;
         let old_attempt = node.attempt;
         let old_wait = node.wait.clone();
-        if matches!(event, NodeEvent::HumanPause | NodeEvent::RequirementsChanged) && old_state == NodeState::Waiting {
-            if event == NodeEvent::RequirementsChanged {
-                let current_wait = old_wait
-                    .as_ref()
-                    .ok_or_else(|| recovery_required(format!("node {node_uuid} is Waiting without a wait record")))?;
-                let change = ctx.wait_info.as_ref().unwrap_or(current_wait);
-                self.record_pause_change(
-                    &node,
-                    PauseKind::RequirementsChanged,
-                    current_wait,
-                    &change.wait_owner,
-                    &change.wait_detail,
-                    now_ms,
-                )?;
-            }
-            return Ok(node);
-        }
         let mut effective = ctx.clone();
         if event == NodeEvent::SignalReady {
             let Some(wait) = old_wait.clone() else {
@@ -1220,7 +1203,7 @@ impl CoreStore {
         }
         apply_wait_bookkeeping(&mut node, event, effective.wait_info.as_ref(), transition.clear_wait);
         node.revision = node.revision.saturating_add(1);
-        self.record_node_event(&node, old_state, event, &effective, old_wait.as_ref(), now_ms)?;
+        self.record_node_event(&node, event, &effective, old_wait.as_ref(), now_ms)?;
         self.state.nodes.insert(node.node_uuid.clone(), node.clone());
         Ok(node)
     }
@@ -1276,7 +1259,6 @@ impl CoreStore {
     fn record_node_event(
         &mut self,
         node: &NodeRow,
-        old_state: NodeState,
         event: NodeEvent,
         ctx: &NodeTransitionContext,
         old_wait: Option<&crate::orchestration::core_sm::NodeWaitInfo>,
@@ -1301,9 +1283,7 @@ impl CoreStore {
                         "pass a typed wait_info for pause events",
                     )
                 })?;
-                if old_state != NodeState::Waiting {
-                    self.record_pause(node, event, &wait, now_ms)?;
-                }
+                self.record_pause(node, event, &wait, now_ms)?;
             }
             NodeEvent::SignalReady => {
                 let wait = old_wait.cloned().or(ctx.wait_info.clone()).ok_or_else(|| {
@@ -1320,6 +1300,31 @@ impl CoreStore {
         Ok(())
     }
 
+    fn pause_wait(
+        node: &NodeRow,
+        wait_owner: &WaitOwner,
+        detail: &str,
+        return_point: &str,
+    ) -> Result<crate::orchestration::core_sm::NodeWaitInfo, RpcError> {
+        let resume_state = if node.state == NodeState::Waiting {
+            node.wait
+                .as_ref()
+                .ok_or_else(|| recovery_required(format!("node {} is Waiting without a wait record", node.node_uuid)))?
+                .resume_state
+        } else {
+            ResumeState::from_node_state(node.state)?
+        };
+        Ok(crate::orchestration::core_sm::NodeWaitInfo {
+            wait_cause: WaitReason::PausedByHuman,
+            wait_detail: detail.to_string(),
+            wait_owner: wait_owner.clone(),
+            release_event: "signal_ready".into(),
+            return_point: return_point.into(),
+            resume_state,
+            needs_you_id: None,
+        })
+    }
+
     pub fn apply_requirements_change(
         &mut self,
         node_uuid: &str,
@@ -1332,25 +1337,10 @@ impl CoreStore {
         }
         let current = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
         reject_unresolved_decision_cursor(&current, NodeEvent::RequirementsChanged)?;
-        if current.state == NodeState::Waiting {
-            let wait = current
-                .wait
-                .as_ref()
-                .ok_or_else(|| recovery_required(format!("node {node_uuid} is Waiting without a wait record")))?;
-            self.record_pause_change(&current, PauseKind::RequirementsChanged, wait, wait_owner, detail, now_ms)?;
-            return Ok(current);
-        }
-        let resume_state = ResumeState::from_node_state(current.state)?;
-        let wait = crate::orchestration::core_sm::NodeWaitInfo {
-            wait_cause: WaitReason::PausedByHuman,
-            wait_detail: detail.to_string(),
-            wait_owner: wait_owner.clone(),
-            release_event: "signal_ready".into(),
-            return_point: "requirements_change".into(),
-            resume_state,
-            needs_you_id: None,
+        let ctx = NodeTransitionContext {
+            wait_info: Some(Self::pause_wait(&current, wait_owner, detail, "requirements_change")?),
+            ..Default::default()
         };
-        let ctx = NodeTransitionContext { wait_info: Some(wait), ..Default::default() };
         self.tx_node_event_at(node_uuid, NodeEvent::RequirementsChanged, &ctx, now_ms)
     }
 
@@ -1366,24 +1356,10 @@ impl CoreStore {
         }
         let current = self.state.nodes.get(node_uuid).ok_or_else(|| not_found("node", node_uuid))?.clone();
         reject_unresolved_decision_cursor(&current, NodeEvent::HumanPause)?;
-        if current.state == NodeState::Waiting {
-            current
-                .wait
-                .as_ref()
-                .ok_or_else(|| recovery_required(format!("node {node_uuid} is Waiting without a wait record")))?;
-            return Ok(current);
-        }
-        let resume_state = ResumeState::from_node_state(current.state)?;
-        let wait = crate::orchestration::core_sm::NodeWaitInfo {
-            wait_cause: WaitReason::PausedByHuman,
-            wait_detail: detail.to_string(),
-            wait_owner: wait_owner.clone(),
-            release_event: "signal_ready".into(),
-            return_point: "human_pause".into(),
-            resume_state,
-            needs_you_id: None,
+        let ctx = NodeTransitionContext {
+            wait_info: Some(Self::pause_wait(&current, wait_owner, detail, "human_pause")?),
+            ..Default::default()
         };
-        let ctx = NodeTransitionContext { wait_info: Some(wait), ..Default::default() };
         self.tx_node_event_at(node_uuid, NodeEvent::HumanPause, &ctx, now_ms)
     }
 

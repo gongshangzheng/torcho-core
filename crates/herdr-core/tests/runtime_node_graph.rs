@@ -3,6 +3,9 @@
 mod common;
 
 use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin};
+use herdr_core::orchestration::authority::{
+    ACTION_CODE_WRITE, AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+};
 use herdr_core::orchestration::core_sm::{
     AgentRow, AgentState, AgentWindowMode, NodeKind, NodeRow, NodeState, RuntimeEdge, RuntimeEdgeKind,
     normalize_node_metadata, validate_node_summary, validate_node_title,
@@ -11,11 +14,13 @@ use herdr_core::orchestration::core_store::{
     CORE_STATE_FILE, CoreStore, FORMAT_VERSION, KIND_FORMAT_VERSION_MISMATCH, KIND_RECOVERY_REQUIRED, SessionRecord,
     WorktreeRecord,
 };
+use herdr_core::orchestration::persistence::AuthorityPersistence;
 use herdr_core::orchestration::run::DeterministicResult;
 use herdr_core::orchestration::sandbox::EnforcementState;
 use herdr_core::orchestration::session_root::{SessionEdge, SessionEdgeKind, SessionGraph, SessionState};
+use herdr_core::orchestration::types::AuthorityFile;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 struct ScratchDir(PathBuf);
@@ -1708,7 +1713,37 @@ fn core_sm_group_and_decision_rpcs_do_not_create_runtime_edges() {
     }
     store.insert_node(mk_node("node-1", "h-1", NodeKind::Task, "task one", "summary one", NodeState::Active)).unwrap();
     store.insert_node(mk_node("node-ready", "h-2", NodeKind::Task, "task two", "summary two", NodeState::Ready)).unwrap();
+    let mut dependency = mk_node("node-dep", "h-dep", NodeKind::Task, "dep", "dep", NodeState::Completed);
+    dependency.code_writers.insert("peer-1".into());
+    store.insert_node(dependency).unwrap();
+    store.append_typed_edge(RuntimeEdgeKind::DependsOn, "node-ready", "node-dep", "test:depends").unwrap();
     store.save(&dir).unwrap();
+    let persistence = AuthorityPersistence::new(&dir).expect("authority writer");
+    persistence.save_deferred(AuthorityFile {
+        grants: BTreeMap::from([(
+            "grant-peer".into(),
+            PermissionGrant {
+                grant_id: "grant-peer".into(),
+                parent_grant_id: None,
+                issuer: Principal::Human("owner".into()),
+                grantee: Principal::Agent("peer-1".into()),
+                domain: AuthorityDomain::ProjectAuthority,
+                rules: vec![PermissionRule::new(ACTION_CODE_WRITE, "crates/**", PermissionTier::Allow)],
+                expires_at_ms: Some(u64::MAX / 2),
+                budget_limit: None,
+                revocation_epoch: 0,
+                one_time: false,
+                consumed: false,
+                status: GrantStatus::Active,
+                bound_params_digest: None,
+                preset: None,
+                source: None,
+                content_digest: None,
+            },
+        )]),
+        ..AuthorityFile::default()
+    });
+    persistence.flush_blocking().expect("flush authority");
     start(&s);
 
     let mut conn = long_conn(&s);
@@ -1737,8 +1772,9 @@ fn core_sm_group_and_decision_rpcs_do_not_create_runtime_edges() {
             "claimant_agent_uuid": "peer-1",
             "expected_agent_revision": 0,
             "admission_id": "adm-edge",
-            "has_dependency_link": true,
-            "permission_matches": true,
+            "has_dependency_link": false,
+            "shared_module_or_file_affinity": false,
+            "permission_matches": false,
             "coordinator_token": COORDINATOR,
         }),
     );
@@ -1785,15 +1821,18 @@ fn core_sm_group_and_decision_rpcs_do_not_create_runtime_edges() {
 
     let state = core_state(&s);
     assert_eq!(state["format_version"], 6);
-    assert_eq!(state["edges"].as_array().map(Vec::len).unwrap_or_default(), 0, "{state}");
-    assert_eq!(state["nodes"].as_object().unwrap().len(), 2);
+    assert_eq!(state["edges"].as_array().map(Vec::len).unwrap_or_default(), 1, "{state}");
+    assert_eq!(state["edges"][0]["origin"], "test:depends", "{state}");
+    assert_eq!(state["nodes"].as_object().unwrap().len(), 3);
     assert_eq!(state["nodes"]["node-1"]["state"], "waiting", "{state}");
     assert_eq!(state["nodes"]["node-1"]["decision_cursor"]["tree_id"], "triage", "{state}");
     assert_eq!(state["nodes"]["node-ready"]["revision"], 1, "{state}");
     assert_eq!(state["agents"]["peer-1"]["node_queue"].as_array().unwrap().len(), 1, "{state}");
     let graph = rpc(&mut conn, 5, "node.graph", json!({"coordinator_token": COORDINATOR}));
     assert!(graph.get("result").is_some(), "node.graph failed: {graph}");
-    assert!(graph_edges(&graph["result"]).is_empty(), "{graph}");
+    let edges = graph_edges(&graph["result"]);
+    assert_eq!(edges.len(), 1, "{graph}");
+    assert_eq!(find_edge(&edges, "depends_on", "node-ready", "node-dep")["origin"], "test:depends");
     let _ = s.hc(&["server", "stop"]);
 }
 

@@ -40,7 +40,11 @@ fn node_matrix_covers_all_pairs_verifying_gate_and_no_self_verification() {
                     }
                 }
                 (
-                    NodeState::Pending | NodeState::Ready | NodeState::Active | NodeState::Verifying,
+                    NodeState::Pending
+                    | NodeState::Ready
+                    | NodeState::Active
+                    | NodeState::Waiting
+                    | NodeState::Verifying,
                     NodeEvent::HumanPause | NodeEvent::RequirementsChanged,
                 ) => NodeTransitionContext {
                     wait_info: Some(NodeWaitInfo {
@@ -466,6 +470,40 @@ fn waiting_decision_row() -> NodeRow {
             expires_at: 10_000,
         }),
     }
+}
+
+#[test]
+fn waiting_pause_replaces_wait_and_bumps_revision() {
+    let mut row = waiting_decision_row();
+    row.decision_cursor = None;
+    row.revision = 3;
+    row.wait = Some(NodeWaitInfo {
+        wait_cause: WaitReason::NeedsAuthority,
+        wait_detail: "approve change".into(),
+        wait_owner: WaitOwner::Human("owner".into()),
+        release_event: "signal_ready".into(),
+        return_point: "merge".into(),
+        resume_state: ResumeState::Active,
+        needs_you_id: Some("needs-you-1".into()),
+    });
+    let pause = NodeWaitInfo {
+        wait_cause: WaitReason::PausedByHuman,
+        wait_detail: "requirements changed".into(),
+        wait_owner: WaitOwner::Human("alice".into()),
+        release_event: "signal_ready".into(),
+        return_point: "requirements_change".into(),
+        resume_state: ResumeState::Active,
+        needs_you_id: None,
+    };
+    apply_node_event(
+        &mut row,
+        NodeEvent::RequirementsChanged,
+        &NodeTransitionContext { wait_info: Some(pause.clone()), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(row.state, NodeState::Waiting);
+    assert_eq!(row.wait, Some(pause));
+    assert_eq!(row.revision, 4);
 }
 
 #[test]

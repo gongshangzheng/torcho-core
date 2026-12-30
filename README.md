@@ -4,7 +4,7 @@ Torcho is the outer orchestration system wrapping `herdr-core` (`hc`), the inner
 Agents can start other agents, send them work, and hear back; you can attach to any terminal and take over.
 
 The `herdr-core` runtime draws nothing. Use it from your shell, an agent, or your own app.
-Torcho Desktop window and layout work belongs to `herdr-app`, an independent external tool (`herdr-app --skill`).
+Torcho Desktop window and layout work belongs to `torcho-app`, an independent external tool (`torcho-app --skill`).
 
 ## Install
 
