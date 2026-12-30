@@ -2,14 +2,15 @@
 //! per-`Node` `DecisionCursor`: start, answer, explicit escalate, timeout tick,
 //! and the read-only status projection.
 
-use super::{CoreStore, KIND_RECOVERY_REQUIRED, not_found};
+use super::{CoreStateFile, CoreStore, KIND_RECOVERY_REQUIRED, not_found};
 use crate::orchestration::authority::Principal;
 use crate::orchestration::core_sm::{
     KIND_INVALID_TRANSITION, NodeEvent, NodeRow, NodeState, NodeTransitionContext, NodeWaitInfo, ResumeState,
     apply_node_event, transition_handoff_release,
 };
 use crate::orchestration::decision_tree::{
-    AdvanceOutcome, DecisionCursor, DecisionPathOutcome, DecisionTree, LeafAction,
+    AdvanceOutcome, DecisionCursor, DecisionPathOutcome, DecisionTree, LeafAction, OPTION_NEEDS_AUTHORITY,
+    RoutingAvailability, RoutingChoice,
 };
 use crate::orchestration::types::{ReleaseKind, ReleaseRecord, WaitOwner, WaitReason};
 use crate::rpc::RpcError;
@@ -66,6 +67,45 @@ fn invalid_decision_state(detail: String) -> RpcError {
         detail,
         "start a decision cursor only on an Active node without an existing cursor",
     )
+}
+
+fn require_decision_pending_wait<'a>(
+    node_uuid: &str,
+    wait: Option<&'a mut NodeWaitInfo>,
+) -> Result<&'a mut NodeWaitInfo, RpcError> {
+    let wait = wait.ok_or_else(|| decision_recovery(format!("node {node_uuid} cursor node has no wait record")))?;
+    if wait.wait_cause != WaitReason::DecisionPending {
+        return Err(decision_recovery(format!(
+            "node {node_uuid} cursor wait has cause {}, expected decision_pending",
+            wait.wait_cause.as_str()
+        )));
+    }
+    Ok(wait)
+}
+
+fn routing_availability_for_state(state: &CoreStateFile, node: &NodeRow) -> RoutingAvailability {
+    let has_parent = match node.wait.as_ref().map(|wait| &wait.wait_owner) {
+        Some(WaitOwner::Agent(agent_uuid)) => state
+            .agents
+            .get(agent_uuid)
+            .and_then(|agent| agent.parent_agent_uuid.as_deref())
+            .is_some_and(|parent| state.agents.contains_key(parent)),
+        _ => false,
+    };
+    RoutingAvailability { has_parent }
+}
+
+pub(crate) fn pending_hint_for_state(
+    state: &CoreStateFile,
+    node: &NodeRow,
+    tree: &DecisionTree,
+    cursor: &DecisionCursor,
+) -> String {
+    if cursor.in_routing_stage() {
+        tree.routing_hint(cursor, routing_availability_for_state(state, node))
+    } else {
+        tree.pending_hint(cursor)
+    }
 }
 
 impl CoreStore {
@@ -174,31 +214,43 @@ impl CoreStore {
             .get(&cursor.tree_id)
             .cloned()
             .ok_or_else(|| decision_recovery(format!("node {node_uuid} cursor references unknown tree {:?}", cursor.tree_id)))?;
+        if cursor.in_routing_stage() {
+            return self.answer_routing(&mut node, &tree, &mut cursor, slug, reason, now_ms);
+        }
         match tree.advance(&mut cursor, slug, now_ms)? {
-            AdvanceOutcome::Question => {
-                let wait = node
-                    .wait
-                    .as_mut()
-                    .ok_or_else(|| decision_recovery(format!("node {node_uuid} cursor node has no wait record")))?;
-                if wait.wait_cause != WaitReason::DecisionPending {
-                    return Err(decision_recovery(format!(
-                        "node {node_uuid} cursor wait has cause {}, expected decision_pending",
-                        wait.wait_cause.as_str()
-                    )));
+            AdvanceOutcome::Routing => {
+                require_decision_pending_wait(node_uuid, node.wait.as_mut())?;
+                node.decision_cursor = Some(cursor.clone());
+                node.revision = node.revision.saturating_add(1);
+                let pending_hint = pending_hint_for_state(&self.state, &node, &tree, &cursor);
+                if let Some(wait) = node.wait.as_ref() {
+                    self.record_wake(&node, wait, None, now_ms)?;
                 }
+                let chosen_path = cursor.chosen_path.clone();
+                self.state.nodes.insert(node.node_uuid.clone(), node);
+                Ok(DecisionAnswerReceipt {
+                    cursor: Some(cursor),
+                    chosen_path,
+                    leaf_action: None,
+                    pending_hint: Some(pending_hint),
+                })
+            }
+            AdvanceOutcome::Question => {
+                let wait = require_decision_pending_wait(node_uuid, node.wait.as_mut())?;
                 wait.wait_detail = pending_reason(&cursor.tree_id, &cursor.current_question_id);
                 node.decision_cursor = Some(cursor.clone());
                 node.revision = node.revision.saturating_add(1);
                 if let Some(wait) = node.wait.as_ref() {
                     self.record_wake(&node, wait, None, now_ms)?;
                 }
-                let pending_hint = tree.pending_hint(&cursor);
+                let pending_hint = pending_hint_for_state(&self.state, &node, &tree, &cursor);
                 let chosen_path = cursor.chosen_path.clone();
                 self.state.nodes.insert(node.node_uuid.clone(), node);
                 Ok(DecisionAnswerReceipt { cursor: Some(cursor), chosen_path, leaf_action: None, pending_hint: Some(pending_hint) })
             }
             AdvanceOutcome::Leaf(action) => {
-                self.apply_decision_exit(&mut node, &cursor, action, reason.unwrap_or("escalate"), now_ms)?;
+                let detail = reason.map(str::trim).filter(|reason| !reason.is_empty()).unwrap_or("escalate");
+                self.apply_decision_exit(&mut node, &cursor, action, detail, now_ms)?;
                 self.state.nodes.insert(node.node_uuid.clone(), node);
                 Ok(DecisionAnswerReceipt {
                     cursor: None,
@@ -208,6 +260,102 @@ impl CoreStore {
                 })
             }
         }
+    }
+
+    fn answer_routing(
+        &mut self,
+        node: &mut NodeRow,
+        tree: &DecisionTree,
+        cursor: &mut DecisionCursor,
+        slug: &str,
+        reason: Option<&str>,
+        now_ms: u64,
+    ) -> Result<DecisionAnswerReceipt, RpcError> {
+        let choice = tree.choose_routing(cursor, routing_availability_for_state(&self.state, node), slug, now_ms)?;
+        require_decision_pending_wait(&node.node_uuid, node.wait.as_mut())?;
+        match choice {
+            RoutingChoice::ForwardParent => {
+                let owner = match node.wait.as_ref().map(|wait| &wait.wait_owner) {
+                    Some(WaitOwner::Agent(agent_uuid)) => agent_uuid.clone(),
+                    _ => {
+                        return Err(decision_recovery(format!(
+                            "node {} routing cursor has no agent wait_owner",
+                            node.node_uuid
+                        )));
+                    }
+                };
+                let parent = self
+                    .state
+                    .agents
+                    .get(&owner)
+                    .and_then(|agent| agent.parent_agent_uuid.clone())
+                    .filter(|parent| self.state.agents.contains_key(parent))
+                    .ok_or_else(|| {
+                        decision_recovery(format!(
+                            "node {} cannot forward to a missing parent of agent {owner}",
+                            node.node_uuid
+                        ))
+                    })?;
+                let next_cursor = DecisionCursor {
+                    tree_id: cursor.tree_id.clone(),
+                    current_question_id: tree.root_id.clone(),
+                    chosen_path: Vec::new(),
+                    expires_at: cursor.expires_at,
+                };
+                let wait = require_decision_pending_wait(&node.node_uuid, node.wait.as_mut())?;
+                wait.wait_owner = WaitOwner::Agent(parent);
+                wait.wait_detail = pending_reason(&next_cursor.tree_id, &next_cursor.current_question_id);
+                wait.needs_you_id = Some(self.allocate_needs_you_id());
+                node.decision_cursor = Some(next_cursor.clone());
+                node.revision = node.revision.saturating_add(1);
+                if let Some(wait) = node.wait.as_ref() {
+                    self.record_wake(node, wait, None, now_ms)?;
+                }
+                let pending_hint = tree.pending_hint(&next_cursor);
+                let chosen_path = cursor.chosen_path.clone();
+                self.state.nodes.insert(node.node_uuid.clone(), node.clone());
+                Ok(DecisionAnswerReceipt {
+                    cursor: Some(next_cursor),
+                    chosen_path,
+                    leaf_action: None,
+                    pending_hint: Some(pending_hint),
+                })
+            }
+            RoutingChoice::NeedsAuthority => {
+                let owner = self.needs_authority_owner(node)?;
+                if let Some(wait) = node.wait.as_mut() {
+                    wait.wait_owner = owner;
+                }
+                let detail = reason.map(str::trim).filter(|reason| !reason.is_empty()).unwrap_or(OPTION_NEEDS_AUTHORITY);
+                self.apply_decision_exit(node, cursor, LeafAction::Escalate, detail, now_ms)?;
+                self.state.nodes.insert(node.node_uuid.clone(), node.clone());
+                Ok(DecisionAnswerReceipt {
+                    cursor: None,
+                    chosen_path: cursor.chosen_path.clone(),
+                    leaf_action: Some(LeafAction::Escalate),
+                    pending_hint: None,
+                })
+            }
+        }
+    }
+
+    fn needs_authority_owner(&self, node: &NodeRow) -> Result<WaitOwner, RpcError> {
+        let current = node
+            .wait
+            .as_ref()
+            .map(|wait| &wait.wait_owner)
+            .ok_or_else(|| decision_recovery(format!("node {} cursor node has no wait record", node.node_uuid)))?;
+        Ok(match current {
+            WaitOwner::Agent(agent_uuid) => self
+                .state
+                .agents
+                .get(agent_uuid)
+                .and_then(|agent| agent.parent_agent_uuid.as_deref())
+                .filter(|parent| self.state.agents.contains_key(*parent))
+                .map(|parent| WaitOwner::Agent(parent.to_string()))
+                .unwrap_or_else(|| current.clone()),
+            _ => current.clone(),
+        })
     }
 
     pub fn escalate_decision(
@@ -290,7 +438,10 @@ impl CoreStore {
             .decision_trees
             .get(&cursor.tree_id)
             .ok_or_else(|| decision_recovery(format!("node {node_uuid} cursor references unknown tree {:?}", cursor.tree_id)))?;
-        Ok(DecisionStatus { cursor: Some(cursor.clone()), pending_hint: Some(tree.pending_hint(cursor)) })
+        Ok(DecisionStatus {
+            cursor: Some(cursor.clone()),
+            pending_hint: Some(pending_hint_for_state(&self.state, node, tree, cursor)),
+        })
     }
 
     pub(crate) fn validate_decision_cursors(&self) -> Result<(), RpcError> {

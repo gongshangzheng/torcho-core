@@ -165,6 +165,18 @@ fn validate_rejects_malformed_definitions() {
 }
 
 #[test]
+fn validate_reserves_agent_selector_slugs() {
+    for reserved in [OPTION_UNKNOWN, OPTION_FORWARD_PARENT, OPTION_POST_GROUP, OPTION_NEEDS_AUTHORITY] {
+        let plan = tree(3, vec![node("q1", "first", &[(reserved, leaf(LeafAction::Continue))])]);
+        assert_eq!(
+            plan.validate().unwrap_err().kind,
+            KIND_DECISION_TREE_INVALID_DEFINITION,
+            "{reserved}"
+        );
+    }
+}
+
+#[test]
 fn validate_option_slug_accepts_semantic_snake_case_and_kebab_case() {
     for slug in ["use_cache", "retry_3_times", "keep-shape", "break-shape", "ab"] {
         assert!(validate_option_slug(slug).is_ok(), "{slug}");
@@ -253,6 +265,7 @@ fn advance_rejections_leave_cursor_untouched() {
     let err = plan.advance(&mut unknown, "missing_slug", 1_000).unwrap_err();
     assert_eq!(err.kind, KIND_UNKNOWN_DECISION_OPTION);
     assert!(err.message.contains("go_deeper"));
+    assert!(err.message.contains(OPTION_UNKNOWN));
     assert_eq!(unknown, fresh);
 
     let mut foreign = fresh.clone();
@@ -275,15 +288,85 @@ fn pending_hint_is_single_line_with_collapsed_prompt_and_sorted_options() {
     let hint = plan.pending_hint(&cursor);
     assert_eq!(
         hint,
-        "decision pending: triage/q1 (1/3) | Choose a path | options: check_logs, skip_it | expires_at=31000"
+        "decision pending: triage/q1 (1/3) | Choose a path | options: check_logs, skip_it, unknown | expires_at=31000"
     );
     assert!(!hint.contains('\n'));
 
     plan.advance(&mut cursor, "check_logs", 1_000).unwrap();
     assert_eq!(
         plan.pending_hint(&cursor),
-        "decision pending: triage/q2 (2/3) | Confirm the retry | options: finish_here | expires_at=31000"
+        "decision pending: triage/q2 (2/3) | Confirm the retry | options: finish_here, unknown | expires_at=31000"
     );
+}
+
+#[test]
+fn unknown_opens_routing_with_only_available_exits() {
+    let plan = tree(3, vec![node("q1", "first", &[("go_on", leaf(LeafAction::Continue))])]);
+    let mut cursor = plan.start_cursor(1_000, 30_000);
+
+    assert_eq!(plan.advance(&mut cursor, OPTION_UNKNOWN, 1_000), Ok(AdvanceOutcome::Routing));
+    assert!(cursor.in_routing_stage());
+    assert_eq!(cursor.chosen_path, vec![OPTION_UNKNOWN.to_string()]);
+
+    let parentless = RoutingAvailability { has_parent: false };
+    assert_eq!(parentless.options(), vec![OPTION_NEEDS_AUTHORITY]);
+    let with_parent = RoutingAvailability { has_parent: true };
+    assert_eq!(with_parent.options(), vec![OPTION_FORWARD_PARENT, OPTION_NEEDS_AUTHORITY]);
+
+    let before = cursor.clone();
+    let err = plan.choose_routing(&mut cursor, parentless, OPTION_FORWARD_PARENT, 1_000).unwrap_err();
+    assert_eq!(err.kind, KIND_UNKNOWN_DECISION_OPTION);
+    assert!(err.message.contains(OPTION_NEEDS_AUTHORITY));
+    assert_eq!(cursor, before);
+
+    let err = plan.choose_routing(&mut cursor, with_parent, OPTION_POST_GROUP, 1_000).unwrap_err();
+    assert_eq!(err.kind, KIND_UNKNOWN_DECISION_OPTION);
+    assert_eq!(cursor, before);
+
+    let expired = plan.choose_routing(&mut cursor, with_parent, OPTION_NEEDS_AUTHORITY, 31_000).unwrap_err();
+    assert_eq!(expired.kind, KIND_DECISION_CURSOR_EXPIRED);
+    assert_eq!(cursor, before);
+
+    let choice = plan.choose_routing(&mut cursor, with_parent, OPTION_FORWARD_PARENT, 1_000).unwrap();
+    assert_eq!(choice, RoutingChoice::ForwardParent);
+    assert_eq!(cursor.chosen_path, vec![OPTION_UNKNOWN.to_string(), OPTION_FORWARD_PARENT.to_string()]);
+}
+
+#[test]
+fn unknown_is_available_at_nested_questions_too() {
+    let plan = tree(
+        3,
+        vec![
+            node("q1", "first", &[("go_deeper", question("q2"))]),
+            node("q2", "second", &[("finish_here", leaf(LeafAction::Continue))]),
+        ],
+    );
+    let mut cursor = plan.start_cursor(1_000, 30_000);
+    plan.advance(&mut cursor, "go_deeper", 1_000).unwrap();
+    assert_eq!(plan.advance(&mut cursor, OPTION_UNKNOWN, 1_000), Ok(AdvanceOutcome::Routing));
+    assert_eq!(cursor.current_question_id, "q2");
+    assert_eq!(cursor.chosen_path, vec!["go_deeper".to_string(), OPTION_UNKNOWN.to_string()]);
+}
+
+#[test]
+fn routing_hint_lists_only_offered_exits_and_stays_single_line() {
+    let plan = tree(3, vec![node("q1", "  Pick  a\n path ", &[("go_on", leaf(LeafAction::Continue))])]);
+    let mut cursor = plan.start_cursor(1_000, 30_000);
+    plan.advance(&mut cursor, OPTION_UNKNOWN, 1_000).unwrap();
+
+    let parentless = plan.routing_hint(&cursor, RoutingAvailability { has_parent: false });
+    assert_eq!(
+        parentless,
+        "decision routing: triage/q1 (1/3) | Pick a path | options: needs_authority | expires_at=31000"
+    );
+    assert!(!parentless.contains('\n'));
+
+    let with_parent = plan.routing_hint(&cursor, RoutingAvailability { has_parent: true });
+    assert_eq!(
+        with_parent,
+        "decision routing: triage/q1 (1/3) | Pick a path | options: forward_parent, needs_authority | expires_at=31000"
+    );
+    assert!(!with_parent.contains(OPTION_POST_GROUP));
 }
 
 #[test]

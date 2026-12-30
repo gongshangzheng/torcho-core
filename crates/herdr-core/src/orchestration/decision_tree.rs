@@ -19,6 +19,25 @@ pub const KIND_DECISION_TREE_INVALID_ACTION: &str = "decision_tree_invalid_actio
 pub const KIND_DECISION_CURSOR_EXPIRED: &str = "decision_cursor_expired";
 pub const KIND_UNKNOWN_DECISION_OPTION: &str = "unknown_decision_option";
 
+pub const OPTION_UNKNOWN: &str = "unknown";
+pub const OPTION_FORWARD_PARENT: &str = "forward_parent";
+pub const OPTION_POST_GROUP: &str = "post_group";
+pub const OPTION_NEEDS_AUTHORITY: &str = "needs_authority";
+
+fn is_reserved_option(slug: &str) -> bool {
+    slug == OPTION_UNKNOWN
+        || slug == OPTION_FORWARD_PARENT
+        || slug == OPTION_POST_GROUP
+        || slug == OPTION_NEEDS_AUTHORITY
+}
+
+fn question_option_slugs(question: &QuestionNode) -> Vec<&str> {
+    let mut options: Vec<&str> = question.options.keys().map(String::as_str).collect();
+    options.push(OPTION_UNKNOWN);
+    options.sort_unstable();
+    options
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LeafAction {
@@ -80,10 +99,39 @@ pub struct DecisionCursor {
     pub expires_at: u64,
 }
 
+impl DecisionCursor {
+    pub fn in_routing_stage(&self) -> bool {
+        self.chosen_path.last().map(String::as_str) == Some(OPTION_UNKNOWN)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdvanceOutcome {
     Question,
     Leaf(LeafAction),
+    Routing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoutingAvailability {
+    pub has_parent: bool,
+}
+
+impl RoutingAvailability {
+    pub fn options(self) -> Vec<&'static str> {
+        let mut options = Vec::with_capacity(2);
+        if self.has_parent {
+            options.push(OPTION_FORWARD_PARENT);
+        }
+        options.push(OPTION_NEEDS_AUTHORITY);
+        options
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutingChoice {
+    ForwardParent,
+    NeedsAuthority,
 }
 
 /// Result of validating an explicit `question_id=option_slug,...` path from
@@ -182,6 +230,12 @@ impl DecisionTree {
             }
             for (slug, target) in &node.options {
                 validate_option_slug(slug)?;
+                if is_reserved_option(slug) {
+                    return Err(definition_error(
+                        KIND_DECISION_TREE_INVALID_DEFINITION,
+                        format!("decision question {key:?} option {slug:?} is reserved for agent-selector routing"),
+                    ));
+                }
                 match target {
                     NextTarget::Question { id } => {
                         if !self.questions.contains_key(id) {
@@ -322,10 +376,7 @@ impl DecisionTree {
         DecisionPathOutcome::Pending { cursor }
     }
 
-    /// Advances the cursor by one selected slug. Rejections leave the cursor
-    /// untouched; a leaf outcome appends the slug and leaves clearing the
-    /// cursor to the caller.
-    pub fn advance(&self, cursor: &mut DecisionCursor, slug: &str, now_ms: u64) -> Result<AdvanceOutcome, RpcError> {
+    fn cursor_question(&self, cursor: &DecisionCursor, now_ms: u64) -> Result<&QuestionNode, RpcError> {
         if cursor.tree_id != self.tree_id {
             return Err(definition_error(
                 KIND_DECISION_TREE_DANGLING_REF,
@@ -351,15 +402,28 @@ impl DecisionTree {
                 ),
             )
         })?;
+        Ok(question)
+    }
+
+    /// Advances the cursor by one selected slug. Rejections leave the cursor
+    /// untouched; a leaf outcome appends the slug and leaves clearing the
+    /// cursor to the caller. Selecting the built-in `unknown` exit appends the
+    /// slug and enters the second-stage routing decision.
+    pub fn advance(&self, cursor: &mut DecisionCursor, slug: &str, now_ms: u64) -> Result<AdvanceOutcome, RpcError> {
+        let question = self.cursor_question(cursor, now_ms)?;
+        if slug == OPTION_UNKNOWN {
+            cursor.chosen_path.push(slug.to_string());
+            return Ok(AdvanceOutcome::Routing);
+        }
         let target = question.options.get(slug).ok_or_else(|| {
             RpcError::new(
                 KIND_UNKNOWN_DECISION_OPTION,
                 format!(
                     "unknown decision option {slug:?} for question {:?}; allowed: {}",
                     question.id,
-                    question.options.keys().cloned().collect::<Vec<_>>().join(", ")
+                    question_option_slugs(question).join(", ")
                 ),
-                "answer with one of the slugs declared by the current question",
+                "answer with one of the slugs declared by the current question or the built-in `unknown` exit",
             )
         })?;
         cursor.chosen_path.push(slug.to_string());
@@ -370,6 +434,29 @@ impl DecisionTree {
             }
             NextTarget::Leaf { action } => Ok(AdvanceOutcome::Leaf(*action)),
         }
+    }
+
+    pub fn choose_routing(
+        &self,
+        cursor: &mut DecisionCursor,
+        availability: RoutingAvailability,
+        slug: &str,
+        now_ms: u64,
+    ) -> Result<RoutingChoice, RpcError> {
+        self.cursor_question(cursor, now_ms)?;
+        let choice = match slug {
+            OPTION_FORWARD_PARENT if availability.has_parent => RoutingChoice::ForwardParent,
+            OPTION_NEEDS_AUTHORITY => RoutingChoice::NeedsAuthority,
+            other => {
+                return Err(RpcError::new(
+                    KIND_UNKNOWN_DECISION_OPTION,
+                    format!("unknown routing option {other:?}; allowed: {}", availability.options().join(", ")),
+                    "answer with one of the routing exits offered after `unknown`",
+                ));
+            }
+        };
+        cursor.chosen_path.push(slug.to_string());
+        Ok(choice)
     }
 
     pub fn timeout_action_at(&self, cursor: &DecisionCursor, now_ms: u64) -> Option<LeafAction> {
@@ -393,7 +480,29 @@ impl DecisionTree {
             depth,
             self.max_depth,
             question.prompt.split_whitespace().collect::<Vec<_>>().join(" "),
-            question.options.keys().cloned().collect::<Vec<_>>().join(", "),
+            question_option_slugs(question).join(", "),
+            cursor.expires_at,
+        )
+    }
+
+    pub fn routing_hint(&self, cursor: &DecisionCursor, availability: RoutingAvailability) -> String {
+        let question = self
+            .questions
+            .get(&cursor.current_question_id)
+            .expect("routing_hint requires a cursor question that exists in the validated tree");
+        let depth = self
+            .question_depths()
+            .get(cursor.current_question_id.as_str())
+            .copied()
+            .expect("routing_hint requires a cursor question reachable from the validated tree root");
+        format!(
+            "decision routing: {}/{} ({}/{}) | {} | options: {} | expires_at={}",
+            self.tree_id,
+            cursor.current_question_id,
+            depth,
+            self.max_depth,
+            question.prompt.split_whitespace().collect::<Vec<_>>().join(" "),
+            availability.options().join(", "),
             cursor.expires_at,
         )
     }
