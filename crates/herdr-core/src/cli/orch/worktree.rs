@@ -111,7 +111,8 @@ pub(super) fn run(paths: &Paths, action: WorktreeCmd) -> Result<Out, RpcError> {
         }
         WorktreeCmd::Remove(args) => {
             let views = views(paths)?;
-            let workspace_id = worktree_id(&resolve(&views, &args.worktree)?, &args.worktree)?;
+            let view = resolve(&views, &args.worktree)?;
+            let workspace_id = worktree_id(view, &args.worktree)?;
             one(
                 paths,
                 "workspace.remove",

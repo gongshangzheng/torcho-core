@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, RpcError> {
     let dir = paths.state.join(crate::orchestration::DIR);

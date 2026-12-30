@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 pub(super) fn parse_lines_limit(raw: Option<&str>) -> Result<Option<usize>, RpcError> {
     match raw {
