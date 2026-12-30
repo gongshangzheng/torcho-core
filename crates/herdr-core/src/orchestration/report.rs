@@ -408,7 +408,17 @@ pub async fn persist_captured(
             let run_id_fs = run_id.to_string();
             let body_fs = body.clone();
             let written = tokio::task::spawn_blocking(move || {
-                write_report_body_blocking(&state_dir, &run_id_fs, attempt, &body_fs)
+                let written = write_report_body_blocking(&state_dir, &run_id_fs, attempt, &body_fs)?;
+                if let Some((ref name, _)) = written {
+                    let record = result_log::complete_record_for(
+                        &run_id_fs,
+                        attempt,
+                        name.clone(),
+                        crate::runtime::now_ms(),
+                    );
+                    save_result_file_record(&state_dir, &record)?;
+                }
+                Ok(written)
             })
             .await;
             let (name, truncated) = match written {
@@ -1206,6 +1216,14 @@ pub async fn verify_loop(core: Arc<crate::runtime::Core>) {
         changed.await;
     }
 }
+
+mod result_log;
+pub use result_log::{
+    RemoteResultDelivery, RunLogQuery, RunLogSegment, RunLogSegmentRef, RunLogTruncation,
+    list_result_file_records, load_result_file_record, mark_result_delivered, publish_result_file,
+    read_authorized_run_log, read_run_log_segment, result_meta_path, revoke_result_file_access,
+    route_remote_result, save_result_file_record, sweep_expired_result_files,
+};
 
 #[cfg(test)]
 mod tests;
