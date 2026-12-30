@@ -129,7 +129,7 @@ Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check
 :RECORDER: final-verifier-1462102e
 :END:
 Accepted by final-verifier-1462102e after independent verification.
-** TODO 由主人裁定旧记录迁移与隐式建板行为
+** DONE 由主人裁定旧记录迁移与隐式建板行为
 :PROPERTIES:
 :ID: 8e1f5b1a-6c2d-4f3a-9e8b-0d7a6c5e4b33
 :FILES: .torcho/tspec/changes/torcho-conversation-search/design.org
@@ -140,6 +140,7 @@ Accepted by final-verifier-1462102e after independent verification.
 按 design 的 Owner decisions 一节回报两个决策：(D1) 无 ~board_id~ 旧 ~GroupRow~ 与孤立旧 ~BoardRecord~ 采用拒绝、兼容读取或离线迁移中的哪一种，是否保留只读兼容；(D2) 是否移除 ~swarm.join~ 与 ~swarm.post~ 的隐式建板，以及是否接受同步更新 ~crates/herdr-core/src/skill/swarm.md~ 与 ~crates/herdr-core/tests/cli_docs.rs~ 等调用者文档。裁定前实现只按方案 A 的拒绝路径推进，不自动迁移、不保留猜测性兼容读取。
 NOTE (code-only 2026-12-28): 调度裁定为 D1 方案 A（旧 Group 缺失 ~board_id~ 与孤立 Board 均拒绝）且 D2 方案 A（移除 ~swarm.join~/~swarm.post~ 隐式建板）；~src/skill/swarm.md~ 与 ~src/skill/supervision.md~ 示例已更新为 ~group.create~ 后使用生成的 ~board_id~。文档检查测试未运行 Cargo。
 NOTE (code-only 2026-12-29): ~design.org~ 的 Owner decisions 已写入 D1 方案 A 与 D2 方案 A 的裁定结果，不再标注“待主人裁定”；离线迁移工具仍作为独立变更，不进入本变更。
+NOTE (owner decision 2026-12-30): 主人确认不提供旧记录迁移层（不再以独立变更规划离线迁移工具），且不保留隐式建板：只有 ~group.create~ 创建 Board，与当前 master 一致。~design.org~ 的 Owner decisions 已同步记录。
 *** Criteria
 主人对 D1 与 D2 给出明确选择并记录在 design 中；实现任务按裁定更新，未裁定的分支不进入实现。
 
@@ -153,6 +154,16 @@ NOTE (code-only 2026-12-29): ~design.org~ 的 Owner decisions 已写入 D1 方�
 :RECORDED_AT: 2026-12-28T10:41:07.000Z
 :END:
 Audited 3a7edde9 and design.org on origin/master@d0673179. design.org:167-186 still marks D1 and D2 as pending owner decisions despite the code-only task note claiming a scheduler decision. The Criteria requires both choices recorded in design.org, and that change is not present.
+**** [PASS] 2026-12-30T04:28:39.915Z Accepted by owner-decision-2026-12-30
+:PROPERTIES:
+:ID: f9108a92-521c-411e-bdf5-3e150d4953d9
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 8cc8f63f3cf58f37cf7bbb2111ae05fc2c7b16a90633c87fccaebebbd83c7857
+:RECORDED_AT: 2026-12-30T04:28:39.915Z
+:RECORDER: owner-decision-2026-12-30
+:END:
+Accepted by owner-decision-2026-12-30 after independent verification.
 ** VERIFY 实现 Codex app-server v2 只读适配器
 :PROPERTIES:
 :ID: 5bcf18f6-29ec-4af5-a20a-43219f88c333
