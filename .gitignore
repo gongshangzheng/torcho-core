@@ -11,5 +11,5 @@
 
 openspec/reports/
 
-/web/task-graph-host/node_modules/
-/web/task-graph-host/dist/
+/web/torcho-viewer/node_modules/
+/web/torcho-viewer/dist/

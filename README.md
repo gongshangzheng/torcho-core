@@ -234,9 +234,9 @@ Use `hc connect` to carry the protocol over stdin and stdout, including through 
 For a quick lookup, run `hc --help` or a command's help, such as `hc run --help`.
 For agents, use `hc --skill`.
 
-## Task graph host
+## Torcho viewer
 
-[`web/task-graph-host`](web/task-graph-host/README.md) is the read-only host bridge for the task graph. It loads snapshots via `torcho-spec`'s `./org-task-graph` module export (`loadProjectedOrgTaskGraph`), serves that snapshot and an optional runtime overlay over loopback HTTP and SSE, and hosts the prebuilt `spec-viz` `dist/` from a pinned `torcho-spec` tag. The frontend source lives in `torcho-spec` (`packages/spec-viz`); this repository keeps no copy of it.
+[`web/torcho-viewer`](web/torcho-viewer/README.md) is the read-only torcho viewer host. It loads snapshots via `torcho-spec`'s `./org-task-graph` module export (`loadProjectedOrgTaskGraph`), serves that snapshot and an optional runtime overlay over loopback HTTP and SSE, and hosts the prebuilt `spec-viz` `dist/` from a pinned `torcho-spec` tag. The frontend source lives in `torcho-spec` (`packages/spec-viz`); this repository keeps no copy of it.
 
 ## Build from source
 

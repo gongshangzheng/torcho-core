@@ -16,7 +16,7 @@ const LEAF_B = '33333333-3333-4333-8333-333333333333';
 const WAVE = '11111111-1111-4111-8111-111111111111';
 
 async function withHost(options: Partial<HostOptions>, run: (host: Host) => Promise<void>): Promise<void> {
-  const scratch = await mkdtemp(path.join(os.tmpdir(), 'task-graph-host-'));
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'torcho-viewer-'));
   const dist = path.join(scratch, 'dist');
   await mkdir(dist);
   await writeFile(path.join(dist, 'index.html'), '<!doctype html><title>viewer</title>');
@@ -31,7 +31,7 @@ async function withHost(options: Partial<HostOptions>, run: (host: Host) => Prom
 }
 
 async function withCopiedFixture(options: Partial<HostOptions>, run: (host: Host, fixture: string) => Promise<void>): Promise<void> {
-  const scratch = await mkdtemp(path.join(os.tmpdir(), 'task-graph-host-'));
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'torcho-viewer-'));
   const fixture = path.join(scratch, 'fixture');
   const dist = path.join(scratch, 'dist');
   await cp(FIXTURE, fixture, { recursive: true });
@@ -170,10 +170,12 @@ test('checkOverlay rejects a foreign change, a foreign revision, and an unknown 
 });
 
 test('matchRoute is read-only and only knows the documented endpoints', () => {
+  assert.equal(API_PREFIX, '/api/viewer/v1');
   assert.equal(matchRoute('POST', '/healthz').kind, 'method_not_allowed');
   assert.equal(matchRoute('OPTIONS', '/healthz').kind, 'health');
   assert.deepEqual(matchRoute('GET', `${API_PREFIX}/changes/demo/events`), { kind: 'events', changeId: 'demo' });
-  for (const route of [`${API_PREFIX}/changes`, `${API_PREFIX}/changes/../etc/snapshot`, `${API_PREFIX}/changes/a/b/snapshot`, `/api/graph/v2/changes/demo/snapshot`]) {
+  const removedApiPrefix = ['', 'api', 'graph', 'v1'].join('/');
+  for (const route of [`${API_PREFIX}/changes`, `${API_PREFIX}/changes/../etc/snapshot`, `${API_PREFIX}/changes/a/b/snapshot`, `${removedApiPrefix}/changes/demo/snapshot`]) {
     assert.equal(matchRoute('GET', route).kind, route.endsWith('changes') ? 'changes' : 'not_found', route);
   }
   assert.equal(matchRoute('GET', '/').kind, 'static');
@@ -232,7 +234,7 @@ test('the host serves the tspec snapshot, SSE refreshes, static dist, and loopba
     assert.equal((await fetch(`${host.url}/app.js`)).headers.get('content-type'), 'text/javascript; charset=utf-8');
     assert.equal((await fetch(`${host.url}/../package.json`)).status, 404);
     assert.equal((await fetch(`${host.url}/missing.js`)).status, 404);
-    assert.equal((await fetch(`${host.url}/api/graph/v2/changes/demo/snapshot`)).status, 404);
+    assert.equal((await fetch(`${host.url}${['', 'api', 'graph', 'v1'].join('/')}/changes/demo/snapshot`)).status, 404);
     assert.equal((await fetch(`${host.url}/healthz`, { headers: { Origin: 'https://evil.example' } })).headers.get('access-control-allow-origin'), null);
     const write = await fetch(`${host.url}/healthz`, { method: 'POST' });
     assert.equal(write.status, 405);
@@ -243,6 +245,15 @@ test('the host serves the tspec snapshot, SSE refreshes, static dist, and loopba
 test('the CLI refuses unknown flags and a non-integer port before binding', async () => {
   await assert.rejects(main(['--cwd', FIXTURE, '--change', CHANGE, '--bogus'], () => undefined), /Unknown option '--bogus'/);
   await assert.rejects(main(['--cwd', FIXTURE, '--change', CHANGE, '--port', 'abc'], () => undefined), /invalid --port/);
+});
+
+test('the package and CLI usage expose the torcho-viewer entry', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { name: string; bin?: Record<string, string> };
+  assert.equal(manifest.name, 'torcho-viewer');
+  assert.deepEqual(manifest.bin, { 'torcho-viewer': './src/server.ts' });
+  const usage: string[] = [];
+  await assert.rejects(main(['--help'], (line) => usage.push(line)));
+  assert.equal(usage[0], 'usage: torcho-viewer --cwd <repo> --change <id> [--change <id>...] [--dist <dir>] [--overlay <file>] [--port <n>]');
 });
 
 test('an overlay file is served as a separate document and a mismatched one is refused', { timeout: 60_000 }, async () => {
