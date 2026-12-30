@@ -12,13 +12,13 @@ use crate::orchestration::provisioning::{
 };
 use crate::orchestration::run::parking::{self, AuthorityWait};
 use crate::orchestration::run::transition::Observed;
-use crate::orchestration::run::verdict::TerminalObservation;
 use crate::orchestration::run::{Outcome, Run};
 use crate::orchestration::types::{
     CheckoutMode, PerTaskOutputRecord, ProvisioningReceipt, WorkspaceRecord, WorktreeHolderKey,
 };
 use crate::orchestration::workspace::{self, CreatePlan, create_workspace, prepare_create, rollback_worktree_git};
 use crate::rpc::RpcError;
+use crate::runtime::TerminalObservation;
 use crate::terminals::Terminal;
 use std::collections::BTreeMap;
 use std::path::Path;

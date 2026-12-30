@@ -1,6 +1,20 @@
 use super::*;
 use crate::runtime::TerminalCheck;
 
+pub(in crate::api) const MAX_READ_BATCH_BYTES: usize = 1024 * 1024;
+
+pub(in crate::api) fn is_original_program(
+    terminal: &crate::terminals::Terminal,
+    bound_pid: u32,
+    bound_started_ms: u64,
+) -> bool {
+    terminal.pid == Some(bound_pid)
+        && terminal.created_ms == bound_started_ms
+        && terminal.program_started_ms.is_some()
+        // Kept recovery preserves created_ms even if the OS reuses the PID.
+        && terminal.restart_delay_ms == 0
+}
+
 pub(super) async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcError> {
     let id = resolve(core, &p.terminal)?;
     read(core, id, p.lines, p.caller.as_deref(), None).await
@@ -30,7 +44,7 @@ fn verify_bound_terminal(
         let (Some(pid), Some(started)) = (bound_pid, bound_started_ms) else {
             return Err(lost());
         };
-        orchestration::terminal_io::is_original_program(terminal, pid, started)
+        is_original_program(terminal, pid, started)
     };
     if !matched {
         return Err(lost());
@@ -42,10 +56,10 @@ pub(super) async fn terminal_read_bound(
     core: Ctx<'_>,
     p: TerminalReadBoundParams,
 ) -> Result<TerminalReadBoundResult, RpcError> {
-    if p.max_bytes > orchestration::batch_read::MAX_READ_BATCH_BYTES {
+    if p.max_bytes > MAX_READ_BATCH_BYTES {
         return Err(RpcError::invalid_params(format!(
             "terminal.read_bound max_bytes exceeds {} bytes",
-            orchestration::batch_read::MAX_READ_BATCH_BYTES
+            MAX_READ_BATCH_BYTES
         )));
     }
     let id = crate::terminals::parse_id(&p.terminal)

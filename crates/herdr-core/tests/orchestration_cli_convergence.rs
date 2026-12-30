@@ -1284,7 +1284,8 @@ fn launch_observation_rejects_old_generation_wrong_label_and_preserves_timeout_a
 #[test]
 fn recovery_wait_broken_attempt_and_exit_without_acceptance() {
     use herdr_core::orchestration::core_store::{CORE_STATE_FILE, CoreStore, KIND_RECOVERY_REQUIRED};
-    use herdr_core::orchestration::run::verdict::{TerminalObservation, acceptance_passed, verification_blocker};
+    use herdr_core::orchestration::run::verdict::{acceptance_passed, verification_blocker};
+    use herdr_core::runtime::TerminalObservation;
     use herdr_core::terminals::{NewTerminal, Registry};
 
     let s = session_stopped();

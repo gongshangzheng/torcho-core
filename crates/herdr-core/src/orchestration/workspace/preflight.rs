@@ -1,5 +1,5 @@
 use super::*;
-use crate::orchestration::git::{HiddenIndexEntry, HiddenIndexFlag};
+use crate::orchestration::git::{self, HiddenIndexEntry, HiddenIndexFlag};
 use crate::orchestration::occupancy::{AdvisoryDiagnostic, AdvisoryProbe, AuthoritativeFacts, AuthoritativeVerdict};
 use crate::orchestration::types::{ManagedLinkKind, ManagedLinkRecord, PreservedLink, ProvisioningReceipt};
 use crate::platform::fs_link::{self, EntryKind, FsLinkError, LinkKind};
@@ -758,7 +758,7 @@ async fn check_git_locks(record: &WorkspaceRecord, path: &Path, authoritative: &
         "remove the stale lock file or wait for the named git lock holder to finish, then run `torcho workspace preflight` again"
             .to_string();
     let holder_blockers = crate::orchestration::occupancy::git_lock_holder_blockers(record, authoritative);
-    match git_lock_fact_async(path).await {
+    match git::git_lock_fact_async(path, PreflightItem::KIND_WORKSPACE_LOCKED).await {
         Ok(locks) if locks.is_empty() && holder_blockers.is_empty() => PreflightItem {
             name: "git lock",
             kind: PreflightItem::KIND_WORKSPACE_LOCKED,
@@ -836,31 +836,4 @@ async fn check_occupancy_and_advisory(
     };
 
     (item, diagnostics)
-}
-
-/// The `.git/*.lock` entry names in the checkout's shared git directory.
-async fn git_lock_fact_async(path: &Path) -> Result<Vec<String>, RpcError> {
-    let common = git::common_dir(path).await?;
-    tokio::task::spawn_blocking(move || {
-        let mut locks = Vec::new();
-        let entries = std::fs::read_dir(&common).map_err(|e| {
-            err(
-                PreflightItem::KIND_WORKSPACE_LOCKED,
-                format!("cannot list {}: {e}", common.display()),
-                "inspect the directory, then run `torcho workspace preflight` again".into(),
-            )
-        })?;
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".lock") {
-                locks.push(format!("{}/{}", common.display(), name));
-            }
-        }
-        locks.sort();
-        Ok(locks)
-    })
-    .await
-    .map_err(|e| {
-        err(PreflightItem::KIND_WORKSPACE_LOCKED, format!("lock scan task failed: {e}"), "retry preflight".into())
-    })?
 }

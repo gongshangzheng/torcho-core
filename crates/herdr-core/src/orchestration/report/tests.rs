@@ -2,9 +2,9 @@ use super::*;
 use crate::api::CoreInfo;
 use crate::orchestration::core_sm::NodeState;
 use crate::orchestration::run::sample_record;
-use crate::orchestration::run::verdict::TerminalObservation;
 use crate::paths::Paths;
 use crate::runtime::Core;
+use crate::runtime::TerminalObservation;
 use crate::terminals::{NewTerminal, Registry};
 use std::path::PathBuf;
 use std::process::Command as StdCommand;
@@ -19,9 +19,9 @@ mod acceptance_tests {
     use crate::api::CoreInfo;
     use crate::orchestration::core_sm::NodeState;
     use crate::orchestration::run::sample_record;
-    use crate::orchestration::run::verdict::TerminalObservation;
     use crate::paths::Paths;
     use crate::runtime::Core;
+    use crate::runtime::TerminalObservation;
     use crate::terminals::{NewTerminal, Registry};
 
     fn core_for(tag: &str) -> (std::sync::Arc<Core>, std::path::PathBuf) {

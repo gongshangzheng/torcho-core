@@ -5,12 +5,13 @@ use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo, ResumeSt
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
-use crate::orchestration::run::verdict::{self, TerminalObservation};
+use crate::orchestration::run::verdict;
 use crate::orchestration::run::{ParkCause, Run, Survival, VerifyRecord};
 use crate::orchestration::types::{RecoveryOwner, WaitOwner, WaitReason};
 use crate::orchestration::verify_state;
 use crate::orchestration::workspace::Table as WorkspaceTable;
 use crate::rpc::RpcError;
+use crate::runtime::TerminalObservation;
 use crate::terminals::Terminal;
 
 pub struct SpawnFlags {

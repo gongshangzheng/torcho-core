@@ -9,18 +9,6 @@ fn local(core: Ctx<'_>) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub(in crate::api) fn is_original_program(
-    terminal: &crate::terminals::Terminal,
-    bound_pid: u32,
-    bound_started_ms: u64,
-) -> bool {
-    terminal.pid == Some(bound_pid)
-        && terminal.created_ms == bound_started_ms
-        && terminal.program_started_ms.is_some()
-        // Kept recovery preserves created_ms even if the OS reuses the PID.
-        && terminal.restart_delay_ms == 0
-}
-
 fn binding(st: &State, run_id: &str, attempt: u32) -> Result<u32, RpcError> {
     let run = st
         .orchestration

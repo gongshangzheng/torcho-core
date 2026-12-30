@@ -384,6 +384,31 @@ pub async fn is_bare(checkout: &Path) -> Result<bool, RpcError> {
     Ok(text.trim() == "true")
 }
 
+/// The `.git/*.lock` entry names in the checkout's shared git directory.
+pub async fn git_lock_fact_async(path: &Path, error_kind: &'static str) -> Result<Vec<String>, RpcError> {
+    let common = common_dir(path).await?;
+    tokio::task::spawn_blocking(move || {
+        let mut locks = Vec::new();
+        let entries = std::fs::read_dir(&common).map_err(|e| {
+            RpcError::new(
+                error_kind,
+                format!("cannot list {}: {e}", common.display()),
+                "inspect the directory, then run `torcho workspace preflight` again".into(),
+            )
+        })?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".lock") {
+                locks.push(format!("{}/{}", common.display(), name));
+            }
+        }
+        locks.sort();
+        Ok(locks)
+    })
+    .await
+    .map_err(|e| RpcError::new(error_kind, format!("lock scan task failed: {e}"), "retry preflight".into()))?
+}
+
 /// The main worktree for a common directory: the first entry of
 /// `git --git-dir=<common> worktree list --porcelain`, which git itself
 /// defines as the main worktree. Never reconstructed from the common
