@@ -1,5 +1,8 @@
 use super::tests::{node, scratch};
 use super::*;
+use crate::orchestration::authority::{
+    AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+};
 use crate::orchestration::core_sm::{
     KIND_INVALID_TRANSITION, NodeEvent, NodeState, NodeTransitionContext, NodeWaitInfo, ResumeState, RuntimeEdgeKind,
 };
@@ -44,6 +47,33 @@ fn run_for_node(node_uuid: &str, acceptance: &[&str]) -> crate::orchestration::r
     run.evidence =
         crate::orchestration::run::Evidence { recorded: true, commit: Some("abc123".into()), recorded_ms: Some(500) };
     run
+}
+
+fn agent_grant(grant_id: &str, agent_uuid: &str) -> PermissionGrant {
+    PermissionGrant {
+        grant_id: grant_id.into(),
+        parent_grant_id: None,
+        issuer: Principal::Human("owner".into()),
+        grantee: Principal::Agent(agent_uuid.into()),
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: vec![PermissionRule::new("code:write", "*", PermissionTier::Allow)],
+        expires_at_ms: Some(10_000),
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    }
+}
+
+fn authority_with_grant(agent_uuid: &str) -> AuthorityStore {
+    let mut authority = AuthorityStore::new();
+    authority.insert_root_grant(agent_grant(&format!("grant-{agent_uuid}"), agent_uuid)).unwrap();
+    authority
 }
 
 #[test]
@@ -198,11 +228,12 @@ fn unaffected_nodes_keep_running_during_a_requirements_change() {
 #[test]
 fn fully_valid_confirmation_resumes_without_invalidation_and_keeps_evidence() {
     let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
     let run = run_for_node("n1", &["cargo test a", "cargo test b"]);
     crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
     store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
     store.record_scope_confirmation(confirmation("c-empty", "n1", "v2", 9_000)).unwrap();
-    let resumed = store.resume_paused_node("n1", Some("c-empty"), 2_000).unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-empty"), &authority, 2_000).unwrap();
     assert_eq!(resumed.state, NodeState::Active);
     assert!(resumed.wait.is_none());
     assert!(store.scope_invalidations_for("c-empty").is_empty());
@@ -215,6 +246,7 @@ fn fully_valid_confirmation_resumes_without_invalidation_and_keeps_evidence() {
 fn partial_invalidation_resumes_with_the_invalidated_items_and_keeps_history() {
     let dir = scratch("human-attention-partial-invalidation");
     let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
     let run = run_for_node("n1", &["cargo test a", "cargo test b", "cargo test c"]);
     crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
     store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope narrowed", 1_000).unwrap();
@@ -224,7 +256,7 @@ fn partial_invalidation_resumes_with_the_invalidated_items_and_keeps_history() {
             vec!["cargo test b".into()],
         )
         .unwrap();
-    let resumed = store.resume_paused_node("n1", Some("c-partial"), 2_000).unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-partial"), &authority, 2_000).unwrap();
     assert_eq!(resumed.state, NodeState::Active);
     assert!(resumed.wait.is_none());
     assert_eq!(store.scope_invalidations_for("c-partial"), vec!["cargo test b".to_string()]);
@@ -246,6 +278,7 @@ fn partial_invalidation_resumes_with_the_invalidated_items_and_keeps_history() {
 fn full_invalidation_cancels_and_preserves_evidence() {
     let dir = scratch("human-attention-full-invalidation");
     let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
     let run = run_for_node("n1", &["cargo test a", "cargo test b"]);
     crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
     store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope replaced", 1_000).unwrap();
@@ -257,7 +290,7 @@ fn full_invalidation_cancels_and_preserves_evidence() {
         )
         .unwrap();
     assert_eq!(store.scope_invalidations_for("c-full"), vec!["cargo test a".to_string(), "cargo test b".to_string()]);
-    let cancelled = store.resume_paused_node("n1", Some("c-full"), 2_000).unwrap();
+    let cancelled = store.resume_paused_node("n1", Some("c-full"), &authority, 2_000).unwrap();
     assert_eq!(cancelled.state, NodeState::Cancelled);
     assert!(cancelled.wait.is_none());
     assert_eq!(cancelled.title, before.title);
@@ -277,6 +310,7 @@ fn full_invalidation_cancels_and_preserves_evidence() {
 #[test]
 fn invalidation_set_must_match_the_current_acceptance_items() {
     let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
     crate::orchestration::run::test_add_run(&mut store, run_for_node("n1", &["cargo test a"]), NodeState::Active);
     store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
     for items in [
@@ -291,7 +325,10 @@ fn invalidation_set_must_match_the_current_acceptance_items() {
         assert!(store.scope_confirmation("c-bad").is_none());
     }
     assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
-    assert_eq!(store.resume_paused_node("n1", Some("c-bad"), 2_000).unwrap_err().kind, KIND_CONFIRMATION_NOT_FOUND);
+    assert_eq!(
+        store.resume_paused_node("n1", Some("c-bad"), &authority, 2_000).unwrap_err().kind,
+        KIND_CONFIRMATION_NOT_FOUND
+    );
 }
 
 #[test]
@@ -323,6 +360,7 @@ fn persisted_scope_invalidations_fail_closed_when_inconsistent() {
 #[test]
 fn expired_confirmation_blocks_resume_after_valid_scope_and_invalidation_checks() {
     let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
     crate::orchestration::run::test_add_run(
         &mut store,
         run_for_node("n1", &["cargo test a", "cargo test b"]),
@@ -335,7 +373,10 @@ fn expired_confirmation_blocks_resume_after_valid_scope_and_invalidation_checks(
             vec!["cargo test b".into()],
         )
         .unwrap();
-    assert_eq!(store.resume_paused_node("n1", Some("c-expired"), 2_000).unwrap_err().kind, KIND_CONFIRMATION_EXPIRED);
+    assert_eq!(
+        store.resume_paused_node("n1", Some("c-expired"), &authority, 2_000).unwrap_err().kind,
+        KIND_CONFIRMATION_EXPIRED
+    );
     assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
     assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().resume_state, ResumeState::Active);
     assert_eq!(store.scope_confirmation("c-expired").unwrap().status, ConfirmationStatus::Expired);
@@ -412,7 +453,7 @@ fn block_from_pending_is_rejected_and_paused_nodes_resume_to_pending() {
     );
     store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause pending", 1_000).unwrap();
     store.record_scope_confirmation(confirmation("c-pending", "n1", "v1", 5_000)).unwrap();
-    let resumed = store.resume_paused_node("n1", Some("c-pending"), 2_000).unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-pending"), &AuthorityStore::new(), 2_000).unwrap();
     assert_eq!(resumed.state, NodeState::Pending);
     assert!(resumed.wait.is_none());
     assert_eq!(store.scope_confirmation("c-pending").unwrap().status, ConfirmationStatus::Consumed);
@@ -604,7 +645,10 @@ fn expired_and_superseded_confirmations_reject_old_tokens_and_mark_expired() {
     store.insert_node(node("n1", NodeState::Ready)).unwrap();
     store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
     store.record_scope_confirmation(confirmation("c-old", "n1", "v1", 2_000)).unwrap();
-    assert_eq!(store.resume_paused_node("n1", Some("c-old"), 2_000).unwrap_err().kind, KIND_CONFIRMATION_EXPIRED);
+    assert_eq!(
+        store.resume_paused_node("n1", Some("c-old"), &AuthorityStore::new(), 2_000).unwrap_err().kind,
+        KIND_CONFIRMATION_EXPIRED
+    );
     assert_eq!(store.scope_confirmation("c-old").unwrap().status, ConfirmationStatus::Expired);
     assert!(store.scope_confirmation("c-old").unwrap().expired_ms.is_some());
     assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
@@ -615,9 +659,12 @@ fn expired_and_superseded_confirmations_reject_old_tokens_and_mark_expired() {
     superseded.record_scope_confirmation(confirmation("c-v1", "n2", "v1", 9_000)).unwrap();
     superseded.record_scope_confirmation(confirmation("c-v2", "n2", "v2", 9_000)).unwrap();
     assert_eq!(superseded.scope_confirmation("c-v1").unwrap().status, ConfirmationStatus::Expired);
-    assert_eq!(superseded.resume_paused_node("n2", Some("c-v1"), 2_000).unwrap_err().kind, KIND_CONFIRMATION_EXPIRED);
+    assert_eq!(
+        superseded.resume_paused_node("n2", Some("c-v1"), &AuthorityStore::new(), 2_000).unwrap_err().kind,
+        KIND_CONFIRMATION_EXPIRED
+    );
     assert_eq!(superseded.scope_confirmation("c-v2").unwrap().status, ConfirmationStatus::Active);
-    let resumed = superseded.resume_paused_node("n2", Some("c-v2"), 2_000).unwrap();
+    let resumed = superseded.resume_paused_node("n2", Some("c-v2"), &AuthorityStore::new(), 2_000).unwrap();
     assert_eq!(resumed.state, NodeState::Ready);
     assert_eq!(superseded.scope_confirmation("c-v2").unwrap().status, ConfirmationStatus::Consumed);
 }
@@ -671,14 +718,14 @@ fn missing_or_unsatisfiable_acceptance_dependency_blocks_resume() {
     store.append_typed_edge(RuntimeEdgeKind::DependsOn, "n1", "dep", "test:dep").unwrap();
     store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
     store.record_scope_confirmation(confirmation("c-dep", "n1", "v2", 9_000)).unwrap();
-    let err = store.resume_paused_node("n1", Some("c-dep"), 2_000).unwrap_err();
+    let err = store.resume_paused_node("n1", Some("c-dep"), &AuthorityStore::new(), 2_000).unwrap_err();
     assert_eq!(err.kind, KIND_ACCEPTANCE_DEPENDENCY_MISSING);
     assert!(err.message.contains("dep"), "{}", err.message);
     assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
     assert_eq!(store.scope_confirmation("c-dep").unwrap().status, ConfirmationStatus::Active);
 
     store.state_mut().nodes.get_mut("dep").unwrap().state = NodeState::Completed;
-    let resumed = store.resume_paused_node("n1", Some("c-dep"), 2_000).unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-dep"), &AuthorityStore::new(), 2_000).unwrap();
     assert_eq!(resumed.state, NodeState::Active);
 }
 
@@ -691,7 +738,7 @@ fn missing_acceptance_dependency_edge_target_blocks_resume() {
     store.state_mut().nodes.remove("dep");
     store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
     store.record_scope_confirmation(confirmation("c-missing", "n1", "v2", 9_000)).unwrap();
-    let err = store.resume_paused_node("n1", Some("c-missing"), 2_000).unwrap_err();
+    let err = store.resume_paused_node("n1", Some("c-missing"), &AuthorityStore::new(), 2_000).unwrap_err();
     assert_eq!(err.kind, KIND_ACCEPTANCE_DEPENDENCY_MISSING);
     assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
 }
@@ -699,6 +746,7 @@ fn missing_acceptance_dependency_edge_target_blocks_resume() {
 #[test]
 fn scope_confirmation_version_must_match_the_current_claim_version() {
     let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
     store.insert_node(node("n1", NodeState::Active)).unwrap();
     store.state_mut().task_write_claims.insert(
         "n1".into(),
@@ -716,14 +764,129 @@ fn scope_confirmation_version_must_match_the_current_claim_version() {
     );
     store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
     store.record_scope_confirmation(confirmation("c-stale", "n1", "2", 9_000)).unwrap();
-    let err = store.resume_paused_node("n1", Some("c-stale"), 2_000).unwrap_err();
+    let err = store.resume_paused_node("n1", Some("c-stale"), &authority, 2_000).unwrap_err();
     assert_eq!(err.kind, KIND_SCOPE_VERSION_MISMATCH);
     assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
     assert_eq!(store.scope_confirmation("c-stale").unwrap().status, ConfirmationStatus::Active);
 
     store.record_scope_confirmation(confirmation("c-current", "n1", "3", 9_000)).unwrap();
-    let resumed = store.resume_paused_node("n1", Some("c-current"), 2_000).unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-current"), &authority, 2_000).unwrap();
     assert_eq!(resumed.state, NodeState::Active);
+}
+
+#[test]
+fn revoked_grant_blocks_resume_until_the_agent_has_an_active_grant() {
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(
+        &mut store,
+        run_for_node("n1", &["cargo test a"]),
+        NodeState::Active,
+    );
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    store.record_scope_confirmation(confirmation("c-revoked", "n1", "v2", 9_000)).unwrap();
+
+    let mut authority = authority_with_grant("agent-1");
+    authority.revoke_grant("grant-agent-1").unwrap();
+    let err = store.resume_paused_node("n1", Some("c-revoked"), &authority, 2_000).unwrap_err();
+    assert_eq!(err.kind, crate::orchestration::authority::KIND_NEEDS_AUTHORITY);
+    assert!(err.message.contains("agent-1"), "{}", err.message);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+    assert_eq!(store.scope_confirmation("c-revoked").unwrap().status, ConfirmationStatus::Active);
+    assert!(store.release_records_for("n1").is_empty());
+
+    authority.insert_root_grant(agent_grant("grant-agent-1-renewed", "agent-1")).unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-revoked"), &authority, 2_000).unwrap();
+    assert_eq!(resumed.state, NodeState::Active);
+    assert_eq!(store.scope_confirmation("c-revoked").unwrap().status, ConfirmationStatus::Consumed);
+}
+
+#[test]
+fn cascade_revoked_parent_grant_blocks_resume() {
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(
+        &mut store,
+        run_for_node("n1", &["cargo test a"]),
+        NodeState::Active,
+    );
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    store.record_scope_confirmation(confirmation("c-cascade", "n1", "v2", 9_000)).unwrap();
+
+    let mut authority = AuthorityStore::new();
+    authority
+        .insert_root_grant(PermissionGrant {
+            grant_id: "grant-owner".into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee: Principal::Human("lead".into()),
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: vec![PermissionRule::new("code:write", "*", PermissionTier::Allow)],
+            expires_at_ms: Some(10_000),
+            budget_limit: None,
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Active,
+            bound_params_digest: None,
+            preset: None,
+            source: None,
+            content_digest: None,
+        })
+        .unwrap();
+    authority
+        .issue_derived_grant(
+            PermissionGrant {
+                grant_id: "grant-agent-1".into(),
+                parent_grant_id: Some("grant-owner".into()),
+                issuer: Principal::Human("lead".into()),
+                grantee: Principal::Agent("agent-1".into()),
+                domain: AuthorityDomain::ScopedGrant,
+                rules: vec![PermissionRule::new("code:write", "crates", PermissionTier::Allow)],
+                expires_at_ms: Some(9_000),
+                budget_limit: None,
+                revocation_epoch: 0,
+                one_time: false,
+                consumed: false,
+                status: GrantStatus::Active,
+                bound_params_digest: None,
+                preset: None,
+                source: None,
+                content_digest: None,
+            },
+            1_000,
+        )
+        .unwrap();
+    assert_eq!(
+        authority.snapshot_for(&Principal::Agent("agent-1".into()), 2_000).active_grant_ids,
+        vec!["grant-agent-1".to_string()]
+    );
+
+    authority.revoke_grant("grant-owner").unwrap();
+    assert!(authority.snapshot_for(&Principal::Agent("agent-1".into()), 2_000).active_grant_ids.is_empty());
+    let err = store.resume_paused_node("n1", Some("c-cascade"), &authority, 2_000).unwrap_err();
+    assert_eq!(err.kind, crate::orchestration::authority::KIND_NEEDS_AUTHORITY);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+    assert_eq!(store.scope_confirmation("c-cascade").unwrap().status, ConfirmationStatus::Active);
+    assert!(store.release_records_for("n1").is_empty());
+}
+
+#[test]
+fn expired_grant_blocks_resume_while_confirmation_remains_active() {
+    let mut store = CoreStore::empty();
+    crate::orchestration::run::test_add_run(
+        &mut store,
+        run_for_node("n1", &["cargo test a"]),
+        NodeState::Active,
+    );
+    store.apply_human_pause("n1", &WaitOwner::Human("alice".into()), "pause", 1_000).unwrap();
+    store.record_scope_confirmation(confirmation("c-grant-exp", "n1", "v2", 15_000)).unwrap();
+
+    let authority = authority_with_grant("agent-1");
+    let err = store.resume_paused_node("n1", Some("c-grant-exp"), &authority, 10_000).unwrap_err();
+    assert_eq!(err.kind, crate::orchestration::authority::KIND_NEEDS_AUTHORITY);
+    assert!(err.message.contains("agent-1"), "{}", err.message);
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
+    assert_eq!(store.scope_confirmation("c-grant-exp").unwrap().status, ConfirmationStatus::Active);
+    assert!(store.release_records_for("n1").is_empty());
 }
 
 #[test]

@@ -145,11 +145,13 @@ pub(in crate::api) async fn node_confirm_scope(
 
 pub(in crate::api) async fn node_resume(core: Ctx<'_>, p: NodeResumeParams) -> Result<NodeAttentionResult, RpcError> {
     require_coordinator(core, p.coordinator_token.as_deref())?;
+    let authority = super::load_authority_store(&super::orch_dir(core))?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
     let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
-    let resumed = st.orchestration.core.resume_paused_node(&node_uuid, p.confirmation_token.as_deref(), now);
+    let resumed =
+        st.orchestration.core.resume_paused_node(&node_uuid, p.confirmation_token.as_deref(), &authority, now);
     st.orchestration.save_core_state()?;
     resumed?;
     node_attention_in(&st, &node_uuid)
