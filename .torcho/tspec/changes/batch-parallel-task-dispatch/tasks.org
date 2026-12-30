@@ -11,7 +11,7 @@
 :END:
 在启动任何生产代码实施之前，完成跨仓契约字段核验并确认 ~core-engine~ 与 ~core-wiring~ 已合入主线。
 
-** TODO 核验 item 156 图字段、退出码 14 与 item 126 契约冻结
+** DONE 核验 item 156 图字段、退出码 14 与 item 126 契约冻结
 :PROPERTIES:
 :ID: b1260001-0000-4000-8000-000000000001
 :HANDLE: item-156-14-item-126
@@ -22,6 +22,16 @@
 核验 ~openspec~ 仓（~item 156~ ~dcc631c8~）的 ~task graph --full --json~ 是否完整输出 ~entry~ 与 ~delivery~ 字段（否则锁定与 ~task next --runnable --waves --full --json~ 的组合契约），核对退出码 ~14~ 与现有 ~torcho~ CLI 退出码表无冲突，并确认文档无 ~Retry~、Node ~generation~、Group ~Resume~ 与 ~lease.*~ 残留。
 *** Criteria
 ~tspec change validate batch-parallel-task-dispatch --strict~ 通过，两项 Wave 0 核验结论记录完毕。
+*** Evidences
+**** [PASS] 2026-12-30T17:09:40Z Wave 0 contract checks pass on f201fb94
+:PROPERTIES:
+:ID: d649727a-a5f2-4e46-b00f-c31a926963f2
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 47952f638659d555ba89b2cbc8dcbdd174b2860ec86ea7e5fae35f123f381a93
+:RECORDED_AT: 2026-12-30T17:09:40Z
+:END:
+Wave 0 核验完成于基线 ~f201fb94~。item 156：主线提交 ~1df5c998~ 将图读取改为 ~task graph --change <c> --full --json~，提交说明与测试确认响应包含 ~entry~（~ready~、~blockedBy~）与 ~delivery~（~delivered~、~closed~、~cancelled~）；~1187d704~ 要求解析非空 ~sourceSha256~ 并在缺失准入字段时报错；~734bebd3~ 将运行时读取切换为内部只读图桥接。2026-12-31 直接运行 ~crates/herdr-core/src/orchestration/graph/tspec_bridge.mjs~ 读取本变更，实际输出包含 ~entry~、~delivery~ 与非空 ~sourceSha256~，无需组合 ~task next~ 判定就绪。退出码 ~14~：~crates/herdr-core/src/cli/orch/error.rs~ 的 ~DiagnosticCode::exit_code~ 表使用 ~0~–~11~、~15~ 与 ~130~，不含 ~12~/~13~/~14~；~crates/herdr-core/src/cli/orch.rs~ 的 ~batch_exit_code~ 将 ~in_progress~ 映射为 ~14~、~started~ 映射为 ~0~、其余提交后失败映射为 ~13~，提交前拒绝在调用处映射为 ~12~；~crates/herdr-core/src/cli/tests.rs~ 的 ~batch_cli_unwraps_single_ids_and_maps_dispatch_exit_codes~ 断言该映射，故无冲突。旧契约残留：~proposal.org~、~design.org~ 与 ~spec.org~ 对旧重试、Node 代际、Group 恢复与租约接口不再保留正向定义；~rg~ 检查无命中。~tspec change validate -C .torcho/tspec batch-parallel-task-dispatch --strict --no-cache~ 与 ~git diff --check~ 均以 ~0~ 退出。按 ~cargo-window-lock~ 约束未运行任何 Cargo 命令。
 
 ** TODO 确认前置变更 core-engine 与 core-wiring 已合入主线（外部阻塞门禁）
 :PROPERTIES:

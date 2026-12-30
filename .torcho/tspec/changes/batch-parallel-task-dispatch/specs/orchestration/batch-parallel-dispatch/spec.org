@@ -6,12 +6,12 @@
 
 * ADDED Requirements
 
-** Requirement: Graph reads MUST pass --full and refuse missing admission fields
-~torcho~ 通过 OpenSpec CLI 读取任务图用于准入判定时，SHALL 显式传入 ~--full~ 并记录快照 ~sourceSha256~；SHALL NOT 写入仓内 ~task-graph.json~ 或 ~graph.json~。若返回的图载荷缺失写域、独占资源或就绪判定必需字段，系统 SHALL 返回类型化错误，SHALL NOT 依赖 ~#[serde(default)]~ 将缺失字段静默视为为空或未就绪。
+** Requirement: Graph reads MUST use full admission data and refuse missing fields
+~torcho~ 通过 OpenSpec CLI 读取任务图用于准入判定时，SHALL 显式传入 ~--full~；通过 ~graph.rs~ 的内部只读桥接读取时，桥接 SHALL 输出与 ~--full~ 等价的 ~entry~、~delivery~ 与 ~sourceSha256~。两种路径 SHALL 记录非空快照 ~sourceSha256~，SHALL NOT 写入仓内 ~task-graph.json~ 或 ~graph.json~。若返回的图载荷缺失写域、独占资源或就绪判定必需字段，系统 SHALL 返回类型化错误，SHALL NOT 依赖 ~#[serde(default)]~ 将缺失字段静默视为为空或未就绪。
 
-*** Scenario: Graph invocation passes --full and captures sourceSha256
-- *WHEN* ~torcho~ 为准入或 ~graph.list~ 读取 OpenSpec 任务图
-- *THEN* 调用参数包含 ~--full~ 与 ~--json~，并保存返回的 ~sourceSha256~ 作为快照标识
+*** Scenario: Graph reads capture sourceSha256 and entry/delivery
+- *WHEN* ~torcho~ 为准入或 ~graph.list~ 读取任务图
+- *THEN* OpenSpec CLI 路径的调用参数包含 ~--full~ 与 ~--json~，内部只读桥接输出等价的 ~entry~ 与 ~delivery~，并保存非空 ~sourceSha256~ 作为快照标识
 
 *** Scenario: Missing admission declaration fails loudly
 - *WHEN* OpenSpec 图响应缺少关键准入字段
@@ -26,7 +26,7 @@
 
 *** Scenario: Preflight batch replaces retired lease gate
 - *WHEN* 调用方对多个 ~worktreeUUID~ 调用 ~workspace.preflight_batch~
-- *THEN* 每项返回 ~Worktree~ 状态、唯一键 ~(agentUUID, worktreeUUID)~ 的 retention 意图状态及活跃 ~Agent~ 绑定状态，不读取已退休的 ~lease.*~ 表
+- *THEN* 每项返回 ~Worktree~ 状态、唯一键 ~(agentUUID, worktreeUUID)~ 的 retention 意图状态及活跃 ~Agent~ 绑定状态，不读取已退休的旧租约表
 
 *** Scenario: Batch query isolates across cores
 - *WHEN* 调用方查询不存在或属于其他 Core 身份的 ~request_id~
@@ -80,8 +80,8 @@
 ** Requirement: Scoped idempotency replays committed outcomes and shares audit lifetime
 幂等记录作用域为 ~(core_id, store_id, request_id)~；同键同内容重试 SHALL 返回原批次与当前状态且不重复启动；并发命中处理中批次 SHALL 返回 ~in_progress~（退出码 ~14~）。存在任一非终态 ~Node~ 或未退出 ~Agent~ 绑定时 SHALL NOT 清理批次记录；清理时 SHALL 在同一次单快照提交中一并删除幂等映射与审计记录。
 
-*** Scenario: Retry after restart returns original batch without re-dispatch
-- *WHEN* core 重启后，调用方以相同 ~core_id~、~store_id~、~request_id~ 与规范化内容重试
+*** Scenario: Replay after restart returns original batch without re-dispatch
+- *WHEN* core 重启后，调用方以相同 ~core_id~、~store_id~、~request_id~ 与规范化内容重放
 - *THEN* 返回原批次及各 ~Node~/~Agent~ 当前状态，不创建新实体或终端
 
 *** Scenario: Concurrent duplicate while processing returns in_progress
@@ -99,7 +99,7 @@
 - *WHEN* 整批提交后有一项在 ~DispatchStart~ 或终端启动阶段失败，其余兄弟项已启动
 - *THEN* 已启动兄弟项保持运行不被终止或回滚，失败项记录审计信息，CLI 以退出码 ~13~ 退出且 JSON 不声称整批成功
 
-*** Scenario: Unknown startup outcome preserves reservation and does not retry
+*** Scenario: Unknown startup outcome preserves reservation and does not re-dispatch
 - *WHEN* 终端启动阶段连接中断导致启动结果不明
 - *THEN* 该项标记为 ~unknown~ 并保留 ~worktreeUUID~ 绑定与 ~Node~ 占用，不自动重派
 

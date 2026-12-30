@@ -2,14 +2,14 @@
 
 * Why
 
-编排模型在多任务协作场景下需要先批量读取任务、运行、批次与预检信息，再显式选择多个独立可并行的任务一次派发。现有 ~torcho~ 的读取与执行入口大多只支持单目标调用：~crates/herdr-core/src/cli/orch.rs~ 中除无参 ~reap~ 外均为单项入口，~run.delegate~ 每次只派发一项，而主线 ~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~tspec task graph --change <change> --json~ 时缺少 ~--full~ 参数。
+编排模型在多任务协作场景下需要先批量读取任务、运行、批次与预检信息，再显式选择多个独立可并行的任务一次派发。变更提出时 ~torcho~ 的读取与执行入口大多只支持单目标调用：~crates/herdr-core/src/cli/orch.rs~ 中除无参 ~reap~ 外均为单项入口，~run.delegate~ 每次只派发一项，而主线 ~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~tspec task graph --change <change> --json~ 时缺少 ~--full~ 参数；该缺口已由 ~1df5c998~ 修复。
 
 同时，两项上游基线已经冻结或落地：~item 168~（~2d3a35f~）冻结了三实体根状态机（~Node~、~Agent~、~Group~）、四个具名后端事务、~core-engine~ 单快照原子提交以及 ~Worktree~ 与 ~Agent~ 的双向一对一独占绑定（统一字段名 ~worktreeUUID~）；~item 156~（~openspec~ 仓 ~volute~ 分支 ~dcc631c8~）已落地 ~openspec task show <task-id...> [--full]~ 批量读取、最小载荷默认值以及基于系统缓存目录和 ~sourceSha256~ 的任务图读取。本变更按上述基线定义统一批量读取与并行派发契约，不在即将被 ~core-wiring~ 删除的旧 ~runs~/~leases~ 层重复造轮子。
 
 * What Changes
 
 - *对齐 ~item 156~ 任务读取与状态批量接口，不重复造第二套格式*：~torcho~ 复用 ~tspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~、~tspec task next --runnable --waves [--full] --json~ 与 ~tspec task batch --action start|done --task id:<org-id>~；不解析 Org 文本，不生成仓内 ~task-graph.json~ 或 ~graph.json~。
-- *修复图读取漏字段风险*：~crates/herdr-core/src/orchestration/graph.rs~ 调用 ~tspec task graph --change <c> --full --json~ 时必须显式传入 ~--full~，并解析 ~sourceSha256~；缺少关键准入字段（如 ~files~、~resources~、~entry~）时显式拒绝，避免 ~#[serde(default)]~ 静默置空引发写域冲突漏检。
+- *修复图读取漏字段风险*：~crates/herdr-core/src/orchestration/graph.rs~ 通过内部只读桥接读取投影图，OpenSpec CLI 路径必须显式传入 ~--full~；两种路径均解析 ~sourceSha256~、~entry~ 与 ~delivery~，缺少关键准入字段（如 ~files~、~resources~）时显式拒绝，避免 ~#[serde(default)]~ 静默置空引发写域冲突漏检。
 - *补齐 ~torcho~ 批量读取与批量控制入口*：新增或扩展 ~torcho get <id...> [--full]~（~run.get_batch~）、~torcho batch <request-id...>~（~batch.get~）、~torcho graph <change...> [--full]~（~graph.list~）、~torcho read <id...> [--tail <n>]~（~run.read_batch~）、~torcho workspace preflight <worktreeUUID...>~（~workspace.preflight_batch~），以及 ~kill~、~close~、~reap~ 的显式多 ID 批量控制和遵循 ~Group~ 约束的多目标 ~send~。旧单项入口保持兼容。
 - *对齐 ~item 168~ 统一批量派发（~batch.dispatch~）*：
   - 要求调用方提供持久化幂等标识 ~request_id~，支持批级默认配置与项级覆盖（覆盖后字段全部纳入服务端计算的 SHA-256 ~content_fingerprint~）；调用方不可提供或覆盖指纹。
@@ -27,7 +27,7 @@
 - 不在本仓实现 OpenSpec 批量任务读取、Org 解析或仓内持久化 ~task-graph.json~ / ~graph.json~。
 - 不实现自动派发未选中任务、跨波次自动补派、自动合并或自动完成任务。
 - 不实现单 Agent 有序任务链（由 ~item 106~ 负责）或范围模型存储/定义（由 ~item 128~ 负责）。
-- 不新增 ~NeedsHuman~ / ~needs_authority~ 根状态机事件或枚举；不重新引入已移除的 ~Retry~、Node ~generation~、Group ~Resume~ 或 ~lease.*~ 接口。
+- 不新增 ~NeedsHuman~ / ~needs_authority~ 根状态机事件或枚举；不重新引入已移除的旧重试实体、Node 代际属性、Group 恢复事件或旧租约接口。
 - 本阶段不修改生产代码、不运行 Cargo、不推送远端。
 
 * Capabilities
@@ -43,4 +43,4 @@
 * Prerequisites
 
 - 实施前置变更（来自 ~item 168~ ~2d3a35f~）：~core-engine~ 与 ~core-wiring~ 必须先合入主线并完成验收，Wave 1–5 才可基于新实体面（~Node~、~Agent~、~Group~、~Worktree~）启动编码。
-- 跨仓契约核验：Wave 0 须确认 ~openspec~ 仓（~item 156~ ~dcc631c8~）的 ~task graph --full~ 是否输出 ~entry~ 与 ~delivery~ 字段，或固化与 ~task next --runnable --waves --full --json~ 的组合读取方式。
+- 跨仓契约核验：Wave 0 已确认 ~openspec~ 仓（~item 156~ ~dcc631c8~）的 ~task graph --full~ 输出 ~entry~ 与 ~delivery~ 字段；内部只读桥接输出等价字段与非空 ~sourceSha256~，无需固化额外的组合读取方式。
