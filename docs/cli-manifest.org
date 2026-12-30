@@ -1,0 +1,86 @@
+#+TITLE: Canonical CLI Command Manifest
+#+DATE: 2026-12-30
+
+Single allowlist for top-level commands of =torcho=, =hc=, and =tspec=.
+Parsed directly by =crates/herdr-core/tests/cli_manifest.rs=.
+
+Valid =STATUS= values: =keep=, =planned=, =rename-or-merge=, =remove=, =pending-decision=.
+Valid =AUDIENCE= values: =model=, =operator=, =internal=.
+
+# CLI_MANIFEST_TABLE:BEGIN
+| TOOL | COMMAND | AUDIENCE | STATUS | TARGET / NOTE |
+|------+---------+----------+--------+---------------|
+| torcho | ls | model | rename-or-merge | -> torcho run list (no alias); origin: initial torcho CLI (c37929da), target in torcho-cli-entity-discovery |
+| torcho | get | model | keep | Run detail and --batch audit (--graph reads node.graph); origin: initial torcho CLI (c37929da), torcho-cli-entity-discovery |
+| torcho | read | model | keep | Read terminal tails for active Run(s); origin: initial torcho CLI (c37929da), add-torcho-run-terminal-io |
+| torcho | dispatch | model | keep | Single and batch dispatch entrypoint; origin: torcho-cli-convergence, torcho-cli-entity-discovery |
+| torcho | send | model | rename-or-merge | -> torcho child send (remove top-level send synonym; confirm --parent route); origin: add-torcho-run-terminal-io, target in torcho-cli-entity-discovery |
+| torcho | wait | model | keep | Wait for terminal Run state or undelivered direct children; origin: initial torcho CLI (c37929da), subagent-auto-return-and-wait |
+| torcho | kill | model | rename-or-merge | -> torcho run cancel (keep run.kill RPC; do not retire Agent); origin: initial torcho CLI (c37929da), target in kill-command-ownership and torcho-cli-entity-discovery |
+| torcho | accept | operator | pending-decision | Live attempt frozen acceptance command; origin: settle-live-run-for-reuse (50dac3bf); omitted from torcho-cli-entity-discovery inventory; decide keep as operator, move under run, or remove |
+| torcho | settle | operator | pending-decision | Live attempt coordinator settlement keeping terminal alive; origin: settle-live-run-for-reuse (50dac3bf); omitted from torcho-cli-entity-discovery inventory; decide keep as operator, move under run, or remove |
+| torcho | recover | operator | keep | Reconcile layer (plan by default, --apply acts); origin: initial torcho CLI (c37929da), torcho-cli-entity-discovery |
+| torcho | workspace | operator | rename-or-merge | -> torcho worktree (list/show/preflight/merge/remove; drop model create, keep workspace.* RPCs); origin: initial torcho CLI (c37929da), target in torcho-cli-entity-discovery |
+| torcho | file | model | keep | Confined Worktree file read/write via worktree.file_read/file_write; origin: session-worktree-execution-root (245db303), confirmed by torcho-cli-entity-discovery |
+| torcho | doctor | operator | keep | Read-only observed runtime facts; origin: initial torcho CLI (c37929da), hc-doctor-barrier-convergence (2064573c) |
+| torcho | barrier | operator | keep | Explicit recovery barrier write (barrier clear), separated from read-only doctor; origin: hc-doctor-barrier-convergence (2064573c) |
+| torcho | authority | model | keep | Grants, revoke, approve, role-switch, snapshot (operator: migrate-legacy); origin: torcho-authority-and-permissions, torcho-cli-entity-discovery |
+| torcho | role | model | rename-or-merge | Live CLI exposes catalog/self; target is role list/show (self moves to authority snapshot); origin: torcho-role-calibration (1c621bc1), target in torcho-cli-entity-discovery |
+| torcho | decision | model | keep | Static decision trees and cursors (operator: tree-put, tick); origin: torcho-decision-tree (6a9a102b), torcho-cli-entity-discovery |
+| torcho | node | model | keep | Node attention waits and resume (target adds node show); origin: torcho-human-attention-node-fsm (53e2f59b), torcho-cli-entity-discovery |
+| torcho | group | model | keep | Mode-bound Groups and board (operator: join/state/monitor; target adds list/show); origin: native-torcho-swarm (6a9a102b, de231960), torcho-cli-entity-discovery |
+| torcho | conversation | model | pending-decision | Read-only search/show over group boards and Codex sessions; origin: torcho-conversation-search (3a7edde9); omitted from torcho-cli-entity-discovery target surface; decide keep, merge into group, or scope as operator |
+| torcho | agent | model | remove | -> torcho child list (no model agent scope; keep agent.list RPC for machine consumers); origin: torcho-agent-ls (3ec1f69b, 6a9a102b), target in torcho-cli-entity-discovery |
+| torcho | handoff | operator | keep | Agent handoff transactions (rename handoff ls -> handoff list); origin: torcho-handoff (72bbbde3), torcho-handoff-portable, torcho-cli-entity-discovery |
+| torcho | config | operator | keep | Optional components, skills, digest, peer sync (hidden apply-bundle internal); origin: torcho-cli-convergence (cli/config.rs), torcho-cli-entity-discovery |
+| torcho | automation | operator | pending-decision | Read/register/tick/emit automation-v1 definitions; origin: automation-trigger-runtime (616e49db); omitted from torcho-cli-entity-discovery target surface; decide keep as operator, move under config, or merge with tspec automation |
+| torcho | run | model | planned | Target scope: run list, run log, run cancel (replaces top-level ls and kill); origin: torcho-cli-entity-discovery |
+| torcho | child | model | planned | Target scope: child list, child show, child send, child interrupt, child kill (replaces agent ls and top-level send); origin: torcho-cli-entity-discovery |
+| torcho | worktree | model | planned | Target scope: worktree list, worktree show, worktree preflight, worktree merge, worktree remove (replaces workspace, no model create); origin: torcho-cli-entity-discovery |
+| torcho | instructions | model | planned | Offline semantic-key guidance lookup (--list, --content, no --full); origin: torcho-cli-entity-discovery |
+| hc | run | operator | keep | Start program or template in a terminal |
+| hc | ls | operator | keep | List live terminals (--all includes finished) |
+| hc | get | operator | keep | Show one terminal |
+| hc | kill | operator | keep | End a terminal program |
+| hc | rm | operator | keep | Remove a finished terminal |
+| hc | label | operator | keep | Set or remove terminal labels |
+| hc | keep | operator | keep | Keep a live terminal across loss |
+| hc | send | operator | keep | Paste text into a terminal and press Enter |
+| hc | wait | operator | keep | Wait for terminal or children |
+| hc | keys | operator | keep | Press named keys in a terminal |
+| hc | interrupt | operator | keep | Press the stop key and report outcome |
+| hc | attach | operator | keep | Attach current terminal to a core terminal |
+| hc | read | operator | keep | Print terminal screen and history |
+| hc | put | operator | keep | Send a local file beside a terminal |
+| hc | exec | operator | keep | Run one program without a terminal |
+| hc | stream | operator | keep | Stream binary stdio through Herdr Network |
+| hc | forward | operator | keep | Forward a loopback port to a Herdr Network machine |
+| hc | file | operator | keep | Read, write, or edit a file here or on a machine |
+| hc | server | operator | keep | Start, stop, inspect, or restart core |
+| hc | machine | operator | keep | Manage remote machines (hidden: access, block) |
+| hc | events | operator | keep | Follow state changes live |
+| hc | templates | operator | keep | List runnable templates |
+| hc | update | operator | keep | Swap hc binary from a local build |
+| hc | schema | operator | keep | Print API JSON Schema |
+| hc | design-principles | operator | keep | Print embedded design principles |
+| hc | connect | operator | keep | Speak the protocol over stdin/stdout |
+| hc | login | operator | keep | [hidden] Sign in to Torcho Cloud device network |
+| hc | invite | operator | keep | [hidden] Invite another device to the network |
+| hc | join | operator | keep | [hidden] Join an existing network with an invite code |
+| hc | network | operator | keep | [hidden] Inspect, leave, create, or configure the device network |
+| hc | serve | internal | keep | [hidden] Start the core daemon process |
+| hc | hold | internal | keep | [hidden] Local terminal holder process |
+| hc | instructions | operator | planned | Offline semantic-key guidance lookup for human operators; origin: torcho-cli-entity-discovery |
+| tspec | tool | operator | keep | version, init, update |
+| tspec | change | model | keep | new, show, validate, archive |
+| tspec | spec | model | keep | list, show, validate, search |
+| tspec | fsm | model | keep | list, show, create, edit, rename, remove |
+| tspec | automation | operator | keep | list, show; shares name with torcho automation (pending-decision) |
+| tspec | config | operator | keep | path, list, set |
+| tspec | schema | operator | keep | which, validate, fork |
+| tspec | task | model | keep | next, show, create, submit |
+| tspec | research | model | keep | diagnostics, query |
+| tspec | cross-entity | model | keep | sync, decide, doctor |
+| tspec | guidance | model | keep | instruction |
+| tspec | graph | model | keep | graph |
+# CLI_MANIFEST_TABLE:END
