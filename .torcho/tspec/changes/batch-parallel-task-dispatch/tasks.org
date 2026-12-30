@@ -4,7 +4,7 @@
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item 126 实施任务清单。Wave 0 可直接执行；Wave 1 至 Wave 5 的代码实施明确排在 item 168 的 core-engine 与 core-wiring 合入主线并完成验收之后。
 
-* TODO Wave 0：契约核验与前置依赖门禁
+* DOING Wave 0：契约核验与前置依赖门禁
 :PROPERTIES:
 :ID: b1260000-0000-4000-8000-000000000000
 :HANDLE: wave-0
@@ -45,6 +45,16 @@ Wave 0 核验完成于基线 ~f201fb94~。item 156：主线提交 ~1df5c998~ 将
 本叶任务负责核对 ~torcho-core-state-machine-impl~（~item 168~）的合入与验收记录。以该 Change 的 ~wire-backend-api-onto-core-engine-and-retire-legacy-state-and-lease-layers~ 和 ~run-isolated-end-to-end-acceptance-and-crash-recovery-verification~ 定位证据；检查主线同时具备 ~core-engine~ 与 ~core-wiring~，并确认验收通过。任一证据缺失时保留本叶任务未完成，Wave 1–5 继续由本叶任务阻塞。Wave 0 的契约核验可先执行。
 *** Criteria
 记录目标主线的提交 SHA 与对应上游验收结果。该提交包含 ~core-engine~ 单快照提交与 ~core-wiring~ 新实体面（~Node~、~Agent~、~Group~、~Worktree~），且旧 ~lease.*~ 替代契约已生效。
+*** Evidences
+**** [PARTIAL] 2026-12-30T17:19:04Z Gate open on f201fb94 and b2ac562c: upstream core-wiring and E2E acceptance remain TODO
+:PROPERTIES:
+:ID: 345a342f-dae4-40cc-b6c9-29adc632b3b6
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: e3208e4a67bddfe912a4797dc9d3fb22b6c1e94b8f8766a2bce4d7a5cb159b8e
+:RECORDED_AT: 2026-12-30T17:19:04Z
+:END:
+Target mainline is origin/master f201fb94; local b2ac562c advances only Wave 0 docs. torcho-core-state-machine-impl 22068c9c remains TODO with PARTIAL records, and 54c21b5f remains TODO blocked by 4163898c and 24d2db70. The Node/Agent/Group/Worktree maps and unified agent.list exist, with no lease.*, agent.children, or agent.parent RPCs, but post_group claiming, decision (owner_agent_uuid, seq) identities, forward_parent reason persistence, legacy sync removal, and serial zero-warning/E2E acceptance are still open. b1260002 stays TODO and Wave 1-5 remain blocked; no Cargo command was run under cargo-window-lock.
 
 * TODO Wave 1：核心底座并行实施（3 路文件互斥）
 :PROPERTIES:

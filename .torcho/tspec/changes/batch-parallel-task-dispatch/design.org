@@ -45,6 +45,15 @@
 - 退出码 ~14~：~crates/herdr-core/src/cli/orch/error.rs~ 的 ~DiagnosticCode::exit_code~ 表使用 ~0~–~11~、~15~ 与 ~130~，不含 ~12~/~13~/~14~；~crates/herdr-core/src/cli/orch.rs~ 的 ~batch_exit_code~ 将 ~in_progress~ 映射为 ~14~、~started~ 映射为 ~0~、其余提交后失败映射为 ~13~，提交前拒绝在调用处映射为 ~12~。~crates/herdr-core/src/cli/tests.rs~ 的 ~batch_cli_unwraps_single_ids_and_maps_dispatch_exit_codes~ 断言这组映射，故 ~14~ 与现有退出码表无冲突。
 - 旧契约残留：~proposal.org~、~design.org~ 与 ~spec.org~ 中的旧重试、Node 代际、Group 恢复与租约接口只作为禁止或退役说明出现，没有状态、事件或接口的正向定义；~spec.org~ 的幂等重放场景不再沿用旧重试名称。
 
+*** core-engine/core-wiring 门禁审计（2026-12-31，基线 ~f201fb94~，本地 ~b2ac562c~）
+
+结论：外部前置门禁尚未通过，~b1260002~ 保持 ~TODO~，Wave 1–5 继续阻塞。本地 ~b2ac562c~ 只补充 Wave 0 文档，未改变下列上游事实。
+
+- 上游任务状态：~torcho-core-state-machine-impl~ 的 ~22068c9c~ 仍为 ~TODO~，现有证据为 ~PARTIAL~；端到端验收 ~54c21b5f~ 仍为 ~TODO~，并被 ~4163898c~ 与 ~24d2db70~ 阻塞。当前没有可引用的上游验收通过记录。
+- 已存在的实体面：~crates/herdr-core/src/orchestration/core_store/mod.rs:131-168~ 的 ~CoreStateFile~ 同时持有 ~nodes~、~agents~、~groups~ 与 ~worktrees~ 映射；~crates/herdr-core/src/api.rs:270~ 暴露统一 ~agent.list~。在 ~api.rs~ 与 ~schema/hc.openrpc.json~ 的定向检查中，没有 ~lease.*~、~agent.children~ 或 ~agent.parent~ RPC。这些只证明部分接线存在，不能替代上游对 ~core-wiring~ 的整体验收。
+- 仍未闭合的接线证据：~crates/herdr-core/src/orchestration/decision_tree.rs:116-129~ 的路由选项只提供 ~forward_parent~ 与 ~needs_authority~，~post_group~ 仍保留但未提供；~DecisionCursor~ 在 ~decision_tree.rs:94-100~ 缺少决策身份与 ~(owner_agent_uuid, seq)~ 编号；~core_store/decision_tree.rs:277-338~ 的 ~forward_parent~ 路径未持久化可选原因；~orchestration/mod.rs:152-162~ 仍调用 ~sync_from_legacy_table~；~orchestration/retarget.rs:329~ 仍保留 ~restore_lease_credential~；~api/types/orchestration/handoff_decision.rs:36~ 的文档仍把 ~reason~ 写成 escalate 必需，与 owner 决定不一致。
+- 验收缺口：没有 ~22068c9c~ 的零告警 ~herdr-core~ lib 证明，也没有 ~54c21b5f~ 的隔离端到端与崩溃恢复通过记录。按 ~cargo-window-lock~ 约束，本次审计未运行任何 Cargo 命令，也未新增无法验证的单元测试。
+
 *** 统一批量读取层（对齐 ~item 156~）
 
 OpenSpec 任务层直接复用 ~item 156~（~dcc631c8~），不重复实现：
