@@ -706,10 +706,24 @@ fn run_snapshots(st: &State) -> BTreeMap<String, RunSnapshot> {
     snapshots
 }
 
-/// Read-only projection combining a run record's recorded verification facts
-/// with its declared Spec / Acceptance Criteria references. Holds no second
-/// copy of Spec text and writes no files on disk.
-#[allow(dead_code)]
+/// Facts read from an existing run record for the human acceptance summary.
+/// The projection writes no files and copies no Spec prose; it references the
+/// Spec leaf and the declared verification commands instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HumanAcceptanceFacts {
+    pub run_uuid: String,
+    pub state: String,
+    pub change: Option<String>,
+    pub leaf: Option<String>,
+    pub criteria_commands: Vec<String>,
+    pub outcome: Option<String>,
+    pub exit_code: Option<i32>,
+    pub exit_signal: Option<i32>,
+    pub failure_reason: Option<String>,
+    pub verification_commit: Option<String>,
+    pub acceptance_recorded: Option<bool>,
+}
+
 #[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct HumanAcceptanceSummary {
     pub run_uuid: String,
@@ -727,62 +741,114 @@ pub struct HumanAcceptanceSummary {
     pub failed_items: Vec<String>,
 }
 
-#[allow(dead_code)]
-pub fn project_human_acceptance_summary(record: &Run, node_state: &str) -> HumanAcceptanceSummary {
+#[cfg(test)]
+pub(crate) fn human_acceptance_facts_from_run(record: &Run, node_state: &str) -> HumanAcceptanceFacts {
     let change = (record.task.source == crate::orchestration::run::TaskSource::OpenSpec
         && !record.task.change.trim().is_empty())
     .then(|| record.task.change.trim().to_string());
     let leaf = (!record.task.leaf.trim().is_empty()).then(|| record.task.leaf.trim().to_string());
-    let spec_ref = change.as_deref().zip(leaf.as_deref()).map(|(c, l)| format!(".torcho/tspec/changes/{c}/tasks.org#{l}"));
-    let verification_commit = record.evidence.commit.clone().or_else(|| {
-        record.verify.as_ref().map(|verify| verify.commit.clone()).filter(|commit| !commit.trim().is_empty())
-    });
-    let mut failed_items = Vec::new();
-    if let Some(code) = record.last_exit.code.filter(|code| *code != 0) {
-        failed_items.push(format!("exit_code={code}"));
-    } else if let Some(sig) = record.last_exit.signal {
-        failed_items.push(format!("signal={sig}"));
-    }
-    if node_state == "failed" && failed_items.is_empty() {
-        failed_items.push("node_failed".into());
-    } else if node_state == "cancelled" {
-        failed_items.push("node_cancelled".into());
-    }
-    if record.evidence.recorded_ms.is_some() && !record.evidence.recorded {
-        failed_items.push("acceptance_not_passed".into());
-    }
-    if record.acceptance.is_empty() {
-        failed_items.push("no_acceptance_commands_declared".into());
-    }
-    let outcome = if record.evidence.recorded && node_state == "completed" {
-        "passed"
-    } else if (!failed_items.is_empty() && matches!(node_state, "failed" | "cancelled"))
-        || (record.evidence.recorded_ms.is_some() && !record.evidence.recorded)
-    {
-        "failed"
+    let acceptance_recorded = if record.evidence.recorded {
+        Some(true)
+    } else if record.evidence.recorded_ms.is_some() {
+        Some(false)
     } else {
-        "pending"
-    }
-    .to_string();
-    HumanAcceptanceSummary {
+        None
+    };
+    HumanAcceptanceFacts {
         run_uuid: record.run_id.clone(),
         state: node_state.to_string(),
         change,
         leaf,
-        spec_ref,
         criteria_commands: record.acceptance.clone(),
+        outcome: record.outcome.as_ref().map(|outcome| super::wire(outcome)),
+        exit_code: record.last_exit.code,
+        exit_signal: record.last_exit.signal,
+        failure_reason: record.last_exit.reason.clone(),
+        verification_commit: record.evidence.commit.clone().or_else(|| {
+            record.verify.as_ref().map(|verify| verify.commit.clone()).filter(|commit| !commit.trim().is_empty())
+        }),
+        acceptance_recorded,
+    }
+}
+
+pub(crate) fn human_acceptance_facts_from_view(full: &serde_json::Value) -> HumanAcceptanceFacts {
+    let source = full["source"].as_str();
+    HumanAcceptanceFacts {
+        run_uuid: full["run_uuid"].as_str().or_else(|| full["run_id"].as_str()).unwrap_or("-").to_string(),
+        state: full["state"].as_str().unwrap_or("unknown").to_string(),
+        change: if source == Some("direct") { None } else { full["change"].as_str().map(str::to_string) },
+        leaf: full["leaf"].as_str().map(str::to_string),
+        criteria_commands: full["acceptance"]
+            .as_array()
+            .map(|items| items.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default(),
+        outcome: full["outcome"].as_str().map(str::to_string),
+        exit_code: full["exit_code"].as_i64().and_then(|code| i32::try_from(code).ok()),
+        exit_signal: None,
+        failure_reason: full["failure_reason"].as_str().map(str::to_string),
+        verification_commit: None,
+        acceptance_recorded: None,
+    }
+}
+
+pub(crate) fn project_human_acceptance_summary(facts: &HumanAcceptanceFacts) -> HumanAcceptanceSummary {
+    let change = facts.change.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
+    let leaf = facts.leaf.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
+    let spec_ref = change
+        .as_deref()
+        .zip(leaf.as_deref())
+        .map(|(change, leaf)| format!(".torcho/tspec/changes/{change}/tasks.org#{leaf}"));
+    let mut failed_items = Vec::new();
+    if let Some(code) = facts.exit_code.filter(|code| *code != 0) {
+        failed_items.push(format!("exit_code={code}"));
+    } else if let Some(signal) = facts.exit_signal {
+        failed_items.push(format!("signal={signal}"));
+    }
+    if let Some(reason) = facts.failure_reason.as_deref().filter(|reason| !reason.trim().is_empty()) {
+        failed_items.push(reason.to_string());
+    }
+    if facts.state == "failed" && failed_items.is_empty() {
+        failed_items.push("node_failed".into());
+    } else if facts.state == "cancelled" {
+        failed_items.push("node_cancelled".into());
+    }
+    if facts.acceptance_recorded == Some(false) {
+        failed_items.push("acceptance_not_passed".into());
+    }
+    if facts.criteria_commands.is_empty() {
+        failed_items.push("no_acceptance_commands_declared".into());
+    }
+    let outcome = if facts.acceptance_recorded == Some(true) && facts.state == "completed" {
+        "passed".to_string()
+    } else if (!failed_items.is_empty() && matches!(facts.state.as_str(), "failed" | "cancelled"))
+        || facts.acceptance_recorded == Some(false)
+    {
+        "failed".to_string()
+    } else if let Some(recorded) = facts.outcome.as_deref().map(str::trim).filter(|outcome| !outcome.is_empty()) {
+        recorded.to_string()
+    } else {
+        match facts.state.as_str() {
+            "completed" => "completed".to_string(),
+            "failed" | "cancelled" => "failed".to_string(),
+            _ => "pending".to_string(),
+        }
+    };
+    HumanAcceptanceSummary {
+        run_uuid: facts.run_uuid.clone(),
+        state: facts.state.clone(),
+        change,
+        leaf,
+        spec_ref,
+        criteria_commands: facts.criteria_commands.clone(),
         outcome,
-        verification_commit,
+        verification_commit: facts.verification_commit.clone(),
         failed_items,
     }
 }
 
-#[allow(dead_code)]
-pub fn format_human_acceptance_summary(summary: &HumanAcceptanceSummary) -> String {
-    let mut lines = vec![format!(
-        "acceptance: run={} state={} outcome={}",
-        summary.run_uuid, summary.state, summary.outcome
-    )];
+pub(crate) fn format_human_acceptance_summary(summary: &HumanAcceptanceSummary) -> String {
+    let mut lines =
+        vec![format!("acceptance: run={} state={} outcome={}", summary.run_uuid, summary.state, summary.outcome)];
     if let Some(spec_ref) = &summary.spec_ref {
         lines.push(format!("spec_ref: {spec_ref}"));
     }

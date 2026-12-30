@@ -46,6 +46,9 @@ use put::*;
 pub use put::{begin_read, forget_puts};
 mod waiting;
 pub use orchestration::agent_list::{AgentListParams, AgentListResult};
+pub(crate) use orchestration::batch_read::{
+    format_human_acceptance_summary, human_acceptance_facts_from_view, project_human_acceptance_summary,
+};
 use run::*;
 pub(crate) use run::{child_env, not_stopping, tail, terminal_env, terminal_identity};
 use terminal_io::{terminal_read, terminal_read_bound, terminal_send};
