@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, attach_tspec_bin, session_stopped, start, torcho_bin};
+use common::orchestration::{COORDINATOR, attach_tspec_bin, session_stopped, start, torcho_bin, workspace_create};
 use common::{Conn, Session, wait_until_for};
 use serde_json::{Value, json};
 use std::io::BufReader;
@@ -63,7 +63,7 @@ fn setup(workspace_count: usize) -> (Session, PathBuf, Vec<Value>) {
     for index in 0..workspace_count {
         let name = format!("batchw{}", index + 1);
         let branch = format!("batch/{name}");
-        let ws = torcho_ok(&s, &["--json", "workspace", "create", &repo_s, &name, &branch, "HEAD"]);
+        let ws = workspace_create(&s, &repo_s, &name, &branch, "HEAD");
         workspaces.push(ws);
     }
     (s, repo, workspaces)
@@ -461,7 +461,7 @@ fn post_commit_partial_failure_exits_13_and_preserves_started_sibling() {
     assert!(failed["reason"].as_str().is_some_and(|reason| reason.contains("reserved terminal")), "{result}");
     assert_eq!(live_terminals(&s), live_before_partial + 1, "started sibling keeps its live terminal");
 
-    let preflight = torcho_ok(&s, &["--json", "workspace", "preflight", &w1, &w2]);
+    let preflight = torcho_ok(&s, &["--json", "worktree", "preflight", &w1, &w2]);
     let snapshots = preflight.as_array().expect("two worktree snapshots");
     assert_eq!(snapshots.len(), 2, "{preflight}");
     let failed_wt = snapshots.iter().find(|row| row["worktree_uuid"] == w1).expect("w1 snapshot");
@@ -620,7 +620,7 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     assert!(graph_items[0]["leaves"][0]["conflict_holders"].is_array(), "{graph_full}");
     outputs.push(graph_full.to_string());
 
-    let preflight_one = torcho_ok(&s, &["--json", "workspace", "preflight", &w1]);
+    let preflight_one = torcho_ok(&s, &["--json", "worktree", "preflight", &w1]);
     assert_eq!(preflight_one["worktree_uuid"], w1, "{preflight_one}");
     assert_eq!(preflight_one["state"], "leased", "{preflight_one}");
     assert!(
@@ -628,12 +628,12 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
         "{preflight_one}"
     );
     outputs.push(preflight_one.to_string());
-    let preflight_many = torcho_ok(&s, &["--json", "workspace", "preflight", &w1, &w1]);
+    let preflight_many = torcho_ok(&s, &["--json", "worktree", "preflight", &w1, &w1]);
     assert_eq!(preflight_many.as_array().unwrap().len(), 2, "{preflight_many}");
     assert_eq!(preflight_many[0], preflight_many[1], "{preflight_many}");
     outputs.push(preflight_many.to_string());
     let preflight_missing =
-        torcho_run(&s, &["--json", "workspace", "preflight", &w1, "missing-worktree-a", "missing-worktree-b"]);
+        torcho_run(&s, &["--json", "worktree", "preflight", &w1, "missing-worktree-a", "missing-worktree-b"]);
     assert_eq!(
         preflight_missing.status.code(),
         Some(3),
@@ -674,7 +674,7 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     start(&other);
     for args in [
         vec!["--json", "get", "--batch", "req-read"],
-        vec!["--json", "workspace", "preflight", &w1],
+        vec!["--json", "worktree", "preflight", &w1],
         vec!["--json", "get", &run_id],
     ] {
         let out = torcho_run(&other, &args);

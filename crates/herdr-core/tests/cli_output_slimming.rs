@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::orchestration::{scratch_repo_with_tspec, session, session_stopped, start, torcho_bin};
+use common::orchestration::{scratch_repo_with_tspec, session, session_stopped, start, torcho_bin, workspace_create};
 use common::Session;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -50,10 +50,7 @@ fn setup(workspaces: usize) -> (Session, PathBuf, Vec<String>) {
     let mut ids = Vec::new();
     for index in 0..workspaces {
         let name = format!("w{}", index + 1);
-        let ws = torcho_json(
-            &s,
-            &["--json", "workspace", "create", &repo_s, &name, &format!("branch/{name}"), "HEAD"],
-        );
+        let ws = workspace_create(&s, &repo_s, &name, &format!("branch/{name}"), "HEAD");
         ids.push(ws["workspace_id"].as_str().expect("workspace id").to_string());
     }
     (s, repo, ids)

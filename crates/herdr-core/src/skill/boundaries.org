@@ -21,7 +21,7 @@
 | 任务类型 | 首选工具 | 辅助或下游工具 | 禁用或不应替代的路径 | 产出边界 |
 |---+---+---+---+---|
 | 同工作区只读探索 | ~direct~ | 用 ~hc --skill~ 了解终端操作，按需用 ~tspec~ 读取变更规划 | 不调用 ~torcho dispatch~；不创建 worktree；不另起跨区 worker | 不改工作树，不写 tspec 证据 |
-| 同工作区写任务 | ~direct~（单写者串行） | ~tspec~ 写规划与证据；需要隔离工作区检查时用 ~torcho workspace list~ | 同一目录不并发多个写者；不绕过 ~torcho workspace~ 执行裸 ~git worktree~ 变更 | 单写者完成改动；写前确认不在受保护主分支或他人写租约内 |
+| 同工作区写任务 | ~direct~（单写者串行） | ~tspec~ 写规划与证据；需要隔离工作区检查时用 ~torcho worktree list~ | 同一目录不并发多个写者；不绕过 ~torcho worktree~ 执行裸 ~git worktree~ 变更 | 单写者完成改动；写前确认不在受保护主分支或他人写租约内 |
 | 跨 worktree 并行写 | ~torcho dispatch~（每次派发一个 tspec 叶子） | ~tspec~ CLI 提供任务图、状态与证据；~graph.list~ RPC 供 torcho-viewer 与调度预检 Ready 与冲突 | 不用会话内口头委派替代任务图仲裁与证据写回；不手写运行状态或伪造租约 | 每个运行绑定一个叶子、独立 worktree 与三段式报告证据 |
 | 远端执行 | 受管 Worktree 文件用 ~torcho file read/write --worktree <uuid> <path>~；远端运行由对应宿主终端承载（如 ~orca-cli~ 远端通道） | 远端主机上的 torcho 运行由对应宿主终端承载 | 不推荐受管 Agent 用裸 ~hc~ 或 ~child file~ 访问受管 Worktree 文件；不自研 SSH 包装脚本或远端 Python helper；缺失通道即报不可用 | 只走当前会话携带环境变量对应的原生通道，不扫描 ~PATH~ 猜测能力 |
 | torcho 运行面切换 | ~torcho config skill install~ / ~torcho config skill check~ | 安装脚本刷新与自查 | 不手工维护第二份可编辑副本；不创建多端目录软链 | 全局只写 ~$HOME/.agents/skills/torcho/~ 实体目录 |
@@ -48,11 +48,12 @@
   ~tspec~ CLI。两种来源共用写作用域与资源互斥准入、原子 ~Pending~ 记录、
   worktree 创建或复用、写租约分配与独立终端启动；任一步失败即停放并点名失败
   步骤。直传接手在声明变化时于后继记录写入 ~handover_claim_change~ 审计。
-- *~torcho workspace~*：创建、列出、预检、合入与移除工作区。所有受管 worktree
+- *~torcho worktree~*：列出、预检、合入与移除工作区；创建由 ~torcho dispatch~ 或
+  ~workspace.create~ RPC 完成。所有受管 worktree
   位于配置根目录下的主检出之外，元数据与互斥绑定记录在 core 状态的
   ~orchestration/~ 目录。移除前必须通过预检的六项门禁（~uncommitted~ 含未跟踪
   文件、~unmerged~、~git lock~、~occupancy~、~barrier~ 等），再执行
-  ~torcho workspace remove~；合入与移除都不自动解决冲突。物理删除工作区只由
+  ~torcho worktree remove~；合入与移除都不自动解决冲突。物理删除工作区只由
   派发该运行的协调者或会话所有者在收尾时负责，工作者只提交与报告，不删除自己
   的工作区。
 - *~torcho run list~ / ~get~ / ~wait~ / ~decision~*：
@@ -104,9 +105,9 @@
 
 ~orca-cli~ 负责 Orca 管理的文件夹上下文、终端读取与等待、worktree 评论、
 内置浏览器渲染测试，以及 Orca 原生远端环境通道（~--environment~、~--host~、
-~--on~）。需要创建、检查或收尾仓库 worktree 时，使用 ~torcho workspace~，不直接使用裸 ~git worktree~，也不在由 ~torcho~ 管理的任务上
-并入另一套 worktree 元数据。由 ~torcho~ 注册的工作区只能经 ~torcho workspace
-preflight~ 与 ~torcho workspace remove~ 物理删除；Orca 自己的 worktree 仅经
+~--on~）。需要检查或收尾仓库 worktree 时，使用 ~torcho worktree~，不直接使用裸 ~git worktree~，也不在由 ~torcho~ 管理的任务上
+并入另一套 worktree 元数据。由 ~torcho~ 注册的工作区只能经 ~torcho worktree
+preflight~ 与 ~torcho worktree remove~ 物理删除；Orca 自己的 worktree 仅经
 Orca 的预览与移除命令收尾，Orca 清理规则不得触碰 ~torcho~ 注册路径，两套元数据
 不得混用。
 
@@ -125,8 +126,8 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 | ~direct~ | 主控会话层 | 单工作区读写、本地小改、任务拆解与最终验收 | 不为多任务并行做冲突仲裁，不跳过 worktree 与租约门禁 |
 | ~torcho~ | 监督运行与工作区层 | 运行准入与记录、worktree 生命周期、写租约、验收命令、人工裁定、交接、恢复与收割、skill 安装自查 | 不存 tspec 规格正文，不写任务状态，不提供波次命令，不自动解冲突 |
 | ~tspec~ | 规格与任务真源层 | 规格与变更文档、~tasks.org~ 任务树、依赖、状态与证据 CLI | 不拥有 worktree 生命周期、租约与 worker 进程启动 |
-| ~hc~ / ~torcho~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Torcho 窗口与布局由 ~torcho-app~ 负责 | 不替代 ~torcho workspace~ 管理 worktree，不替代 ~torcho dispatch~ 做任务图准入 |
-| ~orca-cli~ | Orca 宿主资源层 | Orca 终端、文件夹上下文、worktree 评论、内置浏览器、远端环境通道 | 不绕过 ~torcho workspace~ 与租约混用裸 ~git worktree~ 或另一套元数据 |
+| ~hc~ / ~torcho~ | 终端与桌面宿主层 | 终端的启动、对话、等待、读取、清理与远端执行；Torcho 窗口与布局由 ~torcho-app~ 负责 | 不替代 ~torcho worktree~ 管理 worktree，不替代 ~torcho dispatch~ 做任务图准入 |
+| ~orca-cli~ | Orca 宿主资源层 | Orca 终端、文件夹上下文、worktree 评论、内置浏览器、远端环境通道 | 不绕过 ~torcho worktree~ 与租约混用裸 ~git worktree~ 或另一套元数据 |
 | ~orchestration~ | Orca 原生监督层 | Orca 多 worker 监督循环、~ask~ / ~reply~ 门与跨 agent 召唤 | 不直接消费 ~tasks.org~ 取代 ~torcho~，不写 tspec 证据 |
 
 * 波次编排的边界
@@ -142,8 +143,8 @@ tspec 驱动的跨 worktree 任务运行、写作用域与资源仲裁、租约�
 再用 ~core_sm~ 自动收尾已满足门禁的运行记录，最后才用 ~tspec~
 写回证据与推进下一波。内部状态收尾不删除物理 worktree；需要
 移除工作区时，由协调者先确认分支已合入或已记录放弃且产物已移出工作区、终端与进程
-已退出、写租约已释放，再通过 ~torcho workspace preflight~ 全部六项门禁后执行
-~torcho workspace remove~。任何一步失败都停在原地并保留现场，不推进下一波，不把
+已退出、写租约已释放，再通过 ~torcho worktree preflight~ 全部六项门禁后执行
+~torcho worktree remove~。任何一步失败都停在原地并保留现场，不推进下一波，不把
 未验证的运行标成完成。
 
 * 角色、配置与边界约束

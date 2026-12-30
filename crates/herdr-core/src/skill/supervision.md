@@ -1,18 +1,15 @@
 ---
 name: torcho
-description: "Use torcho for supervised multi-agent state-machine actions: delegate tasks into isolated worktrees, track runs with ls/get/read/send/wait/kill, walk static decision trees, and manage groups and group messages."
+description: "Use torcho for supervised multi-agent actions: dispatch tasks into isolated worktrees, track Runs and Children with list/show/log/send/interrupt/kill, walk decision trees, and manage groups."
 ---
 
 # torcho: model-facing state-machine actions
 
-Use `torcho <command> --help` for full CLI options. One command sends one API
-request; `--json` emits machine output (errors write one JSON line on stderr).
-Missing arguments and unknown `--harness` exit `2` (`usage` / `unknown_harness`,
-`field: "harness"`); other pre-RPC dispatch refusals exit `12` (`invalid_params`).
-Core unavailable exits `5` (`unavailable`); unknown internal errors map to
-`internal_error` (`1`). `--help` and `--version` exit `0`; arguments after `--`
-belong to the program. Use `hc --skill` for ordinary terminals and
-`torcho --skill` for this guide.
+Use `torcho <command> --help` for options. One command sends one request;
+`--json` emits machine output. Missing args exit `2`; pre-RPC
+dispatch refusals exit `12`; core unavailable exits `5`. `--help` and
+`--version` exit `0`; arguments after `--` belong to the program. Use
+`hc --skill` for terminals.
 
 ## State machine
 
@@ -83,6 +80,8 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   (repeatable `--batch`; `batch.get`; unknown ids return `not_found`). `torcho get --graph [<node>]`
   reads the read-only `node.graph` runtime causal graph, optionally rooted at
   one node id or handle.
+- `torcho run log <run-handle>` reads bounded settled result logs (default
+  tail 20 lines, 64 KiB; no `--full`; `--tail`, `--head`, and `--lines`).
 - `torcho child list` lists direct child agents via `agent.list`:
   `CHILD`, `TYPE`, `ROLE`, `STATE`, `LATEST`. Only a verified run capability
   or coordinator token authorizes it (never caller address alone). `--all` adds
@@ -98,6 +97,9 @@ belong to the program. Use `hc --skill` for ordinary terminals and
   `torcho child interrupt <child-handle>` interrupts its current turn or
   command. `torcho child kill <child-handle...>` retires idle direct children
   in input order and reports each outcome independently.
+- `torcho worktree` covers list, show, preflight, merge, and remove; creation
+  is `torcho dispatch` or `workspace.create`; no `worktree create` or
+  `merge --remove`.
 - `torcho role self` inside a run terminal reports effective grants, work role,
   role contract, and the checkout command for re-checking (capability only;
   labels/prompts are display data).

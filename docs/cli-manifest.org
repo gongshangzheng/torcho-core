@@ -20,7 +20,7 @@ Valid =AUDIENCE= values: =model=, =operator=, =internal=.
 | torcho | accept | operator | remove | removed; use torcho run accept <run> (owner-approved 2026-12-30); origin: settle-live-run-for-reuse (50dac3bf) |
 | torcho | settle | operator | remove | removed; use torcho run settle <run> (owner-approved 2026-12-30); origin: settle-live-run-for-reuse (50dac3bf) |
 | torcho | recover | operator | keep | Reconcile layer (plan by default, --apply acts) plus recover barrier clear; origin: initial torcho CLI (c37929da), torcho-cli-entity-discovery |
-| torcho | workspace | operator | rename-or-merge | -> torcho worktree (list/show/preflight/merge/remove; workspace list now, drop model create, keep workspace.* RPCs); origin: initial torcho CLI (c37929da), target in torcho-cli-entity-discovery |
+| torcho | workspace | operator | remove | removed; use torcho worktree (no alias); workspace.* RPCs remain for machine callers and worktree maps to them; origin: initial torcho CLI (c37929da), resolved in torcho-cli-entity-discovery |
 | torcho | file | model | keep | Confined Worktree file read/write via worktree.file_read/file_write; origin: session-worktree-execution-root (245db303), confirmed by torcho-cli-entity-discovery |
 | torcho | doctor | operator | keep | Read-only observed runtime facts; origin: initial torcho CLI (c37929da), hc-doctor-barrier-convergence (2064573c) |
 | torcho | barrier | operator | remove | removed; use torcho recover barrier clear (owner-approved 2026-12-30, no alias); origin: hc-doctor-barrier-convergence (2064573c) |
@@ -34,9 +34,9 @@ Valid =AUDIENCE= values: =model=, =operator=, =internal=.
 | torcho | handoff | operator | keep | Agent handoff transactions (handoff list); origin: torcho-handoff (72bbbde3), torcho-handoff-portable, torcho-cli-entity-discovery |
 | torcho | config | operator | keep | Optional components, skills, digest, peer sync (hidden apply-bundle internal); origin: torcho-cli-convergence (cli/config.rs), torcho-cli-entity-discovery |
 | torcho | automation | operator | keep | Runtime daemon domain owned by torcho-core, not tspec (owner-approved 2026-12-30); origin: automation-trigger-runtime (616e49db) |
-| torcho | run | model | keep | Run scope: list, cancel, accept, settle (replaces top-level ls, kill, accept, settle); run log remains Slice 2; origin: torcho-cli-entity-discovery, owner-approved 2026-12-30 |
+| torcho | run | model | keep | Run scope: list, log, cancel, accept, settle (replaces top-level ls, kill, accept, settle); origin: torcho-cli-entity-discovery, owner-approved 2026-12-30 |
 | torcho | child | model | keep | Child scope: list, show, send, interrupt, kill (replaces agent ls and top-level send); CMD projection and server handle resolution remain Slice 2; origin: torcho-cli-entity-discovery |
-| torcho | worktree | model | planned | Target scope: worktree list, worktree show, worktree preflight, worktree merge, worktree remove (replaces workspace, no model create); origin: torcho-cli-entity-discovery |
+| torcho | worktree | model | keep | Worktree scope: list, show, preflight, merge, remove (replaces workspace, no model create; workspace.* RPCs remain); origin: torcho-cli-entity-discovery |
 | torcho | instructions | model | planned | Offline semantic-key guidance lookup (--list, --content, no --full); origin: torcho-cli-entity-discovery |
 | hc | run | operator | keep | Start program or template in a terminal |
 | hc | ls | operator | keep | List live terminals (--all includes finished) |

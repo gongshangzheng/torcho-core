@@ -82,8 +82,8 @@ schema (`deny_unknown_fields`):
 Worktree bindings enforce bidirectional one-to-one Worktree-to-Agent
 exclusivity: one worktree binds at most one unexited Agent at a time.
 
-`torcho workspace preflight <workspace_id> <target>` evaluates all six gates
-without mutating disk:
+`torcho worktree preflight <worktree-handle>...` evaluates all six gates for
+the resolved worktrees without mutating disk:
 
 - `uncommitted`: checks `git status --porcelain` and hidden index flags
   (`skip-worktree`, `assume-unchanged`).
@@ -100,9 +100,10 @@ without mutating disk:
   process scans (`lsof` / `/proc`) are recorded only under
   `advisory_diagnostics` and never hard-block removal across platforms.
 
-`torcho workspace merge <workspace_id> <main_checkout> --remove` merges and then
-runs preflight and removal in one command. `torcho workspace remove <workspace_id> <target>`
-delegates physical deletion strictly to `git worktree remove` (never custom recursive delete), keeping
+`torcho worktree merge <worktree-handle> [MAIN_CHECKOUT] --target-branch <branch>`
+merges without removing the worktree. `torcho worktree remove <worktree-handle> <target>`
+runs preflight and removal in one call and delegates physical deletion strictly to
+`git worktree remove` (never custom recursive delete), keeping
 shared roots and external `per-task` outputs (`results/<run_id>/`) intact by
 default. Per-task output directories are preserved; deleting one requires
 explicit out-of-band cleanup after CAS-verified zero
@@ -111,9 +112,14 @@ and a signed unexpired `DiscardAuthorization`.
 Missing, expired, revoked, or mismatched authority fails closed with
 `wait_reason=needs_authority`.
 
+Creation remains a machine/operator `workspace.create` RPC (used by
+`torcho dispatch`); there is no model `worktree create` command and no
+`worktree merge --remove` combination.
+
 ```sh
-torcho workspace create <checkout> <name> <branch> <base> --checkout-mode sparse --run-id run-1 --write-domain src
-torcho workspace merge <workspace_id> <main_checkout> --remove
-torcho workspace preflight <workspace_id> <target> --json
-torcho workspace remove <workspace_id> <target>
+torcho worktree list
+torcho worktree show <worktree-handle>
+torcho worktree preflight <worktree-handle> --json
+torcho worktree merge <worktree-handle> --target-branch main
+torcho worktree remove <worktree-handle> main
 ```

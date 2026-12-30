@@ -190,32 +190,6 @@ fn shell_words(input: &str) -> Option<Vec<Word>> {
     Some(words)
 }
 
-pub(super) fn has_extension(command: &str, extension: &Path) -> Option<bool> {
-    let words = shell_words(command)?;
-    let program_index = words.iter().position(|word| !is_assignment(&word.text))?;
-    if !is_pi(&words[program_index].text) {
-        return None;
-    }
-    let mut tokens = words[program_index + 1..].iter();
-    while let Some(word) = tokens.next() {
-        if word.text == "--" {
-            break;
-        }
-        if let Some(value) = word.text.strip_prefix("--extension=") {
-            if Path::new(value) == extension {
-                return Some(true);
-            }
-        } else if word.text == "--extension" || word.text == "-e" {
-            if let Some(value) = tokens.next() {
-                if Path::new(&value.text) == extension {
-                    return Some(true);
-                }
-            }
-        }
-    }
-    Some(false)
-}
-
 fn is_assignment(text: &str) -> bool {
     let Some((name, _)) = text.split_once('=') else {
         return false;

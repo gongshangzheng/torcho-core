@@ -393,7 +393,7 @@ pub async fn git_lock_fact_async(path: &Path, error_kind: &'static str) -> Resul
             RpcError::new(
                 error_kind,
                 format!("cannot list {}: {e}", common.display()),
-                "inspect the directory, then run `torcho workspace preflight` again",
+                "inspect the directory, then run `torcho worktree preflight` again",
             )
         })?;
         for entry in entries.flatten() {

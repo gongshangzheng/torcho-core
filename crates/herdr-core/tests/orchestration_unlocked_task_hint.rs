@@ -3,7 +3,7 @@
 mod common;
 
 use common::orchestration::{
-    COORDINATOR, attach_tspec_bin, delegate_call, scratch_repo_with_tspec, session_stopped, torcho_bin,
+    COORDINATOR, attach_tspec_bin, delegate_call, scratch_repo_with_tspec, session_stopped,
 };
 use common::{Conn, Session, get, text, wait_until, wait_until_for};
 use serde_json::{Value, json};
@@ -124,25 +124,6 @@ fn unlocked_task_hint_is_typed_outside_the_return_envelope_and_not_persisted() {
     let swarm = s.root.join("state/herdr-core/test/orchestration/swarm.json");
     let swarm_text = std::fs::read_to_string(swarm).unwrap_or_default();
     assert!(!swarm_text.contains("\"steer\""), "the hint never becomes a steer message: {swarm_text}");
-}
-
-#[test]
-fn unlocked_task_hint_is_typed_outside_run_send_parent_envelope() {
-    let s = hint_session();
-    let repo = scratch_repo_with_tspec(&s.root);
-    let parent = spawn_parent(&s);
-    let body = format!("'{}' --json send --parent 'RETURN-VIA-SEND' > /dev/null; exit 0", torcho_bin().display());
-    delegate_openspec(&s, &repo, &parent, "release-send", &body);
-    common::touch(&s, "release-send");
-
-    wait_until_for("run.send parent return reaches the parent", Duration::from_secs(30), || {
-        let text = text(&s, &parent);
-        text.contains("RETURN-VIA-SEND") && text.contains("startable task")
-    });
-    let parent_text = text(&s, &parent);
-    assert!(parent_text.contains("<torcho from=\""), "{parent_text}");
-    assert!(parent_text.contains("RETURN-VIA-SEND"), "{parent_text}");
-    assert!(hint_follows_close_tag(&parent_text, "</torcho>"), "{parent_text}");
 }
 
 #[test]

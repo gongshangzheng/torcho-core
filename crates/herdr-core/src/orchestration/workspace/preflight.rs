@@ -53,7 +53,7 @@ pub fn ensure_no_barrier(barrier_path: &Path) -> Result<(), RpcError> {
         Err(e) => Err(err(
             PreflightItem::KIND_RECOVERY_REQUIRED,
             format!("cannot establish the recovery barrier state at {}: {e}", barrier_path.display()),
-            "inspect the directory that holds the barrier, then run `torcho workspace preflight` again".into(),
+            "inspect the directory that holds the barrier, then run `torcho worktree preflight` again".into(),
         )),
     }
 }
@@ -89,7 +89,7 @@ impl PreflightReport {
                     self.workspace_id,
                     missing.join(", ")
                 ),
-                "run `torcho workspace preflight` again and inspect each of the six items".into(),
+                "run `torcho worktree preflight` again and inspect each of the six items".into(),
             ));
         }
         self.first_blocked().map(|item| {
@@ -173,7 +173,7 @@ impl PreflightReport {
             Err(fact) => PreflightItem {
                 name: "unmerged",
                 kind: git::KIND_GIT,
-                hint: "switch the main checkout to the target branch, then run `torcho workspace preflight` again"
+                hint: "switch the main checkout to the target branch, then run `torcho worktree preflight` again"
                     .into(),
                 blocked: true,
                 fact,
@@ -224,7 +224,7 @@ pub async fn preflight(
         err(
             KIND_NOT_FOUND,
             format!("no workspace {workspace_id}"),
-            "run `torcho workspace list` to see registered workspaces".into(),
+            "run `torcho worktree list` to see registered worktrees".into(),
         )
     })?;
     preflight_facts(record, barrier_path, target, exclude_pids).await
@@ -267,7 +267,7 @@ async fn check_uncommitted(
     path: &Path,
     receipt: Option<&ProvisioningReceipt>,
 ) -> PreflightItem {
-    let dirty_hint = "commit or stash the changes, then run `torcho workspace preflight` again".to_string();
+    let dirty_hint = "commit or stash the changes, then run `torcho worktree preflight` again".to_string();
     let status_text = match git::status_porcelain(path).await {
         Ok(text) => text,
         Err(e) => {
@@ -332,7 +332,7 @@ async fn check_uncommitted(
     let hint = if active_hidden.is_empty() {
         dirty_hint
     } else {
-        "commit or stash changes and clear skip-worktree/assume-unchanged index flags, then run `torcho workspace preflight` again"
+        "commit or stash changes and clear skip-worktree/assume-unchanged index flags, then run `torcho worktree preflight` again"
             .to_string()
     };
 
@@ -542,7 +542,7 @@ async fn check_ignored_whitelist(
     receipt: Option<&ProvisioningReceipt>,
 ) -> (PreflightItem, Vec<PreservedLink>) {
     let default_hint =
-        "remove undeclared ignored files or repair invalid managed links, then run `torcho workspace preflight` again"
+        "remove undeclared ignored files or repair invalid managed links, then run `torcho worktree preflight` again"
             .to_string();
 
     if let Some(r) = receipt
@@ -570,7 +570,7 @@ async fn check_ignored_whitelist(
                 PreflightItem {
                     name: "ignored",
                     kind: git::KIND_GIT,
-                    hint: "inspect git status and repository health, then run `torcho workspace preflight` again"
+                    hint: "inspect git status and repository health, then run `torcho worktree preflight` again"
                         .into(),
                     blocked: true,
                     fact: e.message,
@@ -733,7 +733,7 @@ fn inspect_ignored_entries(
 
 async fn check_unmerged(record: &WorkspaceRecord, path: &Path, target: &str) -> PreflightItem {
     let range = format!("{target}..{}", record.branch);
-    let hint = format!("merge the branch first: `torcho workspace merge {} --into {target}`", record.name);
+    let hint = format!("merge the branch first: `torcho worktree merge {} --target-branch {target}`", record.name);
     match git::rev_list_count(path, &range).await {
         Ok(0) => PreflightItem {
             name: "unmerged",
@@ -755,7 +755,7 @@ async fn check_unmerged(record: &WorkspaceRecord, path: &Path, target: &str) -> 
 
 async fn check_git_locks(record: &WorkspaceRecord, path: &Path, authoritative: &AuthoritativeFacts) -> PreflightItem {
     let hint =
-        "remove the stale lock file or wait for the named git lock holder to finish, then run `torcho workspace preflight` again"
+        "remove the stale lock file or wait for the named git lock holder to finish, then run `torcho worktree preflight` again"
             .to_string();
     let holder_blockers = crate::orchestration::occupancy::git_lock_holder_blockers(record, authoritative);
     match git::git_lock_fact_async(path, PreflightItem::KIND_WORKSPACE_LOCKED).await {
@@ -820,7 +820,7 @@ async fn check_occupancy_and_advisory(
         AuthoritativeVerdict::Clear => PreflightItem {
             name: "occupancy",
             kind: PreflightItem::KIND_WORKSPACE_OCCUPIED,
-            hint: "release active agent bindings or retention intents, then run `torcho workspace preflight` again"
+            hint: "release active agent bindings or retention intents, then run `torcho worktree preflight` again"
                 .into(),
             blocked: false,
             fact: format!("no active agent binding or pending retention intent for workspace {}", record.workspace_id),
@@ -828,7 +828,7 @@ async fn check_occupancy_and_advisory(
         AuthoritativeVerdict::Blocked { kind, reasons } => PreflightItem {
             name: "occupancy",
             kind,
-            hint: "wait for the bound agent to exit and release its binding or retention intent, then run `torcho workspace preflight` again"
+            hint: "wait for the bound agent to exit and release its binding or retention intent, then run `torcho worktree preflight` again"
                 .to_string(),
             blocked: true,
             fact: reasons.join("; "),

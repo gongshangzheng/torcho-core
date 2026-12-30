@@ -93,8 +93,8 @@ the audited path, and deletes the role file. Reclaim policy governs only the
 run record (`never` keeps it out of automatic reclaim), and the record and its
 rounds remain as history. No policy or internal completion
 deletes the physical worktree or branch; after the change is complete the
-coordinator runs `torcho workspace preflight <workspace_id> <target>` and then
-`torcho workspace remove <workspace_id> <target>` once every preflight gate
+coordinator runs `torcho worktree preflight <worktree-handle>...` and then
+`torcho worktree remove <worktree-handle> <target>` once every preflight gate
 holds (including untracked files).
 
 ```sh

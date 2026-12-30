@@ -179,6 +179,7 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "failed",
         "cancelled",
         "torcho run list",
+        "torcho run log <run-handle>",
         "torcho get <id...> [--full]",
         "torcho get --batch <batch_id>",
         "torcho get --graph",
@@ -187,6 +188,7 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "torcho child show <child-handle>",
         "torcho child interrupt <child-handle>",
         "torcho child kill <child-handle...>",
+        "torcho worktree",
         "torcho wait <run_id>",
         "torcho run cancel <run_id>",
         "torcho run accept <run_id>",
@@ -255,7 +257,10 @@ fn worktree_provisioning_reference_documents_provisioning_and_cleanup_contracts(
         "preserved",
         "advisory_diagnostics",
         "git worktree remove",
-        "torcho workspace create",
+        "workspace.create",
+        "torcho worktree preflight",
+        "torcho worktree merge",
+        "torcho worktree remove",
         "DiscardAuthorization",
         "needs_authority",
         "provisioning-receipts.json",
@@ -330,6 +335,7 @@ fn model_facing_manuals_omit_operator_commands() {
         for forbidden in [
             "torcho recover",
             "torcho agent list",
+            "torcho workspace",
             "torcho swarm",
             "torcho decide",
             "torcho id",
@@ -419,14 +425,14 @@ fn torcho_manuals_keep_record_reclaim_separate_from_worktree_removal() {
     }
     for needle in [
         "Reclaim policy governs only the\nrun record",
-        "`torcho workspace preflight <workspace_id> <target>`",
-        "`torcho workspace remove <workspace_id> <target>`",
+        "`torcho worktree preflight <worktree-handle>...`",
+        "`torcho worktree remove <worktree-handle> <target>`",
     ] {
         assert!(LIFECYCLE_AND_ROUNDS.contains(needle), "lifecycle reference misses cleanup rule {needle:?}");
     }
     for needle in [
-        "torcho workspace preflight <workspace_id> <target>",
-        "torcho workspace remove <workspace_id> <target>",
+        "torcho worktree preflight <worktree-handle>...",
+        "torcho worktree remove <worktree-handle> <target>",
         "never use bare `git worktree remove` or `rm -rf`",
         "The coordinator who dispatched the run owns",
     ] {

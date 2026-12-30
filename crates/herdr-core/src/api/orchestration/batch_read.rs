@@ -1190,7 +1190,7 @@ fn target_scope(target: &ResolvedTarget) -> String {
     }
 }
 
-fn authorize_target(core: Ctx<'_>, auth: &ReadCallerAuth, target: &ResolvedTarget) -> Result<(), RpcError> {
+fn authorize_scope(core: Ctx<'_>, auth: &ReadCallerAuth, scope: &str, operation: &str) -> Result<(), RpcError> {
     use crate::orchestration::authority::{
         AuthorityDomain, GateDecision, KIND_NEEDS_AUTHORITY, Principal, permission_denied_error,
     };
@@ -1211,12 +1211,11 @@ fn authorize_target(core: Ctx<'_>, auth: &ReadCallerAuth, target: &ResolvedTarge
         let file = crate::orchestration::persistence::load_authority(&dir)?;
         let store = super::authority_store_from_file(&file)?;
         let principal = Principal::Agent(agent_uuid.clone());
-        let scope = target_scope(target);
         let now = crate::runtime::now_ms();
         return match store.evaluate(
             &principal,
             Operation::RunRead.grant_action(),
-            &scope,
+            scope,
             AuthorityDomain::ScopedGrant,
             None,
             now,
@@ -1224,7 +1223,7 @@ fn authorize_target(core: Ctx<'_>, auth: &ReadCallerAuth, target: &ResolvedTarge
             GateDecision::Allow { .. } => Ok(()),
             GateDecision::Ask { wait_owner, .. } => Err(RpcError::new(
                 KIND_NEEDS_AUTHORITY,
-                format!("{} on {scope} requires approval (wait_owner={wait_owner:?})", target.operation),
+                format!("{operation} on {scope} requires approval (wait_owner={wait_owner:?})"),
                 "obtain approval from a matching principal",
             )),
             GateDecision::Deny { reason, .. } => Err(permission_denied_error(reason)),
@@ -1233,7 +1232,23 @@ fn authorize_target(core: Ctx<'_>, auth: &ReadCallerAuth, target: &ResolvedTarge
     if auth.coordinator_authorized {
         return Ok(());
     }
-    Err(permission_denied_error("run.read_batch requires coordinator_token or an authorized run capability"))
+    Err(permission_denied_error(format!(
+        "{operation} requires coordinator_token or an authorized run capability"
+    )))
+}
+
+fn authorize_target(core: Ctx<'_>, auth: &ReadCallerAuth, target: &ResolvedTarget) -> Result<(), RpcError> {
+    authorize_scope(core, auth, &target_scope(target), target.operation)
+}
+
+pub(in crate::api) fn authorize_run_log(
+    core: Ctx<'_>,
+    auth: &ReadCallerAuth,
+    run_id: &str,
+    machine_id: Option<&str>,
+) -> Result<(), RpcError> {
+    let scope = machine_id.map_or_else(|| format!("run/{run_id}"), |machine| format!("machine/{machine}/run/{run_id}"));
+    authorize_scope(core, auth, &scope, "run.log")
 }
 
 pub async fn run_read_batch_from_core(

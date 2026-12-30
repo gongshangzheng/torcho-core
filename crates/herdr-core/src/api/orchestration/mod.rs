@@ -344,6 +344,24 @@ pub(in crate::api) fn invoking_run<'a>(
     })
 }
 
+pub(in crate::api) fn read_caller_auth(
+    core: &Core,
+    caller: Option<&str>,
+    coordinator_token: Option<&str>,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+) -> Result<batch_read::ReadCallerAuth, RpcError> {
+    let (bound_run, suppressed) = {
+        let st = core.lock();
+        let bound_run = bound_run_identity(&st, run_capability, run_generation)?;
+        let suppressed = bound_run.is_none() && caller_suppresses_coordinator(&st, caller)?;
+        (bound_run, suppressed)
+    };
+    let coordinator_authorized =
+        bound_run.is_none() && !suppressed && crate::orchestration::identity::coordinator(core, coordinator_token);
+    Ok(batch_read::ReadCallerAuth { bound_run, coordinator_authorized })
+}
+
 fn run_work_role_from_capability(
     st: &crate::runtime::State,
     token: Option<&str>,
@@ -395,7 +413,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
     RpcError::new(
         "not_found",
         format!("no {what} {id}"),
-        "run `torcho run list` and `torcho workspace list` to see what exists".to_string(),
+        "run `torcho run list` and `torcho worktree list` to see what exists".to_string(),
     )
 }
 
@@ -413,6 +431,7 @@ pub(in crate::api) mod launch;
 pub(in crate::api) mod node_graph;
 mod role_mount;
 mod run;
+mod run_log;
 mod sandbox_transition;
 mod settle;
 mod shared_scope;
@@ -434,6 +453,7 @@ pub(in crate::api) use core_sm_api::{
 pub(in crate::api) use delegate::*;
 pub(in crate::api) use handoff::*;
 pub(in crate::api) use run::*;
+pub(in crate::api) use run_log::run_log;
 pub(in crate::api) use settle::{run_accept, run_settle};
 pub(in crate::api) use shared_scope::*;
 pub(in crate::api) use swarm::*;

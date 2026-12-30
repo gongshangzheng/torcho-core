@@ -8,6 +8,7 @@ use agent_ls_common::*;
 use common::Session;
 use common::orchestration::{
     COORDINATOR, TOKEN, scratch_repo_with_tspec, session_stopped, session_stopped_without_coordinator, start,
+    workspace_create,
 };
 use herdr_core::terminals::{NewTerminal, Registry};
 use serde_json::{Value, json};
@@ -82,7 +83,7 @@ fn rich_session() -> Rich {
         ("ws-ret", "branch/ws-ret"),
         ("ws-q", "branch/ws-q"),
     ] {
-        let created = torcho_json_env(&s, &[("TORCHO_COORDINATOR_TOKEN", COORDINATOR)], &["workspace", "create", &repo_s, name, branch, "HEAD"]);
+        let created = workspace_create(&s, &repo_s, name, branch, "HEAD");
         ws.push((
             created["workspace_id"].as_str().unwrap().to_string(),
             PathBuf::from(created["path"].as_str().unwrap()),
@@ -616,7 +617,15 @@ fn removed_entity_spellings_and_child_flags_fail_before_core_start() {
         &["run", "ls"][..],
         &["run", "kill", "run-1"][..],
         &["workspace", "ls"][..],
+        &["workspace", "list"][..],
+        &["workspace", "create"][..],
+        &["worktree", "create"][..],
+        &["worktree", "ls"][..],
+        &["worktree", "merge", "w1", "--remove"][..],
         &["handoff", "ls"][..],
+        &["run", "log", "run-1", "--full"][..],
+        &["run", "log", "run-1", "--tail", "0"][..],
+        &["run", "log", "run-1", "--lines", "5:2"][..],
         &["child", "file", "read"][..],
         &["child", "send", "run-1", "hello", "--attempt", "1"][..],
         &["child", "list", "--parent", "11111111-aaaa-4aaa-8aaa-111111111111"][..],

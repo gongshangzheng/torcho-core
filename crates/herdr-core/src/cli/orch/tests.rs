@@ -124,17 +124,18 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("child send".into(), "run.send"),
         ("wait".into(), "run.wait"),
         ("run cancel".into(), "run.kill"),
+        ("run log".into(), "run.log"),
         ("run accept".into(), "run.accept"),
         ("run settle".into(), "run.settle"),
         ("child interrupt".into(), "terminal.interrupt"),
         ("child kill".into(), "terminal.kill"),
         ("recover".into(), "run.recover"),
         ("recover barrier clear".into(), "barrier.clear"),
-        ("workspace create".into(), "workspace.create"),
-        ("workspace list".into(), "workspace.list"),
-        ("workspace preflight".into(), "workspace.preflight_batch"),
-        ("workspace merge".into(), "workspace.merge"),
-        ("workspace remove".into(), "workspace.remove"),
+        ("worktree list".into(), "workspace.list"),
+        ("worktree show".into(), "workspace.list"),
+        ("worktree preflight".into(), "workspace.preflight_batch"),
+        ("worktree merge".into(), "workspace.merge"),
+        ("worktree remove".into(), "workspace.remove"),
         ("group search".into(), "orchestration.conversation.search"),
         ("group send".into(), "swarm.post"),
         ("group join".into(), "swarm.join"),
@@ -266,7 +267,13 @@ fn every_verb_maps_to_exactly_one_registered_method() {
     }) {
         if matches!(
             *method,
-            "workspace.preflight" | "run.get" | "run.read" | "run.delegate" | "batch.get" | "run.report"
+            "workspace.preflight"
+                | "workspace.create"
+                | "run.get"
+                | "run.read"
+                | "run.delegate"
+                | "batch.get"
+                | "run.report"
         ) || *method == "graph.list"
         {
             continue;
@@ -294,7 +301,18 @@ fn removed_spellings_fail_at_clap_with_exit_two_before_rpc() {
         vec!["torcho", "conversation", "search", "group", "team"],
         vec!["torcho", "run", "ls"],
         vec!["torcho", "run", "kill", "run-1"],
+        vec!["torcho", "run", "log", "run-1", "--full"],
+        vec!["torcho", "run", "log", "run-1", "--tail", "0"],
+        vec!["torcho", "run", "log", "run-1", "--head", "0"],
+        vec!["torcho", "run", "log", "run-1", "--lines", "5:2"],
+        vec!["torcho", "run", "log", "run-1", "--tail", "1", "--head", "1"],
+        vec!["torcho", "workspace"],
         vec!["torcho", "workspace", "ls"],
+        vec!["torcho", "workspace", "list"],
+        vec!["torcho", "workspace", "create"],
+        vec!["torcho", "worktree", "create"],
+        vec!["torcho", "worktree", "ls"],
+        vec!["torcho", "worktree", "merge", "w1", "--remove"],
         vec!["torcho", "handoff", "ls"],
         vec!["torcho", "child", "file", "read"],
         vec!["torcho", "child", "list", "--children"],
@@ -327,7 +345,17 @@ fn child_and_run_subcommands_are_exact() {
         .map(clap::Command::get_name)
         .collect();
     run.sort_unstable();
-    assert_eq!(run, ["accept", "cancel", "list", "settle"]);
+    assert_eq!(run, ["accept", "cancel", "list", "log", "settle"]);
+    assert!(cli.find_subcommand("workspace").is_none(), "workspace model domain must be absent");
+    let mut worktree: Vec<&str> = cli
+        .find_subcommand("worktree")
+        .expect("worktree domain")
+        .get_subcommands()
+        .filter(|sub| sub.get_name() != "help")
+        .map(clap::Command::get_name)
+        .collect();
+    worktree.sort_unstable();
+    assert_eq!(worktree, ["list", "merge", "preflight", "remove", "show"]);
 }
 
 #[test]
@@ -380,12 +408,12 @@ fn batch_read_graph_and_dispatch_commands_parse() {
         _ => panic!("expected read"),
     }
     let preflight =
-        Cli::try_parse_from(["torcho", "workspace", "preflight", "w1", "w2"]).expect("workspace preflight parses");
+        Cli::try_parse_from(["torcho", "worktree", "preflight", "w1", "w2"]).expect("worktree preflight parses");
     match preflight.cmd {
-        Cmd::Workspace { action: WorkspaceCmd::Preflight(p) } => {
-            assert_eq!(p.worktree_uuids, vec!["w1".to_string(), "w2".to_string()]);
+        Cmd::Worktree { action: worktree::WorktreeCmd::Preflight(p) } => {
+            assert_eq!(p.worktrees, vec!["w1".to_string(), "w2".to_string()]);
         }
-        _ => panic!("expected workspace preflight"),
+        _ => panic!("expected worktree preflight"),
     }
     let dispatch = Cli::try_parse_from([
         "torcho",
@@ -548,51 +576,70 @@ fn dispatch_parses_single_task_flags_and_legacy_verbs_are_absent() {
 }
 
 #[test]
-fn workspace_provisioning_flags_and_subcommands_parse() {
-    let create = Cli::try_parse_from([
-        "torcho",
-        "workspace",
-        "create",
-        "/repo",
-        "mussel",
-        "feat/x",
-        "main",
-        "--checkout-mode",
-        "sparse",
-        "--run-id",
-        "run-42",
-        "--write-domain",
-        "crates/herdr-core/src/api",
-    ])
-    .expect("workspace create provisioning flags parse");
-    match create.cmd {
-        Cmd::Workspace { action: WorkspaceCmd::Create(p) } => {
-            assert_eq!(p.checkout_mode, Some(crate::orchestration::types::CheckoutMode::Sparse));
-            assert_eq!(p.run_id.as_deref(), Some("run-42"));
-            assert_eq!(p.write_domains, vec!["crates/herdr-core/src/api".to_string()]);
-        }
-        _ => panic!("expected workspace create"),
-    }
-
+fn worktree_and_run_log_flags_and_subcommands_parse() {
     assert!(
-        Cli::try_parse_from(["torcho", "workspace", "provision-plan", "/repo", "mussel"]).is_err(),
-        "the retired workspace provision-plan subcommand is not accepted"
+        Cli::try_parse_from(["torcho", "workspace", "create", "/repo", "mussel", "feat/x", "main"]).is_err(),
+        "the workspace model domain is retired"
     );
-    let merge = Cli::try_parse_from(["torcho", "workspace", "merge", "ws-1", "/repo", "--remove", "--json"])
-        .expect("workspace merge --remove parses");
+    assert!(
+        Cli::try_parse_from(["torcho", "worktree", "create", "/repo", "mussel", "feat/x", "main"]).is_err(),
+        "worktree create is not a model command"
+    );
+    assert!(
+        Cli::try_parse_from(["torcho", "worktree", "provision-plan", "/repo", "mussel"]).is_err(),
+        "the retired provision-plan subcommand is not accepted"
+    );
+    assert!(
+        Cli::try_parse_from(["torcho", "worktree", "cleanup-output", "/shared/results/run-42"]).is_err(),
+        "the retired cleanup-output subcommand is not accepted"
+    );
+    let merge = Cli::try_parse_from(["torcho", "worktree", "merge", "wt-1", "--target-branch", "main"])
+        .expect("worktree merge parses");
     match merge.cmd {
-        Cmd::Workspace { action: WorkspaceCmd::Merge(args) } => {
-            assert!(args.remove);
-            assert_eq!(args.params.workspace_id, "ws-1");
-            assert_eq!(args.params.main_checkout, "/repo");
+        Cmd::Worktree { action: worktree::WorktreeCmd::Merge(args) } => {
+            assert_eq!(args.worktree, "wt-1");
+            assert_eq!(args.main_checkout, None);
+            assert_eq!(args.target_branch.as_deref(), Some("main"));
         }
-        _ => panic!("expected workspace merge"),
+        _ => panic!("expected worktree merge"),
     }
-
-    assert!(
-        Cli::try_parse_from(["torcho", "workspace", "cleanup-output", "/shared/results/run-42"]).is_err(),
-        "the retired workspace cleanup-output subcommand is not accepted"
-    );
+    let merge = Cli::try_parse_from(["torcho", "worktree", "merge", "wt-1", "/repo"]).expect("merge with checkout");
+    match merge.cmd {
+        Cmd::Worktree { action: worktree::WorktreeCmd::Merge(args) } => {
+            assert_eq!(args.worktree, "wt-1");
+            assert_eq!(args.main_checkout.as_deref(), Some("/repo"));
+        }
+        _ => panic!("expected worktree merge"),
+    }
+    let show = Cli::try_parse_from(["torcho", "worktree", "show", "wt-1"]).expect("worktree show parses");
+    match show.cmd {
+        Cmd::Worktree { action: worktree::WorktreeCmd::Show(args) } => assert_eq!(args.worktree, "wt-1"),
+        _ => panic!("expected worktree show"),
+    }
+    let remove = Cli::try_parse_from(["torcho", "worktree", "remove", "wt-1", "main"]).expect("remove parses");
+    match remove.cmd {
+        Cmd::Worktree { action: worktree::WorktreeCmd::Remove(args) } => {
+            assert_eq!(args.worktree, "wt-1");
+            assert_eq!(args.target, "main");
+        }
+        _ => panic!("expected worktree remove"),
+    }
+    let log = Cli::try_parse_from(["torcho", "run", "log", "run-1", "--lines", "10:20"])
+        .expect("run log --lines parses");
+    match log.cmd {
+        Cmd::Run { action: RunCmd::Log(args) } => {
+            assert_eq!(args.run, "run-1");
+            let lines = args.lines.expect("lines range");
+            assert_eq!((lines.start, lines.end), (10, 20));
+            assert!(args.tail.is_none() && args.head.is_none());
+        }
+        _ => panic!("expected run log"),
+    }
+    let log = Cli::try_parse_from(["torcho", "run", "log", "run-1", "--head", "30"]).expect("run log --head parses");
+    match log.cmd {
+        Cmd::Run { action: RunCmd::Log(args) } => assert_eq!(args.head, Some(30)),
+        _ => panic!("expected run log"),
+    }
     for retired in
         [["torcho", "swarm", "roster", "team"].as_slice(), ["torcho", "id"].as_slice(), ["torcho", "host"].as_slice()]
     {

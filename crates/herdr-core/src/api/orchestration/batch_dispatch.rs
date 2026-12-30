@@ -992,7 +992,7 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
         None,
         crate::runtime::now_ms(),
     )?;
-    let (argv, line, prompt, _auto_result) =
+    let (argv, line, prompt) =
         result_launch(item.effective.program.as_deref(), item.effective.prompt.as_deref(), false);
     let mut run_params = RunParams {
         argv,
