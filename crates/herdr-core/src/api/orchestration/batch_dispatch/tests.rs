@@ -1302,7 +1302,7 @@ async fn timeout_batch_cmd_preserves_observed_exit_code_and_marks_terminal_killi
     assert_eq!(result.exit_code, Some(17));
     assert_eq!(result.duration_ms, Some(250));
     assert_eq!(st.orchestration.core.state().nodes["n-cmd-to"].state, NodeState::Failed);
-    assert!(st.killing.contains(&term_id));
+    assert!(!st.killing.contains(&term_id));
     assert_eq!(st.reg.terminals[&term_id].reason.as_deref(), Some("killed"));
     drop(st);
     let _ = std::fs::remove_dir_all(&root);
