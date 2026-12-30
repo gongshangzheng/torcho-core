@@ -1,0 +1,37 @@
+#+TITLE: Tasks — Declarative authority gate policy rules
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+
+* TODO Phase 1: Gate deterministic commands by prefix
+:PROPERTIES:
+:ID: 56405398-6138-4a4d-a95e-4287c900130f
+:HANDLE: gate-command-prefix
+:END:
+Add both configuration layers, prefix matching, and all three effects in ~orchestration/config.rs~, ~orchestration/authority.rs~, and ~orchestration/run/authority_gate.rs~ under ~crates/herdr-core/src/~. Wire the gate into deterministic batch command launch in ~api/orchestration/batch_dispatch.rs~ using the authenticated dispatch Principal, and reuse authority approval, Node wait and parent delivery. Update the authority and config manuals for the changed behavior.
+
+** Criteria
+*** Verify Phase 1 in an isolated runtime
+:PROPERTIES:
+:ID: 054182b0-50c5-43fd-b780-fe3864b9b490
+:SLUG: verify-command-policy
+:VERIFIER: intelligence
+:END:
+Use isolated Core configuration, inert command fixtures and observable launch markers to exercise all command-rule, layering and effect scenarios in the Spec. Inspect persisted wait and approval records, the bound parent's received message, and the absence of markers for blocked commands. Repeat with changed policy and reordered or colliding layer rules.
+
+* TODO Phase 2: Gate confined writes by action and path
+:PROPERTIES:
+:ID: 0e08c8ec-038c-4c20-8618-249179e9258b
+:HANDLE: gate-file-write-path
+:DEPENDS_ON: 56405398-6138-4a4d-a95e-4287c900130f
+:END:
+Extend the Phase 1 gate with ~action~ and ~path_glob~ and wire Worktree writes through the gate in ~api/orchestration/worktree_file.rs~. Keep Phase 1 matching and the existing write checks in place.
+
+** Criteria
+*** Verify Phase 2 in an isolated Worktree
+:PROPERTIES:
+:ID: c1ea37f8-8ff1-4422-93d3-5dc8f8958552
+:SLUG: verify-file-policy
+:VERIFIER: intelligence
+:END:
+Exercise the two confined-write scenarios against temporary files using the real file API. Compare file contents and parent-route evidence before and after each request. Re-run the Phase 1 command scenarios against the combined configuration.

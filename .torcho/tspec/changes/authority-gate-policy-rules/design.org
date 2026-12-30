@@ -1,0 +1,22 @@
+#+TITLE: Design — Declarative authority gate policy rules
+
+* Context
+At ~31623030~, ~crates/herdr-core/src/orchestration/authority.rs:457~ defines ~GateDecision::{Allow, Ask, Deny}~ and ~AuthorityStore::evaluate~ checks active grants at line 704. ~crates/herdr-core/src/orchestration/run/authority_gate.rs:74~ turns those decisions into ~Allowed~, ~WaitingAuthority~, or ~Denied~. The current gate neither matches declarative rules nor resolves an escalation target.
+
+* Architecture & Module Breakdown
+- ~crates/herdr-core/src/orchestration/config.rs~ owns policy source resolution and validation. Resolve the project layer from the repository registered for the operation. Reuse ~torcho config~ for configuration and ~torcho authority~ for inspecting authority and approving requests. The current policy digest slots cover roles and provisioning; they do not yet include these rules. Include the effective rule inputs in the existing drift check wherever covered operations use that check.
+- ~crates/herdr-core/src/orchestration/authority.rs~ owns the pure matching and strictest-effect selection. Keep policy effects separate from grant ~PermissionTier~. ~crates/herdr-core/src/orchestration/run/authority_gate.rs~ combines the policy result with existing authorization checks before consuming an approval or permitting execution. The current RPC adapter is ~authority_evaluate_at~ in ~crates/herdr-core/src/api/orchestration/mod.rs:632~; the two execution call sites need explicit wiring.
+- Keep the existing decision shapes. ~deny~ uses ~GateDecision::Deny~ with a non-requestable ~permission_denied~. ~ask_human~ uses ~GateDecision::Ask~ with an eligible ~Principal::Human~; the existing generic ~find_adjudicator~ can also return an agent, so the policy route must constrain owner selection. Bridge ~WaitingAuthority~ into the existing Node ~Block~ transition and authority wake in ~crates/herdr-core/src/orchestration/run/transition.rs:132~ to persist ~Waiting~ and allocate ~needs_you~.
+- ~escalate_parent~ routes the existing authority request to the verified direct parent. Reuse delivery primitives in ~crates/herdr-core/src/api/orchestration/terminal_io.rs~ and the bound parent identity. The ~parent_target~ handler at line 171 requires an active child terminal; pre-launch commands instead need to verify the recorded dispatch parent before delivery. A parent may adjudicate only under the existing authority checks.
+
+* Approach
+Phase 1 passes the original structured command facts or supported literal command line to the gate before the deterministic ~Cmd~ launch in ~crates/herdr-core/src/api/orchestration/batch_dispatch.rs:463~. Match the user command before the launcher adds the shell and log redirection. Phase 2 passes ~file.write~ and the authorized Worktree-relative ~normalized_path~ from ~crates/herdr-core/src/api/orchestration/worktree_file.rs:224~ before the write. Preserve the existing write-domain and confinement checks.
+
+Load and validate both layers before selecting a rule. Compute the maximum across every match instead of replacing rules by name or stopping at the first match. If the same effect wins in both layers, use the global match for the reported reason; within a layer use declaration order for that diagnostic alone.
+
+Bind a policy-mediated approval to the existing action, scope and parameters, the current effective policy revision, and the selected approval route. The current grant retry checks ~bound_params_digest~ and does not independently recheck which policy required approval. Re-evaluate policy before consumption so that only a valid approval for the current request can satisfy its restriction and a current hard denial remains final.
+
+* Risks & Boundaries
+Return a config error for a present but invalid or unreadable policy layer before the affected action. Use a verified, eligible recipient and a bound Node for a policy wait. The Worktree file API may be called without a Node; when it cannot bind a wait it must refuse a matching approval rule. A parent escalation does not satisfy a winning human approval requirement.
+
+Prefix matching is a literal selector over the supported command input, not a shell interpreter. Keep shell expansion, indirect execution, raw PTY input, and OS sandboxing outside this Change. Reuse Node events and states as defined; no FSM delta is needed.
