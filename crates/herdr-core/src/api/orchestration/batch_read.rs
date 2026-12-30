@@ -639,6 +639,21 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
         hot_info_error: None,
         ended: deterministic.as_ref().map(|r| r.ended),
         exit_code: deterministic.as_ref().and_then(|r| r.exit_code),
+        exit_signal: bound_run.and_then(|run| run.last_exit.signal),
+        verification_commit: bound_run.and_then(|run| {
+            run.evidence.commit.clone().or_else(|| {
+                run.verify.as_ref().map(|verify| verify.commit.clone()).filter(|commit| !commit.trim().is_empty())
+            })
+        }),
+        acceptance_recorded: bound_run.and_then(|run| {
+            if run.evidence.recorded {
+                Some(true)
+            } else if run.evidence.recorded_ms.is_some() {
+                Some(false)
+            } else {
+                None
+            }
+        }),
         duration_ms: deterministic.as_ref().and_then(|r| r.duration_ms),
         output_summary: deterministic.as_ref().and_then(|r| r.output_summary.clone()),
         failure_reason: deterministic.as_ref().and_then(|r| r.failure_reason.clone()),
@@ -784,10 +799,10 @@ pub(crate) fn human_acceptance_facts_from_view(full: &serde_json::Value) -> Huma
             .unwrap_or_default(),
         outcome: full["outcome"].as_str().map(str::to_string),
         exit_code: full["exit_code"].as_i64().and_then(|code| i32::try_from(code).ok()),
-        exit_signal: None,
+        exit_signal: full["exit_signal"].as_i64().and_then(|signal| i32::try_from(signal).ok()),
         failure_reason: full["failure_reason"].as_str().map(str::to_string),
-        verification_commit: None,
-        acceptance_recorded: None,
+        verification_commit: full["verification_commit"].as_str().map(str::to_string),
+        acceptance_recorded: full["acceptance_recorded"].as_bool(),
     }
 }
 

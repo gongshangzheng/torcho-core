@@ -7044,6 +7044,12 @@
             },
             "type": "array"
           },
+          "acceptance_recorded": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "agent_uuid": {
             "type": [
               "string",
@@ -7120,6 +7126,13 @@
           },
           "exit_code": {
             "description": "Observed exit code of a deterministic command.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "exit_signal": {
             "format": "int32",
             "type": [
               "integer",
@@ -7348,6 +7361,12 @@
           },
           "termination_reason": {
             "description": "Closed termination reason of a command Node (succeeded, failed, timeout, canceled).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verification_commit": {
             "type": [
               "string",
               "null"

@@ -317,6 +317,17 @@ pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run
         hot_info_error: None,
         ended: deterministic.as_ref().map(|result| result.ended),
         exit_code: deterministic.as_ref().and_then(|result| result.exit_code),
+        exit_signal: record.last_exit.signal,
+        verification_commit: record.evidence.commit.clone().or_else(|| {
+            record.verify.as_ref().map(|verify| verify.commit.clone()).filter(|commit| !commit.trim().is_empty())
+        }),
+        acceptance_recorded: if record.evidence.recorded {
+            Some(true)
+        } else if record.evidence.recorded_ms.is_some() {
+            Some(false)
+        } else {
+            None
+        },
         duration_ms: deterministic.as_ref().and_then(|result| result.duration_ms),
         output_summary: deterministic.as_ref().and_then(|result| result.output_summary.clone()),
         failure_reason: deterministic.as_ref().and_then(|result| result.failure_reason.clone()),
@@ -376,6 +387,54 @@ fn gate(
     let coordinator_authorized =
         bound_run.is_none() && !suppressed && crate::orchestration::identity::coordinator(core, coordinator_token);
     check_effective_authority(core, bound_run, coordinator_authorized, operation)
+}
+
+fn require_coordinator_at(dir: &Path, authenticated: bool, action: &str, now_ms: u64) -> Result<(), RpcError> {
+    if !authenticated {
+        return Err(RpcError::new(
+            "role_denied",
+            "this mutating orchestration method requires valid coordinator.token credentials",
+            "pass --coordinator-token or run with TORCHO_COORDINATOR_TOKEN matching coordinator.token",
+        ));
+    }
+    let file = crate::orchestration::persistence::load_authority(dir)?;
+    let principal = crate::orchestration::authority::Principal::Human("coordinator".into());
+    if !file.grants.values().any(|grant| grant.grantee == principal) {
+        return Ok(());
+    }
+    let store = authority_store_from_file(&file)?;
+    if store.snapshot_for(&principal, now_ms).active_grant_ids.is_empty() {
+        return Err(crate::orchestration::authority::permission_denied_error(
+            "the coordinator's authority grant is revoked, expired, or inactive",
+        ));
+    }
+    match store.evaluate(
+        &principal,
+        action,
+        "*",
+        crate::orchestration::authority::AuthorityDomain::ProjectAuthority,
+        None,
+        now_ms,
+    ) {
+        crate::orchestration::authority::GateDecision::Allow { .. } => Ok(()),
+        crate::orchestration::authority::GateDecision::Ask { wait_owner, .. } => Err(RpcError::new(
+            crate::orchestration::authority::KIND_NEEDS_AUTHORITY,
+            format!("{action} requires approval (wait_owner={wait_owner:?})"),
+            "obtain approval from a principal whose grant allows this action",
+        )),
+        crate::orchestration::authority::GateDecision::Deny { reason, .. } => {
+            Err(crate::orchestration::authority::permission_denied_error(reason))
+        }
+    }
+}
+
+pub(super) fn require_coordinator(core: &Core, token: Option<&str>, action: &str) -> Result<(), RpcError> {
+    require_coordinator_at(
+        &orch_dir(core),
+        crate::orchestration::identity::coordinator(core, token),
+        action,
+        crate::runtime::now_ms(),
+    )
 }
 
 /// Persist what the handler changed and publish the documents for it: the
@@ -1172,6 +1231,139 @@ mod authority_api_tests {
         )
         .unwrap();
         assert_eq!(revoked.report.uncertain_in_flight.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod coordinator_authority_tests {
+    use super::*;
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::types::{AUTHORITY_FILE, AuthorityFile};
+    use std::collections::BTreeMap;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hc-coordinator-auth-{tag}-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn grant(grant_id: &str, grantee: Principal, status: GrantStatus, rules: Vec<PermissionRule>) -> PermissionGrant {
+        PermissionGrant {
+            grant_id: grant_id.into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee,
+            domain: AuthorityDomain::ProjectAuthority,
+            rules,
+            expires_at_ms: Some(10_000),
+            budget_limit: Some(10),
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status,
+            bound_params_digest: None,
+            preset: None,
+            source: None,
+            content_digest: None,
+        }
+    }
+
+    fn save(dir: &Path, file: AuthorityFile) {
+        let persistence = crate::orchestration::persistence::AuthorityPersistence::new(dir).unwrap();
+        persistence.save_deferred(file);
+        persistence.flush_blocking().unwrap();
+    }
+
+    #[test]
+    fn coordinator_token_needs_no_bootstrap_grant_when_no_coordinator_entry_exists() {
+        let dir = scratch("missing");
+        let agent_grant = grant(
+            "g-agent",
+            Principal::Agent("worker".into()),
+            GrantStatus::Active,
+            vec![PermissionRule::new("operation:node_pause", "*", PermissionTier::Deny)],
+        );
+        save(
+            &dir,
+            AuthorityFile {
+                grants: BTreeMap::from([(agent_grant.grant_id.clone(), agent_grant)]),
+                ..AuthorityFile::default()
+            },
+        );
+
+        assert!(require_coordinator_at(&dir, true, "operation:node_pause", 1_000).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn coordinator_grant_allows_and_denies_named_operations() {
+        let dir = scratch("rules");
+        let coordinator = Principal::Human("coordinator".into());
+        let allowed = grant(
+            "g-coordinator",
+            coordinator.clone(),
+            GrantStatus::Active,
+            vec![PermissionRule::new("operation:node_pause", "*", PermissionTier::Allow)],
+        );
+        save(
+            &dir,
+            AuthorityFile { grants: BTreeMap::from([(allowed.grant_id.clone(), allowed)]), ..AuthorityFile::default() },
+        );
+        assert!(require_coordinator_at(&dir, true, "operation:node_pause", 1_000).is_ok());
+        assert_eq!(
+            require_coordinator_at(&dir, true, "operation:group_create", 1_000).unwrap_err().kind,
+            "permission_denied"
+        );
+
+        let denied = grant(
+            "g-coordinator",
+            coordinator,
+            GrantStatus::Active,
+            vec![PermissionRule::new("operation:node_pause", "*", PermissionTier::Deny)],
+        );
+        save(
+            &dir,
+            AuthorityFile { grants: BTreeMap::from([(denied.grant_id.clone(), denied)]), ..AuthorityFile::default() },
+        );
+        assert_eq!(
+            require_coordinator_at(&dir, true, "operation:node_pause", 1_000).unwrap_err().kind,
+            "permission_denied"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn revoked_coordinator_grant_fails_closed() {
+        let dir = scratch("revoked");
+        let revoked = grant(
+            "g-coordinator",
+            Principal::Human("coordinator".into()),
+            GrantStatus::Revoked,
+            vec![PermissionRule::new("operation:node_pause", "*", PermissionTier::Allow)],
+        );
+        save(
+            &dir,
+            AuthorityFile { grants: BTreeMap::from([(revoked.grant_id.clone(), revoked)]), ..AuthorityFile::default() },
+        );
+
+        assert_eq!(
+            require_coordinator_at(&dir, true, "operation:node_pause", 1_000).unwrap_err().kind,
+            "permission_denied"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn corrupt_authority_file_fails_closed_for_coordinator_token() {
+        let dir = scratch("corrupt");
+        std::fs::write(dir.join(AUTHORITY_FILE), b"{broken").unwrap();
+        assert_eq!(
+            require_coordinator_at(&dir, true, "operation:node_pause", 1_000).unwrap_err().kind,
+            "recovery_required"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
