@@ -299,7 +299,7 @@ fn removed_spellings_fail_at_clap_with_exit_two_before_rpc() {
         vec!["torcho", "child", "file", "read"],
         vec!["torcho", "child", "list", "--children"],
     ] {
-        let error = Cli::try_parse_from(&args).expect_err("removed spelling must be rejected");
+        let error = Cli::try_parse_from(&args).err().expect("removed spelling must be rejected");
         assert_eq!(error.exit_code(), 2, "{args:?}: {error}");
     }
 }
