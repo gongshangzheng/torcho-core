@@ -46,9 +46,9 @@ fn kill_guard_reads_and_never_writes() {
     let refused = guard_run_bound(&core, bound_id, false, "kill").expect_err("refused without force");
     assert_eq!(refused.kind, "run_bound");
     assert!(refused.message.contains(&address), "names the terminal: {}", refused.message);
-    assert!(refused.hint.contains("torcho kill"), "names the next command: {}", refused.hint);
+    assert!(refused.hint.contains("torcho run cancel"), "names the next command: {}", refused.hint);
     let rm_refused = guard_run_bound(&core, bound_id, false, "rm").expect_err("rm refused too");
-    assert!(rm_refused.hint.contains("torcho ls"), "{}", rm_refused.hint);
+    assert!(rm_refused.hint.contains("torcho run list"), "{}", rm_refused.hint);
     guard_run_bound(&core, bound_id, true, "kill").expect("forced proceeds");
     assert_eq!(
         guard_force_authority(&core, bound_id, Some(&address), false, true, "kill").unwrap_err().kind,

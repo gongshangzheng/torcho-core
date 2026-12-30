@@ -840,7 +840,7 @@ pub fn plan(
                     "the startup reconcile of run records has not run, so no leaf of {} is admitted{detail}",
                     target.change
                 ),
-                "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+                "run `torcho doctor` to inspect startup errors, then `torcho recover barrier clear --reason <reason>`",
             )));
         }
     }

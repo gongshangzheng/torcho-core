@@ -1219,7 +1219,7 @@ pub(in crate::api) async fn dispatch_batch(
         return Err(RpcError::new(
             admission::KIND_STARTUP,
             format!("the startup reconcile has not completed, so batch dispatch is unavailable{detail}"),
-            "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+            "run `torcho doctor` to inspect startup errors, then `torcho recover barrier clear --reason <reason>`",
         ));
     }
     let mut created_forks = Vec::new();

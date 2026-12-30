@@ -306,7 +306,7 @@ impl Table {
             err(
                 KIND_NOT_FOUND,
                 format!("no workspace {workspace_id}"),
-                "run `torcho workspace ls` to see registered workspaces".into(),
+                "run `torcho workspace list` to see registered workspaces".into(),
             )
         })?;
         record.generation += 1;
@@ -331,7 +331,7 @@ impl Table {
             err(
                 KIND_NOT_FOUND,
                 format!("no workspace {}", holder.worktree_uuid),
-                "run `torcho workspace ls` to see registered workspaces".into(),
+                "run `torcho workspace list` to see registered workspaces".into(),
             )
         })?;
         if record.generation != holder.generation {
@@ -376,7 +376,7 @@ impl Table {
             err(
                 KIND_NOT_FOUND,
                 format!("no provisioning receipt for workspace {}", holder.worktree_uuid),
-                "run `torcho workspace ls` to see registered workspaces".into(),
+                "run `torcho workspace list` to see registered workspaces".into(),
             )
         })?;
         match &receipt.exclusive_holder {
@@ -653,14 +653,14 @@ pub fn prepare_create(
                 existing.workspace_id,
                 existing.branch
             ),
-            "run `torcho workspace ls` to see it, or choose another name".into(),
+            "run `torcho workspace list` to see it, or choose another name".into(),
         ));
     }
     if let Some(held) = table.workspaces.values().find(|w| w.repo_id == repo.repo_id && w.branch == branch) {
         return Err(err(
             KIND_BRANCH_HELD,
             format!("branch {branch} is already held by workspace {} at {}", held.workspace_id, held.path),
-            format!("run `torcho workspace ls` and work in {}, or choose another branch", held.path),
+            format!("run `torcho workspace list` and work in {}, or choose another branch", held.path),
         ));
     }
     Ok(CreatePlan::Create { target, target_text })
@@ -725,7 +725,7 @@ pub async fn create_worktree_git(
             KIND_MISMATCH,
             format!("worktree at {} is not registered on branch {branch}", target.display()),
             format!(
-                "inspect `git -C {} worktree list --porcelain`, then run `torcho workspace ls`",
+                "inspect `git -C {} worktree list --porcelain`, then run `torcho workspace list`",
                 checkout.display()
             ),
         ))
@@ -756,14 +756,14 @@ pub fn commit_create(
         return Err(err(
             KIND_EXISTS,
             format!("path {target_text} is already workspace {} on branch {}", existing.workspace_id, existing.branch),
-            "run `torcho workspace ls` to see it, or choose another name".into(),
+            "run `torcho workspace list` to see it, or choose another name".into(),
         ));
     }
     if let Some(held) = table.workspaces.values().find(|w| w.repo_id == repo.repo_id && w.branch == branch) {
         return Err(err(
             KIND_BRANCH_HELD,
             format!("branch {branch} is already held by workspace {} at {}", held.workspace_id, held.path),
-            format!("run `torcho workspace ls` and work in {}, or choose another branch", held.path),
+            format!("run `torcho workspace list` and work in {}, or choose another branch", held.path),
         ));
     }
     let record = WorkspaceRecord {
@@ -857,7 +857,7 @@ pub async fn create_worktree_git_with_checkout(
             KIND_MISMATCH,
             format!("worktree at {} is not registered on branch {branch}", target.display()),
             format!(
-                "inspect `git -C {} worktree list --porcelain`, then run `torcho workspace ls`",
+                "inspect `git -C {} worktree list --porcelain`, then run `torcho workspace list`",
                 checkout.display()
             ),
         ))
@@ -1083,7 +1083,7 @@ pub async fn preflight_with_facts(
         err(
             KIND_NOT_FOUND,
             format!("no workspace {workspace_id}"),
-            "run `torcho workspace ls` to see registered workspaces".into(),
+            "run `torcho workspace list` to see registered workspaces".into(),
         )
     })?;
     let receipt = table.receipts.get(workspace_id);
@@ -1128,7 +1128,7 @@ pub async fn remove_workspace_with_facts(
         err(
             KIND_NOT_FOUND,
             format!("no workspace {workspace_id}"),
-            "run `torcho workspace ls` to see registered workspaces".into(),
+            "run `torcho workspace list` to see registered workspaces".into(),
         )
     })?;
     let receipt = table.receipts.get(workspace_id);

@@ -157,7 +157,7 @@ pub(super) fn doctor(paths: &Paths, args: DoctorArgs) -> Result<Out, RpcError> {
                 status: CheckStatus::Fail,
                 evidence: format!("present at {}", barrier_path.display()),
                 recommendation: Some(
-                    "inspect the recovery audit log, then run `torcho barrier clear --reason <reason>`".into(),
+                    "inspect the recovery audit log, then run `torcho recover barrier clear --reason <reason>`".into(),
                 ),
             }
         } else {
@@ -336,7 +336,7 @@ mod tests {
     fn doctor_cli_rejects_removed_clear_barrier_flag() {
         let parsed = Cli::try_parse_from(["torcho", "doctor", "--clear-barrier", "legacy"]);
         assert!(parsed.is_err(), "doctor --clear-barrier must be rejected with no legacy alias");
-        let clear = Cli::try_parse_from(["torcho", "barrier", "clear", "--reason", "checked audit"]);
-        assert!(clear.is_ok(), "torcho barrier clear --reason is the single write entry");
+        let clear = Cli::try_parse_from(["torcho", "recover", "barrier", "clear", "--reason", "checked audit"]);
+        assert!(clear.is_ok(), "torcho recover barrier clear --reason is the single write entry");
     }
 }

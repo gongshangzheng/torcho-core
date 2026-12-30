@@ -355,7 +355,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     let state_before = core_state(&s);
     let agents_before = state_before["agents"].as_object().map(|map| map.len()).unwrap_or(0);
     let workspaces_before =
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
     let queued = json!([
         {
             "task": {"source": "direct", "task_key": "to-1"},
@@ -391,7 +391,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
         "to creates no agent"
     );
     assert_eq!(
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
         workspaces_before,
         "to creates no worktree"
     );
@@ -414,7 +414,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
         "unknown fork source fails closed"
     );
     let folder_before =
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
     let fork_items = json!([{
         "task": {"source": "direct", "task_key": "fork-task"},
         "claim": {"scope": "whole_repository", "files": [], "resources": []},
@@ -435,7 +435,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     assert_ne!(child_agent, "source-agent-0000000000000000000", "fork creates a new agent");
     assert_ne!(child_worktree, w2, "fork creates a new worktree");
     assert_eq!(
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
         folder_before + 1,
         "fork allocates exactly one new worktree"
     );
@@ -446,7 +446,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     assert_eq!(source["worktree_uuid"], w2.as_str(), "fork leaves the source agent worktree unchanged");
 
     let workspaces_before_failure =
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
     let failing_fork = json!([
         {
             "task": {"source": "direct", "task_key": "fork-cleanup"},
@@ -468,7 +468,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
         String::from_utf8_lossy(&failed.stderr)
     );
     wait_until("fork worktree cleanup", 10, || {
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0)
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0)
             == workspaces_before_failure
     });
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-fork-cleanup"]).status.code(), Some(3));
@@ -480,11 +480,11 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     let repo_s = repo.display().to_string();
     let existing = workspaces[0].clone();
     let worktree_root = s.root.join("worktrees").canonicalize().unwrap();
-    let repos_before = torcho_ok(&s, &["--json", "workspace", "ls"])["repos"]
+    let repos_before = torcho_ok(&s, &["--json", "workspace", "list"])["repos"]
         .as_array()
         .map(|list| list.len())
         .unwrap_or(0);
-    let workspaces_before = torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"]
+    let workspaces_before = torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"]
         .as_array()
         .map(|list| list.len())
         .unwrap_or(0);
@@ -505,7 +505,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     let created_worktree = result["items"][0]["worktree_uuid"].as_str().expect("auto worktree").to_string();
     assert_ne!(created_worktree, existing, "omitted worktree_uuid creates a fresh worktree");
     assert_eq!(
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
         workspaces_before + 1,
         "auto New allocates exactly one new worktree"
     );
@@ -538,7 +538,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
         "replay reuses the original node: {replay_json}"
     );
     assert_eq!(
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0),
         workspaces_before + 1,
         "auto New replay must not create a second worktree"
     );
@@ -548,7 +548,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     }
 
     let count_before_failure =
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0);
     let failing = json!([
         {
             "task": {"source": "direct", "task_key": "auto-clean-1"},
@@ -564,11 +564,11 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-clean", "--items", &failing.to_string()]);
     assert_eq!(failed.status.code(), Some(12), "{}", String::from_utf8_lossy(&failed.stderr));
     wait_until("auto-created worktrees cleaned up", 10, || {
-        torcho_ok(&s, &["--json", "workspace", "ls"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0)
+        torcho_ok(&s, &["--json", "workspace", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0)
             == count_before_failure
     });
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-auto-clean"]).status.code(), Some(3));
-    let after_failure = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    let after_failure = torcho_ok(&s, &["--json", "workspace", "list"]);
     assert_eq!(
         after_failure["repos"].as_array().map(Vec::len),
         Some(repos_before),
@@ -589,7 +589,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
     );
     let result: Value = serde_json::from_slice(&out.stdout).expect("retry dispatch json");
     let retried = result["items"][0]["worktree_uuid"].as_str().expect("retried worktree");
-    let after_retry = torcho_ok(&s, &["--json", "workspace", "ls"]);
+    let after_retry = torcho_ok(&s, &["--json", "workspace", "list"]);
     assert_eq!(
         after_retry["repos"].as_array().map(Vec::len),
         Some(repos_before),

@@ -82,7 +82,7 @@ pub fn barrier_error(path: &Path, operation: &str) -> RpcError {
     RpcError::new(
         "recovery_required",
         format!("{} is blocked by the recovery barrier at {}", operation, path.display()),
-        "a person must inspect the audit log beside it, then run `torcho barrier clear --reason <reason>`",
+        "a person must inspect the audit log beside it, then run `torcho recover barrier clear --reason <reason>`",
     )
 }
 

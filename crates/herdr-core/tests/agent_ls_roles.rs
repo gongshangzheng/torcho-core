@@ -236,7 +236,7 @@ fn role_switch_grant_overrides_stale_run_batch_and_label_roles() {
         json!("executor"),
         "current builtin Executor grant must beat stale Run work_role, batch role and terminal label"
     );
-    let tty = run_tty(&s, &env, &["agent", "ls", "--children"]);
+    let tty = run_tty(&s, &env, &["child", "list"]);
     let tty_row = tty.lines().find(|l| l.contains("child-switch-role")).unwrap_or_else(|| panic!("tty row: {tty}"));
     assert!(tty_row.split_whitespace().any(|col| col == "executor"), "tty ROLE shows executor: {tty}");
     assert!(!tty_row.split_whitespace().any(|col| col == "reviewer"), "tty ROLE hides stale reviewer: {tty}");
@@ -408,7 +408,7 @@ fn failed_child_follows_current_is_terminal_rule() {
     assert_eq!(agent_handles(&all), vec!["child-failed", "child-retired-only"]);
     assert!(all.get("hidden").is_none(), "--all drops hidden count: {all}");
 
-    let tty = run_tty(&s, &env, &["agent", "ls", "--children"]);
+    let tty = run_tty(&s, &env, &["child", "list"]);
     assert!(tty.contains("child-failed"), "TTY lists non-terminal failed: {tty}");
     assert!(!tty.contains("child-retired-only"), "TTY hides retired by default: {tty}");
     assert!(tty.contains("1 hidden (--all)"), "TTY reports hidden count: {tty}");

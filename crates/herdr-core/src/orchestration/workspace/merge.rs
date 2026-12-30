@@ -115,7 +115,7 @@ where
                 "workspace {} HEAD {ws_head} is not branch {} head {branch_head}",
                 record.workspace_id, record.branch
             ),
-            format!("inspect `git -C {} status`, then run `torcho workspace ls`", record.path),
+            format!("inspect `git -C {} status`, then run `torcho workspace list`", record.path),
         ));
     }
 

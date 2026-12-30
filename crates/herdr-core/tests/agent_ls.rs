@@ -322,7 +322,7 @@ fn direct_children_filter_all_boundary_and_caller_authorization() {
 
     for envs in [&[][..], &[("HC_TERMINAL_ID", "t1")][..]] {
         for extra in [&[][..], &["--all"][..]] {
-            let mut args = vec!["agent", "ls", "--json"];
+            let mut args = vec!["child", "list", "--json"];
             args.extend_from_slice(extra);
             let out = torcho_raw(s, envs, &args);
             assert!(!out.status.success(), "no-credential CLI must fail: envs={envs:?} out={out:?}");
@@ -335,7 +335,7 @@ fn direct_children_filter_all_boundary_and_caller_authorization() {
         }
     }
     for extra in [&[][..], &["--all"][..]] {
-        let mut args = vec!["agent", "ls", "--children", "--json"];
+        let mut args = vec!["child", "list", "--json"];
         args.extend_from_slice(extra);
         let out =
             torcho_raw(s, &[("TORCHO_LEASE_TOKEN", TOKEN), ("TORCHO_COORDINATOR_TOKEN", COORDINATOR)], &args);
@@ -348,7 +348,7 @@ fn direct_children_filter_all_boundary_and_caller_authorization() {
 
     let default = agent_list_children(s, &child_env, &["--json"]);
     let explicit_children = agent_list_children(s, &child_env, &[]);
-    assert_eq!(default, explicit_children, "--children equals the default view");
+    assert_eq!(default, explicit_children, "child list default view is stable");
     let mut expected_default = vec![
         "executor-alpha".to_string(),
         "executor-beta".to_string(),
@@ -377,7 +377,7 @@ fn direct_children_filter_all_boundary_and_caller_authorization() {
     for row in all_with_parent_flag["agents"].as_array().unwrap() {
         assert_eq!(row["parent"], json!("planner-p"), "--parent only displays parent handle");
     }
-    let bad_parent_value = torcho_raw(s, &child_env, &["agent", "ls", "--children", "--parent", Q_UUID]);
+    let bad_parent_value = torcho_raw(s, &child_env, &["child", "list", "--parent", Q_UUID]);
     assert_eq!(bad_parent_value.status.code(), Some(2));
 
     let root_resp =
@@ -491,20 +491,19 @@ fn tty_headers_compact_json_and_composable_display_options() {
     let s = &f.s;
     let child_env = cap_env();
 
-    let tty = run_tty(s, &child_env, &["agent", "ls", "--children"]);
+    let tty = run_tty(s, &child_env, &["child", "list"]);
     let lines: Vec<&str> = tty.lines().filter(|l| !l.trim().is_empty()).collect();
     assert!(!lines.is_empty(), "tty output: {tty}");
     let header: Vec<&str> = lines[0].split_whitespace().collect();
-    assert_eq!(header, vec!["HANDLE", "ROLE", "STATE", "COMMIT", "TITLE"], "header: {tty}");
+    assert_eq!(header, vec!["CHILD", "TYPE", "ROLE", "STATE", "LATEST"], "header: {tty}");
     let tty_text = lines.join("\n");
     for needle in [
         "executor-alpha",
         "executor-beta",
+        "agent",
         "active",
         "idle",
-        &f.head_alpha,
         &f.subject_alpha,
-        &f.head_beta,
         &f.subject_beta,
         "1 hidden (--all)",
     ] {
@@ -539,19 +538,19 @@ fn tty_headers_compact_json_and_composable_display_options() {
     let cb = composed_json["agents"].as_array().unwrap().iter().find(|r| r["handle"] == "executor-beta").unwrap();
     assert_eq!(cb["run"], Value::Null, "no node handle means null run, never a UUID prefix");
 
-    let subset_tty = run_tty(s, &child_env, &["agent", "ls", "--children", "--run", "--workspace"]);
+    let subset_tty = run_tty(s, &child_env, &["child", "list", "--run", "--workspace"]);
     let first = subset_tty.lines().next().unwrap_or("");
     assert_eq!(
         first.split_whitespace().collect::<Vec<_>>(),
-        vec!["HANDLE", "ROLE", "STATE", "COMMIT", "TITLE", "WORKSPACE", "RUN"]
+        vec!["CHILD", "TYPE", "ROLE", "STATE", "LATEST", "WORKSPACE", "RUN"]
     );
     assert!(subset_tty.contains("node-alpha-handle"), "{subset_tty}");
 
     let empty_tty =
-        run_tty(s, &[("TORCHO_LEASE_TOKEN", TOKEN_EMPTY), ("TORCHO_LEASE_GENERATION", "1")], &["agent", "ls"]);
+        run_tty(s, &[("TORCHO_LEASE_TOKEN", TOKEN_EMPTY), ("TORCHO_LEASE_GENERATION", "1")], &["child", "list"]);
     let empty_lines: Vec<&str> = empty_tty.lines().filter(|l| !l.trim().is_empty()).collect();
     assert_eq!(empty_lines.len(), 1, "empty TTY list still has header only: {empty_tty}");
-    assert_eq!(empty_lines[0].split_whitespace().next(), Some("HANDLE"));
+    assert_eq!(empty_lines[0].split_whitespace().next(), Some("CHILD"));
     let empty_json = agent_list_children(s, &[("TORCHO_LEASE_TOKEN", TOKEN_EMPTY), ("TORCHO_LEASE_GENERATION", "1")], &["--json"]);
     assert_eq!(empty_json, json!({"agents": []}));
 }
@@ -593,44 +592,61 @@ fn commit_observation_covers_active_idle_retired_and_missing_worktrees() {
     assert_eq!(a_after["commit"], json!(new_head));
     assert_eq!(a_after["title"], json!(new_subject));
 
-    let tty = run_tty(s, &child_env, &["agent", "ls", "--children"]);
+    let tty = run_tty(s, &child_env, &["child", "list"]);
     for forbidden in ["fatal", "git_failed", "not a git repository"] {
         assert!(!tty.contains(forbidden), "human output hides git errors: {tty}");
     }
 }
 
 #[test]
-fn full_flag_removed_and_aliases_rejected_without_starting_core() {
+fn removed_entity_spellings_and_child_flags_fail_before_core_start() {
     let s = session_stopped_without_coordinator();
     for args in [
-        &["agent", "ls", "--full"][..],
-        &["agent", "ls", "--children", "--full"][..],
+        &["child", "list", "--full"][..],
+        &["child", "list", "--children"][..],
+        &["ls"][..],
+        &["kill", "run-1"][..],
+        &["send", "run-1", "hello"][..],
+        &["accept", "run-1"][..],
+        &["settle", "run-1"][..],
+        &["barrier", "clear", "--reason", "old"][..],
+        &["agent", "ls"][..],
         &["agent", "list"][..],
-        &["agent", "ls", "--parent", "11111111-aaaa-4aaa-8aaa-111111111111"][..],
+        &["conversation", "search", "group", "team"][..],
+        &["run", "ls"][..],
+        &["run", "kill", "run-1"][..],
+        &["workspace", "ls"][..],
+        &["handoff", "ls"][..],
+        &["child", "file", "read"][..],
+        &["child", "send", "run-1", "hello", "--attempt", "1"][..],
+        &["child", "list", "--parent", "11111111-aaaa-4aaa-8aaa-111111111111"][..],
     ] {
         let out = torcho_raw(&s, &[], args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: usage rejection wrote stdout: {out:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!stderr.to_lowercase().contains("connection refused"), "clap rejects before connect: {stderr}");
+        assert!(!stderr.contains("hc "), "{args:?}: usage rejection recommends a bare hc command: {stderr}");
     }
     assert!(!s.connect_ok(), "core was never started");
 
-    let full_err = torcho_raw(&s, &[], &["agent", "ls", "--full"]);
+    let full_err = torcho_raw(&s, &[], &["child", "list", "--full"]);
     assert!(String::from_utf8_lossy(&full_err.stderr).contains("--full"));
     let hc_out = s.hc(&["agent", "ls"]);
     assert!(!hc_out.status.success(), "hc must not mount agent ls");
 
     let top_help = torcho_raw(&s, &[], &["--help"]);
-    assert!(top_help.status.success() && String::from_utf8_lossy(&top_help.stdout).contains("agent"));
-    let ls_help = torcho_raw(&s, &[], &["agent", "ls", "--help"]);
+    assert!(top_help.status.success() && String::from_utf8_lossy(&top_help.stdout).contains("child"));
+    let ls_help = torcho_raw(&s, &[], &["child", "list", "--help"]);
     assert!(ls_help.status.success());
     let ls_help_text = String::from_utf8_lossy(&ls_help.stdout);
-    for flag in ["--children", "--all", "--workspace", "--parent", "--run"] {
+    for flag in ["--all", "--workspace", "--parent", "--run"] {
         assert!(ls_help_text.contains(flag), "ls --help misses {flag}: {ls_help_text}");
     }
-    assert!(!ls_help_text.contains("--full"), "agent ls help has no --full: {ls_help_text}");
-    let run_ls_help = torcho_raw(&s, &[], &["ls", "--help"]);
-    assert!(String::from_utf8_lossy(&run_ls_help.stdout).contains("--full"), "top-level Run ls keeps --full");
+    assert!(!ls_help_text.contains("--full"), "child list help has no --full: {ls_help_text}");
+    assert!(!ls_help_text.contains("--children"), "child list help has no redundant --children: {ls_help_text}");
+    let run_ls_help = torcho_raw(&s, &[], &["run", "list", "--help"]);
+    assert!(String::from_utf8_lossy(&run_ls_help.stdout).contains("--full"), "run list keeps --full");
     assert!(!s.connect_ok());
 }
 

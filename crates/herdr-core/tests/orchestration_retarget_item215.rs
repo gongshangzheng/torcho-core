@@ -465,7 +465,7 @@ fn git_evidence_uses_net_branch_diff_and_matches_structured_files() {
     git(&path, &["add", "crates/a/src"]);
     git(&path, &["commit", "-qm", "additional matching paths"]);
     let checkout = repo.to_str().unwrap();
-    let args = ["ls", "--checkout", checkout, "--change", "reuse", "--leaf-id", LEAF_ID];
+    let args = ["run", "list", "--checkout", checkout, "--change", "reuse", "--leaf-id", LEAF_ID];
     let compact = torcho(&s, &[&["--json"][..], &args].concat());
     assert!(compact.status.success(), "{}", String::from_utf8_lossy(&compact.stderr));
     let compact: Value = serde_json::from_slice(&compact.stdout).expect("recommendation JSON");
@@ -548,7 +548,8 @@ fn recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_ret
         &s,
         &[
             "--json",
-            "ls",
+            "run",
+            "list",
             "--checkout",
             repo.to_str().unwrap(),
             "--change",
@@ -565,7 +566,8 @@ fn recommendations_filter_permissions_occupancy_acceptance_and_keep_explicit_ret
     let ls_independent_human = torcho_tty(
         &s,
         &[
-            "ls",
+            "run",
+            "list",
             "--checkout",
             repo.to_str().unwrap(),
             "--change",

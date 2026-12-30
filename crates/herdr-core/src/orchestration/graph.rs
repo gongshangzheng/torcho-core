@@ -980,7 +980,7 @@ fn crash(one: &Claim, other: &Claim) -> Option<Crash> {
 pub fn conflict(one: &Claim, other: &Claim, holder: HeldBy) -> Option<Conflict> {
     let crash = crash(one, other)?;
     let (wait, cancel) = match &holder {
-        HeldBy::Run { run_id, .. } => (Some(format!("torcho wait {run_id}")), Some(format!("torcho kill {run_id}"))),
+        HeldBy::Run { run_id, .. } => (Some(format!("torcho wait {run_id}")), Some(format!("torcho run cancel {run_id}"))),
         HeldBy::Leaf { .. } | HeldBy::Direct { .. } => (None, None),
     };
     Some(Conflict {

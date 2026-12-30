@@ -321,7 +321,7 @@ fn group_search_enforces_watermark_permissions_cursors_and_show_bounds() {
     assert!(compact["items"][0]["snippet"].as_str().expect("snippet").contains("needle"));
     assert!(!compact.to_string().contains(&long_visible), "search response leaked full body");
 
-    let human = torcho(&s, &["conversation", "search", "group", &board, "--query", "needle", "--limit", "1"]);
+    let human = torcho(&s, &["group", "search", &board, "--query", "needle", "--limit", "1"]);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     let human_text = String::from_utf8_lossy(&human.stdout);
     assert!(human_text.contains(&format!("group:{board}:3")), "{human_text}");

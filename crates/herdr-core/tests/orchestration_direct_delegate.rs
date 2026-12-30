@@ -563,7 +563,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     assert_eq!(got["task_id"], "check-readme");
     assert_eq!(got["title"], "Check README");
     assert_eq!(got["claim"]["files"], json!(["README.md"]));
-    let listed = torcho_json(&s, &["--json", "ls"]);
+    let listed = torcho_json(&s, &["--json", "run", "list"]);
     let listed_run = listed["runs"]
         .as_array()
         .unwrap()
@@ -774,7 +774,7 @@ fn direct_delegate_runs_without_openspec_and_covers_lifecycle_handover_and_audit
     std::fs::write(&parent_flag, "go").unwrap();
     let pred_done = wait_state(&s, &pred_id, &["cancelled"], Duration::from_secs(40));
     assert_eq!(pred_done["outcome"], "orphaned", "{pred_done}");
-    let handover_ls = torcho_json(&s, &["--json", "ls", "--handover"]);
+    let handover_ls = torcho_json(&s, &["--json", "run", "list", "--handover"]);
     assert!(
         handover_ls["pending_handover"]
             .as_array()

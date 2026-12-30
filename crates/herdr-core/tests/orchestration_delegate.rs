@@ -456,7 +456,7 @@ fn the_kill_guard_refuses_an_active_run_and_force_parks_it() {
     assert_eq!(refused["error"]["data"]["kind"], "run_bound", "{refused}");
     assert!(refused["error"]["message"].as_str().is_some_and(|m| m.contains(&run_id)), "{refused}");
     assert!(
-        refused["error"]["data"]["hint"].as_str().is_some_and(|h| h.contains("torcho kill")),
+        refused["error"]["data"]["hint"].as_str().is_some_and(|h| h.contains("torcho run cancel")),
         "names the next command: {refused}"
     );
     let still = conn.call(101, "terminal.get", json!({"terminal": terminal}));

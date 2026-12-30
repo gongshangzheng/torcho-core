@@ -57,7 +57,11 @@ fn terminal_and_exec_filter_inherited_and_explicit_coordinator_credentials() {
     let torcho = common::orchestration::torcho_bin();
     let legacy = s.program(torcho).args(["doctor", "--clear-barrier", "CLI credential regression"]).output().unwrap();
     assert!(!legacy.status.success(), "doctor --clear-barrier must be rejected");
-    let out = s.program(torcho).args(["barrier", "clear", "--reason", "CLI credential regression"]).output().unwrap();
+    let out = s
+        .program(torcho)
+        .args(["recover", "barrier", "clear", "--reason", "CLI credential regression"])
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -291,7 +295,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
         let out = s
             .program(common::orchestration::torcho_bin())
             .env("TORCHO_COORDINATOR_TOKEN", value)
-            .args(["--json", "barrier", "clear", "--reason", "empty override regression"])
+            .args(["--json", "recover", "barrier", "clear", "--reason", "empty override regression"])
             .output()
             .unwrap();
         assert!(!out.status.success(), "empty override must not clear the barrier");
@@ -301,7 +305,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
     }
     let out = s
         .program(common::orchestration::torcho_bin())
-        .args(["barrier", "clear", "--reason", "file fallback regression"])
+        .args(["recover", "barrier", "clear", "--reason", "file fallback regression"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -311,7 +315,7 @@ fn empty_or_whitespace_override_never_falls_back_to_file() {
 fn torcho_cli_reads_persistent_token_file_without_environment() {
     let torcho = |s: &Session| {
         s.program(common::orchestration::torcho_bin())
-            .args(["barrier", "clear", "--reason", "cli token file regression"])
+            .args(["recover", "barrier", "clear", "--reason", "cli token file regression"])
             .output()
             .unwrap()
     };
@@ -373,7 +377,7 @@ fn doctor_is_read_only_and_barrier_clear_enforces_all_rpc_guards() {
     assert!(
         barrier_check["recommendation"]
             .as_str()
-            .is_some_and(|r| r.contains("torcho barrier clear --reason")),
+            .is_some_and(|r| r.contains("torcho recover barrier clear --reason")),
         "{barrier_check}"
     );
     assert_eq!(std::fs::read(&barrier_path).unwrap(), before_bytes, "doctor must be read-only");

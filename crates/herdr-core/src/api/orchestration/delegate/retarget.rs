@@ -280,7 +280,7 @@ pub(super) async fn run_retarget(
         return Err(RpcError::new(
             crate::orchestration::admission::KIND_STARTUP,
             format!("the startup reconcile of run records has not run, so retarget{detail}"),
-            "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+            "run `torcho doctor` to inspect startup errors, then `torcho recover barrier clear --reason <reason>`",
         ));
     }
     let checkout_common = crate::orchestration::git::common_dir(&checkout).await?;

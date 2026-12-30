@@ -135,10 +135,18 @@ pub(in crate::api) async fn run_send(core: Ctx<'_>, p: RunSendParams) -> Result<
         return result;
     }
     let Some(run_id) = p.run_id else {
-        return Err(RpcError::new("usage", "give a run id or --parent", "see `torcho send --help`"));
+        return Err(RpcError::new(
+            "usage",
+            "give a run id or --parent",
+            "see `torcho child send --help` for child-bound sends",
+        ));
     };
     let Some(text) = p.text else {
-        return Err(RpcError::new("usage", "give the text to send", "see `torcho send --help`"));
+        return Err(RpcError::new(
+            "usage",
+            "give the text to send",
+            "see `torcho child send --help` for child-bound sends",
+        ));
     };
     gate(
         core,

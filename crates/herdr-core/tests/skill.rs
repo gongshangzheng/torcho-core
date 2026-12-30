@@ -65,16 +65,19 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
     assert!(stub.contains("torcho --skill"), "the stub points to its own manual");
     assert!(stub.contains("hc --skill"), "the stub points terminal work to hc");
     for needle in [
-        "torcho ls",
+        "torcho run list",
         "torcho get",
         "torcho get --batch",
         "torcho get --graph",
         "torcho read",
-        "torcho send",
+        "torcho child send",
         "torcho wait",
-        "torcho kill",
+        "torcho run cancel",
         "graph.list",
-        "torcho agent ls --children",
+        "torcho child list",
+        "torcho child show",
+        "torcho child interrupt",
+        "torcho child kill",
         "torcho dispatch",
         "torcho decision tree-put",
         "torcho group create",
@@ -152,7 +155,7 @@ fn the_two_manuals_split_with_one_cross_reference_line_each() {
     }
     for command in [
         "torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]",
-        "torcho send <run_id> <text>",
+        "torcho child send <child-handle> <text>",
     ] {
         assert!(supervision.contains(command), "model-facing manual names {command}");
     }
@@ -175,14 +178,19 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "completed",
         "failed",
         "cancelled",
-        "torcho ls",
+        "torcho run list",
         "torcho get <id...> [--full]",
         "torcho get --batch <batch_id>",
         "torcho get --graph",
         "torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]",
-        "torcho send <run_id> <text>",
+        "torcho child send <child-handle> <text>",
+        "torcho child show <child-handle>",
+        "torcho child interrupt <child-handle>",
+        "torcho child kill <child-handle...>",
         "torcho wait <run_id>",
-        "torcho kill <run_id>",
+        "torcho run cancel <run_id>",
+        "torcho run accept <run_id>",
+        "torcho run settle <run_id>",
         "torcho doctor",
         "torcho authority list",
         "torcho config list",
@@ -196,6 +204,7 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "torcho group create",
         "torcho group claim",
         "torcho group send",
+        "torcho group search",
         "torcho group join",
         "torcho group roster",
         "torcho group state",
@@ -366,7 +375,7 @@ fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
         "torcho get --batch",
         "torcho get --graph",
         "node.graph",
-        "torcho ls",
+        "torcho run list",
         "torcho read",
         "torcho dispatch",
     ] {
@@ -381,11 +390,11 @@ fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
 #[test]
 fn agent_ls_manual_and_openrpc_schema_have_child_scope_without_full() {
     let stub = include_str!("../../../skills/torcho/SKILL.md");
-    for needle in ["torcho agent ls --children", "agent.list"] {
+    for needle in ["torcho child list", "agent.list"] {
         assert!(SKILL.contains(needle), "supervision manual misses {needle:?}");
     }
-    assert!(stub.contains("torcho agent ls --children"), "stub misses agent ls child listing");
-    assert!(SKILL.contains("torcho ls"), "manual keeps Run-level ls documented");
+    assert!(stub.contains("torcho child list"), "stub misses child listing");
+    assert!(SKILL.contains("torcho run list"), "manual keeps Run-level ls documented");
     let schema: Value = serde_json::from_str(include_str!("../../../schema/hc.openrpc.json")).unwrap();
     let method = schema["methods"]
         .as_array()

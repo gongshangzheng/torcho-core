@@ -22,7 +22,7 @@
 | ~torcho wait~ | ~--attempt~ ~--timeout~ | ~run.wait~（~orch.rs:672~ 用 ~one~，未走 ~with_caller~）；~run_wait~（~run.rs:212-253~）无 gate；~RunWaitParams~ 只有 3 字段 | 父代理等子代理；测试 ~orchestration_long_lived.rs:187-212~ | Run 尝试 / 最终自动回传集合 | C-02 / C-05 / 232 | 保留唯一等待入口；无参按 233 快照当时未交付直属当前轮次聚合，显式 Run 句柄等待指定 Run；~attempt~ 由句柄隐含 | ~torcho wait [<run-handle...>] [--timeout <s>]~ |
 | ~torcho kill~ | ~--attempt~ | ~run.kill~（~orch.rs:673~）；~run_kill~（~run.rs:255-317~）gate(RunKill) + 杀终端 + Cancel，但 306–315 直调 Agent Retire 并清队列 | 协调者取消运行；~orchestration_delegate.rs:308~ 断言 hint 含旧 ~torcho kill~（迁移后须改） | Run 尝试；副作用误触 Agent | C-04（225 归属） | 迁移到 ~run cancel~ 并删除顶层 ~kill~；保留 ~run.kill~ RPC 名但内部只取消 Run、不退役 Agent | ~torcho run cancel <run-handle>~ |
 | ~torcho report~ | ~--capability-token~ ~--generation~ ~--attempt~ ~--location~ ~--reason~ ~--basis~ ~--full~ | ~run.report~（~orch.rs:674-677~）；~run_report~（~run.rs:319-360~）；~ReportArgs~ | 角色/报告测试；229 候选删除本 CLI；脚本可改走 RPC | Run 尝试报告处置 | B / 229 归属 | 删除模型 CLI ~report~（无别名），保留 RPC ~run.report~、~Operation::ReportOwnAttempt~ 与 ~report_disposed~ 门禁 | 无模型命令；机器/脚本走 ~run.report~ RPC |
-| ~torcho recover~ | ~--apply~ ~--machine~ ~--full~ | ~run.recover~（~orch.rs:679-681~）；~run_recover~（~run.rs:363~）有 gate | 协调者/operator 恢复；测试 | Run 恢复与 barrier 前置 | B（operator 面） | 保留 operator 顶层；默认 plan，~--apply~ 显式；模型默认 ~next~ 不推荐 | ~torcho recover [--apply]~（operator） |
+| ~torcho recover~ | ~--apply~ ~--machine~ ~--full~ | ~run.recover~（~orch.rs:679-681~）；~run_recover~（~run.rs:363~）有 gate | 协调者/operator 恢复；测试 | Run 恢复与 barrier 前置 | B（operator 面） | 保留 operator 顶层；默认 plan，~--apply~ 显式；屏障清理唯一归 ~recover barrier clear~；模型默认 ~next~ 不推荐 | ~torcho recover [--apply]~ 与 ~torcho recover barrier clear --reason <reason>~（operator） |
 | ~torcho doctor~ | ~--clear-barrier~ ~--full~ | ~server.status~ + ~workspace.list~（~orch.rs:1758,1798~）；本地 barrier/lock 读写；~--clear-barrier~ 直接本地清 barrier（1762-1791） | operator/协调者诊断；测试 ~orchestration_readiness.rs:201~ | 环境/启动/锁/barrier 事实 | B / C-10 / 226 归属 | 保留只读 ~doctor~；把清 barrier 移出该动词到唯一 operator 写入口（226 定拼写）；模型用 ~--json~ 替代 ~--full~ | ~torcho doctor~（只读） |
 
 ** T11–T15 workspace 域（5 叶）
@@ -212,7 +212,7 @@ hidden internal preserved                             : 2  (T49 config apply-bun
 total executable paths                                : 50
 #+END_EXAMPLE
 
-本表按“能力有明确归属且不静默丢失”计：48 个可见叶子中，~report~ 与 ~workspace create~ 从模型 CLI 移除但完整保留机器 RPC 与自动派发路径，其余 46 个在目标树有唯一承接（顶层 ~ls→run list~、~kill→run cancel~、~agent ls→child list~、~send→child send~、~workspace ls→worktree list~、~handoff ls→handoff list~）；2 条隐藏执行路径保留为内部/operator。目标新增命令（~run log~、~child show/interrupt/kill~、~node show~、~group list/show~、~worktree show~、~file read/write~、~authority grant~、~instructions~）不计入 50，见上表。
+本表按“能力有明确归属且不静默丢失”计：48 个可见叶子中，~report~ 与 ~workspace create~ 从模型 CLI 移除但完整保留机器 RPC 与自动派发路径，其余 46 个在目标树有唯一承接（顶层 ~ls→run list~、~kill→run cancel~、~accept→run accept~、~settle→run settle~、~agent ls→child list~、~send→child send~、~barrier clear→recover barrier clear~、~conversation search→group search~、~workspace ls→worktree list~、~handoff ls→handoff list~）；2 条隐藏执行路径保留为内部/operator。目标新增命令（~run log~、~child show/interrupt/kill~、~node show~、~group list/show~、~worktree show~、~file read/write~、~authority grant~、~instructions~）不计入 50，见上表。
 
 * 机器 RPC 与接口保留清单（94 个 methods! 逐类核对）
 

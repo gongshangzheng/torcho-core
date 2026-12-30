@@ -21,7 +21,7 @@ pub(in crate::api) async fn barrier_clear(
         return Err(RpcError::new(
             "role_denied",
             "clearing the recovery barrier requires a local coordinator control connection",
-            "run `torcho barrier clear --reason <reason>` on the target machine",
+            "run `torcho recover barrier clear --reason <reason>` on the target machine",
         ));
     }
     if let Some(machine) = p.machine.as_deref()
@@ -38,7 +38,7 @@ pub(in crate::api) async fn barrier_clear(
         return Err(RpcError::new(
             "role_denied",
             "clearing the recovery barrier requires coordinator credentials outside a run terminal",
-            "run `torcho barrier clear --reason <reason>` from the operator shell",
+            "run `torcho recover barrier clear --reason <reason>` from the operator shell",
         ));
     }
     if !crate::orchestration::identity::coordinator(core.core, p.coordinator_token.as_deref()) {
@@ -395,7 +395,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
     RpcError::new(
         "not_found",
         format!("no {what} {id}"),
-        "run `torcho ls` and `torcho workspace ls` to see what exists".to_string(),
+        "run `torcho run list` and `torcho workspace list` to see what exists".to_string(),
     )
 }
 
@@ -496,7 +496,7 @@ pub(super) async fn graph_list(core: Ctx<'_>, p: GraphListParams) -> Result<grap
             format!(
                 "the startup reconcile of run records has not completed, so graph admission is unavailable{detail}"
             ),
-            "run `torcho doctor` to inspect startup errors or clear the recovery barrier",
+            "run `torcho doctor` to inspect startup errors, then `torcho recover barrier clear --reason <reason>`",
         ));
     }
     let checkout = PathBuf::from(&p.checkout);
