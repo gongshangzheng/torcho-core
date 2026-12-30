@@ -151,6 +151,77 @@ Agent 不直接修改状态，也不获知内部标识符。
 Torcho 经进程内 HC API 复用终端、机器路由和 Git 能力，不经 CLI 子进程注入或解析输出。
 人类运维可继续使用 ~hc~；Agent 的帮助、Skill、错误提示和结果只推荐实体 scope 的 Torcho 入口。
 
+** ~hc~ 与 ~torcho~ 抽象分层与复用分类
+
+本节依据提交 ~05bda295~ 的 ~crates/herdr-core/src/~ 实际源码与 ~.torcho/tspec/changes/design-principles-runtime-boundary~ 契约，明确底层运行时（~hc~）与语义编排层（~torcho~）的职责边界及复用清单。
+下列路径均相对 ~crates/herdr-core/src/~；本节记录设计分类与迁移风险，不修改 Rust 实现或既有 FSM 图。
+
+*** 分层判据：机制与编排策略
+
+一项能力是否属于 ~hc~ 或 ~torcho~，取决于它是否依赖编排领域状态（~Principal~、~PermissionGrant~、~Node~、~Agent~、~Run~、~Worktree~、~Group~、~tspec~ 或验收结果）。
+不依赖编排实体的进程、终端、远程路由、文件 I/O、原子持久化、OS 观察与通用 Git 调用属于 ~hc~ 机制层。
+需要授权树、状态机转换、写域仲裁、冻结验收、并发幂等或人类注意力记录的能力属于 ~torcho~ 编排策略层。
+
+| 维度 | ~hc~（底层运行时机制层） | ~torcho~（语义编排与状态机层） |
+|---|---|---|
+| 核心对象 | 终端、PTY、holder、消息游标、文件、文档、网络节点、机器连接 | ~Principal~、~PermissionGrant~、~Node~、~Agent~、~Run~、~Worktree~、~Group~、~DecisionTree~ |
+| 身份与命名 | 终端 ID、空间内唯一 ~TerminalLabel~（~terminals.rs:26~） | 实体 UUID、作用域句柄、~revocation_epoch~、因果边（~verifies~、~retry_of~、~depends_on~） |
+| 执行与 I/O | ~terminal.*~、~machine.exec~、~file.{read,write,edit}~、~doc.{get,set}~、~events.subscribe~、~remote::forward~ | ~run.delegate~、~batch.dispatch~、~run.accept~、~run.settle~、~workspace.*~、~worktree.file_*~ |
+| 授权与准入 | 本地/对端连接校验、~terminal.read_bound~ 进程绑定校验 | ~PermissionGrant~ 衰减树、~self_verification_denied~、保护检出、写域冲突与 ~--force~ 审批 |
+| 持久化与观测 | ~RegistryWriter~（~runtime/persistence.rs~）、~docs.json~（~api/doc.rs:41~）、OSC 7501 状态（~status.rs~） | ~core-state.json~（~format_version = 6~）、~authorities.json~（~orchestration/types.rs:15~）、~swarm.json~（~orchestration/swarm.rs:23~） |
+| 协作与验收 | 父子 ~notes::Job~ 通知与等待（~notes.rs:12~、~api/waiting.rs~） | 冻结验收命令执行（~orchestration/report.rs:616,676~）、角色切换、Mode A/B/Portable 交接、对话检索索引 |
+
+*** 应下沉至 ~hc~ 的现有 ~torcho~ 底层函数
+
+下列函数位于 ~orchestration/~ 或 ~api/orchestration/~，但不依赖编排实体策略。
+将它们下沉到 ~hc~ 可消除反向依赖并供更多底层调用者复用；下沉前需单独提交实现变更并完成串行 Cargo 验收。
+
+| 函数或模块 | 当前位置 | 建议落点 | 复用价值与取舍 | 迁移风险 |
+|---|---|---|---|---|
+| ~is_original_program~ | ~api/orchestration/terminal_io.rs:12~ | ~terminals.rs~ 或 ~api/terminal_io.rs~ | ~hc~ 自身的 ~api/terminal_io.rs:33~ 已反向调用此函数；下沉后消除 ~hc~ 对 ~torcho~ 的依赖 | 低（纯函数，无 IO） |
+| ~MAX_READ_BATCH_BYTES~ | ~api/orchestration/batch_read.rs:370~ | ~api/terminal_io.rs~ | ~hc~ 自身的 ~api/terminal_io.rs:45,48~ 已引用此常量；下沉后 ~hc~ 独立拥有帧读取上限 | 低（常量迁移） |
+| ~TerminalObservation::from_terminal~ | ~orchestration/run/verdict.rs:15-45~ | ~terminals.rs~ 或 ~runtime/~ | 纯投影 ~live_with_pid~、~program_lost~、~program_started~、~exit_proven~，供 ~run/recover.rs:150~ 与任意退出判断共用 | 低（需分离 ~proven_exit~ 返回的 ~LastExit~ 编排类型） |
+| ~verify_confined_file_path~ | ~api/orchestration/worktree_file.rs:37~ | ~files.rs~ | 通用非符号链接与规范根目录约束；供 ~file.*~ 按需复用，授权与写域判断仍留在 ~torcho~ | 中（需保持拒绝错误码与提示对 ~worktree.file_*~ 兼容） |
+| ~orchestration::git~ 与 ~subprocess_permit~ | ~orchestration/git.rs~、~orchestration/mod.rs:57-63~ | ~hc~ 通用子进程/Git 辅助模块 | 类型化、无 Shell、受超时与并发信号量（~ORCH_SUBPROCESS_LIMIT = 8~）约束；可服务任意检出检查而非仅 ~Worktree~ | 中（调用点遍布 ~workspace/~、~run/~、~delegate/~、~report.rs~ 与 ~agent_list.rs~，需分步搬迁） |
+| ~git_lock_fact_async~ | ~orchestration/workspace/preflight.rs:842~ | 同上 Git 辅助模块 | 纯 ~.git/*.lock~ 目录扫描；下沉后可替代客户端重复扫描 ~cli/orch/doctor.rs:41~（~lock_files~） | 低（仅返回锁文件名列表；策略判定留在 ~preflight.rs:756~） |
+| ~parse_lsof_output~ / ~interpret_lsof_output~ / ~scan_advisory_with_timeout~ | ~orchestration/occupancy.rs:177-305~ | ~platform/~（按 OS 隔离） | 通用工作目录进程占用诊断；目前在 ~orchestration/occupancy.rs~ 内混用 ~#[cfg(target_os = ...)]~ | 中（需按 ~AGENTS.md~ 约束把 OS 差异收口到 ~platform/~ 接口） |
+
+除了应下沉的函数，当前 ~hc~ 内还存在两处反向泄漏需要随后续变更收敛：
+第一，~api.rs:527-555~ 的 ~server_status~ 在 ~hc~ 状态响应中直接嵌入 ~torcho_active_runs~、~torcho_parked_runs~、~torcho_startup_reconciled~、~torcho_startup_error~、~torcho_unreadable_tables~ 与 ~torcho_pending_handover~，并调用 ~orchestration::run::is_pending_handover~。
+第二，~notes.rs:19-27~ 的 ~notes::Job~ 在 ~hc~ 通用通知队列中直接嵌入 ~PersistReport~、~ConvergeOrphan~、~VerifyBatchNode~ 与 ~PromoteQueuedBatchNode~ 四个编排作业变体。
+
+另有一组 ~torcho~ 内部重复或冗余层，处理方向是在 ~torcho~ 内合并或退场，而不是下沉至 ~hc~：
+- ~orchestration/persistence.rs:15~ 的 ~Writer~ 只是 ~runtime::persistence::RegistryWriter~ 的逐方法转发包装；保留 ~load_authority~ 与策略表读写即可。
+- ~orchestration/mod.rs:152~（~sync_workspaces_to_core~）与 ~orchestration/core_store/worktree.rs:125~（~sync_from_legacy_table~）维护双份工作区表副本，需收敛到 ~CoreStore.worktrees~ 单一真源。
+- ~api/orchestration/swarm.rs:155~ 与 ~api/orchestration/authority_role.rs:188~ 各自手写 ~core.send~ 通知循环与投递结果分类；应合并为一个 ~torcho~ 内部发送辅助函数。
+- ~api/orchestration/terminal_io.rs:313~（~parent_return_text~）与 ~orchestration/auto_return.rs:201~（~wrap_turn_result~）存在两套 ~<torcho>~ XML 封装；~orchestration/core_store/outbox.rs:114~（~DeliverMessage~）与 ~swarm.json~、~notes.rs~ 并行。
+- ~api/orchestration/batch_dispatch/stage.rs:358-406~ 为 ~BatchExecutionTarget::Cmd~ 伪造 ~cmd-*~ 的合成 ~AgentRow~；根因是上游结构强要求非空 ~agent_uuid~，应改为可选字段。
+- ~orchestration/docs.rs:184~ 的 ~docs_published~ 影子缓存用于向 ~docs.json~ 镜像推送；需先核实外部 Viewer 消费方再决定是否改为直订 ~events.subscribe~。
+- ~orchestration/occupancy.rs:115~（~git_lock_holder_blockers~）只格式化内存中的 ~facts.git_lock_holders~，真正的磁盘 ~.git/*.lock~ 扫描位于 ~orchestration/workspace/preflight.rs:842~；客户端 ~cli/orch/doctor.rs:41~（~lock_files~）的重复扫描应改为复用服务端结果。
+
+*** ~hc~ 操作分类：薄语义包装与直接复用
+
+并非所有 ~hc~ API 都需要 ~torcho~ CLI/RPC 包装。只有当 ~torcho~ 施加实体绑定、主体授权、状态转换、写域约束或验收证据语义时，才保留薄包装；其余机制直接复用或留在 ~hc~ 运维面。
+
+| ~hc~ API 操作（~api.rs~） | 分类 | ~torcho~ 对应入口或位置 | 判定依据 |
+|---|---|---|---|
+| ~terminal.run~（~:123~） | 薄语义包装 | ~run.delegate~、~batch.dispatch~、~handoff.launch~（~launch.rs:152~） | 施加准入、~Principal~ 授权与 capability 环境注入、工作区供给、~Node~/~Run~ 绑定及批次幂等指纹 |
+| ~terminal.read~ / ~terminal.read_bound~（~:152,155~） | 薄语义包装 | ~run.read~（~terminal_io.rs:79~）、~run.read_batch~（~batch_read.rs:1217,1244~） | 校验 ~Run~ 活跃状态与原进程绑定，逐目标授权并执行总字节上限 |
+| ~terminal.send~（~:161~） | 薄语义包装 | ~run.send~（~terminal_io.rs:85~）、~swarm.post~（~swarm.rs:155~）、~authority.role_switch~（~authority_role.rs:188~） | 施加 ~Operation::RunSend~ 门禁、~--parent~ 返还来源校验、~<torcho>~ 封装与解锁任务提示 |
+| ~terminal.kill~（~:135~） | 薄语义包装 | ~run.kill~（~run.rs:383~） | 提供终态幂等、~Operation::RunKill~ 门禁、~StopEvidence~ 记录与远端 fail-closed（~run.rs:413-419~） |
+| ~terminal.list~（~:129~） | 薄语义包装 | ~agent.list~（~agent_list.rs:355~）、~run.list~（~run.rs:5~） | 按调用方子代边界投影 ~AgentRow~/~NodeRow~/~Run~ 并附着工作区 HEAD 摘要 |
+| ~terminal.wait~（~:164~） | 薄语义包装 | ~run.wait~（~run.rs:288~） | 等待条件是 ~NodeState~ 终态、停靠态（~decision_pending~ / ~Wait~）或长寿命轮次推进，高于终端 turn 状态 |
+| ~file.read~ / ~file.write~（~:191,194~） | 薄语义包装 | ~worktree.file_read~ / ~worktree.file_write~（~worktree_file.rs:125,184~） | 施加远端工作区路由（~remote::forward~）、文件授权校验、保护检出、写域占有与 ~verify_confined_file_path~ |
+| ~machine.exec~（~:188~） | 薄语义包装 | 冻结验收（~orchestration/report.rs:616,676~）；远端 CLI 转发（~cli/orch.rs:1427~） | 验收路径调用进程内 ~crate::exec::run~ 固化证据；~--on <machine>~ 刻意经 ~machine.exec~ 转发以避免扩张 ~remote/route.rs~ 与 ~schema/hc.openrpc.json~ |
+| ~terminal.label_assign~ / ~terminal.label_resolve~（~:146,149~） | 直接复用，不包装 | ~launch.rs:152~ 等直接调用 | 空间内原子唯一终端标签已覆盖终端型 Agent 句柄；避免再造第二套终端句柄索引（见 ~handle_seq~） |
+| ~terminal.{attach,keys,keep,interrupt,rm,get,label}~（~:132-170~） | 不包装，直接复用或留给 ~hc~ | 无对应语义状态转换 | 属原始 TTY 流、按键、保活、清理与展示标签机制；无编排不变量需要镜像 |
+| ~terminal.{put,put_begin,put_chunk,put_finish,put_abort}~（~:173-185~） | 不包装，直接复用 | 跨机大产物传输（如 ~child-result-and-run-log~） | 纯跨核心分片二进制传输机制 |
+| ~file.edit~（~:197~）、~doc.{get,set}~（~:200,203~）、~events.subscribe~（~:206~） | 不包装，直接复用 | 内部存储、编辑与事件订阅 | 通用原子文本编辑、文档存储与变更流原语 |
+| ~machine.{add,list,connect,rename,rm,access,block}~（~:209-227~）、~network.*~（~:97-119~）、~hello~、~server.*~、~templates.list~、~rpc.discover~ | 不包装，留在 ~hc~ | 无 | 属主机、网络与守护进程生命周期运维面 |
+
+上述直接复用项的取舍在于：Agent 侧仍遵守“不推荐裸 ~hc~”原则；直接复用是指 ~torcho~ 内部经进程内 HC API 调用这些原语，而不是要求模型直接执行 ~hc~ 命令或为每个 ~hc~ 方法机械新增同名 ~torcho~ 子命令。
+~machine.exec~ 转发（~cli/orch.rs:1427~）的已知代价是依赖远端 ~PATH~ 安装有 ~torcho~ 且返回非结构化 stdout/stderr；与 ~worktree_file.rs:157,216~、~batch_read.rs:1244~ 使用的 ~remote::forward~ 路径不同，后续若要求结构化远端 RPC，需统一评估是否扩展 ~remote/route.rs~ 与 OpenRPC schema。
+
 ** 身份、发现与输出预算
 
 内部身份是 UUID；对外句柄在实体 scope 内原子占用，重排或改名不释放退役名。
@@ -257,4 +328,4 @@ Proposal 是人审阅目标、范围、权限与验收的入口，Spec 是正式
 
 * 规则索引
 
-本文覆盖实体与属性、最小字段、后端绑定、UUID、Org 输入、兼容策略、转换闭合、Change 层级、Agent 权限、运行边界与决策分流、人的注意力与授权、面向 Agent 的最小必要信息量、示例、设计流程以及实现与基线 FSM 对齐说明。规则的具体约束以各节正文为准；本文作为草案供所有者审阅。
+本文覆盖实体与属性、最小字段、后端绑定、UUID、Org 输入、兼容策略、转换闭合、Change 层级、Agent 权限、运行边界与决策分流、~hc~ 与 ~torcho~ 抽象分层与复用分类、人的注意力与授权、面向 Agent 的最小必要信息量、示例、设计流程以及实现与基线 FSM 对齐说明。规则的具体约束以各节正文为准；本文作为草案供所有者审阅。
