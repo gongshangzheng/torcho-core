@@ -80,6 +80,9 @@ fn run(id: &str) -> RunSnapshot {
             hot_info_error: None,
             ended: None,
             exit_code: None,
+            exit_signal: None,
+            verification_commit: None,
+            acceptance_recorded: None,
             duration_ms: None,
             output_summary: None,
             failure_reason: None,
@@ -1040,15 +1043,15 @@ fn human_acceptance_facts_from_view_matches_run_record_projection() {
     record.run_id = "run-view".into();
     record.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-1");
     record.acceptance = vec!["cargo test --lib".into()];
-    let from_run = project_human_acceptance_summary(&human_acceptance_facts_from_run(&record, "completed"));
+    record.last_exit.signal = Some(15);
+    record.evidence =
+        crate::orchestration::run::Evidence { recorded: false, commit: Some("def5678".into()), recorded_ms: Some(300) };
+    let view = serde_json::to_value(crate::api::orchestration::run_view_in_state(None, &record)).unwrap();
+    let from_view_summary = project_human_acceptance_summary(&human_acceptance_facts_from_view(&view));
+    let from_run_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&record, "pending"));
 
-    let view = serde_json::json!({
-        "run_uuid": "run-view",
-        "state": "completed",
-        "change": "torcho-human-attention",
-        "leaf": "leaf-1",
-        "acceptance": ["cargo test --lib"],
-    });
-    let from_view = project_human_acceptance_summary(&human_acceptance_facts_from_view(&view));
-    assert_eq!(from_run, from_view);
+    assert_eq!(from_view_summary, from_run_summary);
+    assert_eq!(from_view_summary.verification_commit.as_deref(), Some("def5678"));
+    assert!(from_view_summary.failed_items.contains(&"signal=15".into()));
+    assert!(from_view_summary.failed_items.contains(&"acceptance_not_passed".into()));
 }

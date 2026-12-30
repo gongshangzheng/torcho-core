@@ -17,21 +17,9 @@ use crate::orchestration::collab::{
     CreateGroupSpec, check_claim_board_affinity, claim_affinity_from_state, create_group, validate_claim_board_claim,
 };
 use crate::orchestration::core_store::{AdmissionTx, ConfirmationStatus};
-use crate::orchestration::identity;
 use crate::orchestration::types::{ReleaseKind, ScopeConfirmation, WaitOwner};
 use crate::rpc::RpcError;
 use std::collections::BTreeSet;
-
-fn require_coordinator(core: Ctx<'_>, token: Option<&str>) -> Result<(), RpcError> {
-    if identity::coordinator(core, token) {
-        return Ok(());
-    }
-    Err(RpcError::new(
-        "role_denied",
-        "this mutating orchestration method requires valid coordinator.token credentials",
-        "pass --coordinator-token or run with TORCHO_COORDINATOR_TOKEN matching coordinator.token",
-    ))
-}
 
 fn parse_principal(raw: &str) -> Result<crate::orchestration::authority::Principal, RpcError> {
     let (kind, id) = raw
@@ -72,7 +60,7 @@ fn node_attention_in(st: &crate::runtime::State, node_uuid: &str) -> Result<Node
 }
 
 pub(in crate::api) async fn node_pause(core: Ctx<'_>, p: NodePauseParams) -> Result<NodeAttentionResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:node_pause")?;
     let owner = WaitOwner::parse(&p.wait_owner)?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -87,7 +75,7 @@ pub(in crate::api) async fn node_requirements_changed(
     core: Ctx<'_>,
     p: NodeRequirementsChangedParams,
 ) -> Result<NodeAttentionResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:node_requirements_changed")?;
     let owner = WaitOwner::parse(&p.wait_owner)?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -99,7 +87,7 @@ pub(in crate::api) async fn node_requirements_changed(
 }
 
 pub(in crate::api) async fn node_block(core: Ctx<'_>, p: NodeBlockParams) -> Result<NodeAttentionResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:node_block")?;
     let owner = WaitOwner::parse(&p.wait_owner)?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -122,7 +110,7 @@ pub(in crate::api) async fn node_confirm_scope(
     core: Ctx<'_>,
     p: NodeConfirmScopeParams,
 ) -> Result<NodeConfirmScopeResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:node_confirm_scope")?;
     let confirmer = WaitOwner::parse(&p.confirmer)?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -145,7 +133,7 @@ pub(in crate::api) async fn node_confirm_scope(
 }
 
 pub(in crate::api) async fn node_resume(core: Ctx<'_>, p: NodeResumeParams) -> Result<NodeAttentionResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:node_resume")?;
     let authority = super::load_authority_store(&super::orch_dir(core))?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -162,7 +150,7 @@ pub(in crate::api) async fn node_record_release(
     core: Ctx<'_>,
     p: NodeRecordReleaseParams,
 ) -> Result<NodeAttentionResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:node_record_release")?;
     let event = match p.event.as_str() {
         "info_supplied" => ReleaseKind::InfoSupplied,
         "signoff_granted" => ReleaseKind::SignoffGranted,
@@ -195,7 +183,7 @@ pub(in crate::api) async fn decision_tree_put(
     core: Ctx<'_>,
     p: DecisionTreePutParams,
 ) -> Result<DecisionTreePutResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:decision_tree_put")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     st.orchestration.core.put_decision_tree(p.tree.clone())?;
@@ -207,7 +195,7 @@ pub(in crate::api) async fn decision_start(
     core: Ctx<'_>,
     p: DecisionStartParams,
 ) -> Result<DecisionAnswerResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:decision_start")?;
     let owner = parse_principal(&p.wait_owner)?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -240,7 +228,7 @@ pub(in crate::api) async fn decision_answer(
     core: Ctx<'_>,
     p: DecisionAnswerParams,
 ) -> Result<DecisionAnswerResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:decision_answer")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
@@ -265,7 +253,7 @@ pub(in crate::api) async fn decision_escalate(
     core: Ctx<'_>,
     p: DecisionEscalateParams,
 ) -> Result<DecisionStatusResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:decision_escalate")?;
     let owner = parse_principal(&p.wait_owner)?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -279,7 +267,7 @@ pub(in crate::api) async fn decision_tick(
     core: Ctx<'_>,
     p: DecisionTickParams,
 ) -> Result<DecisionTickResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:decision_tick")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let now = p.now_ms.unwrap_or_else(crate::runtime::now_ms);
@@ -327,7 +315,7 @@ pub(in crate::api) async fn decision_status(
 }
 
 pub(in crate::api) async fn group_create(core: Ctx<'_>, p: GroupCreateParams) -> Result<GroupView, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:group_create")?;
     let group = {
         let mut st = core.lock();
         check_core_ready(&st)?;
@@ -504,7 +492,7 @@ pub(in crate::api) async fn group_create(core: Ctx<'_>, p: GroupCreateParams) ->
 }
 
 pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> Result<GroupClaimResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:group_claim")?;
     let authority = super::load_authority_store(&super::orch_dir(core))?;
     let mut st = core.lock();
     check_core_ready(&st)?;

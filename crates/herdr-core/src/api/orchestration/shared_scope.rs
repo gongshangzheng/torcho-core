@@ -14,21 +14,9 @@ use crate::api::types::{
 use crate::orchestration::core_store::{
     ApproveWriteScopeRequestTx, QueueWriteScopeRequestTx, SharedAdmissionItem, SharedAdmissionTx,
 };
-use crate::orchestration::identity;
 use crate::orchestration::session_root::{KIND_PERSONAL_DIR_DENIED, personal_work_dir, validate_personal_access};
 use crate::rpc::RpcError;
 use std::path::{Component, Path};
-
-fn require_coordinator(core: Ctx<'_>, token: Option<&str>) -> Result<(), RpcError> {
-    if identity::coordinator(core, token) {
-        return Ok(());
-    }
-    Err(RpcError::new(
-        "role_denied",
-        "this mutating orchestration method requires valid coordinator.token credentials",
-        "pass --coordinator-token or run with TORCHO_COORDINATOR_TOKEN matching coordinator.token",
-    ))
-}
 
 fn check_core_ready(st: &crate::runtime::State) -> Result<(), RpcError> {
     if let Some(err) = st.orchestration.core_error() {
@@ -114,7 +102,7 @@ pub(in crate::api) async fn dispatch_shared_admit(
     core: Ctx<'_>,
     p: DispatchSharedAdmitParams,
 ) -> Result<DispatchSharedAdmitResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:dispatch_shared_admit")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let mut items = Vec::with_capacity(p.items.len());
@@ -152,7 +140,7 @@ pub(in crate::api) async fn dispatch_release_claim(
     core: Ctx<'_>,
     p: DispatchReleaseClaimParams,
 ) -> Result<DispatchReleaseClaimResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:dispatch_release_claim")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
@@ -167,7 +155,7 @@ pub(in crate::api) async fn authority_write_scope_request(
     core: Ctx<'_>,
     p: WriteScopeRequestSubmitParams,
 ) -> Result<WriteScopeRequestSubmitResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:authority_write_scope_request")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let requester_agent_uuid = resolve_agent(&st.orchestration.core, &p.requester_agent_uuid)?;
@@ -204,7 +192,7 @@ pub(in crate::api) async fn authority_write_scope_approve(
     core: Ctx<'_>,
     p: WriteScopeRequestApproveParams,
 ) -> Result<WriteScopeRequestApproveResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:authority_write_scope_approve")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let receipt = st.orchestration.core.tx_approve_write_scope_request(ApproveWriteScopeRequestTx {
@@ -222,7 +210,7 @@ pub(in crate::api) async fn authority_write_scope_confirm(
     core: Ctx<'_>,
     p: WriteScopeRequestConfirmParams,
 ) -> Result<WriteScopeRequestConfirmResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:authority_write_scope_confirm")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let (record, steer_notifications) = st.orchestration.core.tx_confirm_write_scope_request(
@@ -238,7 +226,7 @@ pub(in crate::api) async fn authority_write_scope_refuse(
     core: Ctx<'_>,
     p: WriteScopeRequestRefuseParams,
 ) -> Result<WriteScopeRequestRefuseResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:authority_write_scope_refuse")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let record = st.orchestration.core.tx_refuse_write_scope_request(&p.request_id, p.expected_revision, p.reason)?;
@@ -251,7 +239,7 @@ pub(in crate::api) async fn session_personal_dir(
     p: SessionPersonalDirParams,
 ) -> Result<SessionPersonalDirResult, RpcError> {
     if p.create {
-        require_coordinator(core, p.coordinator_token.as_deref())?;
+        super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:session_personal_dir")?;
     }
     let (agent_uuid, agent_handle, change, relative_dir, validated_path, worktree_path) = {
         let st = core.lock();

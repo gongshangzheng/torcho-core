@@ -9,21 +9,9 @@ use crate::api::types::{
     WorktreeFileWriteParams,
 };
 use crate::orchestration::core_store::{FileAccessOp, GrantWorktreeFileTx};
-use crate::orchestration::identity;
 use crate::orchestration::write_scope::KIND_FORCE_UNAUTHORIZED;
 use crate::rpc::RpcError;
 use std::path::{Component, Path, PathBuf};
-
-fn require_coordinator(core: Ctx<'_>, token: Option<&str>) -> Result<(), RpcError> {
-    if identity::coordinator(core, token) {
-        return Ok(());
-    }
-    Err(RpcError::new(
-        "role_denied",
-        "this mutating orchestration method requires valid coordinator.token credentials",
-        "pass --coordinator-token or run with TORCHO_COORDINATOR_TOKEN matching coordinator.token",
-    ))
-}
 
 fn check_core_ready(st: &crate::runtime::State) -> Result<(), RpcError> {
     if let Some(err) = st.orchestration.core_error() {
@@ -83,7 +71,7 @@ pub(in crate::api) async fn worktree_file_grant(
     core: Ctx<'_>,
     p: WorktreeFileGrantParams,
 ) -> Result<WorktreeFileGrantResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:worktree_file_grant")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let grantor_agent_uuid = resolve_agent(&st.orchestration.core, &p.grantor_agent_uuid)?;
@@ -114,7 +102,7 @@ pub(in crate::api) async fn worktree_file_revoke(
     core: Ctx<'_>,
     p: WorktreeFileRevokeParams,
 ) -> Result<WorktreeFileRevokeResult, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:worktree_file_revoke")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
     let grant = st.orchestration.core.tx_revoke_worktree_file_grant(&p.grant_id, p.sandbox_confirmed)?;

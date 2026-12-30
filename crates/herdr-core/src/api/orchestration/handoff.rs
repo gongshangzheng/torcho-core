@@ -29,17 +29,6 @@ fn group_for_agents(st: &crate::runtime::State, source: &str, target: &str) -> O
         .map(|group| group.group_uuid.clone())
 }
 
-fn require_coordinator(core: Ctx<'_>, token: Option<&str>) -> Result<(), RpcError> {
-    if crate::orchestration::identity::coordinator(core, token) {
-        return Ok(());
-    }
-    Err(RpcError::new(
-        "role_denied",
-        "this mutating orchestration method requires valid coordinator.token credentials",
-        "pass --coordinator-token or run with TORCHO_COORDINATOR_TOKEN matching coordinator.token",
-    ))
-}
-
 fn admit_handoff(
     st: &mut crate::runtime::State,
     id: &str,
@@ -163,7 +152,7 @@ pub(in crate::api) async fn handoff_request(
         PortableLimits, PortableSourceKind, load_agy_conversation, redact_credentials, render_portable_context,
         validate_pi_new_session_args, validate_pi_program,
     };
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:handoff_request")?;
     let mode = match p.mode.as_deref() {
         Some("full_session") => HandoffMode::FullSession,
         Some("compact") => HandoffMode::Compact,
@@ -496,7 +485,7 @@ pub(in crate::api) async fn handoff_cancel(
     core: Ctx<'_>,
     p: HandoffCancelParams,
 ) -> Result<HandoffTransaction, RpcError> {
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:handoff_cancel")?;
     let mut st = core.lock();
     st.orchestration.core.tx_handoff_cancel(&p.handoff_id)?;
     st.orchestration.save_core_state()?;
@@ -510,7 +499,7 @@ pub(in crate::api) async fn handoff_launch(
     use crate::orchestration::handoff_portable::{
         HandoffDelivery, HandoffDeliveryOutcome, validate_pi_new_session_args, validate_pi_program,
     };
-    require_coordinator(core, p.coordinator_token.as_deref())?;
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:handoff_launch")?;
     let authority = load_authority_store(&orch_dir(core))?;
     let now = now_ms();
     let (node_uuid, attempt, spec, request, launch_cwd, portable_snapshot, fork_launch) = {
