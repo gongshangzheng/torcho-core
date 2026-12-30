@@ -338,7 +338,7 @@ fn bound_run_target(
 }
 
 pub(in crate::api) async fn swarm_roster(core: Ctx<'_>, p: SwarmRosterParams) -> Result<SwarmRosterResult, RpcError> {
-    gate(
+    let caller_role = gate(
         core,
         p.coordinator_token.as_deref(),
         p.run_capability.as_deref(),
@@ -346,6 +346,16 @@ pub(in crate::api) async fn swarm_roster(core: Ctx<'_>, p: SwarmRosterParams) ->
         p.caller.as_deref(),
         Operation::SwarmWait,
     )?;
+    if caller_role.is_some() {
+        let st = core.lock();
+        if bound_run_identity(&st, p.run_capability.as_deref(), p.run_generation)?.is_none() {
+            return Err(RpcError::new(
+                "role_denied",
+                "swarm.roster requires coordinator credentials or an active run capability",
+                "present coordinator.token or call from the run terminal that owns the member",
+            ));
+        }
+    }
     let (board, probed) = {
         let st = core.lock();
         let board = st.orchestration.swarm.board(&p.board_id)?.cloned();
@@ -394,7 +404,7 @@ pub(in crate::api) async fn swarm_post(core: Ctx<'_>, p: SwarmPostParams) -> Res
     let (message, version) = {
         let mut st = core.lock();
         let bound = bound_run_target(&st, p.run_capability.as_deref(), p.run_generation);
-        if caller_role.is_some() && bound.is_none() {
+        if caller_role.is_some() && p.run_capability.is_some() && bound.is_none() {
             return Err(crate::orchestration::authority::permission_denied_error("bound run is no longer active"));
         }
         let author = if let Some((_, terminal)) = bound {
@@ -458,7 +468,7 @@ pub(in crate::api) async fn swarm_wait(core: Ctx<'_>, p: SwarmWaitParams) -> Res
     let bound_agent = {
         let st = core.lock();
         let bound = bound_run_target(&st, p.run_capability.as_deref(), p.run_generation);
-        if caller_role.is_some() && bound.is_none() {
+        if caller_role.is_some() && p.run_capability.is_some() && bound.is_none() {
             return Err(crate::orchestration::authority::permission_denied_error("bound run is no longer active"));
         }
         match bound {
