@@ -961,7 +961,7 @@ pub struct Edit {
     pub new: String,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct FileResult {
     /// The file written, absolute.
     pub path: String,
