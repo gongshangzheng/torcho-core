@@ -1,5 +1,8 @@
+use super::terminal_io::{NOTICE_UNACKNOWLEDGED, NoticeDelivery, send_notice};
 use super::*;
-use crate::orchestration::authority::{AuthorityDomain, AuthorityStore, GateDecision, Principal, permission_denied_error};
+use crate::orchestration::authority::{
+    AuthorityDomain, AuthorityStore, GateDecision, Principal, permission_denied_error,
+};
 use crate::orchestration::core_sm::NodeState;
 use crate::orchestration::role_config::templates::{ACTION_CAN_DELEGATE, ACTION_CAN_GRANT_DELEGATION};
 use crate::orchestration::role_config::{self, Roots, templates};
@@ -157,7 +160,10 @@ async fn deliver_role_switch_notification(
             .core
             .runs()
             .values()
-            .filter(|r| (r.run_id == *target_id || r.agent_uuid == *target_id) && !st.orchestration.core.run_state(r).is_terminal())
+            .filter(|r| {
+                (r.run_id == *target_id || r.agent_uuid == *target_id)
+                    && !st.orchestration.core.run_state(r).is_terminal()
+            })
             .max_by_key(|r| r.attempt)
             .and_then(|r| r.terminal.as_deref());
         let addr_candidate = run_terminal.unwrap_or(target_id.as_str());
@@ -185,12 +191,10 @@ async fn deliver_role_switch_notification(
         derived_prompt,
         self_check_command,
     );
-    match core.send(id, &notice, false, None).await {
-        Ok(sent) if sent.started == Some(false) => {
-            (false, Some("the send landed but the terminal did not report a new turn or working status".into()))
-        }
-        Ok(_) => (true, None),
-        Err(err) => (false, Some(err.message)),
+    match send_notice(core, id, &notice).await {
+        NoticeDelivery::Delivered => (true, None),
+        NoticeDelivery::Unacknowledged => (false, Some(NOTICE_UNACKNOWLEDGED.into())),
+        NoticeDelivery::TerminalFinished(error) | NoticeDelivery::Failed(error) => (false, Some(error.message)),
     }
 }
 
@@ -212,16 +216,14 @@ pub(in crate::api) async fn authority_role_switch(
     let intent_id = format!("switch:{intent_agent}:{}", p.new_grant_id);
     {
         let mut st = core.lock();
-        st.orchestration.core.record_role_switch_intent(
-            crate::orchestration::core_store::RoleSwitchIntent {
-                intent_id: intent_id.clone(),
-                agent_uuid: intent_agent.clone(),
-                role_name: role_name.clone(),
-                status: crate::orchestration::core_store::RoleSwitchIntentStatus::Pending,
-                last_error: None,
-                recorded_ms: now_ms(),
-            },
-        )?;
+        st.orchestration.core.record_role_switch_intent(crate::orchestration::core_store::RoleSwitchIntent {
+            intent_id: intent_id.clone(),
+            agent_uuid: intent_agent.clone(),
+            role_name: role_name.clone(),
+            status: crate::orchestration::core_store::RoleSwitchIntentStatus::Pending,
+            last_error: None,
+            recorded_ms: now_ms(),
+        })?;
         st.orchestration.save_core_state()?;
     }
     let mut res = match authority_role_switch_at(&orch_dir(core), p) {
@@ -282,8 +284,9 @@ pub(in crate::api) async fn authority_role_switch(
         let reprojected = (|| {
             let file = crate::orchestration::persistence::load_authority(&orch_dir(core))?;
             let store = authority_store_from_file(&file)?;
-            let ro_snapshot =
-                crate::orchestration::types::ReadOnlyPermissionSnapshot::new(store.snapshot_for(&target_agent, now_ms()));
+            let ro_snapshot = crate::orchestration::types::ReadOnlyPermissionSnapshot::new(
+                store.snapshot_for(&target_agent, now_ms()),
+            );
             current_plan.reproject(&ro_snapshot)
         })();
         let outcome = match reprojected {
@@ -321,8 +324,7 @@ pub(in crate::api) async fn authority_role_switch(
             }
             res.notification_delivered = false;
             res.notification_error = Some(reason.clone());
-            res.message =
-                format!("Role switched to {}, but sandbox transition failed closed: {reason}", res.role_name);
+            res.message = format!("Role switched to {}, but sandbox transition failed closed: {reason}", res.role_name);
             let _ = core.flush_saved().await;
             return Ok(res);
         }
