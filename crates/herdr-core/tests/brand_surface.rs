@@ -189,7 +189,7 @@ fn skill_stubs_and_embedded_manuals_use_torcho_and_keep_technical_names() {
         "Torcho 桌面宿主",
         "Torcho 窗口与布局",
         "~hc~ / ~torcho~",
-        "~herdr-app --skill~",
+        "~torcho-app --skill~",
         "~torcho --skill~",
         "crates/herdr-core/src/skill/boundaries.org",
     ] {

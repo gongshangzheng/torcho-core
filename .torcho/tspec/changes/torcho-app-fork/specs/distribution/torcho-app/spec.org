@@ -21,7 +21,7 @@
 - *THEN* no ~torcho-app~ application source or bundle exists under ~torcho-core~, and only planning documents and the removal of the old sidebar layer appear there
 
 ** Requirement: torcho-app uses its own name, icon and configuration root
-~torcho-app~ SHALL use the display and executable name ~torcho-app~, the macOS bundle name ~torcho-app.app~, and the configuration root ~${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}~. It SHALL NOT read ~HERDR_APP_CONFIG_DIR~, probe ~$HOME/.config/herdr-app~, or provide a ~herdr-app~ alias or compatibility launcher.
+~torcho-app~ SHALL use the executable name ~torcho-app~, the display name ~Torcho~, the macOS bundle name ~Torcho.app~ (~CFBundleName~ and ~CFBundleDisplayName~ set to ~Torcho~, ~CFBundleExecutable~ set to ~torcho-app~), and the configuration root ~${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}~. It SHALL NOT read ~HERDR_APP_CONFIG_DIR~, probe ~$HOME/.config/herdr-app~, or provide a ~herdr-app~ alias or compatibility launcher.
 
 *** Scenario: Configuration root is resolved from TORCHO_APP_CONFIG_DIR
 - *WHEN* ~torcho-app~ starts with ~TORCHO_APP_CONFIG_DIR~ set to a custom directory
@@ -43,11 +43,11 @@ Brand assets referenced by the application, including the welcome image used by 
 - *THEN* the sidebar welcome image is a Torcho asset and no file named ~herdr.png~ is referenced by the bundled sidebar mod
 
 ** Requirement: The torcho sidebar presets ship inside torcho-app as the built-in default layout
-The sidebar mod ~sheet-side-roles~, the layout ~main-roles~ and the ~layouts.main-roles~ settings entry SHALL live in the ~torcho-app~ repository and be bundled as the built-in default layout. ~torcho-app~ SHALL write them into its configuration root on first start as an overridable snapshot.
+The sidebar mod ~sheet-side-roles~ and the default layout ~torcho~ (~defaults/layouts/torcho.json~) SHALL live in the ~torcho-app~ repository and be bundled as the built-in default layout. ~torcho-app~ SHALL write them into its configuration root on first start as an overridable snapshot.
 
 *** Scenario: First start installs the built-in sidebar preset
 - *WHEN* ~torcho-app~ starts with an empty ~torcho-app~ configuration root
-- *THEN* the configuration root contains the sidebar mod files, ~layouts/main-roles.json~, and the ~layouts.main-roles~ settings entry, and the default layout applies
+- *THEN* the configuration root contains the sidebar mod files and ~layouts/torcho.json~, and the default ~torcho~ layout applies
 
 *** Scenario: User edits survive as an overridable snapshot
 - *WHEN* a user edits the deployed sidebar mod in the ~torcho-app~ configuration root and restarts the application
@@ -57,7 +57,7 @@ The sidebar mod ~sheet-side-roles~, the layout ~main-roles~ and the ~layouts.mai
 The bundled mod loader in ~torcho-app~ SHALL keep the upstream semantics for loading, cloning and opening mods and layouts, including ~mod.open~, ~mod.clone~, ~layout.switch~ and ~layout.clone~.
 
 *** Scenario: A cloned layout keeps working
-- *WHEN* a user clones the built-in ~main-roles~ layout with ~layout.clone~ and switches to the clone
+- *WHEN* a user clones the built-in ~torcho~ layout with ~layout.clone~ and switches to the clone
 - *THEN* the clone is created under the ~torcho-app~ configuration root and becomes the active layout
 
 ** Requirement: The built-in sidebar preset has no external source or validator

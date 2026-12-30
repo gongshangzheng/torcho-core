@@ -211,7 +211,7 @@ Reconciled Criteria wording to match shipped torcho-app@2aff89c layout: scripts/
 :END:
 把原 torcho-core 侧边栏预设迁入 torcho-app 的 defaults/mods/sheet-side-roles/（15 个运行时文件，含 permission-roles.js，无 jsconfig.json）与 defaults/layouts/torcho.json 并在打包时随应用内置（无 sidebar/ 目录、main-roles.json 或 settings-fragment.json）；首次启动写入 TORCHO_APP_CONFIG_DIR 指向的配置根作为可覆盖快照，保留模组加载、克隆与 mod.open、layout.clone、layout.switch 语义；删除 MyConf 快照来源与外部 herdr-app check、herdr-app layout.switch 调用。
 *** Criteria
-空 TORCHO_APP_CONFIG_DIR 下首次启动 torcho-app 后，配置根包含 mods/sheet-side-roles 文件、layouts/main-roles.json 与 settings.json 的 layouts.main-roles 条目且不调用 herdr-app 可执行文件；用户修改该快照后重启不被覆盖；torcho-app 源码与打包清单中无 MyConf/agents/herdr-app 与 herdr-app check 引用。
+空 TORCHO_APP_CONFIG_DIR 下首次启动 torcho-app 后，配置根包含 mods/sheet-side-roles 文件与 layouts/torcho.json（默认布局为 torcho，来自 defaults/layouts/torcho.json）且不调用 herdr-app 可执行文件；用户修改该快照后重启不被覆盖；torcho-app 源码与打包清单中无 MyConf/agents/herdr-app 与 herdr-app check 引用。
 *** Evidences
 **** [PARTIAL] 2026-12-27T03:31:25.561Z Built-in sidebar preset verified under defaults/ on torcho-app@d53c7fe
 :PROPERTIES:
