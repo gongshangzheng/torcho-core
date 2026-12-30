@@ -129,7 +129,7 @@ Recorder: core-audit-verifier. Verified commit 1ebea576 is an ancestor of b45061
 :END:
 Accepted by core-audit-verifier after independent verification.
 
-* TODO Add the private compact_control helper and bounded offline fallback summary
+* DONE Add the private compact_control helper and bounded offline fallback summary
 :PROPERTIES:
 :ID: 607809b6-e370-4e9a-becd-9659c21d4c05
 :HANDLE: add-the-private-compact-control-helper-and-bounded-offline-fallback-summary
@@ -144,6 +144,29 @@ NOTE (visibility reconciliation 2026-12-29): The leaf criterion's ~pub(in crate:
 NOTE (owner decision 2026-12-30): Owner approved ~pub(crate) mod session_ops~ as the narrowest legal visibility for ~orchestration/session_ops.rs~; the earlier ~pub(in crate::api::orchestration)~ wording named a sibling module and is not legal Rust. The criterion now records ~pub(crate) mod session_ops~, and ~api.rs~ / ~cli/orch.rs~ mount no compact method. Task 607809b6 remains TODO because the leaf's other criteria, including ~session_ops~ tests, are not verified on f0d2d8f9 in this docs-only pass (no Cargo).
 ** Criteria
 四个 agent 返回 ~/compact~，其余返回空；缺省预算为 ~16_000 token / 64_000 byte~；摘要以声明行开头且不含 thinking 段；材料为空返回 ~None~；超长材料按 token 与 byte 双上限裁剪。
+** Evidences
+*** [PASS] 2026-12-30T05:49:16.017Z Independent PASS on 2d992576 (owner accepted pub(crate) mod session_ops in 3e6623db; session_ops 14/14)
+:PROPERTIES:
+:ID: 203cdb53-881d-4638-8bec-5fe664bc1f5c
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 887b5174e2788d488ae336ae4908171ad2fe9b9fe75c43e4a380da2d0db48631
+:RECORDED_AT: 2026-12-30T05:49:16.017Z
+:STAGE: independent
+:RECORDER: final-verifier-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master HEAD 2d992576 (and c7ec8ce0). Owner accepted pub(crate) mod session_ops as the narrowest legal Rust visibility serving both handoff callers in 3e6623db. Inspected crates/herdr-core/src/orchestration/session_ops.rs (CompactOutcome, compact_command for claude/codex/pi/opencode only, Budget defaulting to 16_000 tokens and min(64_000, tokens*4) bytes, strip_reasoning for fenced and tagged thinking including unclosed/inline, fallback_summary newest-first by ended_ms with DECLARATION prefix and dual token/byte cap returning None when empty, decide_compact), crates/herdr-core/src/orchestration/mod.rs:40 (pub(crate) mod session_ops), and verified api.rs and cli/ mount no compact RPC or subcommand. Counted 14 tests in session_ops/tests.rs matching coordinator-supplied serial green evidence on 2d992576 (cargo check --locked -p herdr-core --all-targets exit 0, --lib 1088 passed/0 failed/1 ignored, session_ops 14/14); Cargo was not re-run in this docs/tspec-only pass.
+*** [PASS] 2026-12-30T05:49:27.470Z Accepted by final-verifier-2d992576
+:PROPERTIES:
+:ID: ebe98d63-ae11-4de0-b8fb-d630698361ac
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 887b5174e2788d488ae336ae4908171ad2fe9b9fe75c43e4a380da2d0db48631
+:RECORDED_AT: 2026-12-30T05:49:27.470Z
+:RECORDER: final-verifier-2d992576
+:END:
+Accepted by final-verifier-2d992576 after independent verification.
 
 * DONE Enforce write-scope containment before the admission window and report it separately
 :PROPERTIES:

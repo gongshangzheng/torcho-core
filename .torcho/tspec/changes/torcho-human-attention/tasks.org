@@ -185,6 +185,18 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :RECORDED_AT: 2026-12-29T09:29:11.000Z
 :END:
 Code-only pass on 2026-12-29 (no Cargo run; task remains TODO). Audited ~authority.rs~, ~run/authority_gate.rs~, ~admission/role_switch.rs~, ~api/orchestration/~, and ~cli/orch/authority.rs~. Fixed three revocation gaps outside forbidden files: (1) ~authority.rs::revoke_grant~ now sweeps pending requests anchored to any grant in ~visited~ instead of only newly flipped ~revoked_grants~; (2) ~authority.rs::approve_request~ and ~run/authority_gate.rs::evaluate_and_park~ now reject an ineffective ~parent_grant_id~ with ~permission_denied~; (3) ~admission/role_switch.rs::RoleSwitchReceipt~ now carries ~revoked_requests~ so ~api/orchestration/authority_role.rs::authority_role_switch_at~ and ~cli/orch/authority.rs~ (~AuthorityCmd::RoleSwitch~) persist revoked ~pending_requests~ to ~authority.json~. Added unmocked unit tests covering those paths. Forbidden-file boundary unchanged: ~core_store/mod.rs:1403-1505~ (~resume_paused_node~) and ~core_sm/mod.rs~ / ~run.rs~ do not link ~CoreStore~ node resumption to ~AuthorityStore~ revocation; ~require_coordinator(...)~ endpoints in ~core_sm_api.rs~, ~shared_scope.rs~, ~worktree_file.rs~, and ~handoff.rs~ check ~coordinator.token~ rather than ~AuthorityStore~ grants, while ~gate()~-protected RPCs reload ~authority.json~ and call ~check_effective_authority~ before acting.
+*** [PARTIAL] 2026-12-30T05:48:16.799Z 99f6b4f2 closed resume_paused_node authority check (28/28); full lifecycle and coordinator-token boundary remain open
+:PROPERTIES:
+:ID: 5feb794d-6401-4330-acf2-7837485b4f7b
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-30T05:48:16.799Z
+:STAGE: independent
+:RECORDER: final-verifier-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on 2d992576 (incorporating 99f6b4f2). The CoreStore::resume_paused_node gap noted in record-4 is closed: api/orchestration/core_sm_api.rs::node_resume loads authority.json and resume_paused_node checks active non-one-time grants before resuming paused or waiting nodes (tests_human_attention 28/28 in supplied green evidence on 2d992576; Cargo not re-run in this docs/tspec-only pass). Task remains TODO because require_coordinator endpoints still check coordinator.token rather than AuthorityStore grants and full Node/API/CLI enforcement before every action remains unproven.
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d
@@ -245,6 +257,18 @@ Code-only pass on 2026-12-29. core_store resume_paused_node now rejects resume w
 :RECORDED_AT: 2026-12-30T04:46:23.000Z
 :END:
 Code-only pass on 2026-12-30 (no Cargo run; task remains TODO). ~CoreStore::resume_paused_node~ now accepts ~&AuthorityStore~ and validates that the paused node's bound agent, resolved from its queue reservation, first matching current-attempt Run, TaskWriteClaim, or Agent node queue, still has at least one effective non-one-time grant through ~snapshot_for~. A revoked, expired, or cascade-revoked grant returns ~KIND_NEEDS_AUTHORITY~ while leaving the node Waiting and the scope confirmation Active; the authority check runs after scope-version and acceptance-dependency checks and before invalidation-set and expiry checks. ~api/orchestration/core_sm_api.rs::node_resume~ loads ~authority.json~ through ~load_authority_store~ before locking core state and passes the store into resumption. Added unmocked tests ~revoked_grant_blocks_resume_until_the_agent_has_an_active_grant~, ~cascade_revoked_parent_grant_blocks_resume~, and ~expired_grant_blocks_resume_while_confirmation_remains_active~ in ~core_store/tests_human_attention.rs~, and updated existing resume tests to supply an active grant when the node has a bound agent. Serial Cargo validation and independent review remain pending, and the owner decisions on expiry handling and retention remain open.
+*** [PARTIAL] 2026-12-30T05:48:09.455Z Revocation and resume checks PASS on 2d992576 (99f6b4f2, tests_human_attention 28/28); owner decisions and DEPENDS_ON remain open
+:PROPERTIES:
+:ID: 92ab3910-17d0-4393-a91a-1647fd8b03ae
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: ce307593e2dfc3d311c5c042bc0e213f52cbfb890a3896f9db7b31794eec5b97
+:RECORDED_AT: 2026-12-30T05:48:09.455Z
+:STAGE: independent
+:RECORDER: final-verifier-2d992576
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on 2d992576 (incorporating 99f6b4f2). Inspected core_store/mod.rs::resume_paused_node (lines 1558-1810) and api/orchestration/core_sm_api.rs::node_resume (lines 146-158): node_resume loads authority.json before locking core state and passes &authority; resume_paused_node validates scope version, acceptance dependencies, active non-one-time authority grant via snapshot_for (revoked, cascade-revoked, and expired grants return KIND_NEEDS_AUTHORITY while leaving the node Waiting and confirmation Active), invalidation-set consistency, and confirmation expiry. Counted 28 tests in core_store/tests_human_attention.rs (including revoked_grant_blocks_resume_until_the_agent_has_an_active_grant, cascade_revoked_parent_grant_blocks_resume, and expired_grant_blocks_resume_while_confirmation_remains_active) matching coordinator-supplied serial green evidence on 2d992576 (cargo check exit 0, --lib 1088 passed/0 failed/1 ignored, tests_human_attention 28/28); Cargo was not re-run in this docs/tspec-only pass. Task remains TODO because design.org still lists three owner decisions as pending (retention bound, expired-confirmation determination, expired-confirmation handling) with a no-merge gate on this task, and DEPENDS_ON 1c7c2e11 remains VERIFY.
 * TODO Project human acceptance summary from spec scenarios and run records
 :PROPERTIES:
 :ID: e04b8774-e590-4c1d-93f3-865999dc474c
