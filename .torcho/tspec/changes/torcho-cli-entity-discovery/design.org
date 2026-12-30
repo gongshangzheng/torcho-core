@@ -7,7 +7,7 @@
 
 本设计只覆盖 ~torcho~ 与 ~hc~（herdr-core）两个命令面、受管 Agent 面向 Torcho 的发现链、Skill 样稿，以及支撑这些命令面所需的 Core RPC/内部最小接口差异。~tspec~ 内部命令、~change new~ 交互、Task 句柄 Org 存储和逐项验收状态机归 torcho-spec 侧权威 Change（本包只引用并列跨仓接口）。
 
-唯一写入位置是隔离工作树 ~/Volumes/LEGION_PSSD/Developer/worktrees/torcho-core/torcho-core/design-235-torcho-cli~（分支 ~gongshangzheng/design-235-torcho-cli~，HEAD == ~origin/master~ == ~adb14aa5497044d4b73e6a51c4034ce2686a27dc~）内未跟踪目录 ~.torcho/tspec/changes/torcho-cli-entity-discovery/~。~design-233-core~、其他工作树、仓库真实 ~skills/~ 与 ~crates/herdr-core/src/skill/~、已安装 Skill 均只读。本阶段不实现、不构建、不安装、不启动 Core、不提交、不冻结。
+本次复用修订的写域限于 ~torcho-cli-entity-discovery~ 和 ~torcho-semantic-handles~ 的 Change 文档。原始命令盘点仍以 ~adb14aa~ 为基线。本次修订不实现、不构建、不安装、不启动 Core、不冻结规格。
 
 文中所有目标命令输出和流程走查都是*设计目标示例（未经产品实现与实跑验证）*。命令与代码在 Org 中用 ~...~ 标记；本包不新增正式 FSM（见下）。
 
@@ -51,7 +51,7 @@ flowchart TD
 - Session 是执行树根（主父边与关联边分开，归 233 ~session-worktree-execution-root~）；Node 承载工作生命周期（8 态，~core_sm/mod.rs:29-66~）；Run 是一次尝试；Agent 是可复用主体（代码 5 态 ~Ready/Idle/Active/Failed/Retired~，~core_sm/mod.rs:391-416~，~Failed~ 非终态、~Retired~ 终态）；Turn 是 Agent 一轮工作；CMD 是常驻 Shell 中的一次命令；Group 是协作关系（~core_sm::GroupState~ 只有 ~Active~，~core_sm/mod.rs:591-605~）。
 - Child 是“当前调用者的直属派发对象”的查询投影（含本地/远端的 Agent 与 CMD，不含孙级与普通 HC 终端），*不建立第二套持久状态真源*（权威语义见 233 ~child-result-and-run-log~）。
 - Worktree 是唯一工作树实体，主检出为受保护 Worktree，无独立 Workspace 业务概念（233 ~session-worktree-execution-root~ 与 ~design-233-core-master-index~）。内部迁移可暂复用 ~workspace.*~ RPC 名，对外模型域用 ~worktree~。
-- 本包不新增 FSM：句柄绑定/墓碑属存储不变量（C-01），写域独占租约与父子文件授权生命周期归 233 权限/Worktree Change，日志捕获与 24h 回收归 ~child-result-and-run-log~，中断/取消/退役归属见 233 ~kill-command-ownership~ 与 ~child-result-and-run-log~，自动回传游标归 ~subagent-auto-return-and-wait~，报告处置归 229 候选，任务验收归 tspec ~task-criterion-evidence-contract~/~task-verify-state~。本包只约束这些状态机在 CLI/发现链上的投影和操作入口。
+- 本包不新增 FSM：句柄绑定按 C-01 分属 HC 终端注册表和 CoreStateFile；写域独占租约与父子文件授权生命周期归 233 权限/Worktree Change，日志捕获与 24h 回收归 ~child-result-and-run-log~，中断/取消/退役归属见 233 ~kill-command-ownership~ 与 ~child-result-and-run-log~。自动回传与消费游标复用 HC ~notes.rs~ 与 ~terminal.wait~（C-05），报告处置归 229 候选，任务验收归 tspec ~task-criterion-evidence-contract~/~task-verify-state~。
 
 ** 未来实现的模块接缝（仅规划，不在本轮改代码）
 
@@ -166,10 +166,10 @@ torcho authority approve req-02 --force
 - 主体：有权委派的父代理。输入：~torcho authority grant --child <child-handle> --read <path> [--read ...] [--write <path> ...]~、~dispatch~ 初始权限、~torcho authority revoke <grant-handle>~。机器事实：父当前有效 ~PermissionGrant~、Child 当前授权、目标机与 Worktree、规范化路径、Task 写域、目标沙箱是否支持动态更新。动作：CLI 全部走 ~authority.issue~ / ~authority.revoke~ RPC（扩展路径与沙箱确认参数，见 C-06）；Core 校验严格真子集、委派资格和写域边界后写入派生授权，并请求目标沙箱应用新策略。结果：仅在目标沙箱确认应用后返回 ~applied~ 与生效 epoch；若平台不支持热更新，返回 ~sandbox_restart_required~（明确拒绝即时生效）或按受控重启流程执行，旧进程在确认前不得被宣称为新权限。撤销先记录撤销并使旧授权失效，在途不可收紧沙箱按 233 安全流程停止复用。无合法动作：超集授予或委派资格不足直接拒绝且不写授权记录。
 
 *** DP-10 软中断、取消 Run 与退役空闲 Child（三动作分离）
-- 主体：父代理或协调者。输入：~child interrupt <handle>~、~run cancel <run-handle>~、~child kill <child-handle>~。机器事实：Child 类型（Agent/CMD）、当前 Run/Turn/命令状态、终端绑定与进程可观察性。动作：~child interrupt~ 经绑定校验后复用 ~terminal.interrupt~ 软中断当前轮次/命令；~run cancel~ 调保留的 ~run.kill~ RPC（C-04 修正后只提交 Run 取消意图、请求中断、禁止后续重试，绝不触发 ~AgentEvent::Retire~ 或清队列）；~child kill~ 调 ~child.retire~，只对空闲 Agent 执行退役、对空闲 CMD 关闭 Shell。结果：分别记录三种动作事实；忙碌/状态不明时 ~child kill~ 拒绝并提示 ~child interrupt~ 或 ~run cancel~；远端进程未观察到停止时返回 ~unknown~ / 取消意图待确认而非“已退出”。取消或中断本身保留主体与 Shell（Shell 异常自行退出除外）。
+- 主体：父代理或协调者。输入：~child interrupt <handle>~、~run cancel <run-handle>~、~child kill <child-handle>~。Core 根据当前 Run/Turn/命令状态、终端绑定和已认证 Principal 按 C-11 调用 ~terminal.interrupt~ 或 ~terminal.kill~；Agent 退役仍经过 Agent 状态机。~run cancel~ 调保留的 ~run.kill~（C-04），只提交 Run 取消意图并请求中断，保留 Agent 和队列。~child kill~ 对忙碌或状态不明目标拒绝并提示 ~child interrupt~ 或 ~run cancel~；未观察到远端进程停止时报告 ~unknown~ 或取消意图待确认。
 
 *** DP-11 自动回传与聚合等待（无模型 report）
-- 主体：Core 交付机制与父代理。输入：Turn/CMD 终态事件；父代理的 ~torcho wait~（无参）或 ~torcho wait <run-handle...> [--timeout S]~。机器事实：未交付直属当前轮次集合、交付游标/锁、标签转义与 machine 归属。动作：未被 ~wait~ 捕获的交付立即逐条自动回传（含空输出和失败退出）；无参 ~wait~ 只快照进入时尚未交付的直属当前轮次（之后新派发不自动加入），在 ~wait~ 期间成批聚合；显式句柄走指定 Run 等待分支。结果：回传正文包在 Core 生成并转义的 ~<torcho id="t123">...</torcho>~（远端带 machine），长输出给摘要与 ~Log: torcho run log <run-handle>~ 指引；超时先返回已完成与未完成分片并释放未消费交付，迟到结果恢复逐条交付；并发 ~wait~ 与重启恢复不重复消费同一结果。权威状态机归 233 ~subagent-auto-return-and-wait~；其作者快照（~subagent-auto-return/spec.org:6~、~:20~）已写入 CMD 交付、调用时快照、超时释放、迟到逐条、并发/重启幂等和 ~t123~ 标签，但快照*已交付、未合、未实现*，本包只在 CLI 映射引用（见 ~spec-revisions.org~ D 表）。
+- Turn/CMD 结束后，Core 通过 ~notes.rs~ 回传给已授权父代理（含空输出与失败退出）。无参 ~torcho wait~ 复用 ~terminal.wait~ 的子终端等待；显式 Run 句柄仍查询指定 Run 的生命周期。进入时快照、超时释放及防重复消费由 C-05 的共享交付路径实现。该路径负责回传正文的来源标记（~<torcho id="t123">~，远端带 machine）、转义和有界日志指引；Torcho 不另行发送或包裹同一结果。
 
 *** DP-12 Criterion 送验、脚本三态与任务级 Evidence（与交付/处置分离）
 - 主体：Executor、受信脚本运行边界与独立 Verifier。Criterion 由 ~tspec task criterion add <task> --change <change> --title <title> --body <org> --verifier <script:path|intelligence>~ 声明；~script:<path>~ 定位本 Change 的 ~Scripts/<path>~，拒绝绝对路径、越界和链接逃逸，不解析为 shell 命令；~intelligence~ 直接进入待判断集合。无检查器注册表，也不提供 ~--check~、~--human~、~hybrid~、~--parent~ 或 ~--judgment~；业务另有必须人类批准的动作按授权契约处理。~tspec task submit <task> --change <change>~ 是唯一正常送验入口，可选内联 ~--input <json>~ 或 ~--input-file <path>~（互斥；~--json~ 只控制输出）。
@@ -208,7 +208,7 @@ torcho authority approve req-02 --force
 每个动词在定义源声明目标数量、互斥参数与失败语义。Help 显示最短语法，Instruction 给出完整 JSON 和正反例。不增复数实体域或通用 ~batch~；~get --batch <id>~ 专门查询已存在的派发批次，不能混入 Run 选择器。~--json~ 只控制输出。
 
 - ~torcho role show architect planner~ 离线查询角色模板，~torcho get blue-fox red-panda~ 通过原批量查询服务读取 Run。按请求顺序分组，逐项检查可见范围；不可见目标与不存在同形，遵守原有整批拒绝规则，不公布隐藏明细。
-- ~torcho child kill blue-fox red-panda~ 只发一次 ~child.retire~ 请求。Core 逐目标验证直属关系、有效权限和空闲状态。忙碌、不可确认或未授权的目标不发信号；已经退役的其他目标不回滚。按输入顺序返回逐项结果，部分失败退出非零。~run cancel~ 与 ~child interrupt~ 不因此扩展为批量操作。
+- ~torcho child kill blue-fox red-panda~ 只发一次受管退役业务请求（C-11）。Core 逐目标验证直属关系、有效权限和空闲状态，对获准目标复用 ~terminal.kill~。忙碌、不可确认或未授权的目标不发信号；已经退役的其他目标不回滚。按输入顺序返回逐项结果，部分失败退出非零。~run cancel~ 与 ~child interrupt~ 不因此扩展为批量操作。
 - ~torcho dispatch <checkout> <request-id> --input-file jobs.json~ 与内联 ~--input~ 使用同一单项对象或非空对象数组。文件名 ~-~ 读取标准输入。单项对象规范化为一项数组，拒绝空数组、非对象成员和混用单任务参数。只调用一次 ~batch.dispatch~，保留请求幂等键、默认参数和原有事务边界。准入拒绝返回 12 且不派发；提交后部分或全部启动失败返回 13 并保留逐项事实；同一请求仍在处理时返回 14，不重复派发。旧 ~--items~、~--items-file~ 仅在盘点中记录，迁移脚本和手册后删除注册。
 
 ** 唯一目标命令树与跨实体入口论证
@@ -284,16 +284,14 @@ torcho
 
 ** 短句柄分配、持久绑定与 API 边界解析
 
-- *格式*：新分配模型句柄由 UUID 确定性派生两个可读词的组合（如 ~amber-fox~、~bright-heron~、~silver-otter~），词表全小写 ASCII 连字符分隔。Child 的 Agent 与 CMD 共享同一可寻址名称空间（Plan 11）；Node、Run、Group、Worktree 各自 scope 内分配，跨实体命令（如 ~child show~）只在其声明的实体类型空间解析，避免前缀猜类型。Task 用显式 ~--change~ 加语义 slug/handle；HC 终端地址 ~t123~ 保持独立地址语义，只在回传标签和机器字段出现。
-- *唯一性与持久绑定*：句柄真实唯一性来自 Core Store 事务内的作用域原子占用表，而不是“哈希理论上不碰撞”。首次写入实体记录时同时持久化 ~handle ↔ uuid~ 绑定；碰撞时从同一 UUID 派生额外消歧词（第三个词）并重试占用。改名、标题变化、角色切换、列表重排均不改变绑定；Run 的句柄绑定到具体 attempt UUID，重试生成新 Run 记录即新句柄。
-- *墓碑与兼容*：实体退役后保留句柄墓碑占用，名称永不分配给新实体（对应 233 ~Retired handle is never reused~）。若旧版本已持久写入历史 seq 句柄绑定，保持原绑定可解析、不重排；但当前代码里的 ~run_id~ 前 8 位回退（~orch.rs:1258-1262~）*不是持久绑定，直接删除*。新分配不再用 ~<role>-<seq>~，模型目标示例只用稳定词组句柄（如 ~amber-fox~）。
+- *格式与存储归属*：沿用 ~torcho-semantic-handles~ 的划分。Child 命令消费 HC 的 ~TerminalLabel~（Agent 和受管 CMD Shell 可在同一空间寻址）；CoreStateFile 只分配 Node、Run attempt、Group、Worktree 等非终端实体句柄。新句柄可使用 UUID 派生词组，如 ~amber-fox~；格式与存储归属独立。Task 用显式 ~--change~ 加语义 slug/handle；~t123~ 是终端地址。
+- *稳定性*：角色、显示名及列表顺序不改变绑定；每个 Run attempt 有独立句柄。退役名不复用约束由各自的存储所有者执行；终端标签退役后解析为 ~not_found~，由 HC 保留占用。已有历史序号只作为历史数据，模型入口不回查 ~AgentRow.handle~ 或 ~run_id~ 前 8 位。
 - *解析顺序（在 API 边界一次完成）*：
   1. 从连接凭证或 CLI 注入的调用者令牌解析已认证 Principal（不接受正文自报 caller）。
-  2. 在命令声明的实体类型空间与调用者可见 scope 内精确匹配句柄绑定。
+  2. 在已授权的机器、空间和实体域内精确解析：Child 走 ~terminal.label_resolve~ 和当前绑定的 ~agent_uuid~（CMD Shell 核对受管绑定）；非终端实体查询 CoreStateFile 记录。
   3. 机器/RPC 兼容路径若传入完整规范 UUID，走 UUID 索引并仍做权限校验；模型输出和 hint 不引导这么做。
-  4. 精确无匹配时，如命令允许前缀/词片段（默认只允许完整句柄，不鼓励模糊前缀），只在可见范围内匹配；>1 个可见候选返回 ~ambiguous_handle~ 并列出候选词组句柄与区分事实（角色/状态/Worktree 句柄，*不列 UUID*）；0 个返回对象级 ~not_found~。
-  5. 已退役句柄查到墓碑时返回稳定退役事实（含该实体已退役，不给新绑定）。
-  6. 解析成 UUID 后传入内部 Core Store/状态机函数；Store 层签名只收 UUID，测试断言内部不再处理句柄。
+  4. 零个可见匹配返回 ~not_found~；多个可见匹配返回 ~ambiguous_handle~，只列可见句柄及区分事实。无前缀或模糊匹配。
+  5. 把已解析的实体 UUID 或终端绑定交给对应状态所有者；句柄不进入状态机 guard 或 CAS。
 
 ** 权限、角色与凭证注入的单一授权源
 
@@ -390,14 +388,10 @@ For access rules, read `torcho instructions parent-child-files --content`.
 
 三分口径：*A* = 现有 HC RPC/内部模块已足够，只做 CLI 接线或内部直接函数调用（人类 HC 命令语法不动）；*B* = RPC 基本够用，但 Torcho 需加业务参数收敛、投影语义或呈现规则；*C* = 必须修改 herdr-core RPC 参数/handler/内部函数或新增最小方法。所有 C 类改动都同时受统一 Principal 门禁约束，不因内部复用而放宽权限。C-01..C-12 中“新增方法名/字段名”是本包向 Core 233 提出的最小接口提案，若 233 对应 Change 已定其他名字，以其权威 RPC 名为准并同步本包映射表。
 
-*** C-01 词组短句柄分配、墓碑与一次解析（C 类，承接 C-01 旧范围扩展）
-- 现状证据：~api/orchestration/handles.rs:5-35~ 只 resolve agent/node 且歧义拼 UUID（25–27 行），测试 77–82 要求错误含 UUID；~orchestration/handles.rs:78,82~ 生成句柄；~cli/orch.rs:1251-1262~ 直读 ~core-state.json~ 并用 ~run_id~ 前 8 位回退；~RunView~（~types/orchestration.rs:194-260~）无词组句柄字段；~torcho-semantic-handles~ 文本仍是 seq 句柄（需 233 后继修订）。
-- 最小差异：
-  - Core Store 增加持久 ~handle_bindings~（scope+handle → uuid 原子唯一索引）与 ~retired_handles~ 墓碑集合；分配器由 UUID 派生双词并在冲突时加派生第三词；覆盖 Agent、CMD、Node、Run attempt、Group、Worktree（与 233 句柄 owner 对齐存储位置）。
-  - 扩展 API 边界解析器为 ~resolve_typed(scope, kind, handle_or_uuid, caller_scope) -> Result<Uuid, HandleError>~；歧义错误只含可见词组句柄列表；删除 8 位回退与 CLI 直读 ~core-state.json~。
-  - ~RunView~、Child 投影、Group 视图、Worktree 视图增加模型句柄字段（如 ~handle~，旧字段如 ~short_id~ 标 serde 兼容但不推荐模型并列 UUID）。
-- 权限：解析必须先套调用者可见 scope 过滤（再判唯一/歧义），不得用全局句柄表向越权者泄露候选。
-- 验收：新建/改名/角色切换/列表重排后句柄不变；重试新 Run 句柄不同；退役句柄不复用且旧句柄不指向新 UUID；并发 64 路同词组碰撞请求全部拿到不同持久句柄；不可见同名候选不进入歧义列表；CLI 源码无 ~core-state.json~ 句柄直读。
+*** C-01 复用实体句柄所有者与一次解析（B/C 类）
+- 现状：~api/orchestration/launch.rs~ 已分配 HC ~TerminalLabel~；~api/orchestration/handles.rs~ 仍查询 CoreStateFile 的 Agent 序号句柄，形成两个来源。
+- 最小差异：按 ~torcho-semantic-handles~ 接线。终端绑定建立时复用 ~terminal.label_assign~，API 边界经 ~terminal.label_resolve~ 和现有绑定定位 Agent UUID；Child 投影直接读取标签。CoreStateFile 只为非终端实体保存句柄；C-01 不新增通用 ~handle_bindings~ 或跨存储的 ~retired_handles~ 表。删除 CLI 的状态文件直读与 8 位回退。
+- 权限与验收：按上文解析顺序先限制可见作用域，再返回匹配或候选。验证并发占用、改名、换角色、重启、退役和 Run 重试；Agent 创建与查询均不使用第二个句柄来源。
 
 *** C-02 读侧 RPC 凭证字段与调用者范围门禁（C 类）
 - 现状证据：~api/orchestration/run.rs:14~ ~run_list~ 无 gate/scope；~batch_read.rs:475-510~ ~run_get_batch_from_core~/~batch_get_from_core~ 无 gate/scope；~run.rs:212-253~ ~run_wait~ 无 gate 且只匹配 Completed/Failed/Cancelled/Waiting 或 chain；~types/orchestration.rs:740-769~ ~RunListParams~ 无凭证字段、859–870 ~RunWaitParams~ 仅 3 字段；CLI ~with_caller~（~orch.rs:527-547~）因 struct 缺字段丢凭证且 ~orch.rs:672~ ~wait~ 未注入。
@@ -409,21 +403,20 @@ For access rules, read `torcho instructions parent-child-files --content`.
 
 *** C-03 终端读取与发送的 local、绑定与 hint 收敛（C 类，与 224/233 读包协作）
 - 现状证据：~api/orchestration/terminal_io.rs:71-75~ ~run_read~ 只有 ~local()~ 无 gate；~run.read_batch~（~batch_read.rs:668~）走共享前缺少 local/绑定与 scope；224/233 ~hc-command-reuse-and-read-batch~ 已定义原程序绑定与异步重读校验。~terminal_io.rs:27,62~ hint 硬编码不存在的 ~torcho get ... --attempt~；~api.rs:549-572~ ~guard_run_bound~ hint 写死旧 ~torcho ls~/~torcho kill~。
-- 最小差异：~run.read~/~run.read_batch~ handler 接入 233 共享终端读取器（含 ~local(core)~、PID/启动时间/程序身份绑定、读取前后重绑检查）并加调用者 scope gate；~run.send~ 与 C-11 ~child.send~ 共用同一发送前权限/沙箱/绑定校验函数（原 ~run_send~ 的 ~local+gate+binding~ 保留并加权限热检查）。所有 hint 模板从 C-10 元数据命令构造器生成，~--attempt~ 改为由 Run 句柄隐含（机器 RPC 仍可传 attempt 参数）。
+- 最小差异：~run.read~/~run.read_batch~ handler 接入 233 共享终端读取器（含 ~local(core)~、PID/启动时间/程序身份绑定、读取前后重绑检查）并加调用者 scope gate；~run.send~ 与 C-11 的 Child 发送路径共用发送前权限、沙箱与绑定校验，并复用 ~terminal.send~。所有 hint 从 C-10 命令元数据生成，~--attempt~ 由 Run 句柄隐含（机器 RPC 仍可传 attempt）。
 - 权限：不可见 Run 不返回屏幕内容；向权限高于发送者或已被沙箱撤销的环境发送按 233 ~3.4 常驻 Shell 持续权限~ 重新校验后拒绝。
 - 验收：远端 Run 在 ~read~ 中不产生本地伪文本；读取中改绑返回 ~not_found~；hint 中每个命令都能在当前 Clap 树离线解析成功；hint 不含 ~--attempt~。
 
 *** C-04 Run 取消与 Child 退役彻底分离（C 类，与 233 ~kill-command-ownership~ 对齐）
 - 现状证据：~api/orchestration/run.rs:255-317~ ~run_kill~ gate(RunKill) 后杀终端 + 置 Cancel，并在 306–315 行直接派发 ~AgentEvent::Retire~ 和清 ~node_queue~；~orch.rs:673~ 顶层 ~kill~ 直连它；测试 ~orchestration_delegate.rs:308~ 断言旧 hint。
-- 最小差异：修改保留的 ~run.kill~ RPC handler（不新增 ~run.cancel~ RPC 名，保持 RPC 兼容面小）：仅对目标 Run 提交取消意图、记录事件、请求中断该 Run 当前执行（复用中断函数而非直接销毁 Agent 主体），状态机确认停止后落 ~Cancelled~（取消未确认则保留取消意图/pending 状态），*删除 306–315 行的 ~AgentEvent::Retire~ 与 ~node_queue~ 清理*；后续重试不再为该已取消 Run 调度。Child 退役走 C-11 ~child.retire~。旧测试断言的 hint 同步更新为 ~torcho run cancel~。
+- 最小差异：修改保留的 ~run.kill~ RPC handler（不新增 ~run.cancel~ RPC）：只提交取消意图、记录事件并请求中断。状态机确认停止后落 ~Cancelled~，否则保留待确认意图；不触发 ~AgentEvent::Retire~、清理队列或调度后续重试。Child 退役由 C-11 的 Agent 状态门禁与 ~terminal.kill~ 执行。旧测试 hint 更新为 ~torcho run cancel~。
 - 权限：保留 ~Operation::RunKill~（或 233 指定的 RunCancel 权限项，映射表说明）+ 调用者对目标 Run 的归属校验；不允许借此杀非绑定终端。
 - 验收：取消 Run 后 Agent 状态仍为可复用态（Idle/Active 按事实）、队列保留、Agent 未被 Retire；再次取消已终态 Run 返回已终态无重复副作用（引用 233 ~Run cancel is terminal~）；远端未观察停止返回 unknown。
 
-*** C-05 自动回传聚合等待接口 ~return.wait~ 与 ~run.report~ 保留（C 类，状态机归 233）
-- 现状证据：无参 ~torcho wait~ 当前走 ~run.wait~ 单 Run 语义（~orch.rs:672~）；233 ~subagent-auto-return-and-wait~ 的作者快照（~subagent-auto-return/spec.org:6~、~:20~）已写入 CMD 交付、调用时快照未交付集合、超时释放、迟到逐条、并发/重启幂等，但快照已交付、未合、未实现，不能作为兼容证明；本包按该快照的语义设计 CLI 映射。
-- 最小差异：新增 RPC ~return.wait~（避免改老 ~run.wait~ 响应形状破坏机器调用），参数 ~{ caller, timeout_ms }~，响应闭集 ~{ completed: [...], pending: [...], released: bool, cursor? }~。内部调用 233 交付状态机：进入时原子快照调用者当前未交付的直属工作项并锁定给本次 wait；默认逐条、进入 wait 后成批（具体逐条/成批按 233 最终文本）；超时返回已完成与未完成并原子释放未消费项供迟到逐条交付；进程重启从持久游标恢复不重复消费。显式 ~torcho wait <run-handle...>~ 仍走 C-02 加固后的 ~run.wait~（可扩展多 id 参数带 serde default）。~run.report~ RPC 保留原参数与权限项。
-- 权限：只快照调用者 Principal 直属可见的交付；跨组对象不能通过猜测句柄混入显式 wait。
-- 验收：等待中新派发不进入本次批次；超时释放后迟到结果只自动交付一次；并发两 wait 不重复消费同一 delivery；模型 CLI ~report~ 不存在但 RPC ~run.report~ 正常。
+*** C-05 复用 HC 自动回传与子终端等待（B/C 类）
+- ~notes.rs~ 负责父子通知与 ~news/seen/noted~ 消费进度；无参 ~torcho wait~ 直接复用 ~terminal.wait~ 的子终端模式。Torcho 提供经过鉴权的直属对象范围及 Turn/CMD 结果摘要，复用 HC 的交付与等待实现。显式 Run 等待保留 C-02 的 ~run.wait~；~run.report~ 保留原机器接口。
+- 当前 HC 子终端等待会重新读取子终端集合；目标的进入时快照、超时后释放未消费项及并发和重启去重需要在共享等待和通知路径验收，缺口在该路径补齐。不得新增 ~return.wait~ RPC、并行交付游标、inbox 或回传状态机。
+- 验收：跨组对象不可见，等待中新派发不进入当前快照，超时释放后迟到项恢复逐条交付，并发与重启后不重复消费。模型 CLI 无 ~report~；交付与报告处置不替代验收。
 
 *** C-06 有效权限来源统一、authority RPC 加固与路径授予参数（C 类）
 - 现状证据：~gate()~ 读 ~Run.role~（~roles.rs:259-307,414-416~）；CLI ~authority list/revoke/approve/snapshot~ 与无 socket 的 ~role-switch~ 直读/直写本地文件（~orch.rs:1393-1665~）；RPC ~authority.list~（~mod.rs:470-479~）与 ~authority.snapshot~（945-950~）无 gate，~authority.issue~（~mod.rs:480~）存在但 CLI 未暴露。
@@ -462,16 +455,14 @@ For access rules, read `torcho instructions parent-child-files --content`.
 - 权限：~workspace.list~ 对非协调者只返回与其授权相关的 Worktree 元数据（不泄露其他项目绝对路径）；~preflight/remove~ 保持原 gate。
 - 验收：元数据测试证明 50 个现行路径处置映射完整且 ~batch.get~ 有且仅有一条选择器；~hc --help~ 覆盖全部可见顶层命令；Run-bound ~hc kill/rm~ 拒绝时零写状态且 hint 命令可离线解析。
 
-*** C-11 Child 投影/中断/退役 RPC 与统一安全 Worktree 文件读写（C 类核心新增）
+*** C-11 Child 命令复用 HC 终端接口，Worktree 文件操作保留领域门禁（B/C 类）
 - 现状证据：
-  - Child 侧：CLI 只有 ~agent ls~（~cli/agent.rs:25~ 调 ~agent.list~）；~terminal.interrupt~ RPC 已存在（~api.rs:161~，handler 712-720 报告 stopped/exited/still_working），但按裸终端目标；无 ~child.retire~，且旧 ~run.kill~ 错误地连带退役 Agent；CMD Shell 生命周期归 233 在建契约。
+  - Child 侧：HC 已有终端列表、详情、发送、中断和关闭能力；直属关系、有效权限、Agent 状态和 CMD Shell 绑定仍由 Torcho 判断。
   - 文件侧：~api.rs:685-697~ 的 ~file.read~/~file.write~/~file.edit~ handler 无任何权限 gate；~api/types/mod.rs:812-839~ ~FileAt~ 允许任意 ~path~、~--on~、~--cwd~，~FileReadParams~ 默认 limit 不限；~files.rs:35-37~ ~resolve~ 只是 ~cwd.join(&at.path)~（不防 ~..~ 越界），~text_of~（49-66）用 ~metadata/File::open~ 跟随符号链接，~lines~（72-91）1-based 切片；写上限 ~MAX_BYTES = 8<<20~（8 MiB）、~MAX_FILE = 64<<20~（11 行）。可安全复用的构件已存在：~platform/fs_link.rs:246~ ~ensure_parent_within(boundary_root, candidate)~ 与 ~files.rs:156~ ~swap_in~ 原子替换，以及 ~orchestration/sandbox.rs:224-281~ 的 ~code:write~ workspace 范围解析。
-- 最小差异（接口提案，名称与 233 ~child-result-and-run-log~、~kill-command-ownership~ 对齐）：
-  - ~child.list~：入参 ~{ caller, include_all_depths? = false（模型不暴露） }~，返回调用者直属 Child 投影数组（child handle、kind agent/cmd、role、state、worktree handle、有界摘要文本——Agent 48 列 HEAD 首行、CMD 2 行 120 列脱敏尾部由服务端生成）。内部可复用 ~agent_list~ 与 CMD 注册表，不改机器 ~agent.list~ 旧响应形状。
-  - ~child.get~：支撑 ~child show~，返回单个 Child 详情 + ~worktree_handle~ + 当前 Run 句柄 + 访问/写域提示事实（不含裸 HC 命令字符串，CLI 自己用元数据格式化提示）。
-  - ~child.send~：入参 child 句柄、text、可选 ~--wait/--timeout~（模型收敛）；Core 校验调用者是直属父或授权协调者后，按 Child 类型路由到 Agent 输入或 CMD Shell 终端输入（内部复用绑定发送函数并做权限热重验），不暴露终端地址给模型。
-  - ~child.interrupt~：入参 child 句柄；Core 校验归属并核对当前绑定 terminal 后内部调用 ~terminal.interrupt~ 逻辑，返回实际观察到的 stopped/exited/still_working。
-  - ~child.retire~（CLI ~child kill~）：入参为一个或多个 Child 句柄。Core 逐项鉴权，检查目标是否空闲（无运行中 Turn/命令、无未完成队列项，状态未知视为忙碌）后分别走 Agent Retire 或受管 CMD Shell 关闭；忙碌/unknown 返回 ~child_busy~ 零信号拒绝。权威退役状态转换与 233 ~child-result-and-run-log~/~kill-command-ownership~ 对齐。
+- 最小差异：~torcho child~ 保留实体命令与投影；服务端直接复用现有 ~terminal.*~ 入口或其内部实现，不注册逐项镜像的 ~child.*~ RPC，也不起 ~hc~ 子进程。
+  - ~child list/show~ 读取 ~terminal.list/get~ 的终端事实，由 Core 按可见直属关系补充角色、Run、Worktree 与有界摘要；不改变既有 ~agent.list~ 机器响应。
+  - ~child send/interrupt~ 经 C-01 解析，Core 重验调用者权限与当前绑定，直接使用 ~terminal.send/interrupt~。跨机沿 HC 路由，结果只反映实际观察。
+  - ~child kill~ 按 233 ~child-result-and-run-log~/~kill-command-ownership~ 处理受管空闲退役：复用 ~terminal.kill~，在同一入口的受管目标路径支持一组目标，保留原单目标机器参数和结果。Core 逐目标先鉴权，验证当前绑定、空闲且队列为空，再执行终端关闭。Agent 退役状态转换仍由 Agent 状态机负责；CMD 关闭受管 Shell。忙碌或状态不明返回 ~child_busy~，不发信号。统一门禁同样约束直接请求 ~terminal.*~ 的受管目标，防止绕过。
   - ~worktree.file_read~：入参 ~{ worktree: String（句柄或 UUID，边界解析）, path: String, offset: Option<usize>, limit: Option<usize>, caller }~，*不含* machine/on/cwd 参数（机器由 Core 从 Worktree 绑定查得）。响应 ~{ path（相对）, content, offset, next_offset, eof, truncated, line_truncated, byte_count }~。服务端步骤：① 鉴权（向上自动父子授权或 ~repo:read~/路径 grant）并确认绑定有效 → ② 解析目标 machine 与 Worktree 真实根 → ③ 规范化相对路径，拒绝绝对路径/空/NUL/~..~ 逃逸，并用 ~ensure_parent_within~ 加 canonical/NOFOLLOW 校验拒绝符号链接逃逸与 ~.git~、凭据、会话私有路径 → ④ 在目标机直接调用内部安全读取函数（复用 ~files::lines~ 切片和字节上限，不调用裸 ~file.read~ RPC handler）→ ⑤ 截断返回。远端由发起 Core 经认证机器通道请求目标机执行，目标机重跑步骤 ③④ 并校验请求授权证明。
   - ~worktree.file_write~：入参 ~{ worktree, path, data（字节/文本，CLI 从 stdin 编码）, caller }~。服务端步骤：① 鉴权（自动父子写权限或 ~code:write~ 路径 grant）且校验 Task 写域与委派约束 → ② 解析目标 machine/根并做同样的路径/符号链接/受保护元数据校验 → ③ 在同一 Core 租约锁内原子检查并短占目标写域（已获准并写时保留双方占用；未获准时返回可见冲突双方和交集，状态 unknown 时拒绝并报告等待条件；若 Core 233 已定义并确认存在真实释放/移交入口才附带该入口，当前无具名入口，不虚构命令，不抢占）→ ④ 目标机直接复用 ~files~ 的原子替换 ~swap_in~ 写入并限 ~MAX_BYTES~（或更严目标阈值）→ ⑤ 返回写入字节数并只释放本次短占锁，不改任务写域或并写许可。
 - 权限：~worktree.file_*~ 绝不转发用户 ~--cwd/--on~；跨机请求必须带发起 Core 签发的短时调用授权证明，目标机验证主体、Worktree、路径与过期时间；任何授权/锁检查失败均 fail-closed。
@@ -493,14 +484,14 @@ For access rules, read `torcho instructions parent-child-files --content`.
 下列 94 个方法全部保留注册（名称与参数兼容，新增字段带 serde 默认）。“模型面”一列只说明可见性，不改变机器契约：
 
 - 运行与编排：~run.delegate~（旧 API 兼容，模型无命令）、~run.list~、~run.get~、~run.get_batch~、~run.read~、~run.read_batch~、~run.send~、~run.wait~、~run.kill~（语义修正为只取消 Run）、~run.report~、~run.recover~、~batch.dispatch~、~batch.get~。
-- Child/Agent/终端：~agent.list~（保留机器响应，模型走 ~child list~）、~terminal.run/list/get/kill/rm/keep/label/read/attach/send/wait/keys/interrupt/put~、~terminal.put_begin/chunk/finish/abort~（API_ONLY 分块传输）。
+- Child/Agent/终端：~agent.list~（保留机器响应，模型走 ~child list~）、~terminal.run/list/get/kill/rm/keep/label/read/attach/send/wait/keys/interrupt/put~、~terminal.label_assign/label_resolve~、~terminal.put_begin/chunk/finish/abort~（API_ONLY 分块传输）。
 - 文件与机器：~file.read~、~file.write~、~file.edit~（人类 HC 保留；受管 Worktree 路径必须按 C-11 的统一门禁规则加固，不因模型不暴露而无保护）、~machine.*~、~events.subscribe~、~templates.list~、~doc.get/set~、~graph.list~、~hello~、~rpc.discover~。
 - Worktree/Workspace：~workspace.create/list/preflight/preflight_batch/merge/remove~（内部/机器名，模型 ~worktree~ 域映射到这些方法）。
 - Group/看板：~group.create/claim/list/get~、~swarm.join/roster/state/post/wait/monitor~。
 - 授权/决策/交接：~authority.list/revoke/approve/role_switch/snapshot/issue/evaluate~、~decision.tree_put/start/answer/escalate/tick/status~、~handoff.request/get/list/launch/cancel~。
 - 网络/服务：~network.*~、~server.status/stop/restart~、~login~ 相关内部方法。
 
-新增方法在本包只作为*最小提案*：~return.wait~（C-05）、~group.list~/~group.get~（C-07）、~node.get~（C-09）、~child.list/get/send/interrupt/retire~（C-11）、~worktree.file_read/file_write~（C-11，名称可与 233 已有文件 Change 合并）、~run.log~（C-12）。~agent.retire~ 若 233 已有独立方法则映射到 ~child.retire~；~run.cancel~ 不新增 RPC 名，CLI ~run cancel~ 映射既有 ~run.kill~。均需 ~api.rs~ ~methods!~ 注册、OpenRPC schema 更新（~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~）和参数/结果类型。
+新增方法在本包只作为*最小提案*：~group.list~/~group.get~（C-07）、~node.get~（C-09）、~worktree.file_read/file_write~（C-11，名称可与 233 已有文件 Change 合并）、~run.log~（C-12）。~run cancel~ 映射既有 ~run.kill~；等待和 Child 操作按 C-05/C-11 复用 ~terminal.*~。新增方法需要注册和更新 OpenRPC schema。
 
 ** 两层接口：CLI ↔ Core 与 torcho-core ↔ torcho-spec
 
@@ -510,12 +501,12 @@ For access rules, read `torcho instructions parent-child-files --content`.
 
 - *只换 CLI 接线（A 类为主）*：~dispatch~ 调 ~batch.dispatch~；~get~ 调 ~run.get_batch~/~batch.get~；~read~ 调共享终端读取器；~run list~ 调加固后的 ~run.list~；~worktree~ 调 ~workspace.*~；~role list/show~ 与 ~config~ 保持离线；~node show~ 若 233 提供 ~node.get~ 否则最小新增。
 - *加 Torcho 业务语义（B 类）*：~child list/show~ 投影规则（48 列/2 行 120 列/脱敏/HEAD 首行）；~run cancel~ 与 ~child kill~ 动作分离呈现；~worktree~ 命令拼写与回收门禁；~group~ 域模型参数收敛；~authority~ CLI 参数简化与 operator 面分层；~dispatch~ 初始权限与幂等 UX。
-- *必须改 herdr-core（C 类）*：C-01 句柄存储/解析；C-02 读侧凭证与 scope；C-03 终端读 local/绑定与 hint；C-04 ~run.kill~ 语义修正；C-05 ~return.wait~；C-06 gate 单一源与 authority 路径授予；C-07 Group list/create/claim 与看板绑定；C-08 看板身份/历史授权；C-09 handoff/decision 门禁与 ~node.get~；C-10 元数据/help/hint 与 ~workspace.list~ 参数化；C-11 Child 与统一安全 Worktree 文件接口；C-12 ~run.log~。
+- *必须改 herdr-core（C 类）*：C-01 按存储所有者接线句柄并移除重复解析；C-02 读侧凭证与 scope；C-03 终端读 local/绑定与 hint；C-04 ~run.kill~ 语义修正；C-05 共享等待与通知路径的行为缺口；C-06 gate 单一源与 authority 路径授予；C-07 Group list/create/claim 与看板绑定；C-08 看板身份/历史授权；C-09 handoff/decision 门禁与 ~node.get~；C-10 元数据/help/hint 与 ~workspace.list~ 参数化；C-11 受管终端门禁与统一安全 Worktree 文件接口；C-12 ~run.log~。
 
 *** 第二层：torcho-core 与 torcho-spec 跨仓接口（8 条，保持原编号并更新状态）
 
 1. *任务选择与显式 Change*：Torcho 的 ~wait~ 回传或提示可给 ~tspec task next~ 分组查询，定向读取与动作给 ~tspec task next --change <id>~ 或 ~tspec task tree --change <id>~ 形状；tspec 负责任务挑选，写命令始终显式单一 Change。状态：tspec 235 与 233 已设计跨 Change 只读分组、显式空组和筛选用途，待落定。
-2. *Task 句柄与身份类型*：Task 用显式 ~--change~ + 语义 slug/handle，UUID 由机器字段 ~id:<uuid>~ 显式输入；Torcho 的 Child/Run/Group/Worktree 用词组句柄。两仓都禁止把位置号或 8 位前缀当持久句柄。状态：tspec 235 与 233 已采纳稳定 ~:HANDLE:~ 方向，Torcho 侧需 233 修正 ~torcho-semantic-handles~ 旧 seq 文本。
+2. *Task 句柄与身份类型*：Task 用显式 ~--change~ + 语义 slug/handle，UUID 由机器字段 ~id:<uuid>~ 显式输入。Torcho 按 C-01 与 ~torcho-semantic-handles~ 使用终端标签及非终端实体句柄。两仓都禁止把位置号或 8 位前缀当持久句柄。
 3. *逐项验收与证据*：tspec 拥有 Criterion ID、~:VERIFIER: script:<path>|intelligence~、三态脚本 verdict、Task 级 Evidence、认证 recorder、VERIFY 与 verdict；~tspec task submit~ 是唯一正常送验入口，Core 仅在 review/intelligence 待判项且无有效 fail/执行错误时复用 dispatch 服务；目标 Agent 忙碌时进任务队列。首条消息只交待判 Criterion 标题和可查询 ID；材料与脚本输出按权限查询。验收 CLI/输出无公开 attempt 输入或输出。Torcho 只交付运行结果与处置事实。状态：目标契约见共享最新决定（~item233-235-design-revision.md:57~，尤其 ~:61~、~:68~、~:83~）；Core 233 ~task-submit-verifier-runtime~ 是运行侧作者快照；已装 ~tspec 0.1.0~ 尚无 ~task criterion add --verifier~、脚本协议与 ~submit --input~ 接口，旧 ~task-criterion-evidence-contract~ 中的 hybrid/checker 契约需上游修订。
 4. *指引命名空间与语义键*：两仓各自 ~instructions <key>~ + ~--list~ / ~--content~、无 ~--full~、同预算公式（CJK 汉字 + 非汉字空白词）；各仓注册自身键，不跨仓共享运行时注册表。状态：tspec 235 已定；tspec 233 ~cli-instruction-registry~ 已把命令面、~--list~ 与退役顺序归 235，剩余对齐是 CJK+英文预算公式与 warning 格式（其 proposal 仍以 30 英文词为候选起点并把中文/混排计量列为 Open Questions，见 ~spec-revisions.org~ E）。
 5. *错误流与错误码*：推荐两仓统一为“文本模式结果 stdout / 一句诊断 stderr；~--json~ 错误 stdout 单个 ~code~/~message~/可选 ~field~/~next~ 对象”；tspec 235 Open Questions 第 2 项当前推荐 Option C（各 CLI 保留原生契约），Torcho R9 推荐 stdout + 闭集 ~code~，两项分歧仍待业主一次裁决（Open Questions 第 1 项）。无论选哪个，各仓 Help 必须如实声明，错误对象只出现一次。
@@ -651,7 +642,7 @@ error: permission revoked for worktree blue-maple
 
 * Open Questions
 
-已定且不再问：UUID 派生词组句柄（含墓碑不复用、旧持久绑定兼容）、~torcho file read/write --worktree~ 取代 ~child file~、保留 ~run log~、统一 ~list~、Agent 指引不推裸 ~hc~、Torcho 复用 HC 模块而非子进程、服务端统一 Principal 门禁、默认不注入 hook。
+已定事项：C-01 的句柄存储归属与退役名不复用、~torcho file read/write --worktree~ 取代 ~child file~、保留 ~run log~、统一 ~list~、Agent 指引不推裸 ~hc~、复用 HC 模块、不启动 ~hc~ 子进程、服务端统一 Principal 门禁、默认不注入 hook。
 
 以下按“真开放项”与“上游阻塞”分列，编号 1–9 保持不变以维持全文 ~Open Questions 第 N 项~ 交叉引用；两类都不是业主已裁决结论，设计未冻结。
 

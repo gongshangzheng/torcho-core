@@ -47,7 +47,7 @@
 - *THEN* CLI 在本地拒绝，退出非零，不发送派发请求
 
 ** Requirement: Short handles resolve once at the API boundary
-UUID 是内部主键。模型面对的 Child（Agent/CMD 共享名称空间）、Node、Run、Group、Worktree 短句柄 SHALL 由 UUID 派生可读词组（如 ~amber-fox~、~bright-heron~），由 Core 在作用域内原子占用并持久绑定。重排、改名、角色变化不改变既有句柄绑定；Run 句柄精确绑定一次尝试。句柄在 API 输入边界解析一次，Core Store 内部只见 UUID；已退役句柄墓碑保留且名称永不复用。模型路径 MUST NOT 生成 ~<role>-<seq>~ 或 8 位十六进制回退句柄，输出默认不并列 UUID，歧义先按调用者范围过滤。
+UUID 是内部主键。模型面对的新短句柄 SHALL 使用 UUID 派生的可读词组（如 ~amber-fox~、~bright-heron~）。句柄存储按 ~torcho-semantic-handles~：Child 使用 HC 的 ~TerminalLabel~，Node、Run attempt、Group、Worktree 等非终端实体使用 CoreStateFile；各所有者在自己的作用域原子占用、持久绑定并禁止复用退役名。重排、改名和角色变化不改变句柄；Run 句柄绑定一次尝试。API 输入边界只解析一次，按调用者范围过滤歧义，模型输出默认不并列 UUID。模型路径 MUST NOT 生成旧 Agent 序号或使用 8 位十六进制前缀回退。
 
 *** Scenario: Word-pair handles replace UUID transcription in model flows
 - *WHEN* ~dispatch~、~child list~、~run list~ 或 ~group create~ 返回新建实体
@@ -306,7 +306,7 @@ Run 是一次尝试，Child 是直属 Agent/CMD 投影，Agent 可跨 Run 复用
 - *THEN* 切换只经 ~authority.role_switch~ RPC 原子更新 ~PermissionGrant~，门禁与视图读取同一有效授权；Core 不可达时报不可用，绝不回退本地直写 authority 文件
 
 ** Requirement: Auto-return wait report disposition and acceptance stay separate
-Agent Turn 与 CMD 命令终态 SHALL 由 Core 自动交付一次，模型侧无 ~torcho report~。回传标签由 Core 生成并转义（~<torcho id="t123">~，远端带 machine）；~t123~ 只是终端地址标签，不是实体句柄。~wait~ 无参只快照进入时未交付的直属当前轮次并聚合，显式 Run 句柄等待指定 Run；超时返回已完成与未完成并释放余项，迟到结果恢复正常逐条交付。报告处置与交付 MUST NOT 替代任务验收；~run.report~ RPC 保留。自动回传与等待游标归 233 ~subagent-auto-return-and-wait~ 作者快照（已交付、未合、未实现，仍在修订），本包只持 CLI 映射。
+Agent Turn 与 CMD 命令终态 SHALL 由 Core 通过 HC 共享通知路径自动交付一次，模型侧无 ~torcho report~。共享路径生成并转义回传标签（~<torcho id="t123">~，远端带 machine）；~t123~ 是终端地址。无参 ~wait~ SHALL 复用 ~terminal.wait~，只快照进入时未交付的直属当前轮次并聚合；显式 Run 句柄等待指定 Run。超时返回已完成与未完成并释放余项，迟到结果恢复逐条交付。报告处置与交付 MUST NOT 替代任务验收；~run.report~ RPC 保留。
 
 *** Scenario: Direct child turn or command end auto-delivers once without report command
 - *WHEN* 直属 Agent 一轮结束或直属 CMD 一条命令结束（含空输出与失败退出），且未被 ~wait~ 捕获

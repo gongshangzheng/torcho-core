@@ -5,14 +5,14 @@
 
 以下 Criterion 目标模板统一声明 ~:VERIFIER: intelligence~；~script:<path>~ 保留给未来确定性检查，本轮不创建脚本。
 
-* TODO Implement word-pair handles, read scopes, and one effective authority source
+* TODO Reuse canonical handles, enforce read scopes, and unify effective authority
 :PROPERTIES:
 :ID: 112c0b0c-c411-40fe-9196-8df21840d99c
 :HANDLE: implement-word-pair-handles-read-scopes-and-one-effective-authority-source
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-在 ~orchestration/handles.rs~、相关 CoreStore 记录、~api/orchestration/{handles,run,batch_read,terminal_io,agent_list,mod}.rs~、~api/types/orchestration.rs~ 与 ~orchestration/roles.rs~ 实现 C-01、C-02、C-03 的读侧与 C-06 的有效授权源部分，并按 233 ~design-principles-runtime-boundary~ 的句柄与统一门禁原则对齐，不为 233 旧 seq 文本另建第二套解析。先做纯分配/墓碑/解析存储测试，再接隔离 Core 读路径测试。
+按 C-01 与 ~torcho-semantic-handles~ 接入终端标签和非终端实体句柄，删除 CLI 状态文件直读和 ID 前缀回退。终端支持的 Agent 复用 ~terminal.label_assign/label_resolve~ 与当前 Agent 绑定；CoreStateFile 只处理非终端实体句柄。实现 C-02、C-03 的读侧门禁与 C-06 的有效授权来源，使用隔离 Core 验证两类句柄的唯一性和可见性。
 ** Criteria
 *** Word-pair handles replace UUID transcription in model flows
 :PROPERTIES:
@@ -21,7 +21,7 @@
 :VERIFIER: intelligence
 :END:
 对应 Scenario: Word-pair handles replace UUID transcription in model flows
-Settlement: verifier；用存储/解析测试证明模型路径只接收返回词组句柄，不生成或并列 UUID。
+Settlement: verifier；核对 Child 短句柄直接来自 HC 标签，非终端短句柄来自各自 CoreStateFile 记录；模型默认不并列 UUID，且不存在第二套 Agent 句柄解析。
 *** Handle binding survives rename reorder and role change
 :PROPERTIES:
 :ID: 4148a92e-beae-40eb-907b-1ca487221ef9
@@ -37,7 +37,7 @@ Settlement: machine；断言绑定在重排、改名和角色变化后不变。
 :VERIFIER: intelligence
 :END:
 对应 Scenario: Retired handles are never reused
-Settlement: machine；检查墓碑占用并拒绝新实体复用旧词组。
+Settlement: machine；验证 HC 注册表与非终端记录各自保护退役名，旧句柄不指向新对象。
 *** Ambiguity resolves after caller scope filtering without UUID leakage
 :PROPERTIES:
 :ID: 244014af-1a74-4e95-99da-1afb4ff34f86
@@ -308,7 +308,7 @@ Settlement: verifier；覆盖共享、无专属引用与运行关联 Evidence �
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-在新增受控文件服务（候选 ~orchestration/worktree_files.rs~）、~api.rs~ 方法表、~api/types/orchestration.rs~、~orchestration/sandbox.rs~ 与 ~platform/fs_link.rs~ 现有边界工具上实现 C-11 的受控文件接口，并复用 233 ~child-result-and-run-log~ 的日志存储/24h/发布/撤权语义实现 C-12 ~run.log~（该包作者快照已交付、未合、未实现，Core 233 仍在修订，不作兼容证明）。文件与日志都必须复用 ~files.rs~ 的分段读取与 ~swap_in~ 原子写，不把用户参数直接转发给无门禁的旧 ~file.*~ RPC，不起 ~hc~ 子进程。后端 Child 投影与动作接口在本任务一并暴露（数据语义引用 233）。
+在新增受控文件服务（候选 ~orchestration/worktree_files.rs~）、~api.rs~ 方法表、~api/types/orchestration.rs~、~orchestration/sandbox.rs~ 与 ~platform/fs_link.rs~ 现有边界工具上实现 C-11 的受控文件接口，并复用 233 ~child-result-and-run-log~ 的日志存储/24h/发布/撤权语义实现 C-12 ~run.log~（该包作者快照已交付、未合、未实现，Core 233 仍在修订，不作兼容证明）。文件与日志都必须复用 ~files.rs~ 的分段读取与 ~swap_in~ 原子写，不把用户参数直接转发给无门禁的旧 ~file.*~ RPC，不起 ~hc~ 子进程。C-11 的 Child 终端接线由 CLI 迁移任务处理。
 ** Criteria
 *** Run log resolves authorization before reading
 :PROPERTIES:
@@ -456,7 +456,7 @@ Settlement: machine；进程审计证明无 ~hc~ 子进程且边界校验在目�
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-接线 233 ~subagent-auto-return-and-wait~ 的交付状态机，新增 ~return.wait~ 最小 RPC，保持既有 ~run.wait~ 响应形状兼容；实现报告 settle 处置沿用 229 候选但模型侧删除 ~torcho report~。233 作者快照（~subagent-auto-return/spec.org:6~、~:20~）已写入 CMD 交付、调用时快照未交付集合、超时释放、迟到逐条、并发/重启幂等与 ~t123~ 标签，但快照已交付、未合、未实现；本任务保持 TODO/WAITING 到 232/233 合入后接线，不以快照代替兼容证明，也不在 CLI 伪造交付。
+按 C-05 将已授权的 Turn/CMD 结果交给 ~notes.rs~，无参 ~torcho wait~ 复用 ~terminal.wait~ 子终端模式。实测进入时快照、超时释放和重启去重，所需扩展落在共享等待与通知路径；不新增 ~return.wait~、独立交付游标或回传状态机。显式 Run 等待及机器 ~run.report~ 保持既有接口，报告处置仍与交付及验收分开。
 ** Criteria
 *** Direct child turn or command end auto-delivers once without report command
 :PROPERTIES:
@@ -501,6 +501,8 @@ Settlement: verifier；确认交付/处置后任务仍由 tspec Criterion 结算
 :DRIVER: orca
 :END:
 在 ~crates/herdr-core/src/cli/{orch,agent,swarm,core_sm,skill,config}.rs~ 与新增 ~cli/{run,child,file,instructions}.rs~ 按 ~design.org~ 目标树迁移：~run list/log/cancel~、~child list/show/send/interrupt/kill~、~node show~、~file read/write --worktree~、~group list/show~、~worktree list/show/preflight/merge/remove~、~authority grant~、~instructions~；删除顶层 ~ls/kill/report/send~、本地 authority 直写和模型 ~--full~。~get~/~read~/~wait~ 保持顶层，~get --batch~ 与批次审计唯一。所有命令一次 CLI 调用至多一个服务端业务动作（必要的显示读取除外），不保留兼容别名。
+
+按 C-11 复用 ~terminal.list/get/send/interrupt/kill~ 或对应内部实现，禁止新增逐一映射的 ~child.*~ RPC。验证终端入口与 Torcho 命令共享 Principal、父子关系、当前绑定与空闲退役门禁；裸终端调用无法绕过这些门禁。Agent 退役仍由 Agent 状态机处理。
 ** Criteria
 *** Criterion
 :PROPERTIES:

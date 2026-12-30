@@ -124,7 +124,7 @@ torcho config --help
 | ~run list~ | 替代顶层 ~ls~ 与候选 ~run ls~ 的目标拼写（共享决定统一 ~list~） | 本树仅顶层 ~Ls~（~orch.rs:601~） | 目标命令；216 分支的 ~run ls --full~ 需改为 ~run list~ 且模型去 ~--full~（~spec-revisions.org~） |
 | ~run log <run-handle>~ | 业主确认保留（共享增量与 ~child-result-and-run-log~） | 当前无此命令；底层有文件/分段读取 | 目标新增；C-12 ~run.log~ RPC；日志存储/24h/发布/撤权归 233 |
 | ~run cancel~ | 替代顶层 ~kill~ 与草图 ~run kill~ 的目标拼写（233 ~kill-command-ownership~） | ~run.kill~ RPC 已存在但误退役 Agent | 目标命令；C-04 修正 ~run.kill~ 内部语义；不设 ~run kill~ 别名 |
-| ~child list/show/send/interrupt/kill~ | Plan 12.1 与共享增量确认；替代模型 ~agent ls~ 与顶层 ~send~ | 现有 ~agent.list~、~terminal.interrupt~、~run.send~ | 目标新增 scope；C-11 ~child.list/get/send/interrupt/retire~（名称待与 233 对齐）；模型无 ~child file~ |
+| ~child list/show/send/interrupt/kill~ | Plan 12.1 与共享增量确认；替代模型 ~agent ls~ 与顶层 ~send~ | ~terminal.list/get/send/interrupt/kill~ | C-11 直接复用终端能力并统一受管终端门禁；保留 Child 投影和空闲退役规则，无镜像 ~child.*~ RPC 或模型 ~child file~ |
 | ~node show <node-handle>~ | Plan 12.1 节点详情入口 | 94 RPC 中无 ~node.get~（有 ~graph.list~、~run.get~） | 目标新增；C-09 最小 ~node.get~ 只读 RPC 并补 scope gate |
 | ~group list~、~group show~ | Plan 12.1 与统一 ~list~ 要求 | 现有 ~swarm.roster~ 无 ~group.list~ | ~group list~ 走 C-07 新增 ~group.list~；~group show~ 走 C-07 扩展只读详情；Plan 草图 ~group read~ 由 ~group show~ 摘要与 ~group wait~ 消息流承接，不另造第二读口 |
 | ~worktree list/show/preflight/merge/remove~ | 综合 Plan 统一 Worktree（无独立 Workspace） | 现有 ~workspace.*~ RPC 与模型 ~workspace~ 域 | 模型面改 ~worktree~ 拼写；~worktree show~ 复用扩展后的 ~workspace.list~ 句柄过滤（C-10）；需同步 AGENTS.md（A19，待业主确认拼写切换） |
