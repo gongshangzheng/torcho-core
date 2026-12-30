@@ -4,9 +4,9 @@
 
 本设计作为 ~item 168~（~2d3a35f~，只读参考 ~torcho-state-machine-astra/~）的独立子 Change，按主人批准的默认策略落地，并在实施顺序上排在 ~core-engine~ 与 ~core-wiring~ 之后。
 
-既有基线存在四项已核实的冲突：
+变更提出时基线存在四项已核实的冲突：
 
-- 主线 ~crates/herdr-core/src/orchestration/graph.rs~（第 175、224 行）调用 ~tspec task graph --change <change> --json~ 时缺少 ~--full~；对接 ~item 156~（~volute~ ~dcc631c8~）后，最小载荷省略 ~files~、~resources~、~driver~、~taskRole~、~effort~ 与层级属性抽屉，而 ~#[serde(default)]~ 会将其静默反序列化为空值，导致写域冲突漏检。
+- 变更提出时，主线 ~crates/herdr-core/src/orchestration/graph.rs~（第 175、224 行）调用 ~tspec task graph --change <change> --json~ 时缺少 ~--full~；对接 ~item 156~（~volute~ ~dcc631c8~）后，最小载荷省略 ~files~、~resources~、~driver~、~taskRole~、~effort~ 与层级属性抽屉，而 ~#[serde(default)]~ 会将其静默反序列化为空值，导致写域冲突漏检。该缺口已由 ~1df5c998~ 修复，~1187d704~ 补齐 ~sourceSha256~ 与缺失准入字段拒绝，~734bebd3~ 将运行时读取切换为内部只读图桥接。
 - 旧草案（~cichlid/openspec/changes/batch-parallel-task-dispatch/~）仍以 ~Run~、~Lease~ 及多文件异步 ~flush_saved~ 为前提，与 ~item 168~ 冻结的三实体根状态机、四个具名后端事务、~core-engine~ 单快照原子提交和双向一对一 ~Worktree~-~Agent~ 独占契约冲突。
 - 旧草案 ~NormalizedRequest~ 使用 128 位 FNV-1a，缺少 ~worktreeUUID~、~sourceSha256~、~scope~、项级独立配置以及多 ~change~ 字段。
 - 旧草案排除了批量读取，主线 ~crates/herdr-core/src/cli/orch.rs~ 除无参 ~reap~ 外多为单目标命令，不利于模型自然并行。
@@ -24,7 +24,7 @@
 
 - 不在 ~torcho~ 仓实现 Org 解析或第二套任务读取/图持久化文件。
 - 不实现自动派发未选中任务、跨波次自动补派、自动合并或自动完成任务。
-- 不在根状态机引入 ~NeedsHuman~ / ~needs_authority~，不保留 ~Retry~、Node ~generation~、Group ~Resume~ 或 ~lease.*~。
+- 不在根状态机引入 ~NeedsHuman~ / ~needs_authority~，也不保留已移除的旧重试实体、Node 代际属性、Group 恢复事件或旧租约接口。
 
 * Architecture & Module Breakdown
 
@@ -35,9 +35,24 @@
 本变更 Wave 1–5 明确排在 ~item 168~ 的两项底座变更之后实施：
 
 - ~core-engine~：提供单 writer、单快照文件、原子 rename + 目录 fsync 的持久化引擎，统一提交实体行 revisionCAS、事件幂等回执与意图 outbox。
-- ~core-wiring~：将派发、退出门、预检与角色词汇迁移至 ~Node~、~Agent~、~Group~、~Worktree~ 新实体面，并删除旧 ~orchestration/state/~ 与五个 ~lease.*~ RPC。
+- ~core-wiring~：将派发、退出门、预检与角色词汇迁移至 ~Node~、~Agent~、~Group~、~Worktree~ 新实体面，并删除旧 ~orchestration/state/~ 与五个旧租约 RPC。
 
 在 ~core-engine~ 与 ~core-wiring~ 合入主线前，本变更仅推进 Wave 0 的 OpenSpec 契约冻结与 ~item 156~ 接口字段核验；不得提前在即将被删除的旧 ~runs~/~leases~ 层编写批量派发实现。
+
+*** Wave 0 核验结论（2026-12-31，基线 ~f201fb94~）
+
+- ~item 156~ 图字段：主线提交 ~1df5c998~ 将图读取改为 ~task graph --change <c> --full --json~，提交说明与测试确认响应包含 ~entry~（~ready~、~blockedBy~）与 ~delivery~（~delivered~、~closed~、~cancelled~）；后续 ~1187d704~ 要求解析非空 ~sourceSha256~ 并在缺失准入字段时报错，~734bebd3~ 将运行时读取切换为内部只读图桥接。2026-12-31 直接运行 ~crates/herdr-core/src/orchestration/graph/tspec_bridge.mjs~ 读取本变更，实际输出包含 ~entry~、~delivery~ 与非空 ~sourceSha256~，因此无需再组合 ~task next --runnable --waves~ 判定就绪。
+- 退出码 ~14~：~crates/herdr-core/src/cli/orch/error.rs~ 的 ~DiagnosticCode::exit_code~ 表使用 ~0~–~11~、~15~ 与 ~130~，不含 ~12~/~13~/~14~；~crates/herdr-core/src/cli/orch.rs~ 的 ~batch_exit_code~ 将 ~in_progress~ 映射为 ~14~、~started~ 映射为 ~0~、其余提交后失败映射为 ~13~，提交前拒绝在调用处映射为 ~12~。~crates/herdr-core/src/cli/tests.rs~ 的 ~batch_cli_unwraps_single_ids_and_maps_dispatch_exit_codes~ 断言这组映射，故 ~14~ 与现有退出码表无冲突。
+- 旧契约残留：~proposal.org~、~design.org~ 与 ~spec.org~ 中的旧重试、Node 代际、Group 恢复与租约接口只作为禁止或退役说明出现，没有状态、事件或接口的正向定义；~spec.org~ 的幂等重放场景不再沿用旧重试名称。
+
+*** core-engine/core-wiring 门禁审计（2026-12-31，基线 ~f201fb94~，本地 ~b2ac562c~）
+
+结论：外部前置门禁尚未通过，~b1260002~ 保持 ~TODO~，Wave 1–5 继续阻塞。本地 ~b2ac562c~ 只补充 Wave 0 文档，未改变下列上游事实。
+
+- 上游任务状态：~torcho-core-state-machine-impl~ 的 ~22068c9c~ 仍为 ~TODO~，现有证据为 ~PARTIAL~；端到端验收 ~54c21b5f~ 仍为 ~TODO~，并被 ~4163898c~ 与 ~24d2db70~ 阻塞。当前没有可引用的上游验收通过记录。
+- 已存在的实体面：~crates/herdr-core/src/orchestration/core_store/mod.rs:131-168~ 的 ~CoreStateFile~ 同时持有 ~nodes~、~agents~、~groups~ 与 ~worktrees~ 映射；~crates/herdr-core/src/api.rs:270~ 暴露统一 ~agent.list~。在 ~api.rs~ 与 ~schema/hc.openrpc.json~ 的定向检查中，没有 ~lease.*~、~agent.children~ 或 ~agent.parent~ RPC。这些只证明部分接线存在，不能替代上游对 ~core-wiring~ 的整体验收。
+- 仍未闭合的接线证据：~crates/herdr-core/src/orchestration/decision_tree.rs:116-129~ 的路由选项只提供 ~forward_parent~ 与 ~needs_authority~，~post_group~ 仍保留但未提供；~DecisionCursor~ 在 ~decision_tree.rs:94-100~ 缺少决策身份与 ~(owner_agent_uuid, seq)~ 编号；~core_store/decision_tree.rs:277-338~ 的 ~forward_parent~ 路径未持久化可选原因；~orchestration/mod.rs:152-162~ 仍调用 ~sync_from_legacy_table~；~orchestration/retarget.rs:329~ 仍保留 ~restore_lease_credential~；~api/types/orchestration/handoff_decision.rs:36~ 的文档仍把 ~reason~ 写成 escalate 必需，与 owner 决定不一致。
+- 验收缺口：没有 ~22068c9c~ 的零告警 ~herdr-core~ lib 证明，也没有 ~54c21b5f~ 的隔离端到端与崩溃恢复通过记录。按 ~cargo-window-lock~ 约束，本次审计未运行任何 Cargo 命令，也未新增无法验证的单元测试。
 
 *** 统一批量读取层（对齐 ~item 156~）
 
@@ -45,14 +60,14 @@ OpenSpec 任务层直接复用 ~item 156~（~dcc631c8~），不重复实现：
 
 - 批量详情：~tspec task show <task-id...> --change <id> [--full] [--sections <names>] [--json]~。保持输入顺序；单选择器 JSON 返回 ~{ change, task, ... }~，多选择器返回 ~{ change, tasks: [...], ... }~；任一选择器缺失即整批原子失败（退出码 ~1~，JSON 不含 ~task~/~tasks~）。默认仅输出最小决策字段；需要 ~files~、~resources~、~driver~、~taskRole~、~effort~、~parent~、~children~、~dependencyTasks~ 与 ~properties~ 时显式传入 ~--full~。
 - 就绪叶与波次：~tspec task next --runnable --waves --change <id> [--full] --json~。
-- 准入全图快照：~torcho~ 的 ~graph.rs~ 必须显式调用 ~tspec task graph --change <c> --full --json~，读取并记录 ~sourceSha256~（与 ~item 156~ OS 临时缓存机制兼容，禁止写入仓内 ~task-graph.json~ / ~graph.json~）。若反序列化发现缺失准入必需字段（如 ~files~、~resources~、~entry~），必须返回类型化错误而不是以 ~#[serde(default)]~ 静默填为空值。
-- 跨仓对齐门禁：~volute/src/commands/task.ts~ 的最小载荷未输出 ~entry~（~ready~/~blockedBy~）与 ~delivery~（~delivered~/~closed~/~cancelled~），Wave 0 须锁定 ~task graph --full~ 是否完整输出二者，或改为组合调用 ~task graph --full --json~ 与 ~task next --runnable --waves --full --json~。
+- 准入全图快照：~torcho~ 的 ~graph.rs~ 通过 ~internal-readonly-graph~ 只读桥接调用 ~loadProjectedOrgTaskGraph~ 读取投影图，并记录非空 ~sourceSha256~；OpenSpec CLI 路径必须显式传入 ~--full~。两条路径均须输出 ~entry~、~delivery~、~files~、~resources~ 与依赖，禁止写入仓内 ~task-graph.json~ / ~graph.json~。若反序列化发现缺失准入必需字段，必须返回类型化错误而不是以 ~#[serde(default)]~ 静默填为空值。
+- 跨仓对齐门禁：~volute/src/commands/task.ts~ 的最小载荷未输出 ~entry~（~ready~/~blockedBy~）与 ~delivery~（~delivered~/~closed~/~cancelled~）；Wave 0 已确认 ~task graph --full~ 完整输出二者，内部只读桥接输出等价字段，无需组合调用 ~task next --runnable --waves --full --json~。
 
 Torcho 侧批量读取入口全部保持零副作用与默认最小载荷：
 
 - ~torcho get <id...> [--full]~（RPC ~run.get_batch~，保留单项 ~run.get~）：按输入顺序返回 ~nodeUUID~、~agentUUID~、~worktreeUUID~、~attempt~、状态、revision 与 ~Verifying~/阻塞/终态摘要；~--full~ 展开完整属性、验收证据与回合记录。CLI 单 ID JSON 返回对象、多 ID 返回数组（对齐 ~task show~）；RPC 层统一返回 ~items~ 数组；存在任一未知 ID 时整批原子报错并列出全部缺失 ID。
 - ~torcho batch <request-id...>~（RPC ~batch.get~）：支持一个或多个 ~request_id~，按输入顺序返回批次状态、服务端 ~fingerprint~、~sourceSha256~、逐项结果与绑定实体身份。跨 Core 或不存在的 ~request_id~ 返回类型化 ~not_found~，不泄露凭证或持有者令牌。
-- ~torcho graph <change...> [--full]~（RPC ~graph.list~）：支持多 ~change~ 一次读取；底层逐 ~change~ 调用 ~tspec task graph --change <c> --full --json~。默认返回轻量汇总与波次，~--full~ 展开逐叶写域、独占资源与冲突持有者。
+- ~torcho graph <change...> [--full]~（RPC ~graph.list~）：支持多 ~change~ 一次读取；底层逐 ~change~ 通过内部只读桥接读取投影图，OpenSpec CLI 路径必须显式传入 ~--full~。默认返回轻量汇总与波次，~--full~ 展开逐叶写域、独占资源与冲突持有者。
 - ~torcho read <id...> [--tail <n>]~（RPC ~run.read_batch~）：并行读取多个活跃 ~Agent~ 终端尾部，每项带独立长度上限与截断标记。
 - ~torcho workspace preflight <worktreeUUID...>~（RPC ~workspace.preflight_batch~）：批量执行六门预检，按 ~item 168~ 以 ~Worktree~ 状态、唯一键 ~(agentUUID, worktreeUUID)~ 的 retention 意图状态及活跃 ~Agent~ 绑定替代原 ~lease~ 门。
 
@@ -68,7 +83,7 @@ OpenSpec 任务状态批量变更复用 ~tspec task batch --action start|done --
 - 首版支持同仓跨 ~change~ 与 OpenSpec/direct 混合来源（对齐 ~item 128~），拒绝跨仓。每个条目支持批级默认配置与项级覆盖（覆盖项包含 ~role~、~program~、~accept~、~worktreeUUID~ 等）。
 - 稳定身份归一化：OpenSpec 任务以 ~orgId~ 为持久身份（位置选择器仅在入口解析），direct 任务以 direct 任务键为持久身份，两类命名空间分离。若存在任意重复、非法或缺失选择器，整批提交前原子拒绝（退出码 ~12~），JSON 列出全部问题选择器。
 - 服务端指纹：由服务端对规范化 JSON 计算 SHA-256 ~content_fingerprint~，覆盖 ~core_id~、存储身份、仓库身份、~change~ 列表、稳定任务 ID、各条目最终生效的启动配置与 ~worktreeUUID~、~sourceSha256~ 以及调用方 ~scope~ 摘要。调用方不能提供或覆盖该指纹。
-- 逐 ~change~ 调用 ~tspec task graph --change <c> --full --json~ 读取完整图快照（保留未选中叶的依赖上下文，记录 ~sourceSha256~）。
+- 逐 ~change~ 通过内部只读桥接读取完整图快照（OpenSpec CLI 路径必须显式传入 ~--full~），保留未选中叶的依赖上下文并记录 ~sourceSha256~。
 - 调用 ~RoleClass~/~Profile~ 校验器核验能力上限（不写运行时实体，不维持并行冲突表）。
 - 若调用方携带 ~item 128~ 冻结 ~scope~，逐项执行包含检查；任一项越界或无法判定则整批拒绝。
 - 核验启动对账完成状态与主机资源采样新鲜度。任一项失败即整批拒绝，不写入幂等记录，不创建任何实体或副作用。
@@ -134,12 +149,6 @@ OpenSpec 任务状态批量变更复用 ~tspec task batch --action start|done --
 
 - 外部 OpenSpec 图与本地 ~core-engine~ 单快照无法处于同一内存锁；通过记录 ~sourceSha256~ 明确快照边界，而非宣称跨仓原子事务。
 - 实施必须等待 ~core-engine~ 与 ~core-wiring~ 合入主线；若提前开工，会产生对即将删除的旧 ~runs~/~leases~ 层的返工。
-- ~volute~（~item 156~）的 ~task graph --full~ 是否返回 ~entry~ 与 ~delivery~ 须在 Wave 0 锁定，否则 ~graph.rs~ 无法仅靠单一命令完成就绪判定。
-- 退出码 ~14~ 须在 Wave 0 与既有 CLI 退出码表核对无冲突。
-
 ** Open Questions
 
-已按主人批准的默认策略收敛全部设计决策。仅留两项实现前核验项归入 Wave 0：
-
-- 核验 ~openspec~ 仓（~item 156~）~task graph --full --json~ 是否输出 ~entry~ 与 ~delivery~ 字段（或确定与 ~task next --runnable --waves --full --json~ 的组合契约）。
-- 核对退出码 ~14~ 与现有 ~torcho~ CLI 退出码表无冲突。
+Wave 0 的 ~item 156~ 图字段与退出码 ~14~ 两项核验已于 2026-12-31 完成并记录于前；当前没有未决问题。

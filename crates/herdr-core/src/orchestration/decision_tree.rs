@@ -18,6 +18,7 @@ pub const KIND_DECISION_TREE_INVALID_DEFINITION: &str = "decision_tree_invalid_d
 pub const KIND_DECISION_TREE_INVALID_ACTION: &str = "decision_tree_invalid_action";
 pub const KIND_DECISION_CURSOR_EXPIRED: &str = "decision_cursor_expired";
 pub const KIND_UNKNOWN_DECISION_OPTION: &str = "unknown_decision_option";
+pub const KIND_DECISION_CLAIM_CONFLICT: &str = "decision_claim_conflict";
 
 pub const OPTION_UNKNOWN: &str = "unknown";
 pub const OPTION_FORWARD_PARENT: &str = "forward_parent";
@@ -115,13 +116,17 @@ pub enum AdvanceOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoutingAvailability {
     pub has_parent: bool,
+    pub has_group: bool,
 }
 
 impl RoutingAvailability {
     pub fn options(self) -> Vec<&'static str> {
-        let mut options = Vec::with_capacity(2);
+        let mut options = Vec::with_capacity(3);
         if self.has_parent {
             options.push(OPTION_FORWARD_PARENT);
+        }
+        if self.has_group {
+            options.push(OPTION_POST_GROUP);
         }
         options.push(OPTION_NEEDS_AUTHORITY);
         options
@@ -131,6 +136,7 @@ impl RoutingAvailability {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoutingChoice {
     ForwardParent,
+    PostGroup,
     NeedsAuthority,
 }
 
@@ -446,6 +452,7 @@ impl DecisionTree {
         self.cursor_question(cursor, now_ms)?;
         let choice = match slug {
             OPTION_FORWARD_PARENT if availability.has_parent => RoutingChoice::ForwardParent,
+            OPTION_POST_GROUP if availability.has_group => RoutingChoice::PostGroup,
             OPTION_NEEDS_AUTHORITY => RoutingChoice::NeedsAuthority,
             other => {
                 return Err(RpcError::new(

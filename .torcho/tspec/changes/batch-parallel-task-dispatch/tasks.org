@@ -4,14 +4,14 @@
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: item 126 实施任务清单。Wave 0 可直接执行；Wave 1 至 Wave 5 的代码实施明确排在 item 168 的 core-engine 与 core-wiring 合入主线并完成验收之后。
 
-* TODO Wave 0：契约核验与前置依赖门禁
+* DOING Wave 0：契约核验与前置依赖门禁
 :PROPERTIES:
 :ID: b1260000-0000-4000-8000-000000000000
 :HANDLE: wave-0
 :END:
 在启动任何生产代码实施之前，完成跨仓契约字段核验并确认 ~core-engine~ 与 ~core-wiring~ 已合入主线。
 
-** TODO 核验 item 156 图字段、退出码 14 与 item 126 契约冻结
+** DONE 核验 item 156 图字段、退出码 14 与 item 126 契约冻结
 :PROPERTIES:
 :ID: b1260001-0000-4000-8000-000000000001
 :HANDLE: item-156-14-item-126
@@ -22,6 +22,16 @@
 核验 ~openspec~ 仓（~item 156~ ~dcc631c8~）的 ~task graph --full --json~ 是否完整输出 ~entry~ 与 ~delivery~ 字段（否则锁定与 ~task next --runnable --waves --full --json~ 的组合契约），核对退出码 ~14~ 与现有 ~torcho~ CLI 退出码表无冲突，并确认文档无 ~Retry~、Node ~generation~、Group ~Resume~ 与 ~lease.*~ 残留。
 *** Criteria
 ~tspec change validate batch-parallel-task-dispatch --strict~ 通过，两项 Wave 0 核验结论记录完毕。
+*** Evidences
+**** [PASS] 2026-12-30T17:09:40Z Wave 0 contract checks pass on f201fb94
+:PROPERTIES:
+:ID: d649727a-a5f2-4e46-b00f-c31a926963f2
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 47952f638659d555ba89b2cbc8dcbdd174b2860ec86ea7e5fae35f123f381a93
+:RECORDED_AT: 2026-12-30T17:09:40Z
+:END:
+Wave 0 核验完成于基线 ~f201fb94~。item 156：主线提交 ~1df5c998~ 将图读取改为 ~task graph --change <c> --full --json~，提交说明与测试确认响应包含 ~entry~（~ready~、~blockedBy~）与 ~delivery~（~delivered~、~closed~、~cancelled~）；~1187d704~ 要求解析非空 ~sourceSha256~ 并在缺失准入字段时报错；~734bebd3~ 将运行时读取切换为内部只读图桥接。2026-12-31 直接运行 ~crates/herdr-core/src/orchestration/graph/tspec_bridge.mjs~ 读取本变更，实际输出包含 ~entry~、~delivery~ 与非空 ~sourceSha256~，无需组合 ~task next~ 判定就绪。退出码 ~14~：~crates/herdr-core/src/cli/orch/error.rs~ 的 ~DiagnosticCode::exit_code~ 表使用 ~0~–~11~、~15~ 与 ~130~，不含 ~12~/~13~/~14~；~crates/herdr-core/src/cli/orch.rs~ 的 ~batch_exit_code~ 将 ~in_progress~ 映射为 ~14~、~started~ 映射为 ~0~、其余提交后失败映射为 ~13~，提交前拒绝在调用处映射为 ~12~；~crates/herdr-core/src/cli/tests.rs~ 的 ~batch_cli_unwraps_single_ids_and_maps_dispatch_exit_codes~ 断言该映射，故无冲突。旧契约残留：~proposal.org~、~design.org~ 与 ~spec.org~ 对旧重试、Node 代际、Group 恢复与租约接口不再保留正向定义；~rg~ 检查无命中。~tspec change validate -C .torcho/tspec batch-parallel-task-dispatch --strict --no-cache~ 与 ~git diff --check~ 均以 ~0~ 退出。按 ~cargo-window-lock~ 约束未运行任何 Cargo 命令。
 
 ** TODO 确认前置变更 core-engine 与 core-wiring 已合入主线（外部阻塞门禁）
 :PROPERTIES:
@@ -35,6 +45,16 @@
 本叶任务负责核对 ~torcho-core-state-machine-impl~（~item 168~）的合入与验收记录。以该 Change 的 ~wire-backend-api-onto-core-engine-and-retire-legacy-state-and-lease-layers~ 和 ~run-isolated-end-to-end-acceptance-and-crash-recovery-verification~ 定位证据；检查主线同时具备 ~core-engine~ 与 ~core-wiring~，并确认验收通过。任一证据缺失时保留本叶任务未完成，Wave 1–5 继续由本叶任务阻塞。Wave 0 的契约核验可先执行。
 *** Criteria
 记录目标主线的提交 SHA 与对应上游验收结果。该提交包含 ~core-engine~ 单快照提交与 ~core-wiring~ 新实体面（~Node~、~Agent~、~Group~、~Worktree~），且旧 ~lease.*~ 替代契约已生效。
+*** Evidences
+**** [PARTIAL] 2026-12-30T17:19:04Z Gate open on f201fb94 and b2ac562c: upstream core-wiring and E2E acceptance remain TODO
+:PROPERTIES:
+:ID: 345a342f-dae4-40cc-b6c9-29adc632b3b6
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: e3208e4a67bddfe912a4797dc9d3fb22b6c1e94b8f8766a2bce4d7a5cb159b8e
+:RECORDED_AT: 2026-12-30T17:19:04Z
+:END:
+Target mainline is origin/master f201fb94; local b2ac562c advances only Wave 0 docs. torcho-core-state-machine-impl 22068c9c remains TODO with PARTIAL records, and 54c21b5f remains TODO blocked by 4163898c and 24d2db70. The Node/Agent/Group/Worktree maps and unified agent.list exist, with no lease.*, agent.children, or agent.parent RPCs, but post_group claiming, decision (owner_agent_uuid, seq) identities, forward_parent reason persistence, legacy sync removal, and serial zero-warning/E2E acceptance are still open. b1260002 stays TODO and Wave 1-5 remain blocked; no Cargo command was run under cargo-window-lock.
 
 * TODO Wave 1：核心底座并行实施（3 路文件互斥）
 :PROPERTIES:

@@ -149,6 +149,9 @@ pub struct CoreStateFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub decision_trees: BTreeMap<String, crate::orchestration::decision_tree::DecisionTree>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub decision_routing: BTreeMap<String, decision_tree::DecisionRoutingRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_switch_intents: BTreeMap<String, role_switch::RoleSwitchIntent>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub queued_notifications: BTreeMap<String, Vec<String>>,
@@ -209,6 +212,7 @@ impl Default for CoreStateFile {
             handoffs: BTreeMap::new(),
             handoff_audit: Vec::new(),
             decision_trees: BTreeMap::new(),
+            decision_routing: BTreeMap::new(),
             role_switch_intents: BTreeMap::new(),
             queued_notifications: BTreeMap::new(),
             sessions: BTreeMap::new(),
