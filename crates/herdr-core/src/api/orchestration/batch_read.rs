@@ -1629,7 +1629,7 @@ fn worktree_metadata(st: &State, worktree_uuid: &str) -> Option<WorktreeMetadata
             .orchestration
             .core
             .worktree_handle(worktree_uuid)
-            .expect("worktree semantic handles are ensured at CoreStore load")
+            .unwrap_or(worktree_uuid)
             .to_string(),
         state: state_name.to_string(),
         retention_intents: retention.into_iter().collect(),
