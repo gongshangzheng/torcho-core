@@ -111,32 +111,23 @@ terminals.
   preserved, reliably empty is absent-confirmed, unreadable stays unknown.
   Final replies follow `Conclusion:` / `Evidence:` / `Uncovered:`.
 - `torcho run accept <run_id> --run-revision <n> --node-revision <n>
-  --agent-revision <n> [--attempt <n>]` runs the frozen acceptance commands for
-  a live attempt (`run.accept`). Use a coordinator shell or an independent
-  verifier run terminal: identity comes only from the coordinator token or the
-  verifier capability, and a code writer or the attempt's own run cannot verify
-  itself. Acceptance commits `accepting`, runs commands outside the state lock,
-  then commits `passed` or `rejected`; it does not move the Node. Repeating
-  `run.accept` while a record exists returns `acceptance_in_progress` or
-  `acceptance_already_recorded` without rerunning commands or changing
-  revisions, and repairs a missing committed audit entry while the accepted
-  binding is unchanged.
+  --agent-revision <n> [--attempt <n>]` runs frozen acceptance commands for a
+  live attempt (`run.accept`; coordinator token or independent verifier only,
+  never the code writer or the attempt itself) and records `passed` or
+  `rejected` without moving the Node. Repeating returns `acceptance_in_progress`
+  or `acceptance_already_recorded` and repairs missing audit entries.
 - `torcho run settle <run_id> --run-revision <n> --node-revision <n>
   --agent-revision <n> --acceptance-id <id> [--attempt <n>]` settles an accepted
-  live attempt (`run.settle`, coordinator token only): Node becomes `completed`,
-  Agent becomes `idle`, and the Run keeps its terminal and workspace binding.
-  The live terminal and the idle Agent remain separate facts. The attempt needs
-  a `passed` acceptance with matching commands digest, HEAD, clean worktree,
-  and live binding; otherwise it refuses with `acceptance_not_passed`,
-  `workspace_dirty`, `head_changed`, `binding_mismatch`, `terminal_not_live`,
-  `queue_conflict`, or another typed code. Repeating a settled request returns
-  `already_settled` and repairs a missing committed audit entry. Settlement
-  never auto-dispatches or weakens reuse gates.
-- `run.accept` and `run.settle` commit one synchronous snapshot;
-  `audit_unavailable` means state committed but `settle-audit.jsonl` did not,
-  and the same request may append the deterministic audit event;
-  `commit_unknown` means the snapshot was renamed but directory fsync failed,
-  so inspect `core-state.json` before retrying.
+  live attempt (`run.settle`; coordinator token only): Node becomes `completed`,
+  Agent becomes `idle`, terminal and workspace stay bound. Requires `passed`
+  acceptance, matching commands digest, HEAD, clean worktree, and live binding;
+  else refuses with `acceptance_not_passed`, `workspace_dirty`, `head_changed`,
+  `binding_mismatch`, `terminal_not_live`, or `queue_conflict`. Repeating returns
+  `already_settled` and repairs missing audit entries.
+- `run.accept`/`run.settle` snapshot errors: `audit_unavailable` (state
+  committed; retry same request to append audit), `commit_unknown` (inspect
+  `core-state.json` before retrying). Flags: `torcho run accept --help`,
+  `torcho run settle --help`.
 - `torcho file read --worktree <uuid> <path> --caller <agent> [--offset <n>] [--limit <n>]`
   and `torcho file write --worktree <uuid> <path> --caller <agent>` (reads stdin
   bytes) route confined Worktree file I/O through `worktree.file_read` and
@@ -182,5 +173,12 @@ terminals.
   never bypass the state machine with raw worktree changes.
 - Long-lived planner rounds keep one run, terminal, workspace, and role;
   finish all steps before killing.
-- See `references/` for roles, admission (`reuse_idle_agent_by_write_scope`),
-  lifecycle, groups, and worktree boundaries.
+- Expand details on demand under `references/`:
+  `references/admission-and-graph.md` (resource window, `reuse_idle_agent_by_write_scope`, chains),
+  `references/roles-and-profiles.md` (contracts, profiles, templates),
+  `references/capabilities-and-tokens.md` (tokens, barriers),
+  `references/lifecycle-and-rounds.md` (rounds, detach),
+  `references/swarm.md` (boards, monitor),
+  `references/worktree-provisioning.md` (roots, preflight, cleanup),
+  `references/worked-examples.md` (recipes),
+  `references/agent-skill-boundaries.org` (layer boundaries).

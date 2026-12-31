@@ -80,7 +80,8 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     if let Some(mode) = window.as_deref()
         && !matches!(mode, "auto" | "tab" | "none")
     {
-        return Err(RpcError::invalid_params(format!("window {mode:?} is not auto, tab, or none")));
+        return Err(RpcError::invalid_params(format!("window {mode:?} is not auto, tab, or none"))
+            .with_hint("pass --window auto, --window tab, or --window none"));
     }
     let single_marker = task.is_some()
         || to.is_some()
@@ -117,7 +118,8 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     }
     let target_count = [to.as_ref(), fork.as_ref(), cmd.as_ref()].into_iter().filter(|value| value.is_some()).count();
     if target_count > 1 {
-        return Err(RpcError::invalid_params("dispatch accepts only one of --to, --fork or --cmd"));
+        return Err(RpcError::invalid_params("dispatch accepts only one of --to, --fork or --cmd")
+            .with_hint("pass one target flag or see `torcho dispatch --help`"));
     }
     let items = if let Some(raw) = inline_items {
         parse_dispatch_items(&raw, "dispatch --items")?
@@ -138,7 +140,8 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
             .with_hint("see `torcho dispatch --help`"));
         }
         if task.is_some() && (direct || task_id.is_some()) {
-            return Err(RpcError::invalid_params("dispatch --task cannot be combined with --direct or --task-id"));
+            return Err(RpcError::invalid_params("dispatch --task cannot be combined with --direct or --task-id")
+                .with_hint("use --task for graph leaves or --direct --task-id for direct tasks; see `torcho dispatch --help`"));
         }
         let task_value = if let Some(selector) = task {
             let parsed = task_selector(&selector)?;
