@@ -82,7 +82,7 @@ original live terminal with `torcho child send <child-handle> <text>`, using the
 as its text. A reminder sent while the round is still executing uses the same
 command. The reminder is mid-turn input and neither ends the current round
 nor adds an entry to `rounds[]`. Read the live screen with `torcho read <run_id>`;
-see "Observe and remind while a run is executing" in the supervision manual.
+see `## Task actions` in `torcho --skill` for live run actions.
 Upstream detaches the planner when its tspec change is complete and every leaf
 is in a terminal state (`done`, `cancelled`, or `aborted`), or the change itself
 archived. Exit is then two
