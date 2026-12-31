@@ -812,6 +812,13 @@ torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho
 :SLUG: ledger-sync-20261227-11
 :END:
 Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e9~ (~NOT_MERGED~). Kept TODO pending review, merge, and installed verification.
+*** 2026-12-31 ledger sync (torcho-core@d40eae18)
+:PROPERTIES:
+:ID: 1717defa-7f9d-4703-be05-eb1092934523
+:SLUG: 2026-12-31-ledger-sync-torcho-core-d40eae18
+:END:
+Unblocked after 120344b5 DONE (d40eae18). Both candidates remain NOT_MERGED: f8e437df (gongshangzheng/handoff-research) is origin/master...f8e437d = 710/2 and adb14aa...f8e437d = 0/2 (no mounted worktree); a12d4079 (gongshangzheng/agent-list-cli at worktree agent-list-cli, clean dirty_count=0) is origin/master...a12d407 = 710/1 and adb14aa...a12d407 = 0/1. Kept TODO pending review, mainline batch merge, and installed verification.
+
 * TODO Recheck Core design branches 204, 214 and 215
 :PROPERTIES:
 :ID: tmb00003-0000-4000-8000-000000000003
@@ -829,6 +836,13 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: ledger-sync-20261227-12
 :END:
 ~b2abd96~ (Item 204), ~da74b60~ (Item 214), and ~79a1ffa~ (Item 215) all remain ~NOT_MERGED~ relative to ~56db91e9~; ~734bebd3~ is an ancestor of ~56db91e9~. Kept TODO.
+*** 2026-12-31 ledger sync (torcho-core@d40eae18)
+:PROPERTIES:
+:ID: 918543e5-93c9-4395-a095-c71c9a7f79b5
+:SLUG: 2026-12-31-ledger-sync-torcho-core-d40eae18
+:END:
+Unblocked after 120344b5 DONE (d40eae18). Counts relative to adb14aa and origin/master=d40eae18: (1) Item 204 b2abd963 (worktree staghorn, clean dirty_count=0): adb14aa...b2abd96 = 15/8, origin/master...b2abd96 = 725/8, NOT_MERGED; Item 204 DONE (design review recorded). (2) Item 214 da74b607 (worktree conversation-search-change, clean dirty_count=0): adb14aa...da74b60 = 15/5, origin/master...da74b60 = 725/5, NOT_MERGED; Item 214 DONE (D1/D2 confirmed, explicit design-freeze marker still absent). (3) Item 215 79a1ffa6 (worktree task-subagent-continuation, clean dirty_count=0): adb14aa...79a1ffa = 15/3, origin/master...79a1ffa = 725/3, NOT_MERGED (eb1a017 = 15/2 & 725/2, 28fb226 = 15/1 & 725/1); Item 215 remains TODO. 734bebd3 is MERGED (adb14aa...734bebd = 15/0, origin/master...734bebd = 725/0). Kept TODO pending Item 215 split review/acceptance.
+
 * TODO Recheck App worktrees and design packages
 :PROPERTIES:
 :ID: tmb00004-0000-4000-8000-000000000004
@@ -858,6 +872,12 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: 2026-12-27-ledger-sync-4-torcho-app-b855e96
 :END:
 torcho-app master@b855e96: sheet-side welcome icon switched from herdr.png to torcho.png (ac6460c), orphan defaults/frame/welcome/herdr.png deleted (16410dc), and full defaults/ asset/import/stale-ref audit confirmed 0 defects. Installed-binary/GUI checks remain TODO.
+*** 2026-12-31 ledger sync (torcho-app@d92434e)
+:PROPERTIES:
+:ID: ea0f1dfb-4005-450f-bc17-406488b67df1
+:SLUG: 2026-12-31-ledger-sync-torcho-app-d92434e
+:END:
+Unblocked after 120344b5 DONE (d40eae18). torcho-app origin/master is d92434e5 (master clean). Relative to origin/master: sidebar-subagents 57c019f is NOT_MERGED (112/1; detached worktree /private/tmp/torcho-acceptance-830f4847 marked prunable); webview-react-flow 82ba530 is NOT_MERGED (112/5); e80f974 is MERGED (112/0). Kept TODO pending per-worktree dirty-file inventory, App mainline build, and installed GUI acceptance.
 
 * TODO Recheck tspec main, design and research worktrees
 :PROPERTIES:
@@ -888,6 +908,12 @@ torcho-app master@b855e96: sheet-side welcome icon switched from herdr.png to to
 :SLUG: 2026-12-27-ledger-sync-4-torcho-spec-72d9169c
 :END:
 torcho-spec origin/main@72d9169c: task batch retired, change archive moved, change dependency/lifecycle/--state/cancel landed, task create --input landed, flake.nix+ci.yml completion cleanup merged (c6b03c62), OPENSPEC_* env vars aligned (e0a46238), and upstream reports 44/44 E2E green. External/installed gates remain TODO.
+*** 2026-12-31 ledger sync (torcho-spec@fb842bed)
+:PROPERTIES:
+:ID: a27a9427-6c7a-444b-9d90-a28f6cb6dad2
+:SLUG: 2026-12-31-ledger-sync-torcho-spec-fb842bed
+:END:
+Unblocked after 120344b5 DONE (d40eae18). torcho-spec origin/main and main worktree are fb842bed (clean dirty_count=0). Relative to origin/main: gongshangzheng/tspec-automation-v1 6aaa5198 is NOT_MERGED (714/5); spec-viz-webview-bundle 173f2f4e is NOT_MERGED (712/5); rabbitfish (tspec-audit-proposal 7c12feb6, clean) is NOT_MERGED (714/7); cowfish (feat-tspec-cli-entity 197a4c13, clean) is behind (7/0); 217fed0a (714/0) and 094182b1 (693/0) are MERGED. Kept TODO pending design-233 tree audit and target CLI verification.
 
 * TODO Separate merged code from unimplemented design gaps
 :PROPERTIES:
@@ -924,6 +950,12 @@ torcho-spec origin/main@72d9169c: task batch retired, change archive moved, chan
 :SLUG: 2026-12-27-ledger-sync-4-torcho-core-35a4318c-torcho-spec-72d916
 :END:
 torcho-core origin/master@35a4318c reaches 34/65 completed (27 active, 4 planning): agent-work-role-convergence, torcho-handoff-portable (5/5), and torcho-cli-output-slimming (9/9) are all state: completed; batch-1/2/3 merged with core_sm_engine 7/7 and dead code deleted (ab58dd2d). torcho-spec@72d9169c retired task batch, moved change archive, added change dependency/lifecycle/--state/cancel and task create --input, fixed flake.nix+ci.yml, aligned OPENSPEC_* env vars, and reports 44/44 E2E green. torcho-app@b855e96 keeps defaults/ clean with herdr.png removed. All unverified installed-binary and external gates remain honestly TODO.
+*** 2026-12-31 ledger sync (torcho-core@d40eae18)
+:PROPERTIES:
+:ID: 8e1892a3-9e2a-4d62-a22d-fd4def82f508
+:SLUG: 2026-12-31-ledger-sync-torcho-core-d40eae18
+:END:
+Unblocked after 120344b5 DONE (d40eae18). Ancestry on origin/master: fd88cfb, d094180, 734bebd, fc4cef2, 20aef68, 3d879a5, and adb14aa are all MERGED. Change directory state on d40eae18: ARCHIVED (2026-12-31-*): core-executable-self-autostart, hc-command-reuse-and-read-batch, dispatch-harness-options, batch-terminal-identity-binding, reuse-and-retarget-subagent, workspace-empty-preflight-machine-guard, wiki-core-boundary. Still ACTIVE: automation-trigger-runtime, torcho-report-auto-disposition, unify-run-node-agent-state, run-recovery-acceptance-separation, torcho-delegation-and-reuse, torcho-cli-convergence, subagent-auto-return-and-wait, task-submit-verifier-runtime. Kept TODO pending unverified installed-binary and active design/impl gates.
 
 * TODO Reconcile uncommitted evidence for 222/224/229/231
 :PROPERTIES:
@@ -948,6 +980,12 @@ Merged on ~56db91e9~: 222 ~core-executable-self-autostart~ (2/2 DONE, ~8f3e48d4~
 :SLUG: 2026-12-27-ledger-sync-2-torcho-core-f4f8cbca
 :END:
 Item 231 ~dispatch-harness-options~ is now 3/4 DONE (~dho00001~ accepted in ~1b16e53a~/~44159deb~, ~dho00002~ accepted in ~65870e60~/~f4f8cbca~). Only ~dho00003~ (installed dispatch harness verification) remains open.
+*** 2026-12-31 ledger sync (torcho-core@d40eae18)
+:PROPERTIES:
+:ID: e21f1705-bdcb-443a-bd42-cf2ba01179ba
+:SLUG: 2026-12-31-ledger-sync-torcho-core-d40eae18
+:END:
+Unblocked after 120344b5 DONE (d40eae18). Updated change archive status: 222 core-executable-self-autostart, 224 hc-command-reuse-and-read-batch, and 231 dispatch-harness-options are now archived under .torcho/tspec/changes/archive/2026-12-31-*, while 229 torcho-report-auto-disposition remains ACTIVE. Kept TODO pending installed-binary verification gates and original dirty-worktree reconciliation.
 
 * TODO Lock the revision snapshot after author delivery
 :PROPERTIES:

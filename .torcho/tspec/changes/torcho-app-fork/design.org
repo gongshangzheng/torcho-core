@@ -52,7 +52,7 @@
 
 现有 ~torcho-core~ 侧边栏注入层的全部行为在 fork 后归属 ~torcho-app~：
 
-- 迁入内容：在 ~torcho-app~ 内统一落在 ~defaults/mods/sheet-side-roles/~（15 个运行时文件：~agent-colors.js~、~agent-status.js~、~agents.js~、~links.js~、~main.js~、~menus.js~、~mod.json~、~nest-menu.js~、~park.js~、~permission-roles.js~、~roles-model.js~、~row-menu.js~、~sidebar.js~、~sort-menu.js~、~spaces.js~，无 ~jsconfig.json~）与 ~defaults/layouts/torcho.json~（无 ~sidebar/~ 目录、~main-roles.json~ 或 ~settings-fragment.json~）。
+- 迁入内容：在 ~torcho-app~ 内统一落在 ~defaults/mods/sheet-side-roles/~（16 个运行时文件：~agent-colors.js~、~agent-status.js~、~agents.js~、~links.js~、~main.js~、~menus.js~、~mod.json~、~nest-menu.js~、~park.js~、~permission-roles.js~、~roles-model.js~、~row-kill.js~、~row-menu.js~、~sidebar.js~、~sort-menu.js~、~spaces.js~，无 ~jsconfig.json~）与 ~defaults/layouts/torcho.json~（无 ~sidebar/~ 目录、~main-roles.json~ 或 ~settings-fragment.json~）。
 - 去 MyConf 依赖：删除 ~packaging/herdr-sidebar/README.md~ 中记录的 ~~/MyConf/agents/herdr-app/~ 快照来源与 resync 流程；~torcho-app~ 仓库内的侧边栏预设是真源。
 - 去外部校验步骤：~torcho-app~ 不再调用外部 ~herdr-app check <mod>~ 与 ~herdr-app layout.switch main-roles~；模组校验与默认布局选择由 ~torcho-app~ 自身的加载器完成，且保留 ~mod.open~、~mod.clone~、~layout.clone~、~layout.switch~ 等模组 API 语义。
 - 部署方式：预设随 ~torcho-app~ 应用包内置，首次启动写入配置根并参与用户可覆盖的模组快照；不再由 ~torcho-core~ 的安装脚本复制。

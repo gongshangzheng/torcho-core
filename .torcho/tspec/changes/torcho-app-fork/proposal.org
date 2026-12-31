@@ -47,7 +47,7 @@
 
 - 目标仓库与产物命名统一为 ~torcho-app~：应用显示名 ~Torcho~，可执行文件名 ~torcho-app~，macOS 包名 ~Torcho.app~（~CFBundleName~/~CFBundleDisplayName~ 为 ~Torcho~，~CFBundleExecutable~ 为 ~torcho-app~，~CFBundleIdentifier~ 为 ~dev.torcho.app~），配置根默认值 ~${TORCHO_APP_CONFIG_DIR:-$HOME/.config/torcho-app}~。名称替换是一次性的 fork 提交，不保留 ~herdr-app~ 别名或兼容启动器。
 - 品牌资源替换：应用图标（~assets/icons/torcho-app.{icns,ico,png,svg}~）、欢迎图（~defaults/frame/welcome/torcho.png~）与侧边栏引用的 ~frame/welcome/herdr.png~ 替换为 Torcho 资源；macOS 包标识符使用独立于 ~dev.herdr.*~ 的前缀 ~dev.torcho.app~。
-- 侧边栏自定义格式内置为默认布局：原由 ~packaging/herdr-sidebar/~ 快照与 ~install-sidebar.sh~ 外挂部署的 ~sheet-side-roles~ 预设在 ~torcho-app~ 内作为 ~defaults/mods/sheet-side-roles/~（15 个运行时文件，含 ~permission-roles.js~，无 ~jsconfig.json~）与 ~defaults/layouts/torcho.json~ 随包内置，不再依赖本机 ~~/MyConf/agents/herdr-app/~ 快照或外部 ~herdr-app check~；侧边栏模组使用的 API 面保持与上游模组模型一致。
+- 侧边栏自定义格式内置为默认布局：原由 ~packaging/herdr-sidebar/~ 快照与 ~install-sidebar.sh~ 外挂部署的 ~sheet-side-roles~ 预设在 ~torcho-app~ 内作为 ~defaults/mods/sheet-side-roles/~（16 个运行时文件，含 ~permission-roles.js~ 与 ~row-kill.js~，无 ~jsconfig.json~）与 ~defaults/layouts/torcho.json~ 随包内置，不再依赖本机 ~~/MyConf/agents/herdr-app/~ 快照或外部 ~herdr-app check~；侧边栏模组使用的 API 面保持与上游模组模型一致。
 - 许可证与归属：fork 保留上游 Apache-2.0 许可与 NOTICE 义务，在 ~torcho-app~ 仓内记录上游 commit 与后续同步基线。
 
 ** torcho-core 删除侧边栏注入层，不保留历史兼容

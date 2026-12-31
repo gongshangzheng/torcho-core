@@ -449,7 +449,7 @@ Accepted by verifier-77d6b256 after independent verification.
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
-把原 torcho-core 侧边栏预设迁入 torcho-app 的 defaults/mods/sheet-side-roles/（15 个运行时文件，含 permission-roles.js，无 jsconfig.json）与 defaults/layouts/torcho.json 并在打包时随应用内置（无 sidebar/ 目录、main-roles.json 或 settings-fragment.json）；首次启动写入 TORCHO_APP_CONFIG_DIR 指向的配置根作为可覆盖快照，保留模组加载、克隆与 mod.open、layout.clone、layout.switch 语义；删除 MyConf 快照来源与外部 herdr-app check、herdr-app layout.switch 调用。
+把原 torcho-core 侧边栏预设迁入 torcho-app 的 defaults/mods/sheet-side-roles/（16 个运行时文件，含 permission-roles.js 与 row-kill.js，无 jsconfig.json）与 defaults/layouts/torcho.json 并在打包时随应用内置（无 sidebar/ 目录、main-roles.json 或 settings-fragment.json）；首次启动写入 TORCHO_APP_CONFIG_DIR 指向的配置根作为可覆盖快照，保留模组加载、克隆与 mod.open、layout.clone、layout.switch 语义；删除 MyConf 快照来源与外部 herdr-app check、herdr-app layout.switch 调用。
 *** Criteria
 空 TORCHO_APP_CONFIG_DIR 下首次启动 torcho-app 后，配置根包含 mods/sheet-side-roles 文件与 layouts/torcho.json（默认布局为 torcho，来自 defaults/layouts/torcho.json）且不调用 herdr-app 可执行文件；用户修改该快照后重启不被覆盖；torcho-app 源码与打包清单中无 MyConf/agents/herdr-app 与 herdr-app check 引用。
 *** Evidences
@@ -486,6 +486,15 @@ Verified torcho-app@2aff89c: defaults/mods/sheet-side-roles/ contains 15 runtime
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 and /Volumes/LEGION_PSSD/code/torcho-app HEAD 5c7e6a4 (docs/tspec-only; no Cargo). 2399433e aligned Criteria to layouts/torcho.json (defaults/layouts/torcho.json), and torcho-app has zero matches for MyConf/agents/herdr-app, main-roles, or settings-fragment outside docs/history/tests. Kept TODO: (1) DEPENDS_ON 984b3bfe remains TODO. (2) src/mods.rs:2640 (default_mods_restore_shipped_and_move_edits_to_clones) restores edited shipped mods and moves user edits to a -edited clone rather than leaving the original path un-overwritten. (3) Empty TORCHO_APP_CONFIG_DIR first-launch and restart-after-edit runtime checks are not recorded at 5c7e6a4.
+**** [PARTIAL] 2026-12-31T13:15:06.712Z Unblocked on d40eae18 / torcho-app@d92434e: 16-file preset, torcho default layout, and sheet-side-roles 36/36 bun tests verified; sync_defaults edit-to-clone vs non-overwrite spec gap and runtime checks remain
+:PROPERTIES:
+:ID: 46ecaf7f-053c-4115-9984-5513bdb49402
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: eb1c02860521bbc4258bd0429a88216adf225f72b88b74c1ad89b32826ec6e50
+:RECORDED_AT: 2026-12-31T13:15:06.712Z
+:END:
+Docs/tspec-only audit on torcho-core d40eae18 and /Volumes/LEGION_PSSD/code/torcho-app origin/master d92434e5 (no Cargo, no GUI). DEPENDS_ON 984b3bfe is now DONE. Updated proposal.org, design.org, and tasks.org from 15 to 16 runtime files to include row-kill.js (added in torcho-app@aa9d606; no jsconfig.json). Verified build.rs:38-40 embeds defaults/mods, defaults/icons, and defaults/frame; src/window.rs:168,173 registers DEFAULT_LAYOUT = torcho from defaults/layouts/torcho.json; zero matches in torcho-app for install-sidebar or herdr-sidebar, and zero matches in src/ or defaults/ for MyConf/agents/herdr-app, herdr-app check, main-roles, settings-fragment, or herdr.png (herdr-app check appears only in CHANGELOG.md, api/released/herdr.d.ts, and vendor/PATCHES.md history/docs). Non-Cargo check: bun test scripts/sheet-side-roles.test.ts passed 36/36 (473 expects). Kept TODO: (1) src/mods.rs:190-276 (sync_defaults/sync_layouts, tested by default_mods_restore_shipped_and_move_edits_to_clones) restores edited shipped mods/layouts and moves user edits to a -edited clone instead of leaving the original path un-overwritten, requiring owner alignment between spec and code; (2) empty TORCHO_APP_CONFIG_DIR first-launch and restart-after-edit runtime checks remain unrun (no Cargo/GUI).
 ** TODO 预留 Bot 区域与 live-task-graph 视图扩展点（非 MVP）
 :PROPERTIES:
 :ID: e1d2fb5e-dba5-4bae-871f-50570634199d
@@ -532,6 +541,15 @@ Verified torcho-app@2aff89c: src/extensions/{mod.rs,bot_region.rs,task_graph.rs,
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 and /Volumes/LEGION_PSSD/code/torcho-app HEAD 5c7e6a4 (docs/tspec-only; no Cargo). 5c7e6a4 did not modify src/extensions/ or docs/extensions.md. Kept TODO: (1) DEPENDS_ON 984b3bfe remains TODO. (2) src/extensions/mod.rs:1-46 still declares SlotKind::WebViewWindow for both slots (task_graph_host.rs and session_graph.rs present) while docs/extensions.md:17 still describes task graph view as a GPUI diagram panel. (3) MVP build artifact check and herdr-core HTTP/HTML endpoint check were not run in this pass.
+**** [PARTIAL] 2026-12-31T13:15:06.863Z Unblocked on d40eae18 / torcho-app@d92434e: docs/extensions.md GPUI drift resolved (8c89a89) and herdr-core has zero HTTP/HTML endpoints; task-graph/ bundled assets vs MVP spec wording and Cargo build check remain
+:PROPERTIES:
+:ID: 53ba6a6e-f45d-4aa4-a02f-3ce1a8210854
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 614ec7027288ac4285b700e8f618076f8dcbbe7b31c4e838f808b97100ece3c1
+:RECORDED_AT: 2026-12-31T13:15:06.863Z
+:END:
+Docs/tspec-only audit on torcho-core d40eae18 and /Volumes/LEGION_PSSD/code/torcho-app origin/master d92434e5 (no Cargo, no GUI). DEPENDS_ON 984b3bfe is now DONE. Prior record-3 doc drift is resolved: torcho-app@8c89a89 updated docs/extensions.md to state SlotKind::WebViewWindow (embedded WebView panel on macOS), matching src/extensions/mod.rs and task_graph.rs. Zero matches exist in torcho-app for live-task-graph, bot_list, or bot_ui (bot-region exists only as the 8-line stub src/extensions/bot_region.rs). Search of torcho-core crates/herdr-core/src confirmed zero HTTP/HTML server endpoints (zero matches for text/html, axum, warp, or tiny_http; TcpListener and hyper hits are limited to local IPC fallback, CLI stream relay, HTTP client, and unit test fixtures). Kept TODO: (1) scripts/package:47-51,85,95,117 now bundles offline task-graph/ assets (assets/task-graph/{index.html,viewer.css,viewer.js,provenance.json,SPEC-VIZ-NOTICE.txt} plus contract.js as compute.js, pinned to spec-viz@173f2f4e) and src/extensions/{task_graph_host.rs,webview.rs,session_graph.rs} contain host code, diverging from the MVP wording "no bundled web view assets" and requiring owner/spec reconciliation; (2) MVP build artifact check was not run (no Cargo).
 ** TODO 建立 torcho-app 独立发布与签名流程
 :PROPERTIES:
 :ID: a59862a7-cdba-460d-a8d6-8f2c0bf741d0
@@ -578,3 +596,12 @@ Verified torcho-app@2aff89c: .github/workflows/release.yml:142-179 rejects archi
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 and /Volumes/LEGION_PSSD/code/torcho-app HEAD 5c7e6a4 (docs/tspec-only; no Cargo). Commit 5c7e6a4 (dbf67ae) fixed docs/security.md core link to gongshangzheng/torcho-core and added macOS Info.plist assertions (torcho-app, dev.torcho.app, Torcho, 3 TCC strings) to scripts/test_distribution.py (which also includes check_dev_installer adhoc=0 and unsigned=1). Kept TODO: (1) DEPENDS_ON 984b3bfe remains TODO. (2) No full unsigned scripts/package or CI release workflow exit-0 run is recorded at 5c7e6a4. (3) scripts/install-macos:27 still hardcodes version 0.0.1, and Apple Developer signing/notarization and release channel remain open.
+**** [PARTIAL] 2026-12-31T13:15:07.269Z Unblocked on d40eae18 / torcho-app@d92434e: install-macos version fixed (45e365b), test_distribution.py 19/19, sh -n OK, brand-audit 6/6; unsigned Cargo scripts/package run and release-channel decisions remain
+:PROPERTIES:
+:ID: c195ac53-ddab-4156-a452-62b5b91a18da
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: b909c616d4419a943d8313b844739b087ad2d36cd8dd665bcdd02d9625a823fb
+:RECORDED_AT: 2026-12-31T13:15:07.269Z
+:END:
+Docs/tspec-only audit on torcho-core d40eae18 and /Volumes/LEGION_PSSD/code/torcho-app origin/master d92434e5 (no Cargo, no GUI). DEPENDS_ON 984b3bfe is now DONE. Prior record-3 blocker on scripts/install-macos hardcoded 0.0.1 is resolved by torcho-app@45e365b (stamps $version from Cargo.toml). Non-Cargo verification on d92434e5: python3 -m unittest discover -s scripts -p test_distribution.py -v passed 19/19 (14.358s); sh -n scripts/package scripts/mac-sign scripts/install-macos distribution/install.sh exited 0; bun test scripts/brand-audit.test.ts passed 6/6 (76 expects). Zero matches exist in torcho-app for install-sidebar or herdr-sidebar. scripts/package:96-115 emits inline Info.plist with dev.torcho.app, Torcho, torcho-app, and the 3 TCC usage descriptions (NSMicrophoneUsageDescription, NSCameraUsageDescription, NSAppleEventsUsageDescription); scripts/mac-sign:7-10 falls back to ad-hoc signing when APPLE_CERTIFICATE_P12 and APPLE_CERTIFICATE_PASSWORD are unset; .github/workflows/release.yml rejects sidebar entries and checks dev.torcho.app plus Developer ID or adhoc signature; docs/signing.md and docs/macos-tcc.md document xattr -dr com.apple.quarantine ~/Applications/Torcho.app, dev.torcho.app, no notarization, and TCC re-grant after switching from dev.herdr.app. Kept TODO: full unsigned scripts/package execution (invokes cargo build --release --locked) or CI release workflow exit-0 run is unrun here; scripts/package:66 shortcut comment (in-app updates/telemetry off) and Apple Developer signing/notarization decision remain open.
