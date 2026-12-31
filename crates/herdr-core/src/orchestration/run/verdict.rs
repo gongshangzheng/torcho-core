@@ -3,7 +3,8 @@
 //! about its report. Everything here reads the terminal record; nothing writes
 //! to it.
 
-use crate::orchestration::run::{LastExit, Report, ReportStatus, Run};
+use crate::orchestration::core_sm::{NodeRow, NodeState, PromptSettlement};
+use crate::orchestration::run::{LastExit, Report, ReportStatus, Round, Run};
 use crate::rpc::RpcError;
 use crate::runtime::TerminalObservation;
 use serde::{Deserialize, Serialize};
@@ -85,6 +86,50 @@ pub fn apply_fact_event(record: &mut Run, event: &RunFactEvent) -> bool {
             };
             true
         }
+    }
+}
+
+/// Stable key binding a turn-end fact and prompt return delivery to one Run
+/// attempt and turn number.
+pub fn prompt_turn_key(record: &Run, turn: u64) -> String {
+    format!("{}:{}:turn-{turn}", record.run_id, record.attempt)
+}
+
+/// Record a turn-end fact without writing executor exit or acceptance evidence.
+pub fn record_turn_end_fact(record: &mut Run, turn: u64, waiting: bool, now_ms: u64) -> RunFactEvent {
+    let event = RunFactEvent::turn_ended(record, prompt_turn_key(record, turn), waiting, now_ms);
+    let _ = apply_fact_event(record, &event);
+    event
+}
+
+/// Derive `PromptSettlement` from a typed turn-end fact, the persisted round,
+/// and the Node's live wait state.
+pub fn prompt_settlement_for_turn(
+    record: &Run,
+    node: &NodeRow,
+    event: &RunFactEvent,
+    round: &Round,
+    return_recorded: bool,
+) -> PromptSettlement {
+    let expected_key = prompt_turn_key(record, round.round);
+    let has_return_target =
+        record.parent_terminal.as_deref().is_some_and(|p| !p.trim().is_empty()) || round.delivered_ms.is_some();
+    let recorded = return_recorded && has_return_target;
+    let (turn_key_matches, event_waiting, delivery_key) = match event {
+        RunFactEvent::TurnEnded { run_id, attempt, turn_key, waiting, .. } => {
+            let matches = run_id == &record.run_id && *attempt == record.attempt && turn_key == &expected_key;
+            let key = (matches && recorded).then(|| format!("delivery:{turn_key}"));
+            (matches, *waiting, key)
+        }
+        RunFactEvent::ExecutorExited { .. } => (false, false, None),
+    };
+    PromptSettlement {
+        turn_key_matches,
+        normal_turn_end: round.state == "done",
+        final_message_captured: !round.final_text.trim().is_empty(),
+        return_recorded: recorded,
+        delivery_key,
+        pending_wait: event_waiting || node.wait.is_some() || node.state == NodeState::Waiting,
     }
 }
 
@@ -237,7 +282,6 @@ pub fn report_disposed(record: &Run) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestration::core_sm::NodeState;
     use crate::orchestration::run::{Evidence, sample_record};
     use crate::terminals::{NewTerminal, Registry};
 
@@ -394,5 +438,82 @@ mod tests {
         assert_eq!(record.last_exit.reason.as_deref(), Some("exited"));
         assert_eq!(record.last_exit.observed_ms, Some(2500));
         assert_eq!(record.evidence, Evidence::default(), "executor_exited must not write evidence");
+    }
+
+    #[test]
+    fn prompt_settlement_for_turn_requires_matching_returned_turn_and_rejects_exit_or_wait() {
+        let mut record = sample_record(NodeState::Active);
+        record.parent_terminal = Some("t-parent".into());
+        let node = NodeRow {
+            node_uuid: record.node_uuid.clone(),
+            handle: "prompt-1".into(),
+            node_kind: crate::orchestration::core_sm::NodeKind::Prompt,
+            title: "prompt".into(),
+            summary: "prompt".into(),
+            revision: 1,
+            state: NodeState::Active,
+            attempt: 1,
+            queue_reservation: None,
+            wait: None,
+            park_cause: None,
+            code_writers: std::collections::BTreeSet::new(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        };
+        let done_round = Round {
+            round: 2,
+            state: "done".into(),
+            ended_ms: 2000,
+            final_text: "answer".into(),
+            delivered_ms: None,
+        };
+        let event = record_turn_end_fact(&mut record, 2, false, 2000);
+        assert_eq!(record.last_exit, LastExit::default());
+        assert_eq!(record.evidence, Evidence::default());
+
+        let ready = prompt_settlement_for_turn(&record, &node, &event, &done_round, true);
+        assert!(ready.ready(), "recorded round for parent requires no file or read receipt: {ready:?}");
+        assert_eq!(ready.delivery_key.as_deref(), Some("delivery:0123456789abcdef01234567:1:turn-2"));
+
+        let waiting_event = record_turn_end_fact(&mut record, 2, true, 2000);
+        assert!(!prompt_settlement_for_turn(&record, &node, &waiting_event, &done_round, true).ready());
+
+        let mut waiting_node = node.clone();
+        waiting_node.state = NodeState::Waiting;
+        assert!(!prompt_settlement_for_turn(&record, &waiting_node, &event, &done_round, true).ready());
+
+        let mut node_with_wait = node.clone();
+        node_with_wait.wait = Some(crate::orchestration::core_sm::NodeWaitInfo {
+            wait_cause: crate::orchestration::types::WaitReason::NeedsAuthority,
+            wait_detail: "awaiting reply".into(),
+            wait_owner: crate::orchestration::types::WaitOwner::Human("owner".into()),
+            release_event: "signal_ready".into(),
+            return_point: "execute".into(),
+            resume_state: crate::orchestration::core_sm::ResumeState::Active,
+            needs_you_id: None,
+        });
+        assert!(!prompt_settlement_for_turn(&record, &node_with_wait, &event, &done_round, true).ready());
+
+        let wrong_turn = Round { round: 1, ..done_round.clone() };
+        assert!(!prompt_settlement_for_turn(&record, &node, &event, &wrong_turn, true).ready());
+
+        let interrupted = Round { state: "idle".into(), ..done_round.clone() };
+        assert!(!prompt_settlement_for_turn(&record, &node, &event, &interrupted, true).ready());
+
+        let blank = Round { final_text: "  \n".into(), ..done_round.clone() };
+        assert!(!prompt_settlement_for_turn(&record, &node, &event, &blank, true).ready());
+
+        assert!(!prompt_settlement_for_turn(&record, &node, &event, &done_round, false).ready());
+
+        let mut no_parent = record.clone();
+        no_parent.parent_terminal = None;
+        assert!(!prompt_settlement_for_turn(&no_parent, &node, &event, &done_round, true).ready());
+        let delivered = Round { delivered_ms: Some(2100), ..done_round.clone() };
+        assert!(prompt_settlement_for_turn(&no_parent, &node, &event, &delivered, true).ready());
+
+        let (mut reg, id) = terminal_with(Some(77), true, false);
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let exit_event = RunFactEvent::executor_exited(&record, &observe(&reg, id), 2500).expect("exit");
+        assert!(!prompt_settlement_for_turn(&record, &node, &exit_event, &done_round, true).ready());
     }
 }

@@ -379,25 +379,35 @@ impl Core {
     /// on the record via `torcho get`/`wait`.
     fn record_round_end(&self, st: &mut State, id: u32, turn: u64) {
         let Some(terminal) = st.reg.terminals.get(&id).cloned() else { return };
-        let Some(state) = terminal.status.as_ref().map(|s| s.state.clone()).filter(|s| s.as_str() == "done") else {
-            return;
-        };
         if !terminal.is_live() {
             return;
         }
-        let mut recorded;
+        let Some(state) = terminal.status.as_ref().map(|s| s.state.clone()) else {
+            return;
+        };
+        let mut recorded = false;
+        let mut promote = Vec::new();
         {
             let Some(mut next) = st
                 .orchestration
                 .core
                 .runs()
                 .values()
-                .find(|r| r.terminal.as_deref() == Some(terminal.address.as_str()))
+                .find(|r| {
+                    r.terminal.as_deref() == Some(terminal.address.as_str())
+                        && !st.orchestration.core.run_state(r).is_terminal()
+                })
                 .cloned()
             else {
                 return;
             };
-            if st.orchestration.core.run_state(&next) != crate::orchestration::core_sm::NodeState::Active {
+            let node_state = st.orchestration.core.run_state(&next);
+            let now = crate::runtime::now_ms();
+            let waiting = node_state == crate::orchestration::core_sm::NodeState::Waiting
+                || st.orchestration.core.run_wait(&next).is_some()
+                || state == "blocked";
+            let turn_event = crate::orchestration::run::verdict::record_turn_end_fact(&mut next, turn, waiting, now);
+            if state != "done" || node_state != crate::orchestration::core_sm::NodeState::Active {
                 return;
             }
             let chain_index = next.chain.as_ref().and_then(|chain| {
@@ -417,7 +427,6 @@ impl Core {
                 return;
             }
             let tail = crate::notes::last_lines(&self.screen_text(st, id).unwrap_or_default()).join("\n");
-            let now = crate::runtime::now_ms();
             let verify_entry = if chain_index.is_some() {
                 match crate::orchestration::verify_state::guard_entry(&next, &st.orchestration.workspaces) {
                     Ok(entry) => entry,
@@ -429,13 +438,16 @@ impl Core {
             } else {
                 None
             };
-            let round_added = next.record_round(crate::orchestration::run::Round {
+            let round = crate::orchestration::run::Round {
                 round: turn,
                 state,
                 ended_ms: now,
                 final_text: tail.clone(),
                 delivered_ms: None,
-            });
+            };
+            let round_added = next.record_round(round.clone());
+            let persisted_round =
+                if round_added { Some(round) } else { next.rounds.iter().find(|r| r.round == turn).cloned() };
             recorded = round_added;
             if let Some(index) = chain_index {
                 if let Some(entry) = verify_entry {
@@ -453,15 +465,60 @@ impl Core {
                 }
                 recorded = true;
             }
+            let run_id = next.run_id.clone();
+            let attempt = next.attempt;
+            let node_uuid = next.node_uuid.clone();
+            let mut persisted = !round_added && persisted_round.is_some();
             if recorded {
                 next.updated_ms = now;
                 if st.orchestration.core.put(next).is_ok() {
-                    st.orchestration.save_dirty();
-                    crate::orchestration::docs::publish(self, st);
+                    persisted = true;
                 } else {
                     recorded = false;
+                    persisted = false;
                 }
             }
+            let mut settled = false;
+            if persisted
+                && let Some(round) = persisted_round.as_ref()
+                && let Ok(true) = crate::orchestration::run::hooks::settle_prompt_turn(
+                    &mut st.orchestration.core,
+                    &run_id,
+                    attempt,
+                    &turn_event,
+                    round,
+                    true,
+                    now,
+                )
+            {
+                settled = true;
+                let located = st.orchestration.core.state().batches.records.values().find_map(|record| {
+                    record
+                        .items
+                        .iter()
+                        .find(|item| item.node_uuid.as_deref() == Some(node_uuid.as_str()))
+                        .map(|item| (record.scope.clone(), item.agent_uuid.clone()))
+                });
+                if let Some((scope, agent_uuid)) = located {
+                    let mut actions = crate::orchestration::batch_finish::BatchFinishActions::default();
+                    crate::orchestration::batch_finish::release_queue_head(
+                        st,
+                        &scope,
+                        agent_uuid.as_deref(),
+                        &node_uuid,
+                        &mut actions,
+                    );
+                    promote = actions.promote;
+                }
+            }
+            if recorded || settled {
+                st.orchestration.save_dirty();
+                crate::orchestration::docs::publish(self, st);
+            }
+            recorded |= settled;
+        }
+        for (scope, agent_uuid) in promote {
+            let _ = self.jobs.send(crate::notes::Job::PromoteQueuedBatchNode { scope, agent_uuid });
         }
         if recorded {
             self.changed.notify_waiters();
