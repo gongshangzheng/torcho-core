@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: Wave 3/4 code/docs/test edits (22068c9c, 4163898c, 24d2db70, 54c21b5f) run code-only without Cargo; share one batched serial Cargo pass with --lib core_sm core_store decision_tree api::orchestration and --test core_sm_engine --test orchestration_core_sm_e2e --test m0 --test cli_docs --test skill.
 
 * DONE Implement pure three-entity state machine and selection evaluator
 :PROPERTIES:

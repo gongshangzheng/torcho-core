@@ -2,7 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
-#+DESCRIPTION: torcho-conversation-search 实施任务。本阶段只规划文档，不运行 Cargo，不改运行时代码或压缩逻辑。
+#+DESCRIPTION: torcho-conversation-search 实施任务。Execution batching: code/docs/test edits run code-only without Cargo; share one batched serial Cargo pass with --lib orchestration::conversation and --test orchestration_conversation --test cli_docs --test skill --test m0. Note: e5a9d4b3 has stale_evidence from a later Criteria edit and awaits verifier refresh.
 
 * DOING Wave 1: 统一 API、group 权威查询与 Codex 原生读取
 :PROPERTIES:

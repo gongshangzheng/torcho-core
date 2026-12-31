@@ -4,7 +4,7 @@
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 
 Wave 0/1 保留旧序号实现的验收记录。Wave 2–4 按 ~design.org~ 的 HC 标签与非终端句柄边界执行；旧证据仅记录当时的实现。
-#+DESCRIPTION: item 179 实施任务清单（torcho-semantic-handles）。仅规划文档，与 batch-parallel-task-dispatch（item 126）在 api.rs / core_store/mod.rs / api/orchestration/mod.rs / api/types/orchestration.rs / schema/hc.openrpc.json 上保持清晰边界。
+#+DESCRIPTION: item 179 实施任务清单（torcho-semantic-handles）。与 batch-parallel-task-dispatch（item 126）在 api.rs / core_store/mod.rs / api/orchestration/mod.rs / api/types/orchestration.rs / schema/hc.openrpc.json 上保持清晰边界。Execution batching: Wave 2-4 code/docs/test edits run code-only without Cargo; share one batched serial Cargo pass with --lib orchestration::handles orchestration::collab api::orchestration::handles cli::core_sm and --test m0 --test cli_docs --test skill --test core_sm_engine --test orchestration_core_sm_e2e --test orchestration_semantic_handles. Note: 35e886a2 has stale_evidence from Org-markup commit 312ac4c6; stale :DEPENDS_ON: 35e886a2 removed from DONE/verified_pass leaves 01a9e265 and d2a409cf.
 * DONE Wave 0: 契约核验与前置门禁
 :PROPERTIES:
 :ID: 6cef95fd-41d3-4374-8fb9-5fa83f2ae04e
@@ -40,7 +40,6 @@ Wave 0/1 保留旧序号实现的验收记录。Wave 2–4 按 ~design.org~ 的 
 :PROPERTIES:
 :ID: 01a9e265-074c-41fa-8f53-977550d354aa
 :HANDLE: orchestration-handles-rs
-:DEPENDS_ON: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
 :FILES: crates/herdr-core/src/orchestration/handles.rs,crates/herdr-core/src/orchestration/handles/tests.rs,crates/herdr-core/src/orchestration/mod.rs
 :RESOURCES: shared-cargo
 :END:
@@ -61,7 +60,6 @@ cargo test -p herdr-core --lib orchestration::handles 全部通过：agent:worke
 :PROPERTIES:
 :ID: d2a409cf-0ece-463f-83ad-41bf543f330a
 :HANDLE: agent-row-node-row-handle-core-store-schema-v2
-:DEPENDS_ON: 35e886a2-0e1f-4a16-a0df-d8d5b2d6f01c
 :FILES: crates/herdr-core/src/orchestration/core_sm/mod.rs,crates/herdr-core/src/orchestration/core_sm/tests.rs,crates/herdr-core/src/orchestration/core_store/mod.rs,crates/herdr-core/src/orchestration/core_store/tests.rs
 :RESOURCES: shared-cargo
 :DRIVER: orca

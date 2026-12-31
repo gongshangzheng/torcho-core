@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: web/docs/torcho-app code edits run without Cargo (torcho-app changes live in the separate torcho-app repo); batch verification into one Cargo pass per repo once upstream torcho-app-fork baseline gate ecd016d7 clears.
 
 * DONE Rename torcho-core host directory, package and entry to torcho-viewer
 :PROPERTIES:

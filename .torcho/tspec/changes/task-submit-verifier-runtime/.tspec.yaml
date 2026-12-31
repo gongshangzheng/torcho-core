@@ -3,6 +3,3 @@ id: 91f42ec9-9298-40db-b896-a16fc013af63
 slug: task-submit-verifier-runtime
 state: active
 created: 2026-12-24
-depends_on:
-  - 903640f8-178f-43a0-a454-416bab972db4 # child-result-and-run-log
-  - 381a0d51-eeb4-4069-9fad-b93caba2006f # session-worktree-execution-root

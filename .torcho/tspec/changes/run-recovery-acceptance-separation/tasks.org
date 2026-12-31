@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: recovery/prompt-settlement code edits (rra00001) and integration test edits (rra00002) run code-only without Cargo; share one batched serial Cargo pass with --locked -p herdr-core --test orchestration_cli_convergence recovery -- --test-threads=1 and --test core_sm_engine.
 
 * TODO Implement recovery classification and acceptance gate
 :PROPERTIES:
@@ -33,7 +34,7 @@ Code-only audit (no Cargo run): ~core_store/mod.rs:459-564~ (forbidden, read-onl
 :PROPERTIES:
 :ID: rra00002-0000-4000-8000-000000000002
 :HANDLE: add-restart-and-exit-integration-tests
-:DEPENDS_ON: rra00001-0000-4000-8000-000000000001
+:DEPENDS_ON: rra00001-0000-4000-8000-000000000001, task-submit-verifier-runtime/501dbca2-bbd2-42e5-b883-94d65e715ab7, runtime-node-graph/4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
 :RESOURCES: shared-cargo
 :ACCEPTANCE: cargo test --locked -p herdr-core --test orchestration_cli_convergence recovery -- --test-threads=1
 :DRIVER: orca

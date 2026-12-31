@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: ledger/audit tasks are read-only docs/git checks requiring no Cargo; candidate builds and installed-binary checks remain gated on owner approval of 120344b5 (mainline-only pre-merge acceptance workflow) and run in a separate Cargo window.
 
 * TODO 确定仅主分支构建的合入前验收流程
 :PROPERTIES:

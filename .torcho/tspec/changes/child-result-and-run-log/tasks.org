@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: code/docs edits run without Cargo; batch verification into one shared serial Cargo pass with --lib orchestration::report orchestration::batch_finish cli::agent api::orchestration::run api::orchestration::run_log orchestration::run::orphan and --test cli_output_slimming --test cli_docs --test orchestration_cli_convergence -- --test-threads=1. Paid real-agent smoke and owner thresholds remain separate external gates.
 
 * DONE Implement child projection and result lifecycle
 :PROPERTIES:

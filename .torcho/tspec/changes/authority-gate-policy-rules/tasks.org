@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: code/docs edits (skill manuals, isolated policy E2E) run without Cargo; defer compilation to one shared serial Cargo pass with --lib orchestration::authority orchestration::config orchestration::run::authority_gate api::orchestration::batch_dispatch api::orchestration::worktree_file and --test orchestration_authority --test cli_docs --test skill.
 
 * TODO Phase 1: Gate deterministic commands by prefix
 :PROPERTIES:
