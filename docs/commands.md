@@ -39,8 +39,8 @@ Machines
                               (--via 'fly ssh console -a x --pty=false -C')
 
 No terminal
-  stream --on m <cmd>         pipe bytes through a Herdr Network command
-  forward m <port|here:there> forward a loopback port over Herdr Network
+  stream --on m <cmd>         pipe bytes through a Torcho Network command
+  forward m <port|here:there> forward a loopback port over Torcho Network
   exec [--on m] <cmd>         run it, print exactly what it wrote, exit with its code
                               (-i: feed it what is piped in)
   file read|write|edit [--on m] <path>

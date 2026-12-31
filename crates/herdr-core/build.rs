@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 #[path = "src/guidance.rs"]
 mod guidance;
 
@@ -5,8 +6,15 @@ fn main() {
     embed_design_principles();
     for source in guidance::default_guidance_sources() {
         println!("cargo:rerun-if-changed={}", source.cargo_input);
-    }
-    for measurement in guidance::default_guidance_measurements() {
+        // Read external files at runtime; include_str! stays baked into build-script-build.
+        let measurement = if source.cargo_input == "src/guidance.rs" {
+            guidance::measure(&source)
+        } else {
+            let text = std::fs::read_to_string(source.cargo_input)
+                .unwrap_or_else(|e| panic!("cannot read {}: {e}", source.cargo_input));
+            let live = guidance::GuidanceSource { text: &text, ..source };
+            guidance::measure(&live)
+        };
         if measurement.exceeds_budget() {
             println!("cargo:warning={}", measurement.warning_message());
         }
