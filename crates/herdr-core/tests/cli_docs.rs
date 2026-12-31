@@ -9,17 +9,22 @@ mod binary;
 type Reference = BTreeMap<String, String>;
 
 fn read_help(words: &[&str]) -> String {
+    let mut args = words.to_vec();
+    args.push("--help");
+    read_output(&args)
+        .replace("\r\n", "\n")
+        .replace("Usage: herdr-core.exe", "Usage: hc")
+        .replace("Usage: herdr-core", "Usage: hc")
+}
+
+fn read_output(words: &[&str]) -> String {
     let mut command = Command::new(binary::test_bin());
     if cfg!(target_os = "macos") {
         command.current_dir("/var/tmp");
     }
     let output = command.args(words).env("NO_COLOR", "1").env("COLUMNS", "100").output().unwrap();
-    assert!(output.status.success(), "help {words:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .replace("\r\n", "\n")
-        .replace("Usage: herdr-core.exe", "Usage: hc")
-        .replace("Usage: herdr-core", "Usage: hc")
+    assert!(output.status.success(), "{words:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().replace("\r\n", "\n")
 }
 
 fn reference() -> Reference {
@@ -659,4 +664,64 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
     let generated = std::fs::read_to_string(root.join("docs/commands.md")).unwrap();
     assert!(generated.contains("## hc"), "docs/commands.md stays the hc document");
     assert!(!generated.contains("## torcho"), "docs/commands.md carries no torcho section");
+}
+
+#[test]
+fn runtime_boundary_help_and_design_principles_are_offline() {
+    let principles = read_output(&["design-principles"]);
+    let hc_root = read_help(&["--help"]);
+    assert!(
+        hc_root.lines().any(|line| line.trim_start().starts_with("design-principles ")),
+        "hc root help does not list design-principles: {hc_root}"
+    );
+    for class in [
+        "FactQuery",
+        "ComplexJudgment",
+        "ExternalInfoRequired",
+        "AuthorizedDefault",
+        "AuthorityRequested",
+        "GateOrShapeFailed",
+    ] {
+        assert!(principles.contains(class), "embedded design principles miss {class}");
+    }
+    assert!(principles.contains("Recovery"), "embedded design principles miss Recovery");
+
+    let root = read_help(&["--help"]);
+    for scope in [
+        "dispatch",
+        "run",
+        "child",
+        "wait",
+        "recover",
+        "worktree",
+        "file",
+        "doctor",
+        "authority",
+        "role",
+        "decision",
+        "node",
+        "group",
+        "handoff",
+        "config",
+        "automation",
+    ] {
+        assert!(
+            root.lines().any(|line| line.trim_start().starts_with(&format!("{scope} "))),
+            "root help misses scope {scope}: {root}"
+        );
+    }
+    let authority = read_torcho_help(&["authority", "--help"]);
+    for command in ["roles", "list", "revoke", "approve", "role-switch", "snapshot", "migrate-legacy"] {
+        assert!(authority.contains(&format!("  {command} ")), "authority help misses {command}: {authority}");
+    }
+    let recover = read_torcho_help(&["recover", "--help"]);
+    assert!(
+        recover.contains("--apply") && recover.contains("dry-run plan"),
+        "recover help misses the explicit plan and apply surfaces: {recover}"
+    );
+    let role = read_torcho_help(&["role", "self", "--help"]);
+    assert!(role.contains("effective permissions"), "role self help misses the effective permission surface: {role}");
+    for help in [&root, &authority, &recover, &role] {
+        assert!(!help.contains(" hc "), "torcho help recommends bare hc: {help}");
+    }
 }
