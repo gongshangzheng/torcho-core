@@ -137,7 +137,7 @@ No former host name, route prefix or entry point is served. There is no subtree,
 
 ## Development
 
-No runtime dependencies; Node.js >= 22.20 and one devDependency (`@types/node`). Tests run the real `tspec` binary against `test/fixture` and the real viewer modules against a started host:
+No runtime dependencies; Node.js >= 22.20 and devDependencies for Node types and jsdom. Tests run the real `tspec` binary against `test/fixture`, the real viewer modules against a started host, and the browser entry against a jsdom DOM with real click, change and submit events:
 
 ```sh
 pnpm install
@@ -145,4 +145,4 @@ pnpm typecheck
 pnpm test
 ```
 
-Offline, `pnpm test` works without installing; `typecheck` needs `typescript` and `@types/node` on the module path (for example from a sibling checkout).
+`pnpm test` uses the installed devDependencies for jsdom; `typecheck` also needs `typescript` on the module path (for example from a sibling checkout).

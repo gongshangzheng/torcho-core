@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
 import { ViewerApi, API_PREFIX } from '../viewer/api.js';
+import { startViewer } from '../viewer/app.js';
 import {
   CHANGE_VIEWS,
   GLOBAL_VIEWS,
@@ -13,6 +15,7 @@ import {
   buildRoleEditor,
   buildSurface,
   resolveView,
+  roleCeiling,
   roleDraft,
   roleSaveInput,
 } from '../viewer/model.js';
@@ -165,14 +168,40 @@ function surfaceFor(viewId: string, changeId: string | null, sources: Parameters
   return buildSurface(view, sources);
 }
 
+async function startDomHost(host: Host, urlPath: string): Promise<JSDOM> {
+  const dom = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: `${host.url}${urlPath}`,
+    pretendToBeVisual: true,
+  });
+  await startViewer(dom.window as unknown as Window & typeof globalThis, { baseUrl: host.url, fetchImpl: globalThis.fetch });
+  return dom;
+}
+
+function domHtml(dom: JSDOM): string {
+  return dom.window.document.getElementById('app')?.innerHTML ?? '';
+}
+
+async function waitForDom(dom: JSDOM, description: string, predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`timed out waiting for ${description}; current DOM:\n${domHtml(dom).slice(0, 4000)}`);
+}
+
+function submitRoleForm(dom: JSDOM, form: HTMLFormElement): void {
+  form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+}
+
 test('viewer assets are served and the surface catalog covers every required view without excluded graphs', { timeout: 60_000 }, async () => {
   await withViewerHost(async ({ host, api }) => {
     const page = await fetch(`${host.url}/`);
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /<div id="app">/);
-    assert.match(html, /type="module" src="\.\/app\.js"/);
-    for (const file of ['app.js', 'api.js', 'model.js', 'render.js', 'styles.css']) {
+    assert.match(html, /type="module" src="\.\/main\.js"/);
+    for (const file of ['main.js', 'app.js', 'api.js', 'model.js', 'render.js', 'styles.css']) {
       const response = await fetch(`${host.url}/${file}`);
       assert.equal(response.status, 200, file);
       assert.match(response.headers.get('content-type') ?? '', file.endsWith('.css') ? /text\/css/ : /text\/javascript/);
@@ -185,6 +214,8 @@ test('viewer assets are served and the surface catalog covers every required vie
     const renderSource = await readFile(new URL('../viewer/render.js', import.meta.url), 'utf8');
     assert.doesNotMatch(modelSource, /BatchRecord|PermissionGrant/);
     assert.doesNotMatch(renderSource, /BatchRecord|PermissionGrant/);
+    assert.equal(roleCeiling('reviewer'), 'reviewer');
+    assert.equal(roleCeiling('executor'), 'worker');
     assert.equal((await api.changes()).entries[0]?.id, CHANGE);
   });
 });
@@ -382,6 +413,7 @@ test('roles editor renders the canonical role set and saves valid profiles throu
     assert.match(html, /name="body"/);
     assert.match(html, /data-action="save-role"/);
 
+    assert.equal(roleSaveInput({ permission: 'planner', skills: 'verification-rules\n  torcho', body: '' }).skills, 'verification-rules, torcho');
     const saved = await api.saveRole('planner', roleSaveInput({ permission: 'planner', skills: 'verification-rules, torcho', body: 'planner supplement' }));
     assert.equal(saved.ok, true);
     const roleFile = path.join(configHome, 'torcho-core', 'roles', 'planner.md');
@@ -390,6 +422,128 @@ test('roles editor renders the canonical role set and saves valid profiles throu
     assert.deepEqual(reloaded.skills, ['verification-rules', 'torcho']);
     assert.equal(reloaded.body, 'planner supplement');
     assert.match(renderRoles(buildRoleEditor(await api.roles(), 'planner', roleDraft(reloaded), undefined, 'Saved planner.', reloaded)), /Saved planner\./);
+  });
+});
+
+test('app.js renders and switches global and change contexts through DOM events', { timeout: 60_000 }, async () => {
+  await withViewerHost(async ({ host, api, root }) => {
+    await loadOverlay(api, root);
+    const dom = await startDomHost(host, '/?view=global-specs');
+    try {
+      await waitForDom(dom, 'baseline specs surface', () => domHtml(dom).includes('data-surface-kind="specs"'));
+      assert.match(domHtml(dom), /data-scope="global"/);
+      assert.match(domHtml(dom), /data-section="global"/);
+      assert.match(domHtml(dom), /data-change-hint/);
+
+      const changeSelect = dom.window.document.querySelector('[data-action="select-change"]');
+      assert.ok(changeSelect instanceof dom.window.HTMLSelectElement);
+      changeSelect.value = CHANGE;
+      changeSelect.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await waitForDom(dom, 'task graph after change event', () => domHtml(dom).includes('data-surface-kind="tasks"'));
+      assert.match(domHtml(dom), /data-active-change="Wave 0: demo wave"/);
+      assert.equal(new dom.window.URLSearchParams(dom.window.location.search).get('view'), 'change-tasks');
+
+      const globalSpecs = dom.window.document.querySelector('[data-view="global-specs"]');
+      assert.ok(globalSpecs instanceof dom.window.HTMLElement);
+      globalSpecs.click();
+      await waitForDom(dom, 'global specs after sidebar click', () => domHtml(dom).includes('data-surface-id="global-specs"'));
+      assert.match(domHtml(dom), /data-scope="global"/);
+      assert.doesNotMatch(domHtml(dom), /data-surface-kind="tasks"/);
+
+      const agents = dom.window.document.querySelector('[data-view="change-agents"]');
+      assert.ok(agents instanceof dom.window.HTMLElement);
+      agents.click();
+      await waitForDom(dom, 'agent surface after sidebar click', () => domHtml(dom).includes('data-surface-kind="agents"'));
+      assert.match(domHtml(dom), /Handoff handoff-1/);
+      assert.doesNotMatch(domHtml(dom), /data-relation="group_member"/);
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
+test('app.js shows role ceilings, normalizes newline skills, keeps invalid saves visible and edits malformed profiles', { timeout: 60_000 }, async () => {
+  await withViewerHost(async ({ host, api, configHome }) => {
+    const roleRoot = path.join(configHome, 'torcho-core', 'roles');
+    await mkdir(roleRoot, { recursive: true });
+    await writeFile(path.join(roleRoot, 'planner.md'), '---\npermission: boss\n---\nmalformed planner\n');
+
+    const dom = await startDomHost(host, `/?change=${CHANGE}&view=roles`);
+    try {
+      await waitForDom(dom, 'roles editor', () => domHtml(dom).includes('data-role-editor'));
+
+      const reviewerButton = dom.window.document.querySelector('[data-role="reviewer"]');
+      assert.ok(reviewerButton instanceof dom.window.HTMLElement);
+      reviewerButton.click();
+      await waitForDom(dom, 'reviewer form', () => dom.window.document.querySelector('[data-role-form][data-role="reviewer"]') !== null);
+      const reviewerForm = dom.window.document.querySelector('[data-role-form][data-role="reviewer"]');
+      assert.ok(reviewerForm instanceof dom.window.HTMLFormElement);
+      const permission = reviewerForm.querySelector('[name="permission"]');
+      assert.ok(permission instanceof dom.window.HTMLSelectElement);
+      permission.value = 'worker';
+      const skills = reviewerForm.querySelector('[name="skills"]');
+      assert.ok(skills instanceof dom.window.HTMLTextAreaElement);
+      skills.value = 'verification-rules\n  torcho';
+      const body = reviewerForm.querySelector('[name="body"]');
+      assert.ok(body instanceof dom.window.HTMLTextAreaElement);
+      body.value = 'reviewer body';
+      submitRoleForm(dom, reviewerForm);
+      await waitForDom(dom, 'reviewer save status', () => dom.window.document.querySelector('[data-role-status]')?.textContent === 'Saved reviewer.');
+
+      const reviewerHtml = domHtml(dom);
+      assert.match(reviewerHtml, /Role ceiling: reviewer/);
+      assert.doesNotMatch(reviewerHtml, /Role ceiling: worker/);
+      assert.match(reviewerHtml, /data-role-form/);
+      const reviewer = await api.role('reviewer');
+      assert.equal(reviewer.permission, 'worker');
+      assert.deepEqual(reviewer.skills, ['verification-rules', 'torcho']);
+      assert.equal(reviewer.body, 'reviewer body');
+      assert.match(await readFile(path.join(roleRoot, 'reviewer.md'), 'utf8'), /skills: verification-rules, torcho/);
+
+      const verifierButton = dom.window.document.querySelector('[data-role="verifier"]');
+      assert.ok(verifierButton instanceof dom.window.HTMLElement);
+      verifierButton.click();
+      await waitForDom(dom, 'verifier form', () => dom.window.document.querySelector('[data-role-form][data-role="verifier"]') !== null);
+      const verifierForm = dom.window.document.querySelector('[data-role-form][data-role="verifier"]');
+      assert.ok(verifierForm instanceof dom.window.HTMLFormElement);
+      const verifierPermission = verifierForm.querySelector('[name="permission"]');
+      assert.ok(verifierPermission instanceof dom.window.HTMLSelectElement);
+      verifierPermission.value = 'planner';
+      const verifierBody = verifierForm.querySelector('[name="body"]');
+      assert.ok(verifierBody instanceof dom.window.HTMLTextAreaElement);
+      verifierBody.value = 'raised body';
+      submitRoleForm(dom, verifierForm);
+      await waitForDom(dom, 'invalid permission error', () => dom.window.document.querySelector('[data-role-error]') !== null);
+      assert.match(domHtml(dom), /permission planner raises verifier above its ceiling worker/);
+      assert.match(domHtml(dom), /data-role-form/);
+      const visibleBody = dom.window.document.querySelector('[data-role-form][data-role="verifier"] [name="body"]');
+      assert.ok(visibleBody instanceof dom.window.HTMLTextAreaElement);
+      assert.equal(visibleBody.value, 'raised body');
+      await assert.rejects(stat(path.join(roleRoot, 'verifier.md')), { code: 'ENOENT' });
+
+      const plannerButton = dom.window.document.querySelector('[data-role="planner"]');
+      assert.ok(plannerButton instanceof dom.window.HTMLElement);
+      plannerButton.click();
+      await waitForDom(dom, 'malformed planner replacement form', () => {
+        const form = dom.window.document.querySelector('[data-role-form][data-role="planner"]');
+        const error = dom.window.document.querySelector('[data-role-error]');
+        return form !== null && error !== null;
+      });
+      assert.match(dom.window.document.querySelector('[data-role-error]')?.textContent ?? '', /permission "boss" is not one of planner, reviewer, worker/);
+      const plannerForm = dom.window.document.querySelector('[data-role-form][data-role="planner"]');
+      assert.ok(plannerForm instanceof dom.window.HTMLFormElement);
+      const plannerBody = plannerForm.querySelector('[name="body"]');
+      assert.ok(plannerBody instanceof dom.window.HTMLTextAreaElement);
+      plannerBody.value = 'repaired planner';
+      submitRoleForm(dom, plannerForm);
+      await waitForDom(dom, 'malformed planner save status', () => dom.window.document.querySelector('[data-role-status]')?.textContent === 'Saved planner.');
+      const planner = await api.role('planner');
+      assert.equal(planner.permission, 'planner');
+      assert.equal(planner.body, 'repaired planner');
+      assert.match(await readFile(path.join(roleRoot, 'planner.md'), 'utf8'), /repaired planner/);
+    } finally {
+      dom.window.close();
+    }
   });
 });
 

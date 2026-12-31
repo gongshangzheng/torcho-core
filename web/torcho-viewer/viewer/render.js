@@ -1,3 +1,5 @@
+import { roleCeiling } from './model.js';
+
 /**
  * @typedef {ReturnType<import('./model.js').buildNav>} NavModel
  * @typedef {ReturnType<import('./model.js').buildSurface>} SurfaceModel
@@ -201,7 +203,7 @@ export function renderRoles(editor) {
           ${(['planner', 'reviewer', 'worker']).map((tier) => `<option value="${tier}" ${tier === draft.permission ? 'selected' : ''}>${tier}</option>`).join('')}
         </select>
       </label>
-      <p class="role-ceiling">Role ceiling: ${escapeHtml(summary?.permission ?? 'not observed')}; a higher tier is refused by the host.</p>
+      <p class="role-ceiling">Role ceiling: ${escapeHtml(roleCeiling(editor.selectedRole) ?? 'not observed')}; a higher tier is refused by the host.</p>
       <label>
         <span>Skills (comma or newline separated)</span>
         <textarea name="skills" rows="3">${escapeHtml(draft.skills)}</textarea>
