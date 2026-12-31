@@ -53,8 +53,9 @@ terminals.
   --expected-revision <n> --summary <text> --next-steps <text> --reason <text>
   --source-grant <id> --target-grant <id> --mode full_session|compact|portable
   --source-session <JSON>` persists takeover: `full_session` matches agent,
-  provider, model, and account home; `compact` compacts privately; `portable`
-  imports a redacted agy conversation into pi. Offline `torcho handoff
+  provider, model, and account home; `compact` compacts privately (daily:
+  send "/compact"); `portable` imports a redacted agy conversation into pi.
+  Offline `torcho handoff
   conversation` imports without source grants; `launch` starts it and `get`
   inspects it.
 - `torcho run list` lists attention runs (`active`, `waiting`, `verifying`, `failed`)
