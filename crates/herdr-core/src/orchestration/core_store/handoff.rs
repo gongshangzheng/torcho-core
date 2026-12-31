@@ -533,7 +533,16 @@ impl CoreStore {
         summary: Option<&str>,
     ) -> Result<(), RpcError> {
         let mut h = self.state.handoffs.get(id).ok_or_else(|| not_found("handoff", id))?.clone();
-        if h.record.phase != HandoffPhase::Compacting {
+        let compact = h.record.request.mode == HandoffMode::Compact;
+        let compacting = compact && h.record.phase == HandoffPhase::Compacting;
+        let exited_after_compaction = compact
+            && matches!(h.record.phase, HandoffPhase::SourceExited | HandoffPhase::Released)
+            && matches!(
+                outcome,
+                crate::orchestration::session_ops::CompactOutcome::FallbackSummary
+                    | crate::orchestration::session_ops::CompactOutcome::Unavailable
+            );
+        if !compacting && !exited_after_compaction {
             return Err(RpcError::new(
                 KIND_INVALID_TRANSITION,
                 "handoff is not compacting",
@@ -594,7 +603,7 @@ impl CoreStore {
             ));
         }
         if h.record.request.mode == HandoffMode::FullSession
-            && let Some(spec) = target_spec.as_ref()
+            && let Some(spec) = target_spec.as_ref().or(h.target_spec.as_ref())
         {
             mode_a_compatible(&h.record.request.source_session, spec)?;
         }

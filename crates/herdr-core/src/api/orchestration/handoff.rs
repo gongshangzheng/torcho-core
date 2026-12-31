@@ -341,8 +341,13 @@ pub(in crate::api) async fn handoff_request(
         let (outcome, summary) =
             compact_control(core, p.coordinator_token.as_deref(), &source_agent_uuid, &source_session).await;
         let mut st = core.lock();
-        st.orchestration.core.tx_handoff_compact_outcome(&handoff_id, outcome, summary.as_deref())?;
-        st.orchestration.save_core_state()?;
+        let phase = st.orchestration.core.state().handoffs.get(&handoff_id).map(|h| h.record.phase.clone());
+        let native_after_source_exit = outcome == crate::orchestration::session_ops::CompactOutcome::Native
+            && matches!(phase, Some(HandoffPhase::SourceExited | HandoffPhase::Released));
+        if !native_after_source_exit {
+            st.orchestration.core.tx_handoff_compact_outcome(&handoff_id, outcome, summary.as_deref())?;
+            st.orchestration.save_core_state()?;
+        }
         if outcome == crate::orchestration::session_ops::CompactOutcome::Unavailable {
             return Err(RpcError::new(
                 "handoff_compact_unavailable",
@@ -440,7 +445,7 @@ async fn compact_control(
                     force: false,
                     only_if: Some(crate::api::types::IdleOrWorking::Idle),
                     wait: true,
-                    timeout: Some(30.0),
+                    timeout: None,
                     caller: None,
                     coordinator_token: coordinator_token.map(str::to_string),
                     run_capability: None,
@@ -449,7 +454,9 @@ async fn compact_control(
             )
             .await;
             match sent {
-                Ok(result) => result.wait.map(|wait| wait.ended),
+                Ok(result) => result
+                    .wait
+                    .map(|wait| wait.ended && wait.reason == "status" && wait.status.as_deref() == Some("idle")),
                 Err(_) => None,
             }
         }
