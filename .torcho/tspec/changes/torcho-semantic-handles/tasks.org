@@ -124,6 +124,18 @@ Accepted by core-audit-verifier after independent verification.
 :RECORDED_AT: 2026-12-29T09:43:51.000Z
 :END:
 Code-only audit (no Cargo run): ~crates/herdr-core/src/orchestration/collab/mod.rs:240~ defines ~pub handle: String~ on ~CompactAgentSummary~, and ~collab/tests.rs:165~ asserts ~child.handle == "worker-1"~. Pending serial Cargo verification: ~cargo test -p herdr-core --lib orchestration::collab~.
+**** [PARTIAL] 2026-12-31T13:11:41.612Z 77d6b256 (b7713742, 2e08e413): CompactAgentSummary.handle Option<String>; isolated 3-surface parity and fallback remain open
+:PROPERTIES:
+:ID: 10ccd01a-6491-4453-9f07-c96d301ed5f3
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 032bff3343c5426e9fa8a89774df89d7ed3aa5d4a30201703145276de29ef121
+:RECORDED_AT: 2026-12-31T13:11:41.612Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (incorporating b7713742 and 2e08e413). CompactAgentSummary.handle is now Option<String> gated on bound CHILD_LABEL_SPACE TerminalLabel matching terminal_id and owner; orchestration_semantic_handles passed 2/0/0 on 41240228. Kept TODO because agent_list.rs and batch_read.rs still fall back to agent.handle when the terminal label is absent, collab unit tests were not in 77d6b256 lib_check, and no isolated Core test compares Child summary, dispatch receipt, and HC label resolution.
 ** TODO 接通 HC 标签分配与解析并移除重复 Agent 句柄路径
 :PROPERTIES:
 :ID: 52939722-58a7-4807-be31-9393ec9a9cd9

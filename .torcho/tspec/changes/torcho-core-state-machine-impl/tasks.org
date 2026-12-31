@@ -261,6 +261,18 @@ Independent docs/tspec-only audit on torcho-core origin/master d8983e9b (incorpo
 :SLUG: owner-decision-3a-2026-12-31-restore-lease-credential-stays-as-t
 :END:
 Owner settled decision 3A on 2026-12-31 for task 22068c9c at torcho-core origin/master d295e82e. restore_lease_credential (orchestration/retarget.rs:329) is retained as an internal atomic rollback helper for delegate --retarget. It restores the previous per-agent lease credential bytes with 0600 permissions plus fsync and rename, or removes the delivered file when there was none (retarget.rs:329-352). write_lease_credential (retarget.rs:313) and read_lease_credential_for (retarget.rs:355) serve the same retarget credential file. Production callers are api/orchestration/delegate/retarget.rs lines 75, 451, and 565 during retarget rollback; cli/orch.rs:751 reads the credential for a retargeted run. The helper is not the legacy leases.json store and not one of the five lease.* RPCs, which remain retired under core-wiring. This decision removes restore_lease_credential from the open-gap list; the other gaps recorded for 22068c9c are unchanged. No Rust was edited and no Cargo was run for this docs-only record.
+*** [PARTIAL] 2026-12-31T13:11:40.489Z 77d6b256: sync_from_legacy_table retired (742e7544), restore_lease_credential settled (3A), 0 warnings; needs-you-<seq> and runs persist
+:PROPERTIES:
+:ID: 1fe0000d-f175-453b-8a7e-0f8fe2fbc28f
+:SLUG: record-7
+:RESULT: partial
+:CRITERIA_SHA256: 74366dcdd3dde604537d0e5999bc0a28830aebe8f133fc198919996839d12cab
+:RECORDED_AT: 2026-12-31T13:11:40.489Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256. Closed since e48fd642: triton 742e7544 removed sync_from_legacy_table (0 matches repo-wide; d7957a01 removed the design-principles bullet); charybdis fe49ec38 owner decision 3A settled restore_lease_credential as internal atomic retarget rollback helper; queenfish 77d6b256 cargo check --all-targets passed with 0 warnings. Kept TODO because two concrete code gaps remain: needs-you-<seq> numbering persists at core_store/mod.rs:2565 (plus handles.rs and run/transition.rs) instead of (owner_agent_uuid, seq)/dec-<N>, and CoreStateFile.runs still persists at core_store/mod.rs:288.
 
 * TODO Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
 :PROPERTIES:
@@ -288,6 +300,18 @@ Wave 4（与 ~24d2db70~ 文件完全互斥并行）：切换 CLI 命令面、精
 :VERIFICATION_MODE: manual
 :END:
 Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust edits, no Cargo). Supplied 259d3ea2 evidence records m0 (13/13) and agent_ls (7/7) green, and schema/hc.openrpc.json was regenerated in 38e936f0 and d0fcf118. Kept TODO: (1) DEPENDS_ON 22068c9c remains TODO; (2) crates/herdr-core/src/cli/orch.rs, cli/orch/dispatch.rs, and installed torcho dispatch --help expose no --window flag (only handoff commands expose --target-window visible|headless at cli/orch.rs:194-195,294-295), while Acceptance requires torcho dispatch default visibility with --window none opt-in.
+*** [PARTIAL] 2026-12-31T13:11:40.613Z 77d6b256: dispatch --window auto|tab|none now wired and E2E tested; DEPENDS_ON 22068c9c and m0 rerun remain open
+:PROPERTIES:
+:ID: 75b649f8-14fe-47f4-9823-fdf350ae7997
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 569916e4bcc5d40bfb791630a28ba50689a32e3142446d71d670144839be9f8c
+:RECORDED_AT: 2026-12-31T13:11:40.613Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256. Prior --window gap is closed: cli/orch.rs:665 and dispatch.rs:80 expose --window auto|tab|none, tested by orchestration_core_sm_e2e::torcho_dispatch_window_defaults_visible_and_honors_none_and_tab_refusal (7/0/0 on 41240228). Kept TODO because DEPENDS_ON 22068c9c remains TODO and m0 was not rerun on 77d6b256 after api.rs/api/types/schema changes.
 
 * TODO Align skill manuals, boundaries, and security documentation
 :PROPERTIES:
@@ -315,6 +339,18 @@ Wave 4（与 ~4163898c~ 文件完全互斥并行）：同步技能手册、边�
 :VERIFICATION_MODE: manual
 :END:
 Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust edits, no Cargo). docs/security.md:62-75 now documents Node/Agent/Group, immutable parent_agent_uuid, window: none, Group modes and acceptance_gate, decision.claim_group, and retirement of Run::State, NeedsHuman, lease.*, and legacy runs.json/leases.json/workspaces.json. crates/herdr-core/src/skill/supervision.md is 186 lines (<500), and supplied 259d3ea2 evidence records cli_docs (3/3) and skill (25/25) green. Kept TODO: (1) DEPENDS_ON 22068c9c remains TODO; (2) supervision.md:22 still documents --window none while torcho dispatch CLI exposes no --window flag (docs/security.md:65 was aligned to window: none in 259d3ea2).
+*** [PARTIAL] 2026-12-31T13:11:47.143Z 77d6b256: --window none doc/CLI mismatch resolved; cli_docs 4/0/0, skill 25/0/0 green; DEPENDS_ON 22068c9c open
+:PROPERTIES:
+:ID: 14362fc6-bf33-4a42-be97-50540b4f86e9
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 4271eea62d14e0f88e887884fe60df5c5332a4bad453f21e13a32fd5a5346238
+:RECORDED_AT: 2026-12-31T13:11:47.143Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256. Prior supervision.md --window none mismatch is resolved (cli/orch.rs:665 and dispatch.rs:80 expose --window auto|tab|none). supervision.md is 187 lines / 11900 bytes (<500 lines, <12000 bytes); cli_docs 4/0/0 and skill 25/0/0 passed on 77d6b256. Kept TODO because DEPENDS_ON 22068c9c remains TODO.
 
 * TODO Run isolated end-to-end acceptance and crash-recovery verification
 :PROPERTIES:
@@ -342,3 +378,15 @@ Wave 5：新增隔离端到端验收测试并执行全套回归门禁。
 :VERIFICATION_MODE: manual
 :END:
 Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust edits, no Cargo). crates/herdr-core/tests/orchestration_core_sm_e2e.rs now has 6 tests (6/6 green on 259d3ea2), covering decision.claim_group, legacy runs.json refusal, legacy leases.json refusal, SIGKILL crash-restart reconciliation (write_runs targets core-state.json in tests/common/orchestration.rs:70-73), and node_attention. Kept TODO: (1) DEPENDS_ON 4163898c and 24d2db70 remain TODO; (2) orchestration_core_sm_e2e.rs has no test covering visible-by-default Subagent launch and --window none override; (3) orchestration_authority, orchestration_sandbox, and zero-warning lib compilation are not explicitly listed in the supplied 259d3ea2 test evidence.
+*** [PARTIAL] 2026-12-31T13:11:40.738Z 77d6b256: e2e 7/0/0 incl --window none and authority 4/0/0 on 41240228, 0 warnings; deps and orchestration_sandbox open
+:PROPERTIES:
+:ID: b672cd48-567c-4cde-807c-d9ebc2450c3c
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: c2a97aa477b95c68ff577a2316f36b10eead57ffc4116090678138bd417c7b32
+:RECORDED_AT: 2026-12-31T13:11:40.738Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (0 warnings) and 41240228 int_all18 log: orchestration_core_sm_e2e 7/0/0 (includes torcho_dispatch_window_defaults_visible_and_honors_none_and_tab_refusal) and orchestration_authority 4/0/0 passed; cli_docs 4/0/0 and skill 25/0/0 passed on 77d6b256. Kept TODO because DEPENDS_ON 4163898c and 24d2db70 remain TODO, and m0 plus orchestration_sandbox were not in 77d6b256/41240228 logs.

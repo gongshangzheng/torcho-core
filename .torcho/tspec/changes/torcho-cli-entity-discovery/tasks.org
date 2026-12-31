@@ -745,6 +745,18 @@ Settlement: verifier；Agent 指引不推荐裸 ~hc~，hc 指引面向人类。
 :RECORDED_AT: 2026-12-29T09:53:00.000Z
 :END:
 Code-only audit and edit (no Cargo run) for ~fe252b1a~ / ~e67938bb~ (~guidance-worktree-file-route~): ~crates/herdr-core/src/skill/boundaries.org:26~ previously recommended ~hc exec --on~ and ~hc file --on~ for remote execution; updated it to route managed Worktree files through ~torcho file read/write --worktree <uuid> <path>~ and explicitly avoid recommending bare ~hc~ or ~child file~. Added matching assertions in ~crates/herdr-core/tests/skill.rs~ (~the_migrated_boundaries_reference_names_torcho_and_tspec_as_authority~). ~supervision.md:107-110~, ~skills/torcho/SKILL.md:18~, and ~cli/orch/file.rs~ already route Worktree files through ~torcho file read/write --worktree~ (~worktree.file_read~ / ~worktree.file_write~), and none of the other ~src/skill/*.md~ references mention ~hc file~, ~hc exec~, or ~child file~. Still open under ~fe252b1a~: ~torcho instructions~ / ~hc instructions~ CLI and ~src/skill/templates/~ do not exist yet on master, ~skills/torcho/SKILL.md~ has not been minimized to the ~skill-drafts/~ template, ~config enable tspec~ remains blocked on the release contract, and serial Cargo verification is pending for ~cargo test -p herdr-core --test skill --test cli_docs~.
+*** [PARTIAL] 2026-12-31T13:11:41.235Z 77d6b256 (rockling a9c3e27f): offline torcho instruction (2 keys) green; 10+6 instructions keys, templates, ~config enable tspec~ open
+:PROPERTIES:
+:ID: 12ce4cf5-9055-4331-86b9-b40294130a97
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 36e80695fc6795a30b171e894a9f0b34bec27378503bef7d352c3ef948f1a22f
+:RECORDED_AT: 2026-12-31T13:11:41.235Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (incorporating rockling a9c3e27f and cli_instruction error code fix). Installed torcho instruction --list returns 2 embedded keys (role.report_contract, skill.torcho_stub) offline; queenfish verified cli_instruction 2/0/0 and 4 cli::orch::instruction::tests in lib_check. Kept TODO because torcho instructions (10 keys) and hc instructions (6 keys), src/skill/templates/, config enable tspec, and DEPENDS_ON deef04ea (verb_methods still at cli/orch/tests.rs:116) and dpr00001 remain open.
 
 * TODO Make plain, JSON, and truncated output non-misleading
 :PROPERTIES:

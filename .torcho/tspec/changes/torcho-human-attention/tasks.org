@@ -277,6 +277,18 @@ Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, 
 :SLUG: owner-decision-1a-2026-12-31-coordinator-token-bootstrap-stays-w
 :END:
 Owner settled decision 1A on 2026-12-31 at torcho-core origin/master d295e82e. api/orchestration/mod.rs::require_coordinator_at keeps the coordinator.token bootstrap path only when authority.json contains zero grants for Principal::Human("coordinator") (mod.rs:420-424). The same check fails closed when authority.json is corrupt or unreadable (load error at mod.rs:420), when an existing coordinator grant is revoked, expired, or cascade-revoked (permission_denied at mod.rs:426-430), and when an existing grant evaluates to Deny (permission_denied at mod.rs:445-447). coordinator_authority_tests records revoked, corrupt-file, cascade-revoked, and expired grant cases (mod.rs:1570, 1591, 1602, 1633). The zero-grant token bootstrap is accepted behavior, not an open gap. No Rust was edited and no Cargo was run for this docs-only record.
+*** [PARTIAL] 2026-12-31T13:11:41.361Z 77d6b256: owner decision 1A (fe49ec38) clears bootstrap gap; full Node/API/CLI revocation E2E and lib tests pending
+:PROPERTIES:
+:ID: 2f8b1829-c561-4e23-abdd-dd619e114ff6
+:SLUG: record-11
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-31T13:11:41.361Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256. charybdis fe49ec38 owner decision 1A accepts require_coordinator_at zero-grant coordinator.token bootstrap, removing that open gap from record-9. Kept TODO because full Node/API/CLI revocation enforcement before every action remains unproven end-to-end and authority_gate / coordinator_authority_tests lib tests were not in queenfish 77d6b256 lib_check (6 cli tests only).
 
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
@@ -536,3 +548,15 @@ Audited 53e2f59b and 4b801ec0 on origin/master@d0673179. No minimum-information 
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). orchestration/role_config.rs:306 render_description and templates.rs:200 first_message_parts perform plain concatenation with no minimum-information filtering or progressive-disclosure links, and DEPENDS_ON bf059b2a remains TODO.
+*** [PARTIAL] 2026-12-31T13:11:41.486Z 77d6b256 (b8a688f6, basketstar 75588a6b): role_mount artifact pointer added; role_config/templates still plain concat
+:PROPERTIES:
+:ID: 411f0f6e-ce63-40d0-b4a9-387f20583758
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: c8f4010ee3227475704bd5599d47fee1a1f31b33e8df091e4b9f0dd3bca79f6f
+:RECORDED_AT: 2026-12-31T13:11:41.486Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256. b8a688f6 added first_message_role_body (api/orchestration/role_mount.rs:61, wired at api/run.rs:153) to point at the mounted role artifact instead of copying profile body, and basketstar 75588a6b tightened supervision.md. Kept TODO because role_config.rs:306 (render_description) and templates.rs:200 (first_message_parts) still concatenate without minimum-information filtering/progressive disclosure, and role_mount unit tests were not in 77d6b256 lib_check.

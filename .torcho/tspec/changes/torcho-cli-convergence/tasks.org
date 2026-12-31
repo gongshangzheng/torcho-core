@@ -83,11 +83,12 @@ Recorder: batch1-final-verifier. Verified Criteria for dispatch target model, fi
 :END:
 Accepted by batch1-final-verifier after independent verification.
 
-* TODO Implement to, fork and cmd execution targets with queue serialization
+* DONE Implement to, fork and cmd execution targets with queue serialization
 :PROPERTIES:
 :ID: 9e2ef9fe-7ba2-415c-9b33-9f78a3363e48
 :HANDLE: implement-to-fork-and-cmd-execution-targets-with-queue-serialization
 :DEPENDS_ON: a69a5cef-5ff7-4eab-a11e-d92967895a61
+:DRIVER: orca
 :END:
 执行目标路径：省略目标保留新建 Agent 与 worktree；~to~ 通过现有句柄解析复用已有 Agent 与 worktree，多个项指向同一 ~to~ 时按输入顺序使用 ~queue_reservation~ 串行执行且不并发写同一 worktree；~fork~ 派生新 Agent 与新 worktree、保留上下文并只允许权限收窄；~cmd~ 不创建 Agent，复用底层 ~hc~ 终端启动确定性命令并走完整 Node 生命周期，观察到退出码 ~0~ 时记录非空回执并应用 ~DeterministicCompleted~ 进入 ~Verifying~，非零退出/超时/启动失败按 ~Failed~ 记录原因，取消进入 ~Cancelled~，同时持久化可查询的结束状态、退出码、耗时与受限脱敏输出摘要。纯决策校验与 IO 分离，队列、绑定与准入在同一次提交中完成。
 ** Criteria
@@ -157,6 +158,28 @@ Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Comm
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit b7c36fe5 (plus fixture fix 1e155fba) requires non-blank cwd for cmd targets, drains queued to promotions across synchronous launch failures, records observed duration_ms on cmd timeout, preserves bound worktree_uuid on cmd and to finish/failure (transactions.rs), and rejects unbound or foreign-held to worktrees (stage.rs). Coordinator-reported Cargo pass (289/289) includes batch_dispatch 23 and batch_finish 2. Kept TODO because crates/herdr-core/tests/orchestration_cli_convergence.rs and crates/herdr-core/tests/orchestration_cli_convergence_dispatch.rs are not in the coordinator-reported 289/289 target list, and isolated real Core/PTY E2E remains open under 53b93803. Not accepted.
+*** [PASS] 2026-12-31T13:11:09.720Z torcho-cli-convergence 9e2ef9fe verified on 77d6b256: convergence 21/0/0, convergence_dispatch 6/0/0, batch_dispatch 7/0/0, unified_state 4/0/0, 0 warnings
+:PROPERTIES:
+:ID: 438c6548-8d7e-4a45-8c77-82c3372b69c1
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: 325a17ed0417ab4e733fbede9917898f755d6562bf26026d47faa4751dd6262c
+:RECORDED_AT: 2026-12-31T13:11:09.720Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 77d6b256 (0 warnings, installed PROVENANCE.json sourceCommit=77d6b256add4878f14b485228d6cf586907b768a, sourceDirty=false, codesign OK). Incorporates seacucumber 0b3b8bd8 (--input/--input-file rename) and f50566bc (7 dead dispatch flags removed). Queenfish verified logs (verify_77d6b256.log, verify_clusters1_6.log): cargo check --locked -p herdr-core --all-targets exit 0 with 0 warnings; orchestration_cli_convergence 21/0/0; orchestration_cli_convergence_dispatch 6/0/0 (covers cmd exit 0/nonzero/timeout/cancel durable fields on get and get --batch, to reuse and queue serialization without concurrent write, fork child worktree and refusal, and --input/--input-file plus legacy verb refusal); batch_dispatch 7/0/0; orchestration_unified_state 4/0/0. Prior record-6 verified code gaps closed (batch_dispatch 23, batch_finish 2). DEPENDS_ON a69a5cef is DONE. Isolated full PTY E2E remains tracked under 53b93803. All criteria 100% met.
+*** [PASS] 2026-12-31T13:11:21.619Z Accepted by verifier-77d6b256
+:PROPERTIES:
+:ID: 6c86b1a5-05ae-4dd0-b920-b03a71c9b628
+:SLUG: record-8
+:RESULT: pass
+:CRITERIA_SHA256: 325a17ed0417ab4e733fbede9917898f755d6562bf26026d47faa4751dd6262c
+:RECORDED_AT: 2026-12-31T13:11:21.619Z
+:RECORDER: verifier-77d6b256
+:END:
+Accepted by verifier-77d6b256 after independent verification.
 
 * TODO Update manuals, CLI docs and regenerated schema for the converged surface
 :PROPERTIES:
@@ -180,6 +203,18 @@ Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, 
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit 41d0899e reconciled design.org and specs/orchestration/host-bridge/spec.org; supervision.md and skills/torcho/SKILL.md document torcho dispatch, torcho get --batch, to/fork/cmd targets, optional task, cmd lifecycle/result fields, and exit codes 0/12/13/14 without legacy delegate/batch examples. Coordinator-reported Cargo pass (289/289) includes cli_docs 3, skill 25, and m0 13. Kept TODO because DEPENDS_ON 9e2ef9fe remains TODO. Not accepted.
+*** [PARTIAL] 2026-12-31T13:11:40.241Z 77d6b256: unblocked by 9e2ef9fe DONE; cli_docs 4/0/0, skill 25/0/0, brand_surface 6/0/0 green; m0 rerun pending
+:PROPERTIES:
+:ID: 412b8985-ab0f-4d09-85ba-8d180c21664e
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: e402a9810576f6ce6a9d9986efbe16b42b74993049e48c5bf311bd42caad7e88
+:RECORDED_AT: 2026-12-31T13:11:40.241Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (0 warnings, installed PROVENANCE.json verified). DEPENDS_ON 9e2ef9fe is now DONE. seacucumber 0b3b8bd8/f50566bc and 77d6b256 updated supervision.md (187 lines, 11900 bytes) and skills/torcho/SKILL.md for --input/--input-file and 7 removed flags. Queenfish logs pass cli_docs 4/0/0, skill 25/0/0, brand_surface 6/0/0. Kept TODO because m0 was not rerun in 77d6b256 or 41240228 logs while git diff --stat d1d7b6cb..77d6b256 shows +1420/-66 across api.rs, api/types/, and schema/hc.openrpc.json; also note stale --items wording in task text.
 
 * TODO Verify converged dispatch and get end to end in isolated PTY sessions
 :PROPERTIES:

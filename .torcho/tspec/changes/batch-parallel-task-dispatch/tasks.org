@@ -91,6 +91,18 @@ Audited against origin/master f458e170 (docs/tspec-only; no Rust edits, no Cargo
 :VERIFICATION_MODE: manual
 :END:
 Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust edits, no Cargo). Progress since f458e170: eb07b70c/d0fcf118 wired decision.claim_group (api.rs:378, core_sm_api.rs:252), aligned DecisionAnswerParams::reason doc (handoff_decision.rs:36), updated docs/security.md:62-75, and expanded orchestration_core_sm_e2e.rs to 6 tests (6/6 green); da02f357 retired the dead legacy WorkspaceFile loader. Gate remains TODO (Waves 1-5 remain blocked) because torcho-core-state-machine-impl leaves 22068c9c, 4163898c, 24d2db70, and 54c21b5f are all still TODO with no accepted upstream evidence: sync_from_legacy_table (core_store/worktree.rs:97, called by orchestration/mod.rs:157), restore_lease_credential (orchestration/retarget.rs:329, called in delegate/retarget.rs:75,451,565), needs-you-<seq> instead of (owner_agent_uuid, seq)/dec-<N> (core_store/mod.rs:2541), CoreStateFile.runs persistence (core_store/mod.rs:288), missing torcho dispatch --window flag (cli/orch.rs only has --target-window on handoff), supervision.md:22 --window none doc mismatch, and missing --window none E2E test plus explicit authority/sandbox/zero-warning proof.
+**** [PARTIAL] 2026-12-31T13:11:40.861Z 77d6b256: sync_from_legacy_table gone, 3A settled, --window wired; upstream core-wiring leaves still TODO
+:PROPERTIES:
+:ID: ac42f4b6-7e51-47f7-b000-dcc878ef256b
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: e3208e4a67bddfe912a4797dc9d3fb22b6c1e94b8f8766a2bce4d7a5cb159b8e
+:RECORDED_AT: 2026-12-31T13:11:40.861Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256. Closed upstream gaps: sync_from_legacy_table retired (742e7544), restore_lease_credential settled by owner decision 3A (fe49ec38), dispatch --window wired and tested (orchestration_core_sm_e2e 7/0/0 on 41240228), and cargo check --all-targets passed with 0 warnings. Gate remains TODO (Waves 1-5 blocked) because torcho-core-state-machine-impl leaves 22068c9c (needs-you-<seq>, CoreStateFile.runs), 4163898c (m0 rerun), 24d2db70, and 54c21b5f (orchestration_sandbox) remain TODO.
 
 * TODO Wave 1：核心底座并行实施（3 路文件互斥）
 :PROPERTIES:

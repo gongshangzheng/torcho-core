@@ -353,13 +353,13 @@ Independent docs/tspec-only verification on torcho-core origin/master d295e82e (
 :RECORDER: verifier-d295e82e
 :END:
 Accepted by verifier-d295e82e after independent verification.
-* TODO Wave 3: torcho-app 独立仓 fork 基线与品牌替换
+* DONE Wave 3: torcho-app 独立仓 fork 基线与品牌替换
 :PROPERTIES:
 :ID: ba933902-183d-4bab-87be-23d9eae7de94
 :HANDLE: wave-3-torcho-app-fork
 :END:
 单叶子，在独立 torcho-app 仓完成 fork 基线与一次性品牌、名称、图标与配置根替换。
-** TODO 创建 torcho-app fork 并替换名称、图标与配置根
+** DONE 创建 torcho-app fork 并替换名称、图标与配置根
 :PROPERTIES:
 :ID: 984b3bfe-6ac3-455b-94fc-182dd5f49e3d
 :HANDLE: torcho-app-fork
@@ -411,6 +411,28 @@ Verified on torcho-core HEAD b37aade9 and /Volumes/LEGION_PSSD/code/torcho-app H
 :SLUG: implementation-note-config-write-isolation-covered-on-daeb976
 :END:
 App-side implementation branch gongshangzheng/undine commit daeb976bb7c4b6f41dd26c94eec27cad8d4d0fd0 (parent 8c89a89a36adcbbaa1d04ec4db8306f6ca259491) adds write_workspace_uses_only_torcho_app_config_dir in src/mods.rs. The test runs the real write_workspace startup write in an exact child test process with TORCHO_APP_CONFIG_DIR plus decoy HERDR_APP_CONFIG_DIR, HERDR_APP_HOME, and HOME paths, then verifies AGENTS.md, herdr.d.ts, mods/sheet-side-roles/main.js, and frame/welcome/torcho.png exist only under the Torcho root while every decoy path stays absent. Parent 8c89a89 already carries the executable name, Torcho display and bundle metadata, torcho-app icon and welcome image, dev.torcho.app Info.plist inline packaging, README baseline commit and LICENSE record, and TORCHO_APP_CONFIG_DIR-only config root. Static checks: git diff --check exit 0; rustfmt --edition 2024 --emit stdout src/mods.rs exit 0; bun test scripts/brand-audit.test.ts 6/6 with 76 expects; python3 -m unittest discover -s scripts -p test_distribution.py 19/19. No Cargo was run. Batched Cargo filters: cargo test --locked -p torcho-app --test config_root -- --test-threads=1; cargo test --locked -p torcho-app --bin torcho-app mods::tests::write_workspace_uses_only_torcho_app_config_dir -- --exact; cargo test --locked -p torcho-app --test commands -- --test-threads=1. Independent acceptance remains pending.
+**** [PASS] 2026-12-31T13:11:08.939Z torcho-app origin/master d92434e5 verified: branding, inline Info.plist, README baseline, LICENSE, and config-write isolation green
+:PROPERTIES:
+:ID: f9406eb3-6f86-42ff-8dc6-89bfeeabffd0
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: d8b14ee5e19e589d5264d93dc717ca2d27be66af9696839b55dd994834f6f8ba
+:RECORDED_AT: 2026-12-31T13:11:08.939Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core 77d6b256 and /Volumes/LEGION_PSSD/code/torcho-app origin/master d92434e5752be1c847fd9adb1a8656c461651ec4 (merge of daeb976b). Verified Cargo.toml name = torcho-app, scripts/package inline Info.plist (CFBundleExecutable=torcho-app, CFBundleIdentifier=dev.torcho.app, CFBundleName=Torcho, CFBundleDisplayName=Torcho, CFBundleShortVersionString=$version), scripts/install-macos:28 using $version (prior 0.0.1 hardcode resolved), README.md:7 recording baseline 11ca88ff7f968cf7bb6503b9707893ebb7b53bef, and LICENSE present (11357 bytes). Coordinator-supplied serial cargo-window-lock green run on d92434e5: config_root 3/0/0, write_workspace_uses_only_torcho_app_config_dir 1/0/0 (864 filtered; isolates AGENTS.md, herdr.d.ts, mods/sheet-side-roles/main.js, and frame/welcome/torcho.png under TORCHO_APP_CONFIG_DIR while leaving decoy HERDR_APP_CONFIG_DIR/HERDR_APP_HOME/HOME absent), commands 1/0/1 (check_keeps_shared_state_transient ignored; requires native desktop). DEPENDS_ON 589f5300 is DONE. All criteria 100% met.
+**** [PASS] 2026-12-31T13:11:09.267Z Accepted by verifier-77d6b256
+:PROPERTIES:
+:ID: 959ad691-3ae5-497a-9c6b-606b6e3e2c02
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: d8b14ee5e19e589d5264d93dc717ca2d27be66af9696839b55dd994834f6f8ba
+:RECORDED_AT: 2026-12-31T13:11:09.267Z
+:RECORDER: verifier-77d6b256
+:END:
+Accepted by verifier-77d6b256 after independent verification.
 
 * TODO Wave 4: torcho-app 内置侧边栏、预留扩展点与发布流程（3 路文件互斥，可并行）
 :PROPERTIES:

@@ -4,7 +4,7 @@
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: Execution batching: ledger/audit tasks are read-only docs/git checks requiring no Cargo; candidate builds and installed-binary checks remain gated on owner approval of 120344b5 (mainline-only pre-merge acceptance workflow) and run in a separate Cargo window.
 
-* TODO 确定仅主分支构建的合入前验收流程
+* DONE 确定仅主分支构建的合入前验收流程
 :PROPERTIES:
 :ID: 120344b5-83fd-42d6-93fe-a79ccd5aed26
 :HANDLE: 120344b5-83fd-42d6-93fe-a79ccd5aed26
@@ -50,6 +50,28 @@
 :SLUG: owner-decision-2a-2026-12-31-batch-merge-single-serial-build-pus
 :END:
 Owner settled decision 2A on 2026-12-31 for task 120344b5; the record is made at torcho-core origin/master d295e82e. The accepted mainline acceptance flow is batch merge of the candidate set into the target branch, one serial build of the merged checkout (Core: single serial Cargo under the whole-machine Cargo window lock; App and tspec: their existing target-branch build or validation), push of the merged target branch, then independent verifier verification of the pushed HEAD. Test artifacts bind to the merged batch HEAD, including post-merge fix commits; each original candidate SHA remains traceable through its merge commit and is not built separately. A red serial build blocks push and leaves the affected candidates unaccepted in the ledger, so the candidate is restored to pending merge; a verifier rejection likewise leaves the item unverified. A fixed candidate re-enters the same batch flow, and the independent verifier re-verifies the new pushed HEAD. Core records the whole-machine Cargo lock, and the three repositories keep separate ledgers. No Rust was edited and no Cargo was run for this docs-only record.
+*** [PASS] 2026-12-31T13:11:01.657Z Owner decision 2A (fe49ec38) settles mainline acceptance flow in proposal.org, design.org, and tasks.org
+:PROPERTIES:
+:ID: b0e75d6b-6ff6-4228-814b-3dd3dc6b68f2
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: a99558069b7121e541191027216668b989b8bdadfaf1d1a66d2f1b371e81e671
+:RECORDED_AT: 2026-12-31T13:11:01.657Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Independent docs/tspec-only verification on torcho-core origin/master 77d6b256 (no Rust edits, no Cargo). Commit fe49ec38 (merged at f497485e) records owner decision 2A across proposal.org, design.org, and tasks.org: batch merge into target branch, single serial build of merged checkout (Core under whole-machine Cargo window lock; App and tspec in their target-branch worktrees), push, then independent verifier verification of pushed HEAD. Test artifacts bind to the merged batch HEAD including post-merge fix commits while original candidate SHAs remain traceable via merge commits. Failed builds block push and restore affected candidates to pending merge; verifier rejections leave items unverified; fixed candidates re-enter the same batch flow. Three repos keep separate ledgers. Zero DEPENDS_ON, zero Rust/Cargo requirement. All criteria 100% met.
+*** [PASS] 2026-12-31T13:11:01.955Z Accepted by verifier-77d6b256
+:PROPERTIES:
+:ID: c8bbefe0-bbc3-42ac-9589-0d78b1413d44
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: a99558069b7121e541191027216668b989b8bdadfaf1d1a66d2f1b371e81e671
+:RECORDED_AT: 2026-12-31T13:11:01.955Z
+:RECORDER: verifier-77d6b256
+:END:
+Accepted by verifier-77d6b256 after independent verification.
 
 * TODO Item 202：主分支验收 agy → pi 交接
 :PROPERTIES:

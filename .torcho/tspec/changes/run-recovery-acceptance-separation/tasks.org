@@ -30,6 +30,18 @@
 :RECORDED_AT: 2026-12-29T09:50:00.000Z
 :END:
 Code-only audit (no Cargo run): ~core_store/mod.rs:459-564~ (forbidden, read-only) implements ~validate_runs()~ called by ~CoreStore::load~ (~core_store/mod.rs:2069~), failing closed with ~KIND_RECOVERY_REQUIRED~ on missing refs, identity aliasing, ~run.attempt > node.attempt~, duplicate live terminals, missing bound runs, and multiple bound runs per attempt. ~orchestration/run/recover.rs~ classifies snapshots into ~Intact~/~Orphaned~/~Unknown~/~Missing~/~Deferred~ and parks ~Unknown~ active runs in ~Waiting(NeedsAuthority)~. ~orchestration/run/verdict.rs~ keeps ~exit_proven~ / ~record_exit_fact~ separate from ~acceptance_passed~ / ~record_evidence~ / ~verification_blocker~. Open gaps left outside this code-only pass: (1) ~recover.rs:340-346~ sets ~Outcome::Missing~ while leaving ~NodeState::Active~, and ~runtime/tests_orchestration.rs:302-308~ currently asserts ~NodeState::Active~ for ~Outcome::Missing~; (2) ~batch_finish.rs:296-306~ and ~run/hooks.rs:183~ still emit ~NodeEvent::NormalTurnEnd~ unconditionally and ~fsms/prompt-settlement.mmd~ is not synthesized into ~core_sm/mod.rs~ (forbidden); (3) ~status.rs~ tracks ~turn_ended~ on terminal status updates, whereas ~executor_exited~ is not yet a separate typed orchestration event.
+*** [PARTIAL] 2026-12-31T13:11:40.366Z 77d6b256 (snook df092e0f): Missing recovery park fixed; PromptSettlement/turn_ended uncalled in prod and lib tests unrun
+:PROPERTIES:
+:ID: 866a5a11-1276-4c72-9a31-2a2ab2b68e2e
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 8aa8cfe32980c39fd16bcd397fd6f71996b01245af07c6c6906246f8bcdbe0c8
+:RECORDED_AT: 2026-12-31T13:11:40.366Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (incorporating snook df092e0f). Fixed: recover.rs:355-370 parks Missing Active runs in Waiting(NeedsAuthority) with ParkCause::NoTerminalToAdopt; core_sm/mod.rs:446 adds PromptSettlement; batch_finish.rs:313 and run/hooks.rs:173 skip NormalTurnEnd/enter_verifying for NodeKind::Prompt; batch_finish.rs:450 rejects empty acceptance outcomes with evidence_not_recorded; run/verdict.rs:28-94 adds disjoint RunFactEvent::{TurnEnded, ExecutorExited}. Kept TODO because PromptSettlement and RunFactEvent::turn_ended have zero production callers outside unit tests, batch_finish.rs:322 and run.rs:1194 still emit NormalTurnEnd for non-Prompt kinds, and no lib test run on 77d6b256 covers core_sm, run::recover, run::hooks, run::verdict, or batch_finish (lib_check ran 6 cli tests only).
 * TODO Add restart and exit integration tests
 :PROPERTIES:
 :ID: rra00002-0000-4000-8000-000000000002
@@ -60,3 +72,15 @@ Code-only audit (no Cargo run): ~core_store/mod.rs:459-564~ (forbidden, read-onl
 :RECORDED_AT: 2026-12-29T09:50:00.000Z
 :END:
 Code-only edit (no Cargo run): added ~recovery_wait_broken_attempt_and_exit_without_acceptance~ to ~crates/herdr-core/tests/orchestration_cli_convergence.rs~ covering durable ~paused_by_human~ wait surviving restart, corrupt attempt fail-closed (~has no bound run~ and ~has multiple bound runs~ with exact file bytes preserved), and zero-code terminal exit without acceptance returning ~evidence_not_recorded:~. Still open: stale criterion verdict scenario, pure-prompt settlement and waiting/interrupted turn scenarios (awaiting ~prompt-settlement.mmd~ synthesis into ~core_sm/mod.rs~), and running ~cargo test --locked -p herdr-core --test orchestration_cli_convergence recovery -- --test-threads=1~ plus ~tspec change validate run-recovery-acceptance-separation --strict --full~.
+*** [PARTIAL] 2026-12-31T13:11:47.271Z 77d6b256: orchestration_cli_convergence 21/0/0 and core_sm_engine 7/0/0 green; deps and prompt/stale scenarios open
+:PROPERTIES:
+:ID: 2fe11674-fcd6-42e6-be9e-1bd315afa934
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 40f493fcbee5cb6848b9816f2b23477cc1737bc327848aa1725bfb0d3be149c2
+:RECORDED_AT: 2026-12-31T13:11:47.271Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (orchestration_cli_convergence 21/0/0 including recovery_wait_broken_attempt_and_exit_without_acceptance) and 41240228 (core_sm_engine 7/0/0). Kept TODO because DEPENDS_ON rra00001, task-submit-verifier-runtime/501dbca2, and runtime-node-graph/4e19e209 remain TODO, and stale-criterion verdict, pure-prompt settlement, and waiting/interrupted turn integration scenarios remain open.

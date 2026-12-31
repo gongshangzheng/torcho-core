@@ -61,6 +61,18 @@ Code-only audit (no Cargo run) at HEAD ~c4265f38~: the stale remote ~hc exec --o
 :RECORDED_AT: 2026-12-30T07:17:51.000Z
 :END:
 Docs-only update based on HEAD ~05bda295~ (no Rust edits, no Cargo run). Added ~hc~ vs ~torcho~ abstraction layering criteria, downward-move candidates with trade-offs/risks (~is_original_program~, ~MAX_READ_BATCH_BYTES~, ~TerminalObservation::from_terminal~, ~verify_confined_file_path~, ~orchestration::git~ + ~subprocess_permit~, ~git_lock_fact_async~, and ~occupancy.rs~ OS scanners), reverse-dependency leaks (~api.rs:527-555~ ~server_status~, ~notes.rs:19-27~ ~notes::Job~), internal duplicate-collapse targets, and ~hc~ thin-wrapper vs direct-reuse classification to ~docs/design-principles.org~, verified line-by-line against ~05bda295~. Factual corrections relative to haddock's ~f0d2d8f9~ audit report: disk ~.git/*.lock~ scanning is ~orchestration/workspace/preflight.rs:842~ (~git_lock_fact_async~), while ~orchestration/occupancy.rs:115~ (~git_lock_holder_blockers~) only formats ~facts.git_lock_holders~; ~AUTHORITY_FILE~ is ~authorities.json~ (~orchestration/types.rs:15~). Kept ~dpr00001~ in ~DOING~ and ~dpr00002~ in ~TODO~ because cross-Change six-class declarations, zero-bypass items (~rra00001~, ~501dbca2~), the tested ~hc --skill~ split decision, Rust layering moves, and serial Cargo acceptance (~cargo test --locked -p herdr-core --test cli_docs -- --test-threads=1~) remain open.
+*** [PARTIAL] 2026-12-31T13:11:40.984Z 77d6b256: 0 warnings and zero dual workspace copy; six-class tags, 501dbca2/rra00001, hc --skill split, layering moves open
+:PROPERTIES:
+:ID: 89e55334-1aa6-46a7-9de1-fc42d4447eaf
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: 430f0adcc0341715658b830c798e198699398a04b5e0a28f788fa0b4599c115a
+:RECORDED_AT: 2026-12-31T13:11:40.984Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (0 warnings, triton 742e7544 retired dual workspace copy, d7957a01 dropped bullet from design-principles.org). Kept DOING because cross-Change six-class declarations, zero-bypass items (rra00001, 501dbca2), tested hc --skill split decision, and Rust layering moves remain open.
 * TODO Verify guidance and authority surfaces
 :PROPERTIES:
 :ID: dpr00002-0000-4000-8000-000000000002
@@ -84,3 +96,15 @@ Docs-only update based on HEAD ~05bda295~ (no Rust edits, no Cargo run). Added ~
 :RECORDED_AT: 2026-12-31T12:07:57.000Z
 :END:
 Code-only preparation audit on origin/master d295e82e (no Cargo, no install, no push). Added ~runtime_boundary_help_and_design_principles_are_offline~ in ~crates/herdr-core/tests/cli_docs.rs~: it reads the embedded ~hc design-principles~ output and asserts the six canonical classes plus ~Recovery~; asserts root help exposes every entity scope; asserts ~torcho authority~, ~recover~, and ~role self~ help expose the authority, plan/apply, and effective-permission surfaces; and rejects bare ~hc~ in those torcho help texts. Existing coverage mapped to the remaining scenarios: missing evidence rejection ~core_sm_engine~; recovery and restricted-principal barrier ~orchestration_identity~; direct API gate ~orchestration_authority~ and ~orchestration_direct_delegate~; retired handles ~orchestration_semantic_handles~; stable errors/compact output ~cli_output_slimming~; static text budget ~text_sizes~; guidance budgets ~--lib guidance::tests~; skill split ~skill~. Pending serial Cargo wave: ~cargo test --locked -p herdr-core --test cli_docs --test skill --test cli_output_slimming --test orchestration_authority --test orchestration_identity --test orchestration_semantic_handles --test core_sm_engine --test orchestration_direct_delegate --test text_sizes -- --test-threads=1~ and ~cargo test --locked -p herdr-core --lib guidance::tests -- --test-threads=1~. Target installed-version replay remains for VERIFY; the tested ~hc --skill~ split stays an accepted exception because ~skill.rs~ and ~brand_surface.rs~ pin it.
+*** [PARTIAL] 2026-12-31T13:11:41.109Z 77d6b256 (mako dfe7c9d8): cli_docs 4/0/0 and 7 related suites green; text_sizes FAILED 1, guidance::tests unrun, dpr00001 open
+:PROPERTIES:
+:ID: a088be4b-c718-4423-a610-f1f2a4127d30
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: fa6324187fa97c18cd322e5dfc8e3a0b470895d9d8089819a817c7293c5bbee4
+:RECORDED_AT: 2026-12-31T13:11:41.109Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (incorporating mako dfe7c9d8 and cli_docs.rs:683 fix). Passed: cli_docs 4/0/0, skill 25/0/0 (77d6b256); cli_output_slimming 6/0/0, orchestration_authority 4/0/0, orchestration_identity 16/0/0, orchestration_semantic_handles 2/0/0, core_sm_engine 7/0/0, orchestration_direct_delegate 7/0/0 (41240228). Kept TODO: DEPENDS_ON dpr00001 still DOING; text_sizes FAILED 1 on 41240228 (runtime_node_graph.rs 121407 bytes; 32 pre-existing files > 49152 bytes); --lib guidance::tests not run on 77d6b256; installed replay pending.

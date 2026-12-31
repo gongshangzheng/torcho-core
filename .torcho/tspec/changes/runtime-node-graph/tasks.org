@@ -244,6 +244,18 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :RECORDED_AT: 2026-12-30T18:33:13Z
 :END:
 Audited the 8c189a81 and 95764580 code paths without Rust edits or Cargo: Cmd admission creates a command Node and terminal while Agent and Run identities stay absent, a Ready command activates before a fast terminal transition, and timeout preserves an observed exit code. Updated command-node specs, design, and Cmd task wording to bind cancellation to the command terminal and leave historical implementation evidence unchanged. Strict no-cache change validation and git diff --check pass on this documentation-only diff.
+*** [PARTIAL] 2026-12-31T13:11:47.394Z 77d6b256/41240228: runtime_node_graph 21/0/0, cli_docs 4/0/0, skill 25/0/0, brand_surface 6/0/0, unified_state 4/0/0 green; cancel-before-start/shell-reuse open
+:PROPERTIES:
+:ID: 73ddf033-438c-4d0a-a63e-2bd32ceed8a6
+:SLUG: record-9
+:RESULT: partial
+:CRITERIA_SHA256: c8bb30e5ac91588a6a0f0d700db1b10f466e685ecef5a3c0ab3732472e33ba32
+:RECORDED_AT: 2026-12-31T13:11:47.394Z
+:STAGE: independent
+:RECORDER: verifier-77d6b256
+:VERIFICATION_MODE: manual
+:END:
+Verified on origin/master 77d6b256 (0 warnings) and 41240228 int_all18 log: runtime_node_graph 21/0/0 passed (plus cli_docs 4/0/0, skill 25/0/0, brand_surface 6/0/0, orchestration_unified_state 4/0/0 on 77d6b256). Kept TODO because Cancel before process start leaves no child and shell-reuse remain untested and m0 was not rerun on 77d6b256.
 * TODO Expose runtime graph and command view in RPC, CLI, manuals and schema
 :PROPERTIES:
 :ID: 2583492e-58c3-4f23-a3ae-756cf791ce54
