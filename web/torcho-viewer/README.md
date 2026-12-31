@@ -4,11 +4,11 @@ Loopback host for the torcho viewer. It consumes five sources it does not own:
 
 - the **snapshot**, produced only by `torcho-spec`'s `./org-task-graph` export (`loadProjectedOrgTaskGraph` in readonly mode, replacing the retired `tspec task graph --change <id> --json` CLI);
 - the **spec and FSM views**, produced by `torcho-spec`'s Org spec parser and state-machine parser;
-- the **viewer**, the prebuilt `dist/` of the optional `spec-viz` subpackage in the `torcho-spec` repository;
+- the **viewer surfaces** shipped in `viewer/`, which render the snapshot, specs, FSMs, runtime overlay and role profiles without a build step;
 - the **runtime overlay**, written by `torcho-core`; and
 - the **user role profiles** under the fixed `torcho-core/roles/` config directory.
 
-The host derives no graph model and renders nothing. Graph, spec, FSM and runtime views are read-only; the only write surface is an explicit role-profile save.
+The host derives no graph model. The shipped viewer renders the host's documents as-is; graph, spec, FSM and runtime views are read-only, and the only write surface is an explicit role-profile save.
 
 ## Endpoints
 
@@ -79,13 +79,16 @@ The overlay is a separate document written by the runtime side (torcho run state
   "groups": [{ "group_uuid": "group-1", "mode": "best_of_n", "state": "active", "owner_agent_uuid": "agent-1", "member_agent_uuids": ["agent-1"], "acceptance_gate": "pnpm test" }],
   "decisionTrees": [{ "tree_id": "tree-1", "current_question": "Ship it?" }],
   "terminals": [{ "terminal_id": "terminal-1", "machine_name": "localhost", "alive": true, "pid": 4321, "exit_code": null, "signal": null, "reason": "running", "osc7501": "active" }],
-  "machines": [{ "machine_name": "localhost", "summary": "local machine" }]
+  "machines": [{ "machine_name": "localhost", "summary": "local machine" }],
+  "handoffs": [{ "handoff_id": "handoff-1", "from_agent_uuid": "agent-1", "to_agent_uuid": "agent-parent", "node_id": "<task id>", "phase": "completed" }]
 }
 ```
 
 Each Node key is the task id the snapshot uses. Runtime identity fields stay in the entity records (`node_uuid`, `agent_uuid`, `worktree_uuid`, `group_uuid`, `tree_id`, terminal id, machine name). Agent parent edges use `parent_agent_uuid`; Group member lists remain separate.
 
 The deterministic command result may sit under `command` or use the same flat fields on the Node record. `outcome` accepts `success`, `failure`, `timeout` and `cancelled`. `exit_code` is an integer or null/absent. A timeout or cancellation carrying a numeric exit code is refused. `completed` is a Node lifecycle state and does not itself make a command successful or accepted.
+
+Handoff entries are association metadata, not a graph. The viewer reads the flat fields above or the core transaction shape (`record.request.handoff_id`, `record.request.source_agent_uuid`, `record.request.target_agent_uuid`, `record.request.node_uuid`, `record.phase`) and lists them on the matching Agent and Node cards.
 
 ## Spec and FSM views
 
@@ -106,15 +109,19 @@ The save writes a temporary file in the same role directory and renames it over 
 
 ## Viewer
 
-The host serves a directory with the compiled viewer. It does not build the viewer and holds no frontend source. Build the viewer once from a **pinned `torcho-spec` tag** and copy its `dist/` out:
+`viewer/` holds the shipped multi-view WebView: no bundler, no runtime dependency, and the same ES modules the tests exercise. Point the host at that directory:
 
 ```sh
-git archive --format=tar --prefix=spec-viz/ <torcho-spec-tag> packages/spec-viz | tar -x
-pnpm --dir spec-viz/packages/spec-viz install
-pnpm --dir spec-viz/packages/spec-viz build
+pnpm --dir web/torcho-viewer start -- --cwd <repo> --change <id> --dist web/torcho-viewer/viewer
 ```
 
-Then point the host at `spec-viz/packages/spec-viz/dist`. Do not track `torcho-spec` `main`, and do not vendor the source into this repository (no subtree, no second copy). The existing task view loads its data through `spec-viz`'s `createFetchDataSource({ snapshotUrl, overlayUrl })`; the additional spec, FSM and Roles surfaces read the routes above directly.
+The sidebar keeps a Global section (baseline Specs, baseline FSMs, Roles) separate from a Change section (current change picker, delta Specs, delta FSMs, Task graph, runtime Nodes, Agents, Worktrees, Groups, DecisionTree references, Terminal/Machine). Change selection and the global section never share delta facts. Every graph surface is read-only.
+
+The runtime surfaces show Node lifecycle state separately from the deterministic command `outcome` and nullable `exit_code`; Agent cards use parent edges and show handoff records as metadata; Worktree cards show branch, agent binding, retention intents and preflight gates; Group cards show member edges independently; DecisionTree cards are references only; Terminal cards show identity, status, exit facts and machine ownership.
+
+The Roles editor lists exactly the eight legal roles, edits the permission tier, skill entries and supplemental body, and saves only through `PUT /api/viewer/v1/roles/<role>`. A refused save remains visible as an error in the editor and leaves the original file unchanged.
+
+A prebuilt `spec-viz` dist may still be served with `--dist`; the shipped viewer is the complete multi-view surface. Do not vendor `torcho-spec` source into this repository.
 
 ## Run
 
@@ -122,15 +129,15 @@ Then point the host at `spec-viz/packages/spec-viz/dist`. Do not track `torcho-s
 pnpm --dir web/torcho-viewer start -- --cwd <repo> --change <id> [--dist <dir>] [--overlay <file>] [--port <n>]
 ```
 
-An installed package exposes the same entry as `torcho-viewer`. Without `--dist` only the API is served; without `--overlay` the overlay endpoint returns 404 and the snapshot renders standalone. Roles resolve from `XDG_CONFIG_HOME` or `HOME/.config`, and planning files resolve from `TSPEC_DIR` or `.torcho/tspec`.
+An installed package exposes the same entry as `torcho-viewer`. Without `--dist` only the API is served. Without `--overlay` the overlay endpoint returns 404 and runtime facts stay unobserved rather than being defaulted. Roles resolve from `XDG_CONFIG_HOME` or `HOME/.config`, and planning files resolve from `TSPEC_DIR` or `.torcho/tspec`.
 
 ## No compatibility
 
-No former host name, route prefix or entry point is served. There is no subtree, re-export, alias or forwarding path. Consumers use the pinned tag or the prebuilt `dist/` and the snapshot JSON contract.
+No former host name, route prefix or entry point is served. There is no subtree, re-export, alias or forwarding path. Consumers use the shipped `viewer/` modules or a prebuilt `dist/` and the snapshot JSON contract.
 
 ## Development
 
-No runtime dependencies; Node.js >= 22.20 and one devDependency (`@types/node`). Tests run the real `tspec` binary against `test/fixture`:
+No runtime dependencies; Node.js >= 22.20 and one devDependency (`@types/node`). Tests run the real `tspec` binary against `test/fixture` and the real viewer modules against a started host:
 
 ```sh
 pnpm install

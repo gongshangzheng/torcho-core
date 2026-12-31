@@ -2,7 +2,7 @@
   "name": "torcho-viewer",
   "private": true,
   "version": "0.1.0",
-  "description": "Read-only torcho viewer host: serves the tspec graph snapshot, an optional runtime overlay, and the prebuilt spec-viz dist over loopback HTTP/SSE",
+  "description": "Read-only torcho viewer: loopback host and multi-view WebView for the tspec snapshot, specs, FSMs, runtime overlay and user role profiles",
   "license": "Apache-2.0",
   "type": "module",
   "bin": { "torcho-viewer": "./src/server.ts" },
