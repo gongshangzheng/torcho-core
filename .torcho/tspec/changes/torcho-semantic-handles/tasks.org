@@ -136,6 +136,18 @@ Code-only audit (no Cargo run): ~crates/herdr-core/src/orchestration/collab/mod.
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256 (incorporating b7713742 and 2e08e413). CompactAgentSummary.handle is now Option<String> gated on bound CHILD_LABEL_SPACE TerminalLabel matching terminal_id and owner; orchestration_semantic_handles passed 2/0/0 on 41240228. Kept TODO because agent_list.rs and batch_read.rs still fall back to agent.handle when the terminal label is absent, collab unit tests were not in 77d6b256 lib_check, and no isolated Core test compares Child summary, dispatch receipt, and HC label resolution.
+**** [PARTIAL] 2026-12-31T15:04:46.356Z 0c18376b: semantic_handles 2, agent_list 11, batch_read 12 green; agent.handle fallback still at agent_list.rs:323 and batch_read.rs:1621
+:PROPERTIES:
+:ID: 507e54d0-a61c-4172-96fc-c57874bff187
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 032bff3343c5426e9fa8a89774df89d7ed3aa5d4a30201703145276de29ef121
+:RECORDED_AT: 2026-12-31T15:04:46.356Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b (zero diff in agent_list.rs, batch_read.rs, collab/mod.rs since d40eae18). Directly inspected queenfish verify_b4b43d07.log: orchestration_semantic_handles 2/0/0, api::orchestration::agent_list 11/0/0, api::orchestration::batch_read 12/0/0. Kept TODO because agent_list.rs:323 and batch_read.rs:1621 still fall back to agent.handle when no terminal label is bound.
 ** TODO 接通 HC 标签分配与解析并移除重复 Agent 句柄路径
 :PROPERTIES:
 :ID: 52939722-58a7-4807-be31-9393ec9a9cd9
@@ -158,6 +170,18 @@ Verified on origin/master 77d6b256 (incorporating b7713742 and 2e08e413). Compac
 :RECORDED_AT: 2026-12-29T09:43:51.000Z
 :END:
 Code-only audit (no Cargo run): ~crates/herdr-core/src/api/orchestration/handles.rs~ implements ~resolve_agent~ and ~resolve_node~ with unit test ~resolves_ids_handles_and_ambiguous_imports~. ~delegate/run_delegate.rs:663-684~ (forbidden file, read-only) allocates handles via ~role_token~, ~allocate_agent_handle~, and ~allocate_node_handle~. Pending serial Cargo verification: ~cargo test -p herdr-core --lib api::orchestration::handles~.
+**** [PARTIAL] 2026-12-31T15:04:46.490Z 0c18376b: 7ca8082e tightened label mismatch repair; handles 2, terminals 13 green; allocate_agent_handle still called in delegate/stage
+:PROPERTIES:
+:ID: 1026d324-cef4-4228-8b39-f632fead067b
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: c74d517895854365888dfe87cbfa16d7e41f0bf3da15f54d3628042804fe8e95
+:RECORDED_AT: 2026-12-31T15:04:46.490Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Commit 7ca8082e tightened terminal label mismatch repair and error handling in api/orchestration/handles.rs and terminals.rs. Directly inspected queenfish verify_b4b43d07.log: api::orchestration::handles 2/0/0, terminals::tests 13/0/0, orchestration_semantic_handles 2/0/0. Kept TODO because delegate/run_delegate.rs:699 and batch_dispatch/stage.rs:565,664 still call allocate_agent_handle for terminal-backed agents.
 * TODO Wave 3: 共享 API 接线与 OpenRPC 再生（单叶子）
 :PROPERTIES:
 :ID: 1136432c-b6c8-4176-8659-9870106aed99

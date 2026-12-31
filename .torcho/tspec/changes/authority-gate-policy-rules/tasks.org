@@ -41,6 +41,18 @@ Verified on ancestor commit e41b2c8d (Phase 1+2 merged via 8dca3241 / 7383ebcf, 
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 7b5e4b87 (merged at 36fb6b35) added api/orchestration/mod.rs::bridge_authority_wait and wired batch_dispatch.rs to transition the Node to Waiting(needs_authority) with needs_you_id, persist a 5-field WakePayload (WakeEventKind::Authority), save authority.json, append NeedsAuthoritySuspended, and invoke terminal_io::notify_verified_parent for PolicyEffect::EscalateParent. Kept TODO because: (1) change remains in state planning; (2) cmd_dispatch_policy_gate_requires_human_for_gh_pr_create_and_blocks_project_weakening still calls the helper directly rather than an isolated Core runtime with inert command fixtures, launch markers, bound parent received message, and changed/reordered policy reruns; (3) crates/herdr-core/src/skill/supervision.md does not document authority policy rules; (4) no Cargo test rerun is recorded on 7b5e4b87/6f17ada6. Not accepted.
+*** [PARTIAL] 2026-12-31T15:04:46.076Z 0c18376b: 12744c53 closed command/combined E2E and docs; orchestration_authority 5/0/0 green; planning state and escalate_parent E2E open
+:PROPERTIES:
+:ID: 97e6cb13-309a-49ea-a09a-7eba3bdbac26
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 6ef2e6e7d73eae277939225462a61d3a030d1d845e6edbaacd62135cc0719e41
+:RECORDED_AT: 2026-12-31T15:04:46.076Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Commit 12744c53 added policy_rules_command_and_combined_config_end_to_end in tests/orchestration_authority.rs, updated docs/authority-policy.md for bridge_authority_wait and notify_verified_parent, and added policy.yaml rules to crates/herdr-core/src/skill/supervision.md (retained after 0c18376b trim). Directly inspected queenfish logs: verify_b4b43d07_fix2.log (orchestration_authority 5/0/0), verify_b4b43d07.log (orchestration::authority::tests 16/0/0, config::tests 7/0/0, run::authority_gate 12/0/0, api::orchestration::batch_dispatch 19/0/0), verify_b4b43d07_fix.log (skill 25/0/0), verify_b4b43d07_fix3.log (cli_docs 4/0/0). Kept TODO because: (1) change state remains planning (not active); (2) orchestration_authority.rs exercises ask_human and colliding global/project rules, but does not assert escalate_parent delivery on a bound live parent terminal.
 
 * TODO Phase 2: Gate confined writes by action and path
 :PROPERTIES:
@@ -80,3 +92,15 @@ Verified on ancestor commit e41b2c8d (Phase 2 merged via 8dca3241 / 7383ebcf, no
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 7b5e4b87 (merged at 36fb6b35) wired api/orchestration/worktree_file.rs through bridge_authority_wait and extended its test to assert NodeState::Waiting, WaitReason::NeedsAuthority, WaitOwner::Agent("parent"), needs_you_id.is_some(), and the 5-field Authority WakePayload. Kept TODO because: (1) no combined command+file policy rerun in an isolated Core runtime exists; (2) DEPENDS_ON gate-command-prefix (56405398) remains TODO; (3) no Cargo test rerun is recorded on 7b5e4b87/6f17ada6; (4) change remains in state planning. Not accepted.
+*** [PARTIAL] 2026-12-31T15:04:46.229Z 0c18376b: 12744c53 added combined cmd+file policy test; orchestration_authority 5/0/0 green; planning state and dep 56405398 open
+:PROPERTIES:
+:ID: df1335de-6ab2-4ea5-b718-539ebbce9599
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 527e0d9761998a840017be73c50851b10c0ff40e7609d27e203fd9f553c35dcb
+:RECORDED_AT: 2026-12-31T15:04:46.229Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Commit 12744c53 added cmd-gate-combined to worktree_file.rs test policy and orchestration_authority.rs ran Phase 1 command scenarios against combined command+file config. Directly inspected queenfish logs: verify_b4b43d07_fix2.log (orchestration_authority 5/0/0), verify_b4b43d07.log (orchestration::authority::tests 16/0/0, config::tests 7/0/0, run::authority_gate 12/0/0). Kept TODO because change state remains planning and DEPENDS_ON 56405398 remains TODO.

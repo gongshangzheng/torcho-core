@@ -207,7 +207,7 @@ Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check
 :END:
 Accepted by final-verifier-1462102e after independent verification.
 
-* TODO Wire delegate --fork, compact_control, and handoff modes into CoreStore and RPC
+* DONE Wire delegate --fork, compact_control, and handoff modes into CoreStore and RPC
 :PROPERTIES:
 :ID: 74f80aa0-4091-4b53-957c-31fa02c8b679
 :HANDLE: wire-delegate-fork-compact-control-and-handoff-modes-into-core-store-and-rpc
@@ -271,6 +271,28 @@ Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Comm
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit b21d5902 moved resolve_fork after require_resolved_caller in delegate/run_delegate.rs:161, required wait.ended && wait.reason=="status" && wait.status=="idle" with timeout=None in api/orchestration/handoff.rs, avoided overwriting SourceExited/Released on late native compact, allowed FallbackSummary/Unavailable in SourceExited/Released, and checked mode_a_compatible against target_spec.or(h.target_spec) in core_store/handoff.rs. Coordinator-reported Cargo pass (289/289) includes delegate::tests 9, handoff::tests 6, core_store 84, orchestration_handoff 7, and m0 13. Kept TODO because crates/herdr-core/tests/orchestration_delegate.rs (which exercises delegate --fork launch and fork_unsupported refusal) is not in the coordinator-reported 289/289 target list after 857d586b and b21d5902 modified delegate/. Not accepted.
+*** [PASS] 2026-12-31T15:04:10.767Z 0c18376b: compacting handoff recovery (a50b694c) and all handoff/delegate/schema suites green (0 warnings)
+:PROPERTIES:
+:ID: ebbb2f35-0c74-4e55-b2f6-434bd85b0c5d
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 021ecf6c42d92a4159b055216d5bae5465377f13a29f673a37b27e634de6d1a1
+:RECORDED_AT: 2026-12-31T15:04:10.767Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b (PROVENANCE.json sourceCommit=0c18376b5e997fb59994cc3c0e7972c52e592f8d, sourceDirty=false, torcho/hc 0.1.23 SHA-256 matched; docs/tspec-only pass, no Cargo rerun). All prior gaps closed: Mode A exact match and ForkLaunch via prepare_fork_launch, Requested->Compacting audit order, compact_control idle completion and fallback, a50b694c compacting handoff restart recovery in runtime/reconcile.rs, and zero compact RPC methods in OpenRPC schema. Directly inspected queenfish logs: verify_b4b43d07.log (orchestration_delegate 9/0/0, orchestration_handoff 7/0/0, core_store::tests::handoff_* 5/0/0, orchestration::handoff::tests 6/0/0, api::orchestration::delegate 13/0/0); verify_b4b43d07_fix.log (m0 13/0/0, runtime::tests_orchestration::tests_orchestration_handoff 9/0/0 incl. recover_compacting_handoff_runs_fallback_and_advances_without_second_writer, orchestration_handoff 7/0/0); verify_b4b43d07_fix3.log (orchestration_delegation_and_reuse 5/0/0, OVERALL_FAIL=0, 0 warnings). DEPENDS_ON b82da272, 607809b6, 9953dd60 are all DONE. All criteria 100% met.
+*** [PASS] 2026-12-31T15:04:25.544Z Accepted by verifier-0c18376b
+:PROPERTIES:
+:ID: fa6fd9c5-f40f-458a-9a26-269e8b82966b
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: 021ecf6c42d92a4159b055216d5bae5465377f13a29f673a37b27e634de6d1a1
+:RECORDED_AT: 2026-12-31T15:04:25.544Z
+:RECORDER: verifier-0c18376b
+:END:
+Accepted by verifier-0c18376b after independent verification.
 
 * DONE Add the experimental idle-agent reuse switch
 :PROPERTIES:
@@ -371,6 +393,18 @@ Docs-only follow-up on bf582e0c (no Rust edits, no Cargo). Updated crates/herdr-
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Coordinator-reported Cargo pass (289/289) includes cli_docs 3, skill 25, and m0 13; crates/herdr-core/src/skill/supervision.md documents daily send "/compact", can_delegate and can_grant_delegation, docs/authority-policy.md, and reuse_idle_agent_by_write_scope. Kept TODO because: (1) DEPENDS_ON 74f80aa0 remains TODO; (2) task ACCEPTANCE still names docs/commands.md (hc-only per cli_docs.rs), retired torcho delegate, and retired torcho graph. Not accepted.
+*** [PARTIAL] 2026-12-31T15:04:45.609Z 0c18376b: unblocked by 74f80aa0 DONE; m0 13, cli_docs 4, skill 25 green; supervision.md send "/compact" and stale ACCEPTANCE remain
+:PROPERTIES:
+:ID: 9711e7ae-4a37-4649-ab74-dab90f7dfef5
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 30f8cba8d8aae9f8df96a980fe577b3b4ccc1140c8e6073cba66db4fbed68db7
+:RECORDED_AT: 2026-12-31T15:04:45.609Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. DEPENDS_ON 74f80aa0 is now accepted DONE, unlocking this leaf. supervision.md is 182 lines / 11287 bytes (<12000-byte cap). Directly inspected queenfish logs: verify_b4b43d07_fix.log (m0 13/0/0, skill 25/0/0), verify_b4b43d07_fix3.log (cli_docs 4/0/0, OVERALL_FAIL=0). Kept TODO because crates/herdr-core/src/skill/supervision.md has zero matches for send "/compact" (daily compaction note absent after trims) and task ACCEPTANCE still names docs/commands.md (hc-only per cli_docs.rs), retired torcho delegate, and retired torcho graph.
 
 * TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:
@@ -385,3 +419,16 @@ Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, 
 在隔离会话（~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG 路径）中编写并运行端到端集成测试，核验 item 187 全部新增契约。
 ** Criteria
 全部新增与既有相关集成测试在串行 Cargo 窗口通过，且 ~tspec change validate torcho-delegation-and-reuse --strict --report full~ 无错误。
+** Evidences
+*** [PARTIAL] 2026-12-31T15:04:45.764Z 0c18376b: a50b694c added orchestration_delegation_and_reuse (5/0/0); DEPENDS_ON ca9c4949 remains TODO
+:PROPERTIES:
+:ID: 199aae2a-ada5-488b-a8fa-e969dcfc97df
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: f99beb5244c576620c2662a0a0d08d4148362fd136cac2aaf46117b5143afe45
+:RECORDED_AT: 2026-12-31T15:04:45.764Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Commit a50b694c added crates/herdr-core/tests/orchestration_delegation_and_reuse.rs covering openrpc_exposes_no_compact_method_and_matches_committed_schema, delegation_matrix_denies_planner_to_planner_without_suspension_and_allows_architect_to_planner, mode_b_native_compact_uses_scripted_pty_and_omits_session_from_target_env, mode_b_offline_fallback_bounds_summary_strips_reasoning_and_fails_when_empty, and mode_b_compacting_restart_with_live_source_recovers_without_second_writer. Directly inspected queenfish logs: verify_b4b43d07_fix3.log (orchestration_delegation_and_reuse 5/0/0), verify_b4b43d07.log (orchestration_delegate 9/0/0, orchestration_handoff 7/0/0). Kept TODO solely because DEPENDS_ON ca9c4949 remains TODO.

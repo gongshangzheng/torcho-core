@@ -273,6 +273,18 @@ Owner settled decision 3A on 2026-12-31 for task 22068c9c at torcho-core origin/
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256. Closed since e48fd642: triton 742e7544 removed sync_from_legacy_table (0 matches repo-wide; d7957a01 removed the design-principles bullet); charybdis fe49ec38 owner decision 3A settled restore_lease_credential as internal atomic retarget rollback helper; queenfish 77d6b256 cargo check --all-targets passed with 0 warnings. Kept TODO because two concrete code gaps remain: needs-you-<seq> numbering persists at core_store/mod.rs:2565 (plus handles.rs and run/transition.rs) instead of (owner_agent_uuid, seq)/dec-<N>, and CoreStateFile.runs still persists at core_store/mod.rs:288.
+*** [PARTIAL] 2026-12-31T15:04:46.768Z 0c18376b: 7f105600 converged role/authority CLI (cli::orch 33, cli_manifest 3, brand_surface 6, m0 13 green, 0 warnings); needs-you-<seq> and runs persist
+:PROPERTIES:
+:ID: c3d83d0f-f29c-442a-bfe5-e412359d3477
+:SLUG: record-8
+:RESULT: partial
+:CRITERIA_SHA256: 74366dcdd3dde604537d0e5999bc0a28830aebe8f133fc198919996839d12cab
+:RECORDED_AT: 2026-12-31T15:04:46.768Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Commit 7f105600 converged role/authority subcommands and removed cli/role.rs. Directly inspected queenfish logs: verify_b4b43d07.log (cli::orch::tests 31/2 + fixed 2/0 in verify_b4b43d07_fix.log, cli_manifest 3/0/0, brand_surface 6/0/0, api::orchestration::coordinator_authority_tests 7/0/0, core_store::tests_decision_tree 25/0/0, core_store::tests_human_attention 28/0/0); verify_b4b43d07_fix.log (m0 13/0/0, 0 warnings). Kept TODO because two code gaps remain: needs-you-<seq> persists at core_store/mod.rs:2620 (plus handles.rs and run/transition.rs), and CoreStateFile.runs persists at core_store/mod.rs:288.
 
 * TODO Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
 :PROPERTIES:

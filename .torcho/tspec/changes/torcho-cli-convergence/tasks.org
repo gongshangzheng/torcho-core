@@ -239,11 +239,12 @@ Independent verification on origin/master d40eae18 (zero Rust/schema diff from 7
 :END:
 Accepted by verifier-d40eae18 after independent verification.
 
-* TODO Verify converged dispatch and get end to end in isolated PTY sessions
+* DONE Verify converged dispatch and get end to end in isolated PTY sessions
 :PROPERTIES:
 :ID: 53b93803-5e6d-49f6-8a88-26d2846f4b2b
 :HANDLE: verify-converged-dispatch-and-get-end-to-end-in-isolated-pty-sessions
 :DEPENDS_ON: 61209092-e287-4892-b918-0c3a64dda4b5
+:DRIVER: orca
 :END:
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下使用真实 Core 与 PTY 验证完整链路，清理 scratch 且不触碰生产 Core。覆盖单任务与多任务 ~dispatch~、~--items~ 与 ~--items-file -~、同键重放与冲突、处理中退出码 ~14~、提交前拒绝 ~12~、提交后部分失败 ~13~、~to~ 排队不并发、~fork~ 上下文与权限收窄、~cmd~ 退出码 ~0~ 进入 ~Verifying~、非零退出/超时/取消的失败或取消状态与结束详情通过 ~torcho get~ 和 ~torcho get --batch~ 可查询、~get --batch~ 读取，以及 ~delegate~/~batch~ 命令不存在。
 ** Criteria
@@ -257,3 +258,25 @@ Accepted by verifier-d40eae18 after independent verification.
 :RECORDED_AT: 2026-12-31T13:20:00.000Z
 :END:
 Code-only pass on top of origin/master 7e2983da (no Cargo run; task remains TODO). Audited ~crates/herdr-core/tests/orchestration_cli_convergence_dispatch.rs~, ~orchestration_cli_convergence.rs~, and ~batch_dispatch.rs~ against all 53b93803 scenarios. Closed remaining E2E test gaps in ~orchestration_cli_convergence_dispatch.rs~: (1) single-task CLI flag dispatch (~--direct --task-id seed-task --whole-repo --default-worktree --accept -- sh -c 'exit 0'~) verified end-to-end instead of JSON-only; (2) ~to~ queue serialization now gates ~to-1~ on a file and asserts ~to-1~ active, ~to-2~ queued in ~node_queue~ and not started, then exact ordered log ~to-1-start/to-1-end/to-2-start/to-2-end~; (3) ~fork~ now seeds ~authorities.json~ and verifies child grant narrowing (~code:write~ narrowed to child worktree path, ~can_grant_delegation~ denied) plus refusal (~attenuation_violation~, exit 12, worktree rollback) when parent scope excludes the child worktree; (4) ~cmd~ exit 0 now verifies non-empty ~deterministic_receipt~ and observes ~verifying~ state via a gated acceptance command before completion, while nonzero/timeout/cancel verify ~duration_ms~, null ~deterministic_receipt~, and ~get --batch~ parity. Reconciled stale ~--items~/~--items-file~ wording in ~design.org~, ~specs/orchestration/cli-convergence/spec.org~, and ~specs/orchestration/host-bridge/spec.org~ to ~--input~/~--input-file~ (matching 0b3b8bd8; retired spellings rejected with exit 2). Exit 14 (~in_progress_batch_hit_exits_14_without_new_side_effects~) and partial exit 13 remain covered in ~batch_dispatch.rs~ and ~orchestration_cli_convergence.rs~. Pending: serial Cargo verification of ~orchestration_cli_convergence_dispatch~, ~orchestration_cli_convergence~, ~batch_dispatch~, ~cli_docs~, ~skill~, and ~m0~.
+*** [PASS] 2026-12-31T15:04:45.072Z 0c18376b: isolated PTY E2E suite complete (a209ce88, 7dd92211); convergence 21, dispatch 6, batch_dispatch 7, m0 13, cli_docs 4, skill 25 green
+:PROPERTIES:
+:ID: ee50fde5-ec15-4465-97b7-e26ac7842cc1
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 577218687516e917b02b56338b0de9aa76fc3d8cca6a68af785dc819d9498319
+:RECORDED_AT: 2026-12-31T15:04:45.072Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b (PROVENANCE.json sourceCommit=0c18376b5e997fb59994cc3c0e7972c52e592f8d, sourceDirty=false, torcho/hc 0.1.23 SHA-256 matched; docs/tspec-only pass, no Cargo rerun). Verified a209ce88 and 7dd92211 closed all E2E gaps in orchestration_cli_convergence_dispatch.rs (single-task CLI flag dispatch, to queue serialization with gated file and node_queue ordering, fork authorities.json narrowing and attenuation_violation exit 12 rollback, cmd exit 0 deterministic_receipt and verifying state plus nonzero/timeout/cancel durable fields on get and get --batch, --input/--input-file - replacing retired --items/--items-file, replay/conflict exit 12, mixed/empty exit 12, delegate/batch absent and refused, get --batch mutual exclusion), with exit 14 and partial exit 13 covered in batch_dispatch.rs. Worktree has no target/ directory; schema/hc.openrpc.json refreshed in 0c18376b. Directly inspected queenfish logs: verify_b4b43d07.log (orchestration_cli_convergence 21/0/0, orchestration_cli_convergence_dispatch 6/0/0, batch_dispatch 7/0/0); verify_b4b43d07_fix.log (m0 13/0/0, skill 25/0/0); verify_b4b43d07_fix3.log (cli_docs 4/0/0, OVERALL_FAIL=0, 0 warnings). Added missing :DRIVER: orca matching sibling leaves. DEPENDS_ON 61209092 is DONE. All criteria 100% met.
+*** [PASS] 2026-12-31T15:04:45.202Z Accepted by verifier-0c18376b
+:PROPERTIES:
+:ID: 1196878b-fa51-42de-a647-f780cef06f4c
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 577218687516e917b02b56338b0de9aa76fc3d8cca6a68af785dc819d9498319
+:RECORDED_AT: 2026-12-31T15:04:45.202Z
+:RECORDER: verifier-0c18376b
+:END:
+Accepted by verifier-0c18376b after independent verification.

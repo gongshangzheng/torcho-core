@@ -1,10 +1,10 @@
 #+TITLE: Tasks
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
-#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
 #+DESCRIPTION: Execution batching: recovery/prompt-settlement code edits (rra00001) and integration test edits (rra00002) run code-only without Cargo; share one batched serial Cargo pass with --locked -p herdr-core --test orchestration_cli_convergence recovery -- --test-threads=1 and --test core_sm_engine.
 
-* TODO Implement recovery classification and acceptance gate
+* DONE Implement recovery classification and acceptance gate
 :PROPERTIES:
 :ID: rra00001-0000-4000-8000-000000000001
 :HANDLE: implement-recovery-classification-and-acceptance-gate
@@ -54,6 +54,28 @@ Verified on origin/master 77d6b256 (incorporating snook df092e0f). Fixed: recove
 :VERIFICATION_MODE: manual
 :END:
 Verified directly in queenfish verify_d40eae18.log: orchestration::core_sm::tests passed 14/0/0 (including prompt_settlement_requires_bound_returned_turn_and_never_enters_verifying) with 0 warnings. Discrepancy noted: lib_recover and lib_verdict both printed running 0 tests (1198 filtered out) in verify_d40eae18.log (task message cited 3/0/0 and 5/0/0, not present in that log file). Kept TODO because PromptSettlement and RunFactEvent::turn_ended still have zero production callers and batch_finish.rs:322/run.rs:1194 still emit NormalTurnEnd for non-Prompt kinds.
+*** [PASS] 2026-12-31T15:03:45.030Z 0c18376b: PromptSettlement/turn_ended wired (9e852d54); core_sm 14, hooks 7, recover 3, verdict 6, batch_finish 6, 0 warnings
+:PROPERTIES:
+:ID: 8f585951-f0c0-4230-aee1-b1374d5247b7
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 8aa8cfe32980c39fd16bcd397fd6f71996b01245af07c6c6906246f8bcdbe0c8
+:RECORDED_AT: 2026-12-31T15:03:45.030Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b (PROVENANCE.json sourceCommit=0c18376b5e997fb59994cc3c0e7972c52e592f8d, sourceDirty=false, torcho/hc 0.1.23 SHA-256 matched; docs/tspec-only pass, no Cargo rerun). Code verified: recover.rs:362 parks Missing Active runs in Waiting(NeedsAuthority) with ParkCause::NoTerminalToAdopt; 9e852d54 wired PromptSettlement and RunFactEvent::turn_ended into production (run/verdict.rs:94-134, run/hooks.rs:167-202 settle_prompt_turn, viewers.rs:409,484); run/hooks.rs:210 and batch_finish.rs:397 skip NormalTurnEnd/enter_verifying for NodeKind::Prompt while keeping NormalTurnEnd for non-Prompt task attempts (run.rs:1194 is inside a unit test); batch_finish.rs:205,213,236,1000,1006 reject empty acceptance outcomes with evidence_not_recorded:. Directly inspected queenfish logs: verify_42ab68a1.log (orchestration::core_sm::tests 14/0/0, run::hooks 7/0/0, run::recover 3/0/0, run::verdict 6/0/0); verify_b4b43d07.log (run::hooks 7/0/0, run::recover 3/0/0, run::verdict 6/0/0); verify_b4b43d07_fix.log (orchestration::batch_finish::tests 6/0/0, 0 warnings). Zero dependencies; all criteria 100% met.
+*** [PASS] 2026-12-31T15:04:09.545Z Accepted by verifier-0c18376b
+:PROPERTIES:
+:ID: 0f3d9436-f725-4f0d-a1ce-520f5d87b767
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 8aa8cfe32980c39fd16bcd397fd6f71996b01245af07c6c6906246f8bcdbe0c8
+:RECORDED_AT: 2026-12-31T15:04:09.545Z
+:RECORDER: verifier-0c18376b
+:END:
+Accepted by verifier-0c18376b after independent verification.
 * TODO Add restart and exit integration tests
 :PROPERTIES:
 :ID: rra00002-0000-4000-8000-000000000002
@@ -96,3 +118,15 @@ Code-only edit (no Cargo run): added ~recovery_wait_broken_attempt_and_exit_with
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256 (orchestration_cli_convergence 21/0/0 including recovery_wait_broken_attempt_and_exit_without_acceptance) and 41240228 (core_sm_engine 7/0/0). Kept TODO because DEPENDS_ON rra00001, task-submit-verifier-runtime/501dbca2, and runtime-node-graph/4e19e209 remain TODO, and stale-criterion verdict, pure-prompt settlement, and waiting/interrupted turn integration scenarios remain open.
+*** [PARTIAL] 2026-12-31T15:04:45.471Z 0c18376b: rra00001 DONE; convergence 21/0/0 green; external deps 501dbca2/4e19e209 and prompt/stale scenarios open
+:PROPERTIES:
+:ID: 04105f44-14be-4936-8a6b-70160faada52
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 40f493fcbee5cb6848b9816f2b23477cc1737bc327848aa1725bfb0d3be149c2
+:RECORDED_AT: 2026-12-31T15:04:45.471Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. rra00001 is now accepted DONE, clearing that dependency. Directly inspected queenfish verify_b4b43d07.log: orchestration_cli_convergence passed 21/0/0 (incl. recovery_wait_broken_attempt_and_exit_without_acceptance). Kept TODO because DEPENDS_ON task-submit-verifier-runtime/501dbca2 and runtime-node-graph/4e19e209 remain TODO, and stale-criterion verdict, pure-prompt settlement, and waiting/interrupted turn integration scenarios remain absent from orchestration_cli_convergence.rs.

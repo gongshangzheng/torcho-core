@@ -100,6 +100,18 @@ Added ~crates/herdr-core/src/orchestration/core_store/worktree_file.rs~ (persist
 :RECORDED_AT: 2026-12-27T02:52:58.000Z
 :END:
 Added ~crates/herdr-core/src/api/orchestration/delegate/placement.rs~ (exported from ~api/orchestration/delegate.rs~) bridging ~ClaimSnapshot~ and ~CoreStore~ onto ~write_scope::{decide_worktree_placement, evaluate_write_conflicts}~, with real-Git integration tests covering missing-scope exclusive routing, explicit/disjoint shared routing, ~--to~ migration refusal, conflict rejection, retry on a distinct exclusive worktree, authorized ~--force~ overlap admission with once-only ~FirstTaskMessage~/~Steer~ and confirmed release notifications, protected-checkout refusal, and swapped ~common_dir~ refusal. Wired ~decide_delegate_placement~ and ~check_shared_claim_conflicts~ into ~api/orchestration/delegate/run_delegate.rs~ (resolving ~caller_agent_id~ from ~terminal_address~ or ~agent_uuid~) and wired ~check_shared_claim_conflicts~ into ~api/orchestration/batch_dispatch/stage.rs::validate_cmd_target~. Added real remote HC forwarding via ~crate::remote::forward~ in ~api/orchestration/worktree_file.rs~ for ~worktree.file_read~ and ~worktree.file_write~ when ~wt.machine_id != local_machine~ and the remote machine is registered (failing closed with ~machine_unknown~ when unregistered), and derived ~Deserialize~ on ~FileReadResult~ and ~FileResult~ in ~api/types/mod.rs~. Serial verification passed: ~cargo check --locked -p herdr-core --tests~ (exit 0), ~api::orchestration::delegate::placement~ (2/2), ~api::orchestration::worktree_file~ (1/1), ~api::orchestration::shared_scope~ (1/1), ~api::orchestration::batch_dispatch~ (10/10), ~orchestration::core_store~ (37/37), ~orchestration::session_root~ (3/3), and ~orchestration::write_scope~ (4/4) — total 58/58. Kept ~swe00001~ in ~DOING~ with honest remaining gaps: ~run_delegate.rs~ still creates ~NodeRow~ in ~Pending~ with ~AgentRow.worktree_uuid = None~ rather than calling ~tx_shared_admission~ (which runs via ~dispatch.shared_admit~ once nodes are ~Ready~ and bound), live two-machine SSH forwarding for ~worktree.file_read~/~worktree.file_write~ has not been exercised end-to-end, and full child-PTY CLI integration tests remain affected by the host ~/Volumes/LEGION_PSSD~ ~_dyld_start~ stall documented in ~record-5~.
+*** [PARTIAL] 2026-12-31T15:04:46.630Z 0c18376b: 43b5a329 synced v6 docs and fail-closed overlap matching (tests_shared_scope 4/0/0); delegate tx_shared_admission and SSH E2E open
+:PROPERTIES:
+:ID: 56ceef3d-10a9-422c-b340-94ebf7e31653
+:SLUG: record-10
+:RESULT: partial
+:CRITERIA_SHA256: fa182102cc1616fba04421e83880ffce1f543eb72e1f8a6f613bb5d0cae3732e
+:RECORDED_AT: 2026-12-31T15:04:46.630Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Commit 43b5a329 synced core_store v6 docs (design.org, proposal.org, docs/run-store.md, shared_scope.rs) and made worktree_file.rs overlap matching fail closed via ScopeEntry::from_raw(..., true). Directly inspected queenfish verify_b4b43d07.log: orchestration::core_store::tests_shared_scope 4/0/0, api::orchestration::batch_dispatch 19/0/0. Kept DOING because delegate/run_delegate.rs:707 still sets worktree_uuid: None rather than invoking tx_shared_admission directly, and live two-machine SSH forwarding for worktree.file_read/write remains unexercised.
 * TODO Verify roots, remote leases and sandbox inheritance
 :PROPERTIES:
 :ID: swe00002-0000-4000-8000-000000000002

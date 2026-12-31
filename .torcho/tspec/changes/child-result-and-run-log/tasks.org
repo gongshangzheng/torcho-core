@@ -130,3 +130,15 @@ Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, 
 :VERIFICATION_MODE: manual
 :END:
 Code-only advance on f5cd2324 (no Cargo, no OpenRPC schema change). Wired ~route_remote_result~ in ~api/orchestration/run_log.rs~ via ~apply_remote_result_routing~ using ~REMOTE_RESULT_INLINE_MAX_BYTES~ (returns ~state="reference_only"~ with machine/run/attempt/bytes/total_lines and redacted 2-line summary, preserving ~incomplete~ and avoiding double-wrapping). Fixed ~resolve_run~ in ~api/orchestration/run_log.rs~ to resolve ~run.machine~ via shared ~resolve_machine_id~ before calling ~authorize_run_log~ so ~machine/<id>/run/<run_id>~ grants are honored. Propagated ~truncated~ from ~write_report_body_blocking~ in ~orchestration/report.rs~ into ~result_log::result_record_for~ (replacing ~complete_record_for~) so truncated captures record ~ResultFileState::Incomplete~ with ~incomplete: true~ and preserve the marker through publish. Added unmocked unit tests in ~api/orchestration/run_log.rs~, ~orchestration/report/tests.rs~, and ~cli/orch/run_log.rs~ (~supervision.md~ left untouched to stay under the 12000-byte ~skill.rs~ cap). Still pending: serial Cargo verification (~orchestration::report~, ~orchestration::batch_finish~, ~api::orchestration::run~, ~api::orchestration::run_log~, ~orchestration::run::orphan~, ~cli::orch::run_log~, ~cli::orch::child~, ~--test skill~, ~--test cli_output_slimming~, ~--test cli_docs~, ~--test orchestration_cli_convergence -- --test-threads=1~), owner ratification of numerical thresholds in ~proposal.org~/~design.org~, paid real-agent smoke with installed binary version/SHA evidence, and post-sync 235 CLI composition.
+*** [PARTIAL] 2026-12-31T15:04:45.920Z 0c18376b: 0173e153 wired route_remote_result/incomplete markers; report/run_log/convergence green; thresholds, paid smoke, 235 delta open
+:PROPERTIES:
+:ID: 0c99bf8d-8434-4e76-aa6d-bee287dab372
+:SLUG: record-7
+:RESULT: partial
+:CRITERIA_SHA256: 3b0390658bf0b21c82e199eba2d9bb977082c5b7e0654d2df7b038ff0ea3b412
+:RECORDED_AT: 2026-12-31T15:04:45.920Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Commit 0173e153 wired route_remote_result in api/orchestration/run_log.rs, machine-scoped run.log auth, truncated incomplete markers in report.rs/result_log.rs, and CLI describe tests. Directly inspected queenfish logs: verify_b4b43d07.log (orchestration::report::result_log 5/0/0, report::tests 8/0/0, api::orchestration::run_log 5/0/0, cli::orch::run_log 2/0/0, cli_output_slimming 6/0/0, orchestration_cli_convergence 21/0/0); verify_b4b43d07_fix.log (skill 25/0/0); verify_b4b43d07_fix3.log (cli_docs 4/0/0). Kept TODO because: (1) proposal.org numerical thresholds (directory quota, remote segment size, concurrent read limit, cross-machine temp lifecycle) await owner ratification; (2) paid real-agent smoke has not run; (3) post-sync 235 CLI composition remains open.

@@ -289,6 +289,18 @@ Owner settled decision 1A on 2026-12-31 at torcho-core origin/master d295e82e. a
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256. charybdis fe49ec38 owner decision 1A accepts require_coordinator_at zero-grant coordinator.token bootstrap, removing that open gap from record-9. Kept TODO because full Node/API/CLI revocation enforcement before every action remains unproven end-to-end and authority_gate / coordinator_authority_tests lib tests were not in queenfish 77d6b256 lib_check (6 cli tests only).
+*** [PARTIAL] 2026-12-31T15:04:46.929Z 0c18376b: coordinator_authority 7, authority_gate 12, orchestration_authority 5 green; full Node/API/CLI revocation E2E open
+:PROPERTIES:
+:ID: 2144a183-de3c-4000-8a44-2d121c3099a3
+:SLUG: record-12
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-31T15:04:46.929Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Owner decision 1A settled zero-grant coordinator.token bootstrap. Directly inspected queenfish logs: verify_b4b43d07.log (api::orchestration::coordinator_authority_tests 7/0/0, orchestration::run::authority_gate 12/0/0), verify_b4b43d07_fix2.log (orchestration_authority 5/0/0). Kept TODO pending end-to-end Node/API/CLI revocation enforcement verification across every action gate.
 
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
@@ -452,6 +464,18 @@ Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Comm
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit d13395a0 added resolve_spec_scenarios in api/orchestration/batch_read.rs:856-933 (plus graph::resolve_planning_dir), reading tasks.org Criteria and matching live specs/**/spec.org Scenario headings from full["cwd"] without copying prose or writing files, and added tests in batch_read/tests.rs:1060 and cli/orch/tests.rs:1288. Coordinator-reported Cargo pass (289/289) includes batch_read 22. Kept TODO because cli/orch/tests.rs::get_full_human_projection_renders_live_spec_scenarios_from_cwd is not in the coordinator-reported 289/289 target list, and human_acceptance_facts_from_run (batch_read.rs:780) still sets spec_root to None. Not accepted.
+*** [PARTIAL] 2026-12-31T15:04:47.095Z 0c18376b: batch_read 12 and cli::orch 33 green; human_acceptance_facts_from_run still sets spec_root: None
+:PROPERTIES:
+:ID: 7c4c9b70-3d6b-459b-a807-6c30c48668df
+:SLUG: record-7
+:RESULT: partial
+:CRITERIA_SHA256: 35c19e416e3b44f6863b59bb7b0bb0236a505b7d33a358cf57e703d906871f8a
+:RECORDED_AT: 2026-12-31T15:04:47.095Z
+:STAGE: independent
+:RECORDER: verifier-0c18376b
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0c18376b. Directly inspected queenfish logs: verify_b4b43d07.log (api::orchestration::batch_read 12/0/0, cli::orch::tests 31/2 + fixed 2/0 in verify_b4b43d07_fix.log). Kept TODO because human_acceptance_facts_from_run (api/orchestration/batch_read.rs:784) still sets spec_root to None.
 * TODO Record information and sign-off events that gate wait release
 :PROPERTIES:
 :ID: bf059b2a-7d51-4964-af35-80a1d9341e48
