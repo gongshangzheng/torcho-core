@@ -606,7 +606,7 @@ function handoffFields(handoff) {
     id: textValue(request.handoff_id) ?? textValue(record.handoff_id) ?? textValue(handoff.handoff_id) ?? textValue(handoff.id),
     from: textValue(request.source_agent_uuid) ?? textValue(record.source_agent_uuid) ?? textValue(handoff.source_agent_uuid) ?? textValue(handoff.from_agent_uuid),
     to: textValue(request.target_agent_uuid) ?? textValue(record.target_agent_uuid) ?? textValue(handoff.target_agent_uuid) ?? textValue(handoff.to_agent_uuid),
-    node: textValue(request.node_uuid) ?? textValue(record.node_uuid) ?? textValue(handoff.node_uuid) ?? textValue(handoff.node_id),
+    node: textValue(request.node_uuid) ?? textValue(handoff.node_id),
     phase: textValue(record.phase) ?? textValue(handoff.phase),
     summary: textValue(request.summary) ?? textValue(record.summary) ?? textValue(handoff.summary),
   };
@@ -964,6 +964,26 @@ export function roleDraft(profile) {
   return { permission: profile.permission, skills: profile.skills.join(', '), body: profile.body };
 }
 
+/** @type {Record<string, PermissionTier>} */
+export const ROLE_CEILINGS = {
+  architect: 'planner',
+  planner: 'planner',
+  executor: 'worker',
+  reviewer: 'reviewer',
+  explorer: 'reviewer',
+  verifier: 'worker',
+  writer: 'worker',
+  researcher: 'reviewer',
+};
+
+/**
+ * @param {string} role
+ * @returns {PermissionTier|undefined}
+ */
+export function roleCeiling(role) {
+  return ROLE_CEILINGS[role];
+}
+
 /**
  * @param {RolesPayload} payload
  * @param {string} selectedRole
@@ -991,5 +1011,6 @@ export function buildRoleEditor(payload, selectedRole, draft, error, status, pro
  * @returns {{permission: PermissionTier, skills: string, body: string}}
  */
 export function roleSaveInput(draft) {
-  return { permission: draft.permission, skills: draft.skills, body: draft.body };
+  const skills = draft.skills.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean).join(', ');
+  return { permission: draft.permission, skills, body: draft.body };
 }

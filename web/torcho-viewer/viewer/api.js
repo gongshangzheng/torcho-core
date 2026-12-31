@@ -55,9 +55,11 @@ export class ViewerApiError extends Error {
 export class ViewerApi {
   /**
    * @param {string} [baseUrl]
+   * @param {typeof fetch} [fetchImpl]
    */
-  constructor(baseUrl = '') {
+  constructor(baseUrl = '', fetchImpl = globalThis.fetch) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
+    this.fetchImpl = fetchImpl;
   }
 
   /**
@@ -73,7 +75,7 @@ export class ViewerApi {
    * @returns {Promise<unknown>}
    */
   async getJson(path) {
-    const response = await fetch(this.url(path));
+    const response = await this.fetchImpl(this.url(path));
     const body = await responseBody(response);
     if (!response.ok) throw new ViewerApiError(response.status, errorMessage(body, response.status));
     return body;
@@ -123,7 +125,7 @@ export class ViewerApi {
    * @returns {Promise<Overlay|undefined>}
    */
   async changeOverlay(changeId) {
-    const response = await fetch(this.url(`${API_PREFIX}/changes/${encodeURIComponent(changeId)}/overlay`));
+    const response = await this.fetchImpl(this.url(`${API_PREFIX}/changes/${encodeURIComponent(changeId)}/overlay`));
     if (response.status === 404) return undefined;
     const body = await responseBody(response);
     if (!response.ok) throw new ViewerApiError(response.status, errorMessage(body, response.status));
@@ -149,7 +151,7 @@ export class ViewerApi {
    * @returns {Promise<{ok: true, status: number, profile: RoleProfile}|{ok: false, status: number, error: string}>}
    */
   async saveRole(role, draft) {
-    const response = await fetch(this.url(`${API_PREFIX}/roles/${encodeURIComponent(role)}`), {
+    const response = await this.fetchImpl(this.url(`${API_PREFIX}/roles/${encodeURIComponent(role)}`), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ permission: draft.permission, skills: draft.skills, body: draft.body }),
