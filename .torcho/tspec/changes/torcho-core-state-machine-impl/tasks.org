@@ -196,6 +196,7 @@ Accepted by batch8-verifier after independent verification.
 Wave 3（~core-wiring~ 后端切换与旧实现一次性删除）：将后端 API 与编排模块切换到 ~core-engine~，复用统一 ~agent.list~（不新增独立父子 RPC），接线 Agent 选择器契约（无默认/无阻塞区分、内置 ~needs_authority~、~--reason~ 可选且仅在需要解释时提供、无效选项直接返回类型化错误且不改变状态），并删除全部已盘点冗余实现。
 Owner decision (2026-12-27): existing unified agent.list replaces separate agent.children and agent.parent RPCs; parent/child data is projected through that list. Invalid decision_tree options return a typed error directly; --reason is optional and required only when an explanation is needed, with no automatic Waiting(needs_authority) transition.
 Reconciliation note (code-only wave, no Cargo run): ~restore_lease_credential~ remains live in ~crates/herdr-core/src/orchestration/retarget.rs:329~; ~crates/herdr-core/src/api/orchestration/delegate/retarget.rs:383~ writes the credential, ~crates/herdr-core/src/cli/orch.rs:716~ reads it for retargeted sessions, and rollback restores it at ~crates/herdr-core/src/api/orchestration/delegate/retarget.rs:44,397,490~. Removed only stale lease wording from ~crates/herdr-core/src/orchestration/run/provision.rs:2~ and ~crates/herdr-core/src/skill/roles-and-profiles.md:92~; retarget credential behavior is unchanged.
+Owner decision (2026-12-31, 3A): ~restore_lease_credential~ 作为 ~delegate --retarget~ 的内部原子回滚助手保留，不属于 ~leases.json~ 存储或 5 个 ~lease.*~ RPC；这些旧接口仍按本任务删除。
 ** Criteria
 无新旧双写或兼容 shim；~herdr-core~ lib 编译零告警；统一 ~agent.list~、Agent 选择器契约与 ~Group~ 模式验收门禁全部经后端强制校验。
 ** Evidences
@@ -253,6 +254,12 @@ Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (incorpo
 :VERIFICATION_MODE: manual
 :END:
 Independent docs/tspec-only audit on torcho-core origin/master d8983e9b (incorporating 85430ac4; no Rust edits, no Cargo). Zero-warning proof is now satisfied (cargo check --all-targets 0 warnings, lib cli 83/83, guidance 3/3, skill 25/25, cli_docs 3/3, config_cli 16/16, brand_surface 1/1). Kept TODO because concrete code gaps remain live on d8983e9b: (1) sync_from_legacy_table (orchestration/core_store/worktree.rs:97); (2) restore_lease_credential (orchestration/retarget.rs:329, called at api/orchestration/delegate/retarget.rs:75,451,565); (3) needs-you-<seq> numbering (core_store/mod.rs:2541, orchestration/handles.rs:9) instead of (owner_agent_uuid, seq) / dec-<N>; (4) CoreStateFile.runs persistence (core_store/mod.rs:288).
+*** Owner decision 3A (2026-12-31): restore_lease_credential stays as the internal atomic rollback helper for delegate retarget
+:PROPERTIES:
+:ID: 4876dea2-dcbe-41b9-a0ed-9503404cec21
+:SLUG: owner-decision-3a-2026-12-31-restore-lease-credential-stays-as-t
+:END:
+Owner settled decision 3A on 2026-12-31 for task 22068c9c at torcho-core origin/master d295e82e. restore_lease_credential (orchestration/retarget.rs:329) is retained as an internal atomic rollback helper for delegate --retarget. It restores the previous per-agent lease credential bytes with 0600 permissions plus fsync and rename, or removes the delivered file when there was none (retarget.rs:329-352). write_lease_credential (retarget.rs:313) and read_lease_credential_for (retarget.rs:355) serve the same retarget credential file. Production callers are api/orchestration/delegate/retarget.rs lines 75, 451, and 565 during retarget rollback; cli/orch.rs:751 reads the credential for a retargeted run. The helper is not the legacy leases.json store and not one of the five lease.* RPCs, which remain retired under core-wiring. This decision removes restore_lease_credential from the open-gap list; the other gaps recorded for 22068c9c are unchanged. No Rust was edited and no Cargo was run for this docs-only record.
 
 * TODO Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
 :PROPERTIES:

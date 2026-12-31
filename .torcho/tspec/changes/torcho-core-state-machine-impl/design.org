@@ -133,6 +133,8 @@
 | 一次性角色默认无面板分支 | ~api/orchestration/window.rs~ 与技能手册 | 默认带界面，~--window none~ 显式可选 |
 | 分散存储文件与重复 RPC | ~runs.json~ v2、~leases.json~、~sandbox-states.json~、重复 ~run.*~ | 统一单写者 ~core-state.json~（保留独立 ~authority~ 审计日志） |
 
+2026-12-31 所有者裁定 3A：~restore_lease_credential~（~orchestration/retarget.rs:329~）是 ~delegate --retarget~ 的内部原子回滚助手，不属于被删除的 ~Lease~ 模块或 5 个 ~lease.*~ RPC，保留。
+
 分层边界上，HC（~herdr-core~）底层持有进程/PTY/~holder~、OS 沙箱包裹、IPC 与 ~coordinator.token~ 校验、实时事件流、跨主机 SSH/RPC 转发以及核心状态机单写者事务（含 ~Agent.parent_agent_uuid~、~claim_board~ 原子认领、~joined_seq~ 水位、~revocation_epoch~ 与 ~sandbox_state~）；Torcho 上层负责 OpenSpec 只读 CLI 调用、四源角色模板与 ~derived_prompt~ 展示渲染、复合命令面及 CLI 单句选型短提示文案。
 
 * Approach

@@ -15,7 +15,13 @@
 
 *** Build rule
 
-Core 构建只在实际检出 ~master~ 的工作树执行，先取得全机 Cargo 窗口锁；不修改共享 target 配置。App 构建只在其 ~master~ 工作树；tspec 构建/安装验证只在其 ~main~ 工作树。未合候选等待所有者批准主分支验收流程。
+Core 构建只在实际检出 ~master~ 的工作树执行，先取得全机 Cargo 窗口锁；不修改共享 target 配置。App 构建只在其 ~master~ 工作树；tspec 构建/安装验证只在其 ~main~ 工作树。未合候选按所有者 2026-12-31 裁定的流程验收：批量合入目标分支、合并后单次串行构建、推送、独立复核。
+
+*** Mainline acceptance flow
+
+2026-12-31 所有者裁定 2A：候选批量合入目标分支后，只对合并后的 HEAD 执行一次串行构建；Core 在该次构建中取得全机 Cargo 窗口锁，App 与 tspec 使用各自目标分支工作树内的对应构建或校验。构建通过后推送目标分支，再由独立复核者核对推送后的 HEAD。
+
+测试产物对应合并后的 HEAD（含合入后的修复提交），原始候选 SHA 通过合并提交追溯，不逐个构建。构建失败不推送并将候选恢复为待合；复核拒绝保持未验；修复后的候选重新进入同一批量流程。
 
 *** Acceptance rule
 
@@ -41,4 +47,4 @@ Core 构建只在实际检出 ~master~ 的工作树执行，先取得全机 Carg
 
 ** Open Questions
 
-229 与 231 共享 CLI/Skill 文件，目标普通错误输出以 ~cli-json-diagnostic-convergence~ 为准。四棵 Core 未提交候选的整合顺序、主分支构建和安装版验收流程待协调者安排。
+229 与 231 共享 CLI/Skill 文件，目标普通错误输出以 ~cli-json-diagnostic-convergence~ 为准。四棵 Core 未提交候选的合入批次由协调者安排；合并后的单次串行构建、推送与独立复核按 2026-12-31 的 2A 裁定执行，安装版验收仍按 Acceptance rule 执行。
