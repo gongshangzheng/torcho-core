@@ -296,6 +296,104 @@ fn verifier_assignment_signoff_guards_accept_and_reject_against_current_binding(
 }
 
 #[test]
+fn replace_verifier_assignment_revokes_old_queue_reservation_without_disturbing_active_head() {
+    let mut store = CoreStore::empty();
+    let execution = execution_run("exec-run", "exec-node", "driver-agent", "1.1");
+    let active_work = execution_run("active-run", "active-node", "verify-agent", "1.0");
+    let mut old_verify = verifier_run("old-verify-run", "old-verify-node", "verify-agent", "1.1");
+    old_verify.attempt = 0;
+    let mut new_verify = verifier_run("new-verify-run", "new-verify-node", "verify-agent-2", "1.1");
+    new_verify.attempt = 0;
+
+    crate::orchestration::run::test_add_run(&mut store, execution, NodeState::Completed);
+    crate::orchestration::run::test_add_run(&mut store, active_work, NodeState::Active);
+    crate::orchestration::run::test_add_run(&mut store, old_verify, NodeState::Ready);
+    crate::orchestration::run::test_add_run(&mut store, new_verify, NodeState::Ready);
+    store.state_mut().nodes.get_mut("old-verify-node").unwrap().node_kind =
+        crate::orchestration::core_sm::NodeKind::Verify;
+    store.state_mut().nodes.get_mut("new-verify-node").unwrap().node_kind =
+        crate::orchestration::core_sm::NodeKind::Verify;
+    store.state_mut().nodes.get_mut("old-verify-node").unwrap().queue_reservation = Some(QueueReservation {
+        agent_uuid: "verify-agent".into(),
+        admission_id: "adm-old-verify".into(),
+    });
+    store.state_mut().nodes.get_mut("active-node").unwrap().queue_reservation = Some(QueueReservation {
+        agent_uuid: "verify-agent".into(),
+        admission_id: "adm-active".into(),
+    });
+    let verify_agent = store.state_mut().agents.get_mut("verify-agent").unwrap();
+    verify_agent.state = AgentState::Active;
+    verify_agent.node_queue = vec![
+        QueueEntry { node_uuid: "active-node".into(), admission_id: "adm-active".into(), expected_attempt: 1 },
+        QueueEntry {
+            node_uuid: "old-verify-node".into(),
+            admission_id: "adm-old-verify".into(),
+            expected_attempt: 0,
+        },
+    ];
+
+    let old_assignment = crate::orchestration::verifier_assignment::VerifierAssignment::new(
+        "snap:chg:1.1:old",
+        &"a".repeat(64),
+        "openspec:chg:id:1.1",
+        "exec-run",
+        "old-verify-run",
+        "verify-agent",
+        "old-verify-node",
+        vec!["crit-1".into()],
+        10,
+    )
+    .unwrap();
+    store.bind_verifier_assignment(old_assignment).unwrap();
+
+    let new_assignment = crate::orchestration::verifier_assignment::VerifierAssignment::new(
+        "snap:chg:1.1:new",
+        &"a".repeat(64),
+        "openspec:chg:id:1.1",
+        "exec-run",
+        "new-verify-run",
+        "verify-agent-2",
+        "new-verify-node",
+        vec!["crit-1".into()],
+        20,
+    )
+    .unwrap();
+    let installed = store.replace_verifier_assignment(new_assignment, "old-verify-run", 20).unwrap();
+    assert!(installed.is_active());
+    store.validate_verifier_assignments().unwrap();
+
+    assert_eq!(store.run_state(store.runs().get("old-verify-run").unwrap()), NodeState::Cancelled);
+    assert!(store.state().nodes["old-verify-node"].queue_reservation.is_none());
+    let agent_after = &store.state().agents["verify-agent"];
+    assert_eq!(agent_after.state, AgentState::Active);
+    assert_eq!(agent_after.node_queue.len(), 1);
+    assert_eq!(agent_after.node_queue[0].node_uuid, "active-node");
+    assert_eq!(agent_after.node_queue[0].admission_id, "adm-active");
+
+    let old_row = store.verifier_assignment("snap:chg:1.1:old").unwrap();
+    assert_eq!(old_row.replaced_by_verify_run_id.as_deref(), Some("new-verify-run"));
+    assert_eq!(old_row.closed_ms, Some(20));
+    assert_eq!(
+        old_row.require_current_run("old-verify-run").unwrap_err().kind,
+        crate::orchestration::verifier_assignment::KIND_STALE_RUN
+    );
+
+    let stale_remove = store
+        .tx_queue_removal_or_head_ended(QueueRemovalTx {
+            node_uuid: "old-verify-node".into(),
+            expected_node_revision: store.state().nodes["old-verify-node"].revision,
+            agent_uuid: "verify-agent".into(),
+            expected_agent_revision: agent_after.revision,
+            admission_id: "adm-old-verify".into(),
+            expected_attempt: 0,
+            head_ended: false,
+        })
+        .unwrap_err();
+    assert_eq!(stale_remove.kind, KIND_STALE_INTENT);
+    assert_eq!(store.state().agents["verify-agent"].node_queue.len(), 1);
+}
+
+#[test]
 fn handoff_transactions_preserve_exclusivity_across_restart_and_retries() {
     use crate::orchestration::authority::{
         AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,

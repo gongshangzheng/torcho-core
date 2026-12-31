@@ -1131,21 +1131,44 @@ impl CoreStore {
     /// eligibility while retaining the Run and its evidence for attribution.
     pub fn invalidate_verifier_run(&mut self, verify_run_id: &str, now_ms: u64) -> Result<(), RpcError> {
         let Some(run) = self.state.runs.get(verify_run_id).cloned() else { return Ok(()) };
-        if self.run_state(&run).is_terminal() {
-            return Ok(());
+        if !self.run_state(&run).is_terminal() {
+            let cancelled = crate::orchestration::run::transition::Observed::cancel(
+                now_ms,
+                crate::orchestration::run::Outcome::Aborted,
+                "verifier assignment replaced",
+            );
+            let _ = crate::orchestration::run::transition::apply(
+                self,
+                verify_run_id,
+                run.attempt,
+                NodeEvent::Cancel,
+                &cancelled,
+            )?;
         }
-        let cancelled = crate::orchestration::run::transition::Observed::cancel(
-            now_ms,
-            crate::orchestration::run::Outcome::Aborted,
-            "verifier assignment replaced",
-        );
-        let _ = crate::orchestration::run::transition::apply(
-            self,
-            verify_run_id,
-            run.attempt,
-            NodeEvent::Cancel,
-            &cancelled,
-        )?;
+        let queued = self.state.nodes.get(&run.node_uuid).and_then(|node| {
+            let reservation = node.queue_reservation.as_ref()?;
+            let agent = self.state.agents.get(&reservation.agent_uuid)?;
+            agent
+                .node_queue
+                .iter()
+                .any(|entry| {
+                    entry.node_uuid == node.node_uuid
+                        && entry.admission_id == reservation.admission_id
+                        && entry.expected_attempt == node.attempt
+                })
+                .then(|| QueueRemovalTx {
+                    node_uuid: node.node_uuid.clone(),
+                    expected_node_revision: node.revision,
+                    agent_uuid: reservation.agent_uuid.clone(),
+                    expected_agent_revision: agent.revision,
+                    admission_id: reservation.admission_id.clone(),
+                    expected_attempt: node.attempt,
+                    head_ended: false,
+                })
+        });
+        if let Some(req) = queued {
+            self.tx_queue_removal_or_head_ended(req)?;
+        }
         Ok(())
     }
 
