@@ -124,3 +124,18 @@ fn is_canonical_id_distinguishes_uuids_random_hex_and_handles() {
         assert!(!is_canonical_id(non_canonical), "expected false for {non_canonical:?}");
     }
 }
+
+#[test]
+fn semantic_word_pairs_are_uuid_derived_and_validated() {
+    let first = semantic_word_pair("550e8400-e29b-41d4-a716-446655440000", 0);
+    let second = semantic_word_pair("550e8400-e29b-41d4-a716-446655440000", 1);
+
+    assert_eq!(first, semantic_word_pair("550e8400-e29b-41d4-a716-446655440000", 0));
+    assert_ne!(first, second);
+    assert!(is_semantic_word_pair(&first));
+    assert!(is_semantic_word_pair("amber-fox"));
+    assert!(is_semantic_word_pair("silver-otter"));
+    for invalid in ["", "amber", "amber-fox-trot", "Amber-fox", "amber--fox", "amber_fox", "unknown-fox"] {
+        assert!(!is_semantic_word_pair(invalid), "{invalid:?}");
+    }
+}

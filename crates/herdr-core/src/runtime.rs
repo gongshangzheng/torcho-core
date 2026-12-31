@@ -745,6 +745,7 @@ impl Core {
     pub fn remove(&self, st: &mut State, id: u32) {
         // Gone before it is announced: a fresh snapshot for a subscriber that
         // fell behind must not bring it back.
+        st.reg.retire_terminal_label(id);
         let Some(was) = st.reg.terminals.remove(&id) else { return };
         st.command_env_secrets.remove(&id);
         self.emit_from(st, "removed", id, serde_json::json!({}), Some(&was));

@@ -62,6 +62,7 @@ pub const KIND_FORMAT_VERSION_MISMATCH: &str = "format_version_mismatch";
 pub const KIND_RECOVERY_REQUIRED: &str = "recovery_required";
 pub const KIND_NOT_FOUND: &str = "not_found";
 pub const KIND_REVISION_CONFLICT: &str = crate::orchestration::core_sm::KIND_REVISION_CONFLICT;
+pub const KIND_AMBIGUOUS_HANDLE: &str = "ambiguous_handle";
 
 fn revision_conflict(entity: &str, id: &str, expected: u64, actual: u64) -> RpcError {
     RpcError::new(
@@ -77,6 +78,81 @@ fn not_found(entity: &str, id: &str) -> RpcError {
 
 fn recovery_required(detail: impl Into<String>) -> RpcError {
     RpcError::new(KIND_RECOVERY_REQUIRED, detail, "stop startup in recovery barrier and inspect core-state.json")
+}
+
+fn bind_semantic_handle(
+    bindings: &mut BTreeMap<String, String>,
+    retired: &BTreeSet<String>,
+    entity: &str,
+    uuid: &str,
+) -> Result<String, RpcError> {
+    if let Some(handle) = bindings.get(uuid) {
+        return Ok(handle.clone());
+    }
+    let used = bindings.values().map(String::as_str).chain(retired.iter().map(String::as_str)).collect::<BTreeSet<_>>();
+    let handle = (0..4096u64)
+        .map(|offset| crate::orchestration::handles::semantic_word_pair(uuid, offset))
+        .find(|candidate| !used.contains(candidate.as_str()))
+        .ok_or_else(|| {
+            RpcError::new(
+                "unavailable",
+                format!("no unused semantic {entity} handle remains"),
+                "retire unused entities before creating more",
+            )
+        })?;
+    bindings.insert(uuid.to_string(), handle.clone());
+    Ok(handle)
+}
+
+fn resolve_semantic_handle(
+    raw: &str,
+    entity: &str,
+    bindings: &BTreeMap<String, String>,
+    visible: impl Fn(&str) -> bool,
+) -> Result<String, RpcError> {
+    if !crate::orchestration::handles::is_canonical_id(raw) {
+        let mut candidates = bindings
+            .iter()
+            .filter(|(uuid, handle)| handle.as_str() == raw && visible(uuid.as_str()))
+            .map(|(uuid, _)| uuid.as_str());
+        let Some(first) = candidates.next() else {
+            return Err(not_found(entity, raw));
+        };
+        if candidates.next().is_some() {
+            return Err(RpcError::new(
+                KIND_AMBIGUOUS_HANDLE,
+                format!("ambiguous {entity} handle {raw:?} in the caller scope"),
+                "narrow the caller scope and retry",
+            ));
+        }
+        return Ok(first.to_string());
+    }
+    if bindings.contains_key(raw) && visible(raw) {
+        return Ok(raw.to_string());
+    }
+    Err(not_found(entity, raw))
+}
+
+fn validate_semantic_bindings(
+    entity: &str,
+    bindings: &BTreeMap<String, String>,
+    retired: &BTreeSet<String>,
+) -> Result<(), RpcError> {
+    let mut seen = BTreeSet::new();
+    for (uuid, handle) in bindings {
+        if !crate::orchestration::handles::is_semantic_word_pair(handle)
+            || retired.contains(handle)
+            || !seen.insert(handle.as_str())
+        {
+            return Err(recovery_required(format!(
+                "{entity} {uuid} has invalid or reused semantic handle {handle:?}"
+            )));
+        }
+    }
+    if retired.iter().any(|handle| !crate::orchestration::handles::is_semantic_word_pair(handle)) {
+        return Err(recovery_required(format!("{entity} retired semantic handles are invalid")));
+    }
+    Ok(())
 }
 
 fn is_handle_slug(slug: &str) -> bool {
@@ -185,6 +261,24 @@ pub struct CoreStateFile {
 
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub run_handles: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[schemars(skip)]
+    pub retired_run_handles: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub group_handles: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[schemars(skip)]
+    pub retired_group_handles: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(skip)]
+    pub worktree_handles: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[schemars(skip)]
+    pub retired_worktree_handles: BTreeSet<String>,
     #[serde(default)]
     pub batches: crate::orchestration::batch::BatchTable,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -229,6 +323,12 @@ impl Default for CoreStateFile {
             scope_confirmations: BTreeMap::new(),
             scope_invalidations: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
+            run_handles: BTreeMap::new(),
+            retired_run_handles: BTreeSet::new(),
+            group_handles: BTreeMap::new(),
+            retired_group_handles: BTreeSet::new(),
+            worktree_handles: BTreeMap::new(),
+            retired_worktree_handles: BTreeSet::new(),
             batches: crate::orchestration::batch::BatchTable::default(),
             deterministic_results: BTreeMap::new(),
             runs: BTreeMap::new(),
@@ -506,11 +606,19 @@ impl CoreStore {
         } else {
             run.revision = 0;
         }
+        if !self.state.runs.contains_key(&run.run_id) {
+            bind_semantic_handle(
+                &mut self.state.run_handles,
+                &self.state.retired_run_handles,
+                "run",
+                &run.run_id,
+            )?;
+        }
         self.state.runs.insert(run.run_id.clone(), run.clone());
         Ok(run)
     }
 
-    fn advance_run_attempt(&mut self, node: &NodeRow, old_attempt: u32) {
+    fn advance_run_attempt(&mut self, node: &NodeRow, old_attempt: u32) -> Result<(), RpcError> {
         let Some(mut run) = self
             .state
             .runs
@@ -519,13 +627,10 @@ impl CoreStore {
             .max_by_key(|run| run.attempt)
             .cloned()
         else {
-            return;
+            return Ok(());
         };
         let now = crate::runtime::now_ms();
         let old_run_id = run.run_id.clone();
-        if old_attempt == 0 {
-            self.state.runs.remove(&old_run_id);
-        }
         run.run_id = crate::platform::random_hex();
         run.attempt = node.attempt;
         run.revision = 0;
@@ -552,7 +657,19 @@ impl CoreStore {
         run.rounds = Vec::new();
         run.created_ms = now;
         run.updated_ms = now;
+        let mut run_handles = self.state.run_handles.clone();
+        let mut retired_run_handles = self.state.retired_run_handles.clone();
+        bind_semantic_handle(&mut run_handles, &retired_run_handles, "run", &run.run_id)?;
+        if old_attempt == 0 {
+            self.state.runs.remove(&old_run_id);
+            if let Some(old_handle) = run_handles.remove(&old_run_id) {
+                retired_run_handles.insert(old_handle);
+            }
+        }
         self.state.runs.insert(run.run_id.clone(), run);
+        self.state.run_handles = run_handles;
+        self.state.retired_run_handles = retired_run_handles;
+        Ok(())
     }
 
     pub fn validate_runs(&self) -> Result<(), RpcError> {
@@ -1200,7 +1317,7 @@ impl CoreStore {
         node.state = transition.next_state;
         if transition.increment_attempt {
             node.attempt = node.attempt.saturating_add(1);
-            self.advance_run_attempt(&node, old_attempt);
+            self.advance_run_attempt(&node, old_attempt)?;
         }
         if transition.record_receipt {
             node.deterministic_receipt = effective.deterministic_receipt.clone();
@@ -2239,7 +2356,8 @@ impl CoreStore {
         for tree in state.decision_trees.values() {
             tree.validate()?;
         }
-        let store = Self { state };
+        let mut store = Self { state };
+        store.ensure_semantic_handles()?;
         store.validate_node_graph()?;
         store.validate_decision_cursors()?;
         store.validate_needs_you_links()?;
@@ -2257,6 +2375,7 @@ impl CoreStore {
 
     pub fn save(&self, dir: &Path) -> Result<(), RpcError> {
         self.state.batches.check_integrity()?;
+        self.validate_semantic_handles()?;
         self.validate_node_graph()?;
         self.validate_run_settlements()?;
         self.validate_verifier_assignments()?;
@@ -2283,6 +2402,103 @@ impl CoreStore {
         let entry = self.state.handle_seq.entry(category.to_string()).or_insert(0);
         *entry = entry.saturating_add(1);
         *entry
+    }
+
+    pub fn ensure_semantic_handles(&mut self) -> Result<(), RpcError> {
+        let stale_runs =
+            self.state.run_handles.keys().filter(|id| !self.state.runs.contains_key(*id)).cloned().collect::<Vec<_>>();
+        for run_id in stale_runs {
+            self.retire_run_handle(&run_id);
+        }
+        let stale_groups =
+            self.state.group_handles.keys().filter(|id| !self.state.groups.contains_key(*id)).cloned().collect::<Vec<_>>();
+        for group_uuid in stale_groups {
+            self.retire_group_handle(&group_uuid);
+        }
+        let stale_worktrees = self
+            .state
+            .worktree_handles
+            .keys()
+            .filter(|id| !self.state.worktrees.contains_key(*id))
+            .cloned()
+            .collect::<Vec<_>>();
+        for worktree_uuid in stale_worktrees {
+            self.retire_worktree_handle(&worktree_uuid);
+        }
+        for run_id in self.state.runs.keys().cloned().collect::<Vec<_>>() {
+            bind_semantic_handle(
+                &mut self.state.run_handles,
+                &self.state.retired_run_handles,
+                "run",
+                &run_id,
+            )?;
+        }
+        for group_uuid in self.state.groups.keys().cloned().collect::<Vec<_>>() {
+            bind_semantic_handle(
+                &mut self.state.group_handles,
+                &self.state.retired_group_handles,
+                "group",
+                &group_uuid,
+            )?;
+        }
+        for worktree_uuid in self.state.worktrees.keys().cloned().collect::<Vec<_>>() {
+            bind_semantic_handle(
+                &mut self.state.worktree_handles,
+                &self.state.retired_worktree_handles,
+                "worktree",
+                &worktree_uuid,
+            )?;
+        }
+        self.validate_semantic_handles()
+    }
+
+    fn validate_semantic_handles(&self) -> Result<(), RpcError> {
+        validate_semantic_bindings("run", &self.state.run_handles, &self.state.retired_run_handles)?;
+        validate_semantic_bindings("group", &self.state.group_handles, &self.state.retired_group_handles)?;
+        validate_semantic_bindings("worktree", &self.state.worktree_handles, &self.state.retired_worktree_handles)?;
+        Ok(())
+    }
+
+    pub fn run_handle(&self, run_id: &str) -> Option<&str> {
+        self.state.run_handles.get(run_id).map(String::as_str)
+    }
+
+    pub fn group_handle(&self, group_uuid: &str) -> Option<&str> {
+        self.state.group_handles.get(group_uuid).map(String::as_str)
+    }
+
+    pub fn worktree_handle(&self, worktree_uuid: &str) -> Option<&str> {
+        self.state.worktree_handles.get(worktree_uuid).map(String::as_str)
+    }
+
+    pub fn resolve_run_handle(&self, raw: &str, visible: impl Fn(&str) -> bool) -> Result<String, RpcError> {
+        resolve_semantic_handle(raw, "run", &self.state.run_handles, visible)
+    }
+
+    pub fn resolve_group_handle(&self, raw: &str, visible: impl Fn(&str) -> bool) -> Result<String, RpcError> {
+        resolve_semantic_handle(raw, "group", &self.state.group_handles, visible)
+    }
+
+    pub fn resolve_worktree_handle(&self, raw: &str, visible: impl Fn(&str) -> bool) -> Result<String, RpcError> {
+        resolve_semantic_handle(raw, "worktree", &self.state.worktree_handles, visible)
+    }
+
+    pub fn retire_worktree_handle(&mut self, worktree_uuid: &str) {
+        if let Some(handle) = self.state.worktree_handles.remove(worktree_uuid) {
+            self.state.retired_worktree_handles.insert(handle);
+        }
+    }
+
+    pub fn retire_run_handle(&mut self, run_id: &str) {
+        if let Some(handle) = self.state.run_handles.remove(run_id) {
+            self.state.retired_run_handles.insert(handle);
+        }
+    }
+
+    pub fn retire_group_handle(&mut self, group_uuid: &str) {
+        if let Some(handle) = self.state.group_handles.remove(group_uuid) {
+            self.state.retired_group_handles.insert(handle);
+        }
     }
 
     pub fn allocate_agent_handle(&mut self, role_token: &str) -> Result<String, RpcError> {
@@ -2437,7 +2653,15 @@ impl CoreStore {
                 "each board belongs to exactly one Group",
             ));
         }
+        let mut group_handles = self.state.group_handles.clone();
+        bind_semantic_handle(
+            &mut group_handles,
+            &self.state.retired_group_handles,
+            "group",
+            &row.group_uuid,
+        )?;
         self.state.groups.insert(row.group_uuid.clone(), row);
+        self.state.group_handles = group_handles;
         Ok(())
     }
 

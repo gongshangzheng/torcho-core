@@ -99,7 +99,7 @@ impl CoreStore {
         node.state = node_tr.next_state;
         if node_tr.increment_attempt {
             node.attempt = node.attempt.saturating_add(1);
-            self.advance_run_attempt(&node, old_attempt);
+            self.advance_run_attempt(&node, old_attempt)?;
         }
         node.revision = node.revision.saturating_add(1);
         agent.state = agent_tr.next_state;
@@ -342,7 +342,7 @@ impl CoreStore {
                     if transition.increment_attempt {
                         node.attempt = node.attempt.saturating_add(1);
                         recorded_attempt = Some(node.attempt);
-                        self.advance_run_attempt(&node, old_attempt);
+                        self.advance_run_attempt(&node, old_attempt)?;
                         if let Some(run) = self
                             .state
                             .runs

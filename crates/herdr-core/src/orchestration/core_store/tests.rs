@@ -1935,3 +1935,64 @@ fn handoff_mode_a_refuses_incompatible_target_spec_without_state_change() {
         assert_eq!(store.state, before);
     }
 }
+
+#[test]
+fn semantic_handles_bind_resolve_retire_and_never_reuse_names() {
+    let dir = scratch("semantic-handles");
+    let mut store = CoreStore::empty();
+    let mut root = node("node-1", NodeState::Active);
+    root.attempt = 1;
+    store.insert_node(root).unwrap();
+    store.insert_agent(agent("agent-1", AgentState::Ready, None, None)).unwrap();
+    let run = execution_run("run-semantic-1", "node-1", "agent-1", "task-1");
+    store.put_run(run.clone()).unwrap();
+    store.insert_group(group_with_board("group-1", Some("board-1"))).unwrap();
+    store
+        .insert_worktree(WorktreeRecord {
+            worktree_uuid: "wt-semantic-1".into(),
+            generation: 1,
+            repo_id: "repo-1".into(),
+            path: "/repo".into(),
+            branch: "main".into(),
+            created_ms: 100,
+            common_dir: "/repo/.git".into(),
+            name: "main".into(),
+            machine_id: "m1".into(),
+            protected: true,
+            remote_identity: None,
+        })
+        .unwrap();
+
+    let run_handle = store.run_handle(&run.run_id).unwrap().to_string();
+    let group_handle = store.group_handle("group-1").unwrap().to_string();
+    let worktree_handle = store.worktree_handle("wt-semantic-1").unwrap().to_string();
+    for handle in [&run_handle, &group_handle, &worktree_handle] {
+        assert!(crate::orchestration::handles::is_semantic_word_pair(handle), "{handle}");
+    }
+    assert_eq!(store.resolve_run_handle(&run_handle, |_| true).unwrap(), run.run_id);
+    assert_eq!(store.resolve_group_handle(&group_handle, |_| true).unwrap(), "group-1");
+    assert_eq!(store.resolve_worktree_handle(&worktree_handle, |_| true).unwrap(), "wt-semantic-1");
+    assert_eq!(store.resolve_run_handle(&run_handle, |_| false).unwrap_err().kind, KIND_NOT_FOUND);
+
+    store.save(&dir).unwrap();
+    let path = dir.join(CORE_STATE_FILE);
+    let mut raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for key in ["run_handles", "group_handles", "worktree_handles"] {
+        raw.as_object_mut().unwrap().remove(key);
+    }
+    std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let mut loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.run_handle(&run.run_id), Some(run_handle.as_str()));
+    assert_eq!(loaded.group_handle("group-1"), Some(group_handle.as_str()));
+    assert_eq!(loaded.worktree_handle("wt-semantic-1"), Some(worktree_handle.as_str()));
+
+    loaded.state_mut().runs.remove(&run.run_id);
+    loaded.retire_run_handle(&run.run_id);
+    assert_eq!(loaded.resolve_run_handle(&run_handle, |_| true).unwrap_err().kind, KIND_NOT_FOUND);
+    let replacement = execution_run("run-semantic-2", "node-1", "agent-1", "task-2");
+    loaded.put_run(replacement.clone()).unwrap();
+    assert_ne!(loaded.run_handle(&replacement.run_id), Some(run_handle.as_str()));
+    assert_eq!(loaded.resolve_run_handle(&run_handle, |_| true).unwrap_err().kind, KIND_NOT_FOUND);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

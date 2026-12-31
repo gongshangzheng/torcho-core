@@ -348,6 +348,7 @@ impl CoreStore {
 
     pub fn save_settlement(&self, dir: &std::path::Path) -> Result<(), RpcError> {
         self.state.batches.check_integrity()?;
+        self.validate_semantic_handles()?;
         self.validate_node_graph()?;
         self.validate_run_settlements()?;
         self.validate_verifier_assignments()?;

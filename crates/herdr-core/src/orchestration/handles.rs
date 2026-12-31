@@ -1,11 +1,28 @@
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const NODE_CATEGORY: &str = "node";
 pub const NEEDS_YOU_CATEGORY: &str = "needs_you";
 pub const NEEDS_YOU_PREFIX: &str = "needs-you-";
+
+const ADJECTIVES: [&str; 64] = [
+    "amber", "artic", "austen", "autumn", "birch", "bitter", "black", "blank", "blond", "blue", "bold", "brass",
+    "brave", "brazil", "brick", "bright", "bronze", "brown", "calm", "cedar", "chest", "chill", "civic", "clara",
+    "clean", "clear", "cobalt", "coral", "cosmo", "cotton", "crane", "cyan", "dawn", "delta", "dry", "dune", "early",
+    "east", "ember", "fable", "fair", "fern", "fine", "firm", "fleet", "flint", "fox", "frost", "garnet", "gentle",
+    "gold", "gray", "green", "harbor", "happy", "hero", "honey", "indigo", "ivory", "jade", "keen", "lapis", "late",
+    "silver",
+];
+const NOUNS: [&str; 64] = [
+    "ant", "apple", "arch", "atlas", "badger", "bay", "bear", "bee", "bird", "bloom", "bolt", "book", "box", "bridge",
+    "brook", "buck", "cabin", "cactus", "cake", "camel", "cat", "cedar", "chef", "cherry", "cloud", "coast", "crab",
+    "crane", "crow", "cub", "deer", "delta", "dock", "dove", "duck", "eagle", "elm", "falcon", "fern", "finch",
+    "fire", "fish", "flag", "fox", "frog", "gate", "gull", "hare", "hawk", "heron", "hill", "horn", "iris", "jay",
+    "key", "kite", "lake", "lamp", "leaf", "lion", "map", "mint", "moon", "otter",
+];
 
 pub fn agent_category(role_token: &str) -> String {
     format!("agent:{role_token}")
@@ -52,6 +69,18 @@ fn is_hyphenated_uuid(raw: &str) -> bool {
 
 pub fn is_canonical_id(raw: &str) -> bool {
     is_hyphenated_uuid(raw) || is_random_hex_id(raw)
+}
+
+pub fn semantic_word_pair(uuid: &str, collision_offset: u64) -> String {
+    let digest = Sha256::digest(format!("{uuid}\0{collision_offset}"));
+    let adjective = ADJECTIVES[usize::from(u16::from_be_bytes([digest[0], digest[1]])) % ADJECTIVES.len()];
+    let noun = NOUNS[usize::from(u16::from_be_bytes([digest[2], digest[3]])) % NOUNS.len()];
+    format!("{adjective}-{noun}")
+}
+
+pub fn is_semantic_word_pair(raw: &str) -> bool {
+    let Some((adjective, noun)) = raw.split_once('-') else { return false };
+    ADJECTIVES.contains(&adjective) && NOUNS.contains(&noun)
 }
 
 fn is_handle_slug(slug: &str) -> bool {

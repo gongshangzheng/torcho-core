@@ -99,7 +99,7 @@ impl CoreStore {
         repos: &BTreeMap<String, RepoRecord>,
         workspaces: &BTreeMap<String, WorkspaceRecord>,
         default_machine_id: &str,
-    ) {
+    ) -> Result<(), RpcError> {
         self.state.repos = repos.clone();
         let mut next = BTreeMap::new();
         for (id, ws) in workspaces {
@@ -121,7 +121,20 @@ impl CoreStore {
             };
             next.insert(id.clone(), record);
         }
+        let mut handles = self.state.worktree_handles.clone();
+        let mut retired = self.state.retired_worktree_handles.clone();
+        for removed in self.state.worktrees.keys().filter(|id| !next.contains_key(*id)) {
+            if let Some(handle) = handles.remove(removed) {
+                retired.insert(handle);
+            }
+        }
+        for worktree_uuid in next.keys() {
+            super::bind_semantic_handle(&mut handles, &retired, "worktree", worktree_uuid)?;
+        }
         self.state.worktrees = next;
+        self.state.worktree_handles = handles;
+        self.state.retired_worktree_handles = retired;
+        Ok(())
     }
 
     pub fn validate_repos(&self) -> Result<(), RpcError> {
@@ -154,7 +167,15 @@ impl CoreStore {
                 "use a fresh worktree_uuid or update the existing record",
             ));
         }
+        let mut handles = self.state.worktree_handles.clone();
+        super::bind_semantic_handle(
+            &mut handles,
+            &self.state.retired_worktree_handles,
+            "worktree",
+            &record.worktree_uuid,
+        )?;
         self.state.worktrees.insert(record.worktree_uuid.clone(), record);
+        self.state.worktree_handles = handles;
         Ok(())
     }
 
@@ -233,7 +254,9 @@ impl CoreStore {
                 "close sessions referencing this worktree before removal",
             ));
         }
-        Ok(self.state.worktrees.remove(worktree_uuid).expect("worktree checked above"))
+        let removed = self.state.worktrees.remove(worktree_uuid).expect("worktree checked above");
+        self.retire_worktree_handle(worktree_uuid);
+        Ok(removed)
     }
 
     pub fn validate_worktrees(&self) -> Result<(), RpcError> {

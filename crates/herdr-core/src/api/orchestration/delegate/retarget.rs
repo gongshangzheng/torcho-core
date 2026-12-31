@@ -59,6 +59,7 @@ async fn rollback_retarget(core: &Core, plan: &RetargetPlan) -> Result<(), RpcEr
         let mut st = core.lock();
         st.orchestration.core.state_mut().nodes.remove(&plan.node_uuid);
         st.orchestration.core.state_mut().runs.remove(&plan.run_uuid);
+        st.orchestration.core.retire_run_handle(&plan.run_uuid);
         st.orchestration.core.state_mut().verifier_assignments = plan.previous_verifier_assignments.clone();
         match &plan.previous_agent {
             Some(agent) => {
@@ -552,6 +553,7 @@ pub(super) async fn run_retarget(
         if let Err(error) = inserted {
             st.orchestration.core.state_mut().nodes.remove(&node_uuid);
             st.orchestration.core.state_mut().runs.remove(&run_uuid);
+            st.orchestration.core.retire_run_handle(&run_uuid);
             st.orchestration.core.state_mut().verifier_assignments = previous_verifier_assignments.clone();
             st.orchestration
                 .core

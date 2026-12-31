@@ -4,12 +4,13 @@
 use crate::rpc::RpcError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const RETAIN_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MAX_FINISHED: usize = 500;
 pub const KEEP_RETRY_MS: u64 = 1500;
 pub const SPACE_LABEL: &str = "herdr.space";
+pub const CHILD_LABEL_SPACE: &str = "torcho.children";
 pub const KIND_LABEL_TAKEN: &str = "label_taken";
 pub const KIND_LABEL_FORBIDDEN: &str = "forbidden";
 
@@ -393,6 +394,8 @@ pub struct Registry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub holder_pids: BTreeMap<String, u32>,
     pub terminals: BTreeMap<u32, Terminal>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    retired_labels: BTreeMap<String, BTreeSet<String>>,
     /// Viewer drafts saved only for planned handover; older cores ignore this field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub drafts: BTreeMap<u32, crate::input::SavedGate>,
@@ -574,6 +577,10 @@ impl Registry {
                 ));
             }
         };
+        let current_label =
+            self.terminals.get(&id).and_then(|terminal| terminal.terminal_label.as_ref()).map(|label| {
+                (label.space.clone(), label.label.clone())
+            });
         if let Some(current_owner) = existing_owner.as_deref()
             && owner != Some(current_owner)
         {
@@ -586,6 +593,15 @@ impl Registry {
         let (label, effective_source) = match desired {
             Some(raw) => {
                 check_label_value(raw)?;
+                if space == CHILD_LABEL_SPACE
+                    && self.retired_labels.get(space).is_some_and(|retired| retired.contains(raw))
+                {
+                    return Err(RpcError::new(
+                        KIND_LABEL_TAKEN,
+                        format!("label {raw:?} in space {space:?} was retired by an earlier child"),
+                        "use the new handle returned by child list",
+                    ));
+                }
                 if let Some(other) = self.terminals.values().find(|t| {
                     t.is_live()
                         && t.id() != id
@@ -602,14 +618,59 @@ impl Registry {
             None => (address.clone(), LabelSource::Generated),
         };
         let bound = TerminalLabel {
-            label,
+            label: label.clone(),
             space: space.to_string(),
             source: effective_source,
             owner: owner.map(str::to_string),
             terminal_id: address,
         };
         self.terminals.get_mut(&id).expect("checked live").terminal_label = Some(bound.clone());
+        if let Some((old_space, old_label)) = current_label
+            && old_space == CHILD_LABEL_SPACE
+            && (old_space != space || old_label != label)
+        {
+            self.retired_labels.entry(old_space).or_default().insert(old_label);
+        }
         Ok(bound)
+    }
+
+    pub fn assign_semantic_terminal_label(
+        &mut self,
+        id: u32,
+        space: &str,
+        uuid: &str,
+        source: LabelSource,
+        owner: Option<&str>,
+    ) -> Result<TerminalLabel, RpcError> {
+        let existing = self
+            .terminals
+            .get(&id)
+            .filter(|terminal| terminal.is_live())
+            .and_then(|terminal| terminal.terminal_label.as_ref())
+            .filter(|label| label.space == space && (owner.is_none() || label.owner.as_deref() == owner))
+            .cloned();
+        if let Some(existing) = existing {
+            return Ok(existing);
+        }
+        for offset in 0..4096u64 {
+            let candidate = crate::orchestration::handles::semantic_word_pair(uuid, offset);
+            let taken = self
+                .terminals
+                .values()
+                .any(|terminal| terminal.terminal_label.as_ref().is_some_and(|label| label.space == space && label.label == candidate))
+                || self
+                    .retired_labels
+                    .get(space)
+                    .is_some_and(|retired| retired.contains(&candidate));
+            if !taken {
+                return self.assign_terminal_label(id, space, Some(&candidate), source, owner);
+            }
+        }
+        Err(RpcError::new(
+            "unavailable",
+            format!("no unused semantic child handle remains in space {space:?}"),
+            "retire unused children before creating more",
+        ))
     }
 
     /// Resolves a live terminal strictly by `(space, label)`; deleted or finished
@@ -667,6 +728,19 @@ impl Registry {
     }
 
     pub fn finish(&mut self, id: u32, code: Option<i32>, signal: Option<i32>, reason: &str, now_ms: u64) {
+        let retired = self.terminals.get(&id).filter(|t| t.is_live()).and_then(|t| {
+            let pending = t.keep
+                && matches!(
+                    reason,
+                    "holder_lost" | "stopped_by_restart" | "server_stop" | "host_shutdown" | "signaled"
+                );
+            (!pending)
+                .then(|| t.terminal_label.as_ref().filter(|label| label.space == CHILD_LABEL_SPACE).cloned())
+                .flatten()
+        });
+        if let Some(label) = retired {
+            self.retired_labels.entry(label.space).or_default().insert(label.label);
+        }
         if let Some(t) = self.terminals.get_mut(&id).filter(|t| t.is_live()) {
             let pending = t.keep
                 && matches!(
@@ -694,6 +768,18 @@ impl Registry {
             t.reason = Some(reason.into());
             t.finished_ms = (!pending).then_some(now_ms);
             t.foreground = None;
+        }
+    }
+
+    pub fn retire_terminal_label(&mut self, id: u32) {
+        let retired = self
+            .terminals
+            .get(&id)
+            .and_then(|terminal| terminal.terminal_label.as_ref())
+            .filter(|label| label.space == CHILD_LABEL_SPACE)
+            .cloned();
+        if let Some(label) = retired {
+            self.retired_labels.entry(label.space).or_default().insert(label.label);
         }
     }
 
@@ -1161,17 +1247,44 @@ mod tests {
         assert_eq!(generated.source, LabelSource::Generated);
         assert_eq!(generated.terminal_id, address(t3));
 
-        // Finishing/removing the terminal releases the label and rejects stale lookups.
+        // Finishing the terminal releases its workspace label and rejects stale lookups.
         reg.finish(t1, Some(0), None, "exited", 1010);
         assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap_err().kind, "not_found");
         assert_eq!(reg.resolve_terminal_label(t1).unwrap_err().kind, "not_found");
         assert_eq!(reg.terminal_label_view(t1), None);
 
+        // Workspace labels keep their existing reuse behavior after a terminal finishes.
         let rebound = reg
             .assign_terminal_label(t3, "ws-1", Some("planner-1"), LabelSource::Dispatch, Some("owner-c"))
             .unwrap();
+        assert_eq!(rebound.label, "planner-1");
         assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap(), t3);
-        assert_eq!(rebound.terminal_id, address(t3));
+
+        // Child handles use semantic word pairs and never reuse a retired handle.
+        let t4 = reg.create(new(None), 1003).unwrap();
+        let generated_child = reg
+            .assign_semantic_terminal_label(t4, CHILD_LABEL_SPACE, "agent-1", LabelSource::Dispatch, Some("agent-1"))
+            .unwrap();
+        assert!(crate::orchestration::handles::is_semantic_word_pair(&generated_child.label));
+        assert_eq!(reg.resolve_by_label(CHILD_LABEL_SPACE, &generated_child.label).unwrap(), t4);
+        let again = reg
+            .assign_semantic_terminal_label(t4, CHILD_LABEL_SPACE, "agent-1", LabelSource::Dispatch, Some("agent-1"))
+            .unwrap();
+        assert_eq!(again, generated_child, "semantic assignment is idempotent for the same terminal and owner");
+
+        reg.retire_terminal_label(t4);
+        reg.terminals.remove(&t4);
+        assert_eq!(reg.resolve_by_label(CHILD_LABEL_SPACE, &generated_child.label).unwrap_err().kind, "not_found");
+        let replacement = reg
+            .assign_semantic_terminal_label(
+                reg.create(new(None), 1004).unwrap(),
+                CHILD_LABEL_SPACE,
+                "agent-1",
+                LabelSource::Dispatch,
+                Some("agent-1"),
+            )
+            .unwrap();
+        assert_ne!(replacement.label, generated_child.label);
 
         reg.terminals.remove(&t3);
         assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap_err().kind, "not_found");

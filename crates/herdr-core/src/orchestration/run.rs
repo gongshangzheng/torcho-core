@@ -1123,6 +1123,7 @@ fn test_install_run(
         store.put_run(run).unwrap();
     } else {
         store.state_mut().runs.insert(run.run_id.clone(), run);
+        store.ensure_semantic_handles().unwrap();
     }
 }
 
