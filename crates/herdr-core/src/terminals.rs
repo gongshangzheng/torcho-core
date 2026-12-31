@@ -634,6 +634,28 @@ impl Registry {
         Ok(bound)
     }
 
+    pub fn next_semantic_terminal_label(&self, space: &str, uuid: &str) -> Result<String, RpcError> {
+        for offset in 0..4096u64 {
+            let candidate = crate::orchestration::handles::semantic_word_pair(uuid, offset);
+            let taken = self
+                .terminals
+                .values()
+                .any(|terminal| terminal.terminal_label.as_ref().is_some_and(|label| label.space == space && label.label == candidate))
+                || self
+                    .retired_labels
+                    .get(space)
+                    .is_some_and(|retired| retired.contains(&candidate));
+            if !taken {
+                return Ok(candidate);
+            }
+        }
+        Err(RpcError::new(
+            "unavailable",
+            format!("no unused semantic child handle remains in space {space:?}"),
+            "retire unused children before creating more",
+        ))
+    }
+
     pub fn assign_semantic_terminal_label(
         &mut self,
         id: u32,
@@ -655,25 +677,8 @@ impl Registry {
         if let Some(existing) = existing {
             return Ok(existing);
         }
-        for offset in 0..4096u64 {
-            let candidate = crate::orchestration::handles::semantic_word_pair(uuid, offset);
-            let taken = self
-                .terminals
-                .values()
-                .any(|terminal| terminal.terminal_label.as_ref().is_some_and(|label| label.space == space && label.label == candidate))
-                || self
-                    .retired_labels
-                    .get(space)
-                    .is_some_and(|retired| retired.contains(&candidate));
-            if !taken {
-                return self.assign_terminal_label(id, space, Some(&candidate), source, owner);
-            }
-        }
-        Err(RpcError::new(
-            "unavailable",
-            format!("no unused semantic child handle remains in space {space:?}"),
-            "retire unused children before creating more",
-        ))
+        let candidate = self.next_semantic_terminal_label(space, uuid)?;
+        self.assign_terminal_label(id, space, Some(&candidate), source, owner)
     }
 
     /// Resolves a live terminal strictly by `(space, label)`; deleted or finished

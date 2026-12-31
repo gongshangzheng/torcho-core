@@ -154,13 +154,14 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             else {
                 continue;
             };
-            idle_runs.push((agent.clone(), workspace.clone(), record.run_id.clone(), record.attempt));
+            let agent_handle = super::handles::bound_agent_label(&st.reg.terminals, agent).unwrap_or_default();
+            idle_runs.push((agent.clone(), agent_handle, workspace.clone(), record.run_id.clone(), record.attempt));
         }
         (pending_handover, views, idle_runs)
     };
 
     let mut reuse_candidates: Vec<ReuseCandidateView> = Vec::new();
-    for (agent, workspace, run_id, attempt) in idle_runs {
+    for (agent, agent_handle, workspace, run_id, attempt) in idle_runs {
         if (target.is_none() || p.full)
             && let Some(view) = runs.iter_mut().find(|view| view.run_id == run_id && view.attempt == attempt)
         {
@@ -240,7 +241,7 @@ pub(in crate::api) async fn run_list(core: Ctx<'_>, p: RunListParams) -> Result<
             run_id,
             attempt,
             agent_uuid: agent.agent_uuid,
-            agent_handle: agent.handle,
+            agent_handle,
             source: source.into(),
             score,
             representative_paths,

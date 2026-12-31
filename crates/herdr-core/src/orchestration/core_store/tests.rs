@@ -1322,9 +1322,15 @@ fn handles_allocate_monotonically_without_reuse_and_validate_uniqueness() {
     a1.handle = w1.clone();
     store.insert_agent(a1).unwrap();
 
-    let mut empty_agent = agent("uuid-empty", AgentState::Ready, None, None);
-    empty_agent.handle = "   ".into();
-    assert_eq!(store.insert_agent(empty_agent).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    let mut blank_agent = agent("uuid-blank", AgentState::Ready, None, None);
+    blank_agent.handle = "   ".into();
+    assert_eq!(store.insert_agent(blank_agent).unwrap_err().kind, KIND_INVALID_TRANSITION);
+
+    for id in ["uuid-terminal-1", "uuid-terminal-2"] {
+        let mut terminal_agent = agent(id, AgentState::Ready, None, None);
+        terminal_agent.handle = String::new();
+        store.insert_agent(terminal_agent).unwrap();
+    }
 
     let mut dup_agent = agent("uuid-a2", AgentState::Ready, None, None);
     dup_agent.handle = w1.clone();

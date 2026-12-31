@@ -491,11 +491,13 @@ fn worktree_file_write_overlap_matching_handles_dirs_and_fails_closed() {
 
     set_overlap(&mut store, "src/audio.rs");
     assert!(
-        store.authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1").is_ok()
+        store
+            .authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1", None)
+            .is_ok()
     );
     assert_eq!(
         store
-            .authorize_worktree_file_access("a2", "wt-1", "src/other.rs", FileAccessOp::Write, Some("n2"), "m1")
+            .authorize_worktree_file_access("a2", "wt-1", "src/other.rs", FileAccessOp::Write, Some("n2"), "m1", None)
             .unwrap_err()
             .kind,
         KIND_WRITE_CONFLICT
@@ -503,11 +505,13 @@ fn worktree_file_write_overlap_matching_handles_dirs_and_fails_closed() {
 
     set_overlap(&mut store, "src");
     assert!(
-        store.authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1").is_ok()
+        store
+            .authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1", None)
+            .is_ok()
     );
     assert_eq!(
         store
-            .authorize_worktree_file_access("a2", "wt-1", "src2/audio.rs", FileAccessOp::Write, Some("n2"), "m1")
+            .authorize_worktree_file_access("a2", "wt-1", "src2/audio.rs", FileAccessOp::Write, Some("n2"), "m1", None)
             .unwrap_err()
             .kind,
         KIND_WRITE_CONFLICT
@@ -515,14 +519,16 @@ fn worktree_file_write_overlap_matching_handles_dirs_and_fails_closed() {
 
     set_overlap(&mut store, "*");
     assert!(
-        store.authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1").is_ok()
+        store
+            .authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1", None)
+            .is_ok()
     );
 
     for bad in ["src/*.rs", "../escape"] {
         set_overlap(&mut store, bad);
         assert_eq!(
             store
-                .authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1")
+                .authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1", None)
                 .unwrap_err()
                 .kind,
             KIND_WRITE_CONFLICT

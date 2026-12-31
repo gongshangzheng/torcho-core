@@ -1049,8 +1049,11 @@ pub fn batch_get_from_core(core: Ctx<'_>, store_id: &str, ids: &[String]) -> Res
                 item.title = Some(node.title.clone());
                 item.summary = Some(node.summary.clone());
             }
-            item.agent_handle =
-                item.agent_uuid.as_deref().and_then(|id| state.agents.get(id)).map(|agent| agent.handle.clone());
+            item.agent_handle = item
+                .agent_uuid
+                .as_deref()
+                .and_then(|id| state.agents.get(id))
+                .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent));
             if item.terminal.is_none() {
                 item.terminal = item
                     .node_uuid
@@ -1606,20 +1609,10 @@ fn worktree_metadata(st: &State, worktree_uuid: &str) -> Option<WorktreeMetadata
         "ready"
     };
     let agent_handle = |agent_uuid: &str| {
-        state.agents.get(agent_uuid).and_then(|agent| {
-            agent
-                .terminal_address
-                .as_deref()
-                .and_then(crate::terminals::parse_id)
-                .and_then(|id| st.reg.terminals.get(&id))
-                .and_then(|terminal| {
-                    terminal.terminal_label.as_ref().filter(|label| {
-                        label.space == crate::terminals::CHILD_LABEL_SPACE && label.terminal_id == terminal.address
-                    })
-                })
-                .map(|label| label.label.clone())
-                .or_else(|| (!agent.handle.is_empty()).then(|| agent.handle.clone()))
-        })
+        state
+            .agents
+            .get(agent_uuid)
+            .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent))
     };
     let active_agent_handles = active.iter().filter_map(|uuid| agent_handle(uuid)).collect();
     let retention_intent_handles = retention.iter().filter_map(|uuid| agent_handle(uuid)).collect();

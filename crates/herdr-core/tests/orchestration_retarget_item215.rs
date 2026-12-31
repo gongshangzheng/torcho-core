@@ -220,24 +220,27 @@ fn seed_idle_with(s: &Session, workspace: &Value, edit: impl FnOnce(&mut Value))
 }
 
 fn start_live_terminal(conn: &mut Conn, workspace: &Value) -> Value {
-    let launched = rpc(
-        conn,
-        1,
-        "terminal.run",
-        json!({
-            "argv": ["sh", "-c", "read line; echo \"GOT-$line\"; exit 0"],
-            "cwd": workspace["path"],
-            "name": "retarget-session",
-            "keep": true,
-        }),
-    );
-    let launched = launched.get("result").unwrap_or_else(|| panic!("terminal.run failed: {launched}")).clone();
-    assert_eq!(launched["address"], "t1", "{launched}");
-    std::thread::sleep(Duration::from_millis(600));
-    launched
+    start_live_terminal_with_label(conn, 1, workspace, "t1", AGENT_HANDLE, AGENT_ID)
 }
 
 fn start_live_terminal_at(conn: &mut Conn, request_id: u64, workspace: &Value, address: &str) -> Value {
+    let (label, owner) = match address {
+        "t1" => (AGENT_HANDLE, AGENT_ID),
+        "t2" => (SECOND_AGENT_HANDLE, SECOND_AGENT_ID),
+        "t3" => (ACTIVE_AGENT_HANDLE, ACTIVE_AGENT_ID),
+        other => panic!("unexpected terminal address {other}"),
+    };
+    start_live_terminal_with_label(conn, request_id, workspace, address, label, owner)
+}
+
+fn start_live_terminal_with_label(
+    conn: &mut Conn,
+    request_id: u64,
+    workspace: &Value,
+    address: &str,
+    label: &str,
+    owner: &str,
+) -> Value {
     let launched = rpc(
         conn,
         request_id,
@@ -251,6 +254,19 @@ fn start_live_terminal_at(conn: &mut Conn, request_id: u64, workspace: &Value, a
     );
     let launched = launched.get("result").unwrap_or_else(|| panic!("terminal.run failed: {launched}")).clone();
     assert_eq!(launched["address"], address, "{launched}");
+    let assigned = rpc(
+        conn,
+        request_id + 1000,
+        "terminal.label_assign",
+        json!({
+            "terminal": address,
+            "space": herdr_core::terminals::CHILD_LABEL_SPACE,
+            "label": label,
+            "source": "dispatch",
+            "owner": owner,
+        }),
+    );
+    assert!(assigned.get("result").is_some(), "terminal.label_assign failed: {assigned}");
     std::thread::sleep(Duration::from_millis(600));
     launched
 }

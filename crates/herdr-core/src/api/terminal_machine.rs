@@ -339,7 +339,14 @@ fn guard_raw_file_access(
     let st = core.lock();
     st.orchestration.core.guard_raw_file_inside_worktree(&target, operation)?;
     if write && target.is_absolute() {
-        st.orchestration.core.guard_raw_write_inside_verifier_worktree(&target)?;
+        st.orchestration.core.guard_raw_write_inside_verifier_worktree(&target, |agent_uuid| {
+            st.orchestration
+                .core
+                .state()
+                .agents
+                .get(agent_uuid)
+                .and_then(|agent| super::orchestration::handles::bound_agent_label(&st.reg.terminals, agent))
+        })?;
     }
     Ok(())
 }

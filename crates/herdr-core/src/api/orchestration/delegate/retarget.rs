@@ -26,7 +26,12 @@ struct RetargetPlan {
     previous_verifier_assignments: crate::orchestration::verifier_assignment::VerifierAssignments,
 }
 
-fn reusable_verifier_sandbox(agent: &AgentRow, workspace: &WorkspaceRecord, change: Option<&str>) -> bool {
+fn reusable_verifier_sandbox(
+    agent: &AgentRow,
+    agent_handle: Option<&str>,
+    workspace: &WorkspaceRecord,
+    change: Option<&str>,
+) -> bool {
     use crate::orchestration::sandbox::{EnforcementState, SandboxMode};
     let EnforcementState::Enforced { plan: Some(plan), .. } = &agent.sandbox_state else {
         return false;
@@ -45,7 +50,8 @@ fn reusable_verifier_sandbox(agent: &AgentRow, workspace: &WorkspaceRecord, chan
         return false;
     }
     let personal = change
-        .and_then(|change| crate::orchestration::session_root::personal_work_dir(Some(change), &agent.handle).ok())
+        .zip(agent_handle)
+        .and_then(|(change, handle)| crate::orchestration::session_root::personal_work_dir(Some(change), handle).ok())
         .and_then(|relative| {
             crate::orchestration::workspace::canonicalize_with_ancestor(&workspace_dir.join(relative)).ok()
         });
@@ -356,7 +362,10 @@ pub(super) async fn run_retarget(
         let bound_change = (record_task.source == crate::orchestration::run::TaskSource::OpenSpec)
             .then_some(record_task.change.as_str())
             .filter(|change| !change.is_empty());
-        if work_role == WorkRole::Verifier && !reusable_verifier_sandbox(&agent, &workspace, bound_change) {
+        let agent_handle = crate::api::orchestration::handles::bound_agent_label(&st.reg.terminals, &agent);
+        if work_role == WorkRole::Verifier
+            && !reusable_verifier_sandbox(&agent, agent_handle.as_deref(), &workspace, bound_change)
+        {
             return Err(RpcError::new(
                 crate::orchestration::sandbox::KIND_SANDBOX_UNAVAILABLE,
                 format!("agent {agent_uuid} has no proven enforced read-only sandbox to reuse for verification"),
@@ -493,13 +502,20 @@ pub(super) async fn run_retarget(
             if work_role == WorkRole::Verifier
                 && let Some(binding) = p.verifier_binding.as_ref()
             {
+                let verifier_handle = agent_handle.as_deref().ok_or_else(|| {
+                    RpcError::new(
+                        decision::KIND_PRECONDITION,
+                        format!("agent {agent_uuid} has no bound child terminal label"),
+                        "bind a child terminal label before retargeting this verifier",
+                    )
+                })?;
                 let staged = crate::orchestration::verifier_assignment::stage_for_runs(
                     &st.orchestration.core,
                     binding,
                     &run_uuid,
                     &node_uuid,
                     &agent_uuid,
-                    &agent.handle,
+                    verifier_handle,
                 )?;
                 let assignment = staged.into_assignment(now)?;
                 if let Some(prior) = binding.replace_verify_run_id.as_deref() {
@@ -566,7 +582,7 @@ pub(super) async fn run_retarget(
             previous_agent: st.orchestration.core.state().agents.get(&agent_uuid).cloned(),
             previous_verifier_assignments,
             agent_uuid,
-            agent_handle: agent.handle,
+            agent_handle: agent_handle.unwrap_or_default(),
             node_uuid,
             node_handle,
             worktree_uuid: workspace.workspace_id,

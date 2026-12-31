@@ -183,22 +183,7 @@ fn group_summary(
         state
             .agents
             .get(agent_uuid)
-            .and_then(|agent| {
-                agent
-                    .terminal_address
-                    .as_deref()
-                    .and_then(crate::terminals::parse_id)
-                    .and_then(|id| st.reg.terminals.get(&id))
-                    .and_then(|terminal| {
-                        terminal.terminal_label.as_ref().filter(|label| {
-                            label.space == crate::terminals::CHILD_LABEL_SPACE
-                                && label.terminal_id == terminal.address
-                        })
-                    })
-                    .map(|label| label.label.as_str())
-                    .or_else(|| (!agent.handle.trim().is_empty()).then_some(agent.handle.as_str()))
-            })
-            .map(str::to_string)
+            .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent))
             .ok_or_else(|| {
                 RpcError::internal(format!(
                     "group {} references agent without a readable handle",
@@ -562,24 +547,8 @@ fn resolve_subagent(
     caller: &Caller,
 ) -> Result<(AgentRow, VerifiedSession), RpcError> {
     let agents = &st.orchestration.core.state().agents;
-    let agent = if let Some(agent) = agents.get(target) {
-        agent.clone()
-    } else {
-        let mut matches: Vec<&AgentRow> = agents
-            .values()
-            .filter(|agent| agent.handle == target)
-            .filter(|agent| caller_can_read_agent(caller, agents, &agent.agent_uuid))
-            .collect();
-        match matches.len() {
-            0 => return Err(target_not_found(target)),
-            1 => matches.remove(0).clone(),
-            _ => {
-                return Err(RpcError::invalid_params(format!(
-                    "agent handle {target:?} is ambiguous; pass an agent UUID"
-                )));
-            }
-        }
-    };
+    let agent_uuid = super::handles::resolve_agent(&st.reg, &st.orchestration.core, target)?;
+    let agent = agents.get(&agent_uuid).cloned().ok_or_else(|| target_not_found(target))?;
     if !caller_can_read_agent(caller, agents, &agent.agent_uuid) {
         return Err(target_not_found(target));
     }

@@ -1205,8 +1205,20 @@ async fn promote_queued_node_in(
             Some(BatchTaskIdentity::OpenSpec { change, .. }) => Some(change.as_str()),
             _ => None,
         };
-        let agent_handle =
-            call.lock().orchestration.core.state().agents.get(agent_uuid).map(|agent| agent.handle.clone());
+        let agent_handle = {
+            let st = call.lock();
+            match st
+                .orchestration
+                .core
+                .state()
+                .agents
+                .get(agent_uuid)
+                .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent))
+            {
+                Some(label) => Some(label),
+                None => Some(st.reg.next_semantic_terminal_label(crate::terminals::CHILD_LABEL_SPACE, agent_uuid)?),
+            }
+        };
         let personal = match change.zip(agent_handle.as_deref()) {
             Some((change, handle)) => Some(
                 PathBuf::from(&workspace_path)

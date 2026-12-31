@@ -539,7 +539,6 @@ pub(super) fn stage_entities(
                 let worktree_uuid =
                     fork.map(|fork| Some(fork.worktree_uuid.clone())).unwrap_or_else(|| config.worktree_uuid.clone());
                 let work_role = WorkRole::parse(&config.role)?;
-                let role_token = crate::orchestration::handles::role_token(work_role.name())?;
                 let agent_uuid = fork.map(|fork| fork.agent_uuid.clone()).unwrap_or_else(crate::platform::random_hex);
                 let node_kind = if work_role == WorkRole::Verifier {
                     crate::orchestration::core_sm::NodeKind::Verify
@@ -562,7 +561,6 @@ pub(super) fn stage_entities(
                 )?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
-                let agent_handle = snapshot.core.allocate_agent_handle(&role_token)?;
                 snapshot.core.insert_node(NodeRow {
                     node_uuid: node_uuid.clone(),
                     handle: node_handle,
@@ -590,7 +588,7 @@ pub(super) fn stage_entities(
                 )?;
                 snapshot.core.insert_agent(AgentRow {
                     agent_uuid: agent_uuid.clone(),
-                    handle: agent_handle,
+                    handle: String::new(),
                     display_name: format!("{} ({})", work_role.name(), &agent_uuid[..agent_uuid.len().min(8)]),
                     revision: 0,
                     state: AgentState::Ready,
@@ -638,7 +636,6 @@ pub(super) fn stage_entities(
                     .or_else(|| binding.worktree_uuid.clone())
                     .ok_or_else(|| RpcError::invalid_params("batch item requires an existing worktree_uuid"))?;
                 let work_role = WorkRole::parse(&config.role)?;
-                let role_token = crate::orchestration::handles::role_token(work_role.name())?;
                 let agent_uuid = crate::platform::random_hex();
                 let node_kind = if work_role == WorkRole::Verifier {
                     crate::orchestration::core_sm::NodeKind::Verify
@@ -661,7 +658,6 @@ pub(super) fn stage_entities(
                 )?;
                 let node_uuid = crate::platform::random_hex();
                 let node_handle = snapshot.core.allocate_node_handle();
-                let agent_handle = snapshot.core.allocate_agent_handle(&role_token)?;
                 snapshot.core.insert_node(NodeRow {
                     node_uuid: node_uuid.clone(),
                     handle: node_handle,
@@ -689,7 +685,7 @@ pub(super) fn stage_entities(
                 )?;
                 snapshot.core.insert_agent(AgentRow {
                     agent_uuid: agent_uuid.clone(),
-                    handle: agent_handle,
+                    handle: String::new(),
                     display_name: format!("{} ({})", work_role.name(), &agent_uuid[..agent_uuid.len().min(8)]),
                     revision: 0,
                     state: AgentState::Ready,
@@ -808,13 +804,21 @@ pub(super) fn stage_entities(
                 .max_by_key(|run| run.attempt)
                 .cloned()
                 .ok_or_else(|| RpcError::internal("staged verify Node has no Run to bind"))?;
-            let verifier_handle = snapshot
-                .core
-                .state()
-                .agents
-                .get(&verify_run.agent_uuid)
-                .map(|agent| agent.handle.clone())
-                .ok_or_else(|| RpcError::internal("staged verify Run has no agent handle"))?;
+            let verifier_handle = {
+                let agent = snapshot
+                    .core
+                    .state()
+                    .agents
+                    .get(&verify_run.agent_uuid)
+                    .ok_or_else(|| RpcError::internal("staged verify Run has no agent row"))?;
+                match super::super::handles::bound_agent_label(&reg.terminals, agent) {
+                    Some(label) => label,
+                    None => reg.next_semantic_terminal_label(
+                        crate::terminals::CHILD_LABEL_SPACE,
+                        &verify_run.agent_uuid,
+                    )?,
+                }
+            };
             let staged = crate::orchestration::verifier_assignment::stage_for_runs(
                 &snapshot.core,
                 binding,
@@ -1148,7 +1152,17 @@ pub(super) async fn launch_for_item(
         let change = crate::orchestration::verifier_assignment::bound_change(&binding.task_key);
         let handle = {
             let st = core.lock();
-            st.orchestration.core.state().agents.get(&agent_uuid).map(|agent| agent.handle.clone())
+            match st
+                .orchestration
+                .core
+                .state()
+                .agents
+                .get(&agent_uuid)
+                .and_then(|agent| super::super::handles::bound_agent_label(&st.reg.terminals, agent))
+            {
+                Some(label) => Some(label),
+                None => Some(st.reg.next_semantic_terminal_label(crate::terminals::CHILD_LABEL_SPACE, &agent_uuid)?),
+            }
         };
         let personal = match change.zip(handle.as_deref()) {
             Some((change, handle)) => Some(
