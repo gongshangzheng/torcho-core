@@ -1145,14 +1145,23 @@ async fn coordinator_revocation_blocks_batch_read_immediately() {
     persistence.save_deferred(authority);
     persistence.flush_blocking().unwrap();
 
-    let err = run_read_batch_from_core(
+    let read = run_read_batch_from_core(
         &call,
         &[ReadRequest { id: "revoked-read".into(), max_bytes: 4096 }],
         coordinator_auth(),
     )
     .await
-    .expect_err("revoked coordinator grant must block run.read_batch");
-    assert_eq!(err.kind, "permission_denied", "{err:?}");
+    .expect("revoked coordinator grant must block run.read_batch");
+    assert_eq!(read.items.len(), 1, "{read:?}");
+    let item = &read.items[0];
+    assert_eq!(item.id, "revoked-read");
+    assert!(!item.ok, "{item:?}");
+    let error = item.error.as_ref().expect("revoked read must report an error");
+    assert_eq!(error.kind, "permission_denied", "{error:?}");
+    assert!(
+        error.message.contains("revoked") || error.message.contains("expired") || error.message.contains("inactive"),
+        "{error:?}"
+    );
 
     drop(call);
     drop(core);
