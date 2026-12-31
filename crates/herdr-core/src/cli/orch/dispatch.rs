@@ -43,17 +43,11 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         on: _,
         checkout,
         request_id,
-        store_id,
-        batch_id,
-        changes,
-        default_role,
         default_program,
         harness,
         model,
         effort,
-        default_accept,
         default_worktree,
-        default_prompt,
         task,
         to,
         independent_acceptance,
@@ -69,13 +63,12 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         resources,
         role,
         accept,
-        items: inline_items,
-        items_file,
+        input: inline_items,
+        input_file,
         scope: inline_scope,
         scope_file,
         window,
         program,
-        full: _,
     } = p;
     if let Some(mode) = window.as_deref()
         && !matches!(mode, "auto" | "tab" | "none")
@@ -102,18 +95,18 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         || model.is_some()
         || effort.is_some()
         || !program.is_empty();
-    if inline_items.is_some() && items_file.is_some() {
-        return Err(RpcError::invalid_params("dispatch accepts either --items or --items-file, not both"));
+    if inline_items.is_some() && input_file.is_some() {
+        return Err(RpcError::invalid_params("dispatch accepts either --input or --input-file, not both"));
     }
     if inline_scope.is_some() && scope_file.is_some() {
         return Err(RpcError::invalid_params("dispatch accepts either --scope or --scope-file, not both"));
     }
-    if items_file.as_deref() == Some("-") && scope_file.as_deref() == Some("-") {
-        return Err(RpcError::invalid_params("dispatch cannot read both --items-file and --scope-file from stdin"));
+    if input_file.as_deref() == Some("-") && scope_file.as_deref() == Some("-") {
+        return Err(RpcError::invalid_params("dispatch cannot read both --input-file and --scope-file from stdin"));
     }
-    if (inline_items.is_some() || items_file.is_some()) && single_marker {
+    if (inline_items.is_some() || input_file.is_some()) && single_marker {
         return Err(RpcError::invalid_params(
-            "dispatch single-task flags cannot be combined with --items or --items-file",
+            "dispatch single-task flags cannot be combined with --input or --input-file",
         ));
     }
     let target_count = [to.as_ref(), fork.as_ref(), cmd.as_ref()].into_iter().filter(|value| value.is_some()).count();
@@ -122,20 +115,20 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
             .with_hint("pass one target flag or see `torcho dispatch --help`"));
     }
     let items = if let Some(raw) = inline_items {
-        parse_dispatch_items(&raw, "dispatch --items")?
-    } else if let Some(path) = items_file {
+        parse_dispatch_items(&raw, "dispatch --input")?
+    } else if let Some(path) = input_file {
         let text = if path == "-" {
             stdin_text()?
         } else {
             std::fs::read_to_string(&path)
                 .map_err(|error| RpcError::invalid_params(format!("cannot read dispatch items file {path}: {error}")))?
         };
-        parse_dispatch_items(&text, "dispatch --items-file")?
+        parse_dispatch_items(&text, "dispatch --input-file")?
     } else {
         let single_has_identity = task.is_some() || task_id.is_some() || direct;
-        if !single_has_identity && default_prompt.is_none() && cmd.is_none() {
+        if !single_has_identity && cmd.is_none() {
             return Err(RpcError::invalid_params(
-                "dispatch requires single-task flags (for example --task or --cmd), --items, or --items-file",
+                "dispatch requires single-task flags (for example --task or --cmd), --input, or --input-file",
             )
             .with_hint("see `torcho dispatch --help`"));
         }
@@ -151,7 +144,6 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         } else {
             Value::Null
         };
-        let prompt = default_prompt.clone();
         let env_map = parse_env_pairs(&env)?;
         let program_line = if harness.is_some() || model.is_some() || effort.is_some() {
             let Some(harness_name) = harness.as_deref() else {
@@ -173,10 +165,9 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
             default_program.clone()
         };
         let overrides = json!({
-            "role": role.clone().or(default_role.clone()),
+            "role": role.clone(),
             "program": program_line,
-            "accept": accept.first().cloned().or(default_accept.clone()),
-            "prompt": prompt.clone(),
+            "accept": accept.first().cloned(),
             "worktree_uuid": default_worktree.clone(),
             "title": title,
             "cwd": cwd,
@@ -200,9 +191,6 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         }
         if let Some(claim) = claim {
             item["claim"] = claim;
-        }
-        if let Some(prompt) = prompt {
-            item["prompt"] = json!(prompt);
         }
         if let Some(to) = to {
             item["to"] = json!(to);
@@ -232,10 +220,7 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         None
     };
     let defaults = json!({
-        "role": default_role,
         "program": default_program,
-        "accept": default_accept,
-        "prompt": default_prompt,
         "worktree_uuid": default_worktree,
     });
     let mut map = serde_json::Map::new();
@@ -244,15 +229,6 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     }
     if let Some(request_id) = request_id {
         map.insert("request_id".into(), json!(request_id));
-    }
-    if let Some(store_id) = store_id {
-        map.insert("store_id".into(), json!(store_id));
-    }
-    if let Some(batch_id) = batch_id {
-        map.insert("batch_id".into(), json!(batch_id));
-    }
-    if !changes.is_empty() {
-        map.insert("changes".into(), json!(changes));
     }
     let defaults_present = defaults.as_object().is_some_and(|map| map.values().any(|value| !value.is_null()));
     if defaults_present {

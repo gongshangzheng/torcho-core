@@ -863,10 +863,6 @@ fn delegate_and_dispatch_summaries_prefer_semantic_handles() {
         !summary.contains("uuid-node") && !summary.contains("uuid-agent") && !summary.contains("uuid-worktree"),
         "{summary}"
     );
-
-    let dispatch_full = Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--task", "direct:x", "--full"])
-        .expect("dispatch full parses");
-    assert!(matches!(dispatch_full.cmd, Cmd::Dispatch(p) if p.full));
 }
 
 #[test]
@@ -909,7 +905,7 @@ fn dispatch_input_forms_are_mutually_exclusive_and_validated_before_rpc() {
             "dispatch",
             "/repo",
             "req-inline",
-            "--items",
+            "--input",
             r#"[{"task":{"source":"direct","task_key":"check-readme"},"prompt":"inspect README","overrides":{"program":"cat"}}]"#,
         ])
         .expect("inline array parses");
@@ -917,29 +913,29 @@ fn dispatch_input_forms_are_mutually_exclusive_and_validated_before_rpc() {
     assert_eq!(inline["request_id"], json!("req-inline"));
 
     let file =
-        parse(&["dispatch", "/repo", "req-file", "--items-file", "/var/tmp/items.json", "--default-program", "cat"])
+        parse(&["dispatch", "/repo", "req-file", "--input-file", "/var/tmp/items.json", "--default-program", "cat"])
             .map(|_| ());
     assert!(file.is_ok() || file.is_err(), "path validity is checked at call time");
     let parsed_items = parse_dispatch_items(r#"[{"task":{"source":"direct","task_key":"t"},"cmd":"true"}]"#, "inline")
         .expect("json array validates");
     assert_eq!(parsed_items.len(), 1);
 
-    assert!(parse(&["dispatch", "/repo", "req", "--items", "[]"]).is_err(), "empty array refused");
-    assert!(parse(&["dispatch", "/repo", "req", "--items", "not json"]).is_err(), "invalid JSON refused");
+    assert!(parse(&["dispatch", "/repo", "req", "--input", "[]"]).is_err(), "empty array refused");
+    assert!(parse(&["dispatch", "/repo", "req", "--input", "not json"]).is_err(), "invalid JSON refused");
     assert!(
-        parse(&["dispatch", "/repo", "req", "--items", r#"[{"cmd":"true"}]"#, "--task", "direct:x"]).is_err(),
-        "single-task flags and --items mix refused"
+        parse(&["dispatch", "/repo", "req", "--input", r#"[{"cmd":"true"}]"#, "--task", "direct:x"]).is_err(),
+        "single-task flags and --input mix refused"
     );
     assert!(
-        parse(&["dispatch", "/repo", "req", "--items", "[]", "--items-file", "/tmp/x"]).is_err(),
-        "--items and --items-file mix refused"
+        parse(&["dispatch", "/repo", "req", "--input", "[]", "--input-file", "/tmp/x"]).is_err(),
+        "--input and --input-file mix refused"
     );
     assert!(
-        parse(&["dispatch", "/repo", "req", "--items", r#"[{"cmd":"true","to":"worker-1"}]"#]).is_err(),
+        parse(&["dispatch", "/repo", "req", "--input", r#"[{"cmd":"true","to":"worker-1"}]"#]).is_err(),
         "conflicting item targets refused before RPC"
     );
     assert!(
-        parse(&["dispatch", "/repo", "req", "--items", r#"[{}]"#]).is_err(),
+        parse(&["dispatch", "/repo", "req", "--input", r#"[{}]"#]).is_err(),
         "item without task, prompt or cmd refused"
     );
     assert!(
@@ -947,7 +943,7 @@ fn dispatch_input_forms_are_mutually_exclusive_and_validated_before_rpc() {
         "single-task target selectors are mutually exclusive"
     );
     assert!(
-        parse(&["dispatch", "/repo", "req", "--to", "a", "--items", r#"[{"cmd":"true"}]"#]).is_err(),
+        parse(&["dispatch", "/repo", "req", "--to", "a", "--input", r#"[{"cmd":"true"}]"#]).is_err(),
         "top-level target flags only apply to single-task input"
     );
     let cmd_single = parse(&["dispatch", "/repo", "req-cmd", "--cmd", "echo ok", "--default-worktree", "w1"])
@@ -964,9 +960,25 @@ fn dispatch_input_forms_are_mutually_exclusive_and_validated_before_rpc() {
         r#"[{"task":{"source":"direct","task_key":"t"},"claim":{"scope":"bogus","files":[],"resources":[]}}]"#,
     ] {
         assert!(
-            parse(&["dispatch", "/repo", "req-strict", "--items", bad_item]).is_err(),
+            parse(&["dispatch", "/repo", "req-strict", "--input", bad_item]).is_err(),
             "strict item validation must reject before RPC: {bad_item}"
         );
+    }
+    for removed in [
+        "--items",
+        "--items-file",
+        "--batch-id",
+        "--change",
+        "--default-accept",
+        "--default-prompt",
+        "--default-role",
+        "--full",
+        "--store-id",
+    ] {
+        let error = Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", removed, "[]"])
+            .err()
+            .expect("removed dispatch spelling is rejected locally");
+        assert_eq!(error.exit_code(), 2, "{removed}: {error}");
     }
 }
 
@@ -1029,12 +1041,12 @@ fn dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_loc
         &["--harness", "pi", "--fork", "node-1"],
         &["--harness", "pi", "--default-program", "pi"],
         &["--harness", "pi", "--", "pi"],
-        &["--harness", "codex", "--items", r#"[{"cmd":"true"}]"#],
-        &["--harness", "codex", "--items-file", "/tmp/items.json"],
+        &["--harness", "codex", "--input", r#"[{"cmd":"true"}]"#],
+        &["--harness", "codex", "--input-file", "/tmp/items.json"],
     ];
     for &extra in cases {
         let mut args = vec!["dispatch", "/repo", "req-bad"];
-        if extra.contains(&"--items") || extra.contains(&"--items-file") {
+        if extra.contains(&"--input") || extra.contains(&"--input-file") {
             args.extend_from_slice(extra);
         } else {
             args.extend_from_slice(&["--task", "direct:task-1"]);
@@ -1051,7 +1063,7 @@ fn dispatch_harness_options_build_native_program_and_refuse_ambiguous_inputs_loc
         if extra.contains(&"--model") && (extra.contains(&"") || extra.contains(&" ")) {
             assert!(error.message.contains("--model"), "{args:?}: {}", error.message);
         }
-        if !extra.contains(&"--items") && !extra.contains(&"--items-file") {
+        if !extra.contains(&"--input") && !extra.contains(&"--input-file") {
             assert!(!error.hint.is_empty(), "{args:?} needs an actionable hint");
         }
     }
@@ -1229,12 +1241,12 @@ fn dispatch_scope_flags_parse_validate_and_reject_conflicts_before_rpc() {
         "dispatch",
         "/repo",
         "req-scope-items",
-        "--items",
+        "--input",
         r#"[{"task":{"source":"openspec","change":"demo","org_id":"leaf-a"},"overrides":{"program":"cat"}}]"#,
         "--scope",
         r#"{"change":"demo"}"#,
     ])
-    .expect("inline scope with --items parses");
+    .expect("inline scope with --input parses");
     assert_eq!(with_items["scope"], json!({"change": "demo"}));
 
     let single_scope = r#"{"direct":true,"task_id":"t1","claim":{"scope":"proven","files":["src/a.rs"],"resources":[]}}"#;
@@ -1259,7 +1271,7 @@ fn dispatch_scope_flags_parse_validate_and_reject_conflicts_before_rpc() {
         "dispatch",
         "/repo",
         "req-scope-file",
-        "--items",
+        "--input",
         r#"[{"cmd":"true"}]"#,
         "--scope-file",
         &scope_path_str,
@@ -1269,13 +1281,13 @@ fn dispatch_scope_flags_parse_validate_and_reject_conflicts_before_rpc() {
 
     let missing_path = scope_path.display().to_string();
     for bad in [
-        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", r#"{"change":"demo"}"#, "--scope-file", &missing_path],
-        vec!["dispatch", "/repo", "r", "--items-file", "-", "--scope-file", "-"],
-        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", "[]"],
-        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", "not json"],
-        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", r#"{"change":"demo","direct":true}"#],
-        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope", "{}"],
-        vec!["dispatch", "/repo", "r", "--items", r#"[{"cmd":"true"}]"#, "--scope-file", &missing_path],
+        vec!["dispatch", "/repo", "r", "--input", r#"[{"cmd":"true"}]"#, "--scope", r#"{"change":"demo"}"#, "--scope-file", &missing_path],
+        vec!["dispatch", "/repo", "r", "--input-file", "-", "--scope-file", "-"],
+        vec!["dispatch", "/repo", "r", "--input", r#"[{"cmd":"true"}]"#, "--scope", "[]"],
+        vec!["dispatch", "/repo", "r", "--input", r#"[{"cmd":"true"}]"#, "--scope", "not json"],
+        vec!["dispatch", "/repo", "r", "--input", r#"[{"cmd":"true"}]"#, "--scope", r#"{"change":"demo","direct":true}"#],
+        vec!["dispatch", "/repo", "r", "--input", r#"[{"cmd":"true"}]"#, "--scope", "{}"],
+        vec!["dispatch", "/repo", "r", "--input", r#"[{"cmd":"true"}]"#, "--scope-file", &missing_path],
     ] {
         let error = build(&bad).expect_err(&format!("expected error for {bad:?}"));
         assert_eq!(error.kind, "invalid_params", "{bad:?}: {error:?}");
@@ -1518,9 +1530,9 @@ fn remote_exec_params_and_shell_quoting_preserve_special_characters_without_loca
     assert_eq!(shell_quote_word("it's"), "'it'\\''s'");
     assert_eq!(shell_quote_word("$(id);true"), "'$(id);true'");
 
-    assert!(reads_stdin(&["dispatch".into(), "--items-file".into(), "-".into()]));
+    assert!(reads_stdin(&["dispatch".into(), "--input-file".into(), "-".into()]));
     assert!(reads_stdin(&["dispatch".into(), "--scope-file=-".into()]));
-    assert!(!reads_stdin(&["dispatch".into(), "--".into(), "prog".into(), "--items-file".into(), "-".into()]));
+    assert!(!reads_stdin(&["dispatch".into(), "--".into(), "prog".into(), "--input-file".into(), "-".into()]));
 }
 
 #[test]

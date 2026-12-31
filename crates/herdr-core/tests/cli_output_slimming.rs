@@ -97,7 +97,7 @@ fn ls_default_filters_to_attention_and_all_and_filters_work() {
         "cmd": "echo active-line; sleep 20",
         "overrides": {"worktree_uuid": ws, "accept": "true", "title": "Active title"}
     }]);
-    let active = torcho(&s, &["--json", "dispatch", &repo_s, "req-ls-active", "--items", &sleep_cmd.to_string()]);
+    let active = torcho(&s, &["--json", "dispatch", &repo_s, "req-ls-active", "--input", &sleep_cmd.to_string()]);
     assert_eq!(
         active.status.code(),
         Some(0),
@@ -115,7 +115,7 @@ fn ls_default_filters_to_attention_and_all_and_filters_work() {
         "cmd": "true",
         "overrides": {"worktree_uuid": ws_other, "accept": "true", "title": "Done title"}
     }]);
-    let done = torcho(&s, &["--json", "dispatch", &repo_s, "req-ls-done", "--items", &done_cmd.to_string()]);
+    let done = torcho(&s, &["--json", "dispatch", &repo_s, "req-ls-done", "--input", &done_cmd.to_string()]);
     assert_eq!(done.status.code(), Some(0));
     let done: Value = serde_json::from_slice(&done.stdout).expect("done dispatch JSON");
     let done_run = done["items"][0]["node_uuid"].as_str().expect("done node").to_string();
@@ -323,8 +323,8 @@ fn report_cli_is_absent_and_plain_errors_differ_from_json_errors() {
         assert!(stderr.contains("unrecognized subcommand") || stderr.contains("unexpected argument"), "{stderr}");
     }
 
-    assert_plain_error(&torcho(&s, &["dispatch", "--items", "[]"]), 12, "non-empty");
-    let dispatch_json = torcho(&s, &["--json", "dispatch", "--items", "[]"]);
+    assert_plain_error(&torcho(&s, &["dispatch", "--input", "[]"]), 12, "non-empty");
+    let dispatch_json = torcho(&s, &["--json", "dispatch", "--input", "[]"]);
     assert_eq!(dispatch_json.status.code(), Some(12));
     let dispatch_value: Value = serde_json::from_slice(&dispatch_json.stderr).expect("dispatch --json single envelope");
     assert_eq!(dispatch_value["status"], "refused");

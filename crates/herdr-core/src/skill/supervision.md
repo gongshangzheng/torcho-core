@@ -39,10 +39,15 @@ terminals.
 - `torcho dispatch <checkout> <request-id>` submits one `batch.dispatch`
   request (retired `delegate` is gone). Exclusive input forms: single-task
   flags (plus `--to`, `--fork`, `--cmd <shell>`, `--independent-acceptance`,
-  `--harness <codex|pi>`, `--model`, `--effort`, argv after `--`), `--items
-  '<json>'`, or `--items-file <path|->`. Optional `--scope <json>` or
+  `--harness <codex|pi>`, `--model`, `--effort`, argv after `--`), `--input
+  '<json>'`, or `--input-file <path|->`. Optional `--scope <json>` or
   `--scope-file <path|->` attaches a frozen dispatch scope. Invalid mixes/JSON/empty arrays or
-  multiple targets refuse pre-RPC (exit `12`). `--harness codex` emits
+  multiple targets refuse pre-RPC (exit `12`). The retired `--items` and
+  `--items-file` spellings are rejected locally as unknown arguments
+  (exit `2`, no RPC). `--store-id`, `--batch-id`, `--change`,
+  `--default-role`, `--default-accept`, `--default-prompt`/`--prompt`, and
+  `--full` are not dispatch flags; passing them to `torcho dispatch` also
+  fails locally (exit `2`). `--harness codex` emits
   `-c model_reasoning_effort=<level>` (`none|minimal|low|medium|high|xhigh|max|ultra|persistent`);
   `pi` emits `--thinking <level>` (`off|minimal|low|medium|high|xhigh|max`);
   both pass `--model <id>` unchecked.

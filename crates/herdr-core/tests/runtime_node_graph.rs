@@ -581,7 +581,7 @@ fn cmd_dispatch_captures_separated_bounded_redacted_stdout_and_stderr_logs() {
     let items = serde_json::to_string(&json!([{ "cmd": shell }])).unwrap();
     let dispatch = torcho_cmd(
         &s,
-        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-logs", "--default-worktree", ws_id, "--items", &items],
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-logs", "--default-worktree", ws_id, "--input", &items],
     );
     assert!(dispatch.status.success(), "stderr={}", String::from_utf8_lossy(&dispatch.stderr));
 
@@ -658,7 +658,7 @@ fn cmd_timeout_records_timeout_and_keeps_first_observation() {
     .unwrap();
     let dispatched = torcho_ok(
         &s,
-        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-timeout", "--items", &items],
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-timeout", "--input", &items],
     );
     let item = wait_batch_item(&s, "req-cmd-timeout");
     assert_eq!(item["ended"], true, "{dispatched} {item}");
@@ -702,7 +702,7 @@ fn cmd_timeout_records_timeout_and_keeps_first_observation() {
     .unwrap();
     torcho_ok(
         &s,
-        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-timeout-race", "--items", &race_items],
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-timeout-race", "--input", &race_items],
     );
     let race = wait_batch_item(&s, "req-cmd-timeout-race");
     assert_eq!(race["ended"], true, "{race}");
@@ -740,7 +740,7 @@ fn cmd_cancel_and_first_terminal_observation_win() {
     .unwrap();
     let dispatched = torcho_ok(
         &s,
-        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel", "--items", &items],
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel", "--input", &items],
     );
     let node_uuid = dispatched["items"][0]["node_uuid"].as_str().expect("node uuid").to_string();
     wait_node_state(&s, &node_uuid, "active");
@@ -796,7 +796,7 @@ fn cmd_cancel_and_first_terminal_observation_win() {
     .unwrap();
     let race_dispatch = torcho_ok(
         &s,
-        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel-race", "--items", &race_items],
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel-race", "--input", &race_items],
     );
     let race_node = race_dispatch["items"][0]["node_uuid"].as_str().expect("race node").to_string();
     let race = wait_batch_item(&s, "req-cmd-cancel-race");
@@ -900,7 +900,7 @@ fn cmd_cwd_env_override_and_validation_zero_side_effects() {
     .unwrap();
     let second = torcho_ok(
         &s,
-        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-abs-cwd", "--items", &second_items],
+        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-abs-cwd", "--input", &second_items],
     );
     let second_node = second["items"][0]["node_uuid"].as_str().expect("second node").to_string();
     assert!(

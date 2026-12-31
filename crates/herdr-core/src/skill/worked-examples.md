@@ -92,7 +92,7 @@ the durable result; nonzero exit, timeout or cancellation records the failure
 reason instead and never fabricates deterministic completion.
 
 ```sh
-torcho dispatch <checkout> <request_id> --items '[{"cmd":"cargo test","overrides":{"worktree_uuid":"<workspace_id>","accept":"cargo test"}}]'
+torcho dispatch <checkout> <request_id> --input '[{"cmd":"cargo test","overrides":{"worktree_uuid":"<workspace_id>","accept":"cargo test"}}]'
 torcho get <node_uuid>
 torcho get --batch <request_id>
 ```

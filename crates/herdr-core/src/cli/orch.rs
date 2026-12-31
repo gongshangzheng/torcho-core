@@ -590,17 +590,6 @@ struct DispatchArgs {
     checkout: Option<String>,
     /// Persistent idempotency key for this dispatch request (single-task form).
     request_id: Option<String>,
-    /// Store identity scoped into the batch key; omitted uses "default".
-    #[arg(long = "store-id")]
-    store_id: Option<String>,
-    /// Optional server-side batch identifier.
-    #[arg(long = "batch-id")]
-    batch_id: Option<String>,
-    /// Additional change names whose graph context is read.
-    #[arg(long = "change", value_name = "CHANGE")]
-    changes: Vec<String>,
-    #[arg(long = "default-role")]
-    default_role: Option<String>,
     #[arg(long = "default-program")]
     default_program: Option<String>,
     /// New-agent harness: codex or pi (example: --harness codex --model gpt-5.5 --effort high). Single-task only: conflicts with --cmd, --to, --fork, --default-program and trailing program; batch items set overrides.program. Codex effort uses -c model_reasoning_effort, Pi uses --thinking.
@@ -612,12 +601,8 @@ struct DispatchArgs {
     /// Effort level native to --harness: codex none|minimal|low|medium|high|xhigh|max|ultra|persistent, pi off|minimal|low|medium|high|xhigh|max.
     #[arg(long = "effort", value_name = "LEVEL")]
     effort: Option<String>,
-    #[arg(long = "default-accept")]
-    default_accept: Option<String>,
     #[arg(long = "default-worktree")]
     default_worktree: Option<String>,
-    #[arg(long = "default-prompt", alias = "prompt")]
-    default_prompt: Option<String>,
     /// Single-task selector: openspec:<change>:<org_id> or direct:<task_key>.
     #[arg(long = "task", value_name = "SELECTOR")]
     task: Option<String>,
@@ -664,11 +649,11 @@ struct DispatchArgs {
     #[arg(long)]
     accept: Vec<String>,
     /// Inline JSON array of batch items.
-    #[arg(long = "items", value_name = "JSON")]
-    items: Option<String>,
+    #[arg(long = "input", value_name = "JSON")]
+    input: Option<String>,
     /// JSON file holding an array of batch items, or - to read stdin.
-    #[arg(long = "items-file", value_name = "PATH")]
-    items_file: Option<String>,
+    #[arg(long = "input-file", value_name = "PATH")]
+    input_file: Option<String>,
     /// Inline JSON object declaring a frozen dispatch scope.
     #[arg(long = "scope", value_name = "JSON")]
     scope: Option<String>,
@@ -681,9 +666,6 @@ struct DispatchArgs {
     /// Single-task program argv after --.
     #[arg(last = true, allow_hyphen_values = true)]
     program: Vec<String>,
-    /// Print the full RPC result including canonical UUIDs.
-    #[arg(long)]
-    full: bool,
 }
 
 pub fn main() -> i32 {
@@ -1255,13 +1237,13 @@ fn reads_stdin(args: &[String]) -> bool {
         if arg == "--" {
             break;
         }
-        if matches!(arg.as_str(), "--items-file" | "--scope-file") {
+        if matches!(arg.as_str(), "--input-file" | "--scope-file") {
             if iter.next().is_some_and(|value| value == "-") {
                 return true;
             }
             continue;
         }
-        if matches!(arg.as_str(), "--items-file=-" | "--scope-file=-") {
+        if matches!(arg.as_str(), "--input-file=-" | "--scope-file=-") {
             return true;
         }
     }

@@ -60,7 +60,7 @@ admission and they never change afterwards; repeat `--accept` once per command.
 
 ```sh
 torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --role executor --accept 'cargo test' --default-worktree <workspace_id> -- sh -c 'run-agent'
-torcho dispatch <checkout> <request_id> --items '[{"task":{"source":"openspec","change":"<change>","org_id":"<leaf_id>"},"overrides":{"worktree_uuid":"<workspace_id>","role":"architect","accept":"cargo test","program":"pi"}}]'
+torcho dispatch <checkout> <request_id> --input '[{"task":{"source":"openspec","change":"<change>","org_id":"<leaf_id>"},"overrides":{"worktree_uuid":"<workspace_id>","role":"architect","accept":"cargo test","program":"pi"}}]'
 ```
 
 Graph leaves carry `claimable_by` (agent uuids whose write scope covers the
