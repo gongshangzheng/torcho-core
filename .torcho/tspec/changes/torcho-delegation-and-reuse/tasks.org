@@ -258,6 +258,18 @@ Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Confirmed 248ff3bd
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 857d586b (merged at 2038a428) modified crates/herdr-core/src/api/orchestration/delegate/mode.rs and delegate/run_delegate.rs (removing the Pi result extension fallback). Kept TODO because no Cargo test rerun is recorded on 6f17ada6 for orchestration_delegate, api::orchestration::delegate::tests, orchestration::handoff::tests, or orchestration_handoff after 857d586b. Not accepted.
+*** [PARTIAL] 2026-12-31T02:52:05.864Z TODO kept open on d1d7b6cb (b21d5902): compact idle completion and fallback fixed; orchestration_delegate integration test not in 289/289 run
+:PROPERTIES:
+:ID: bf6c21bf-dbef-4a4d-973c-eeef5c0fb179
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 021ecf6c42d92a4159b055216d5bae5465377f13a29f673a37b27e634de6d1a1
+:RECORDED_AT: 2026-12-31T02:52:05.864Z
+:STAGE: independent
+:RECORDER: verifier-d1d7b6cb
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit b21d5902 moved resolve_fork after require_resolved_caller in delegate/run_delegate.rs:161, required wait.ended && wait.reason=="status" && wait.status=="idle" with timeout=None in api/orchestration/handoff.rs, avoided overwriting SourceExited/Released on late native compact, allowed FallbackSummary/Unavailable in SourceExited/Released, and checked mode_a_compatible against target_spec.or(h.target_spec) in core_store/handoff.rs. Coordinator-reported Cargo pass (289/289) includes delegate::tests 9, handoff::tests 6, core_store 84, orchestration_handoff 7, and m0 13. Kept TODO because crates/herdr-core/tests/orchestration_delegate.rs (which exercises delegate --fork launch and fork_unsupported refusal) is not in the coordinator-reported 289/289 target list after 857d586b and b21d5902 modified delegate/. Not accepted.
 
 * DONE Add the experimental idle-agent reuse switch
 :PROPERTIES:
@@ -346,6 +358,18 @@ Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). sche
 :VERIFICATION_MODE: manual
 :END:
 Docs-only follow-up on bf582e0c (no Rust edits, no Cargo). Updated crates/herdr-core/src/skill/supervision.md (11930 bytes, 186 lines; below skill.rs 12000-byte and 220-line caps) to document daily compaction via send "/compact", delegation keys can_delegate and can_grant_delegation, docs/authority-policy.md (policy.yaml), and reuse_idle_agent_by_write_scope without overlapping torcho-cli-entity-discovery CLI verbs. Did not edit docs/commands.md because crates/herdr-core/tests/cli_docs.rs:236-238,660-661 asserts docs/commands.md equals generated hc help and contains no "## torcho" section; the docs/commands.md clause in this task is stale relative to cli_docs.rs. Remaining blockers: (1) DEPENDS_ON 74f80aa0 remains TODO; (2) Cargo test suite (skill, cli_docs) not re-run in this docs-only pass; (3) installed ~/.local/share/torcho-core/active/Torcho Core.app and ~/.agents/skills/torcho/SKILL.md reflect 6f17ada6 supervision.md until next just install; (4) update this task criterion or owner docs target instead of docs/commands.md.
+*** [PARTIAL] 2026-12-31T02:52:06.852Z TODO kept open on d1d7b6cb: cli_docs 3, skill 25, m0 13 pass; DEPENDS_ON 74f80aa0 and stale ACCEPTANCE text remain open
+:PROPERTIES:
+:ID: af6e36f4-49f8-4b7d-a04f-a7e4162bedf5
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 30f8cba8d8aae9f8df96a980fe577b3b4ccc1140c8e6073cba66db4fbed68db7
+:RECORDED_AT: 2026-12-31T02:52:06.852Z
+:STAGE: independent
+:RECORDER: verifier-d1d7b6cb
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Coordinator-reported Cargo pass (289/289) includes cli_docs 3, skill 25, and m0 13; crates/herdr-core/src/skill/supervision.md documents daily send "/compact", can_delegate and can_grant_delegation, docs/authority-policy.md, and reuse_idle_agent_by_write_scope. Kept TODO because: (1) DEPENDS_ON 74f80aa0 remains TODO; (2) task ACCEPTANCE still names docs/commands.md (hc-only per cli_docs.rs), retired torcho delegate, and retired torcho graph. Not accepted.
 
 * TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:

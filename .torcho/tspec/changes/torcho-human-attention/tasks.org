@@ -257,6 +257,18 @@ Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 0258ed50 up
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit aeccdace (merged at ba5422a4) replaced token-only require_coordinator checks with api/orchestration/mod.rs::require_coordinator_at, which enforces active non-revoked AuthorityStore grants and evaluate(action) when authority.json contains grants for Principal::Human("coordinator"), and added coordinator_authority_tests (including revoked_coordinator_grant_fails_closed and corrupt_authority_file_fails_closed_for_coordinator_token). Kept TODO because: (1) require_coordinator_at returns Ok(()) when authority.json has zero grants for Principal::Human("coordinator") (token-only fallback when ungranted); (2) no Cargo test rerun is recorded on aeccdace/6f17ada6; (3) full Node/API/CLI enforcement before every action remains unproven. Not accepted.
+*** [PARTIAL] 2026-12-31T02:52:05.976Z TODO kept open on d1d7b6cb (d13395a0/4ea35f59/d1d7b6cb): gated RPCs re-check coordinator grants (7/7, batch_read 22/22); ungranted fallback remains
+:PROPERTIES:
+:ID: 758b532a-e0bb-49dd-959d-faf511a693a9
+:SLUG: record-9
+:RESULT: partial
+:CRITERIA_SHA256: 23dade5cd41b4e14a208dab358e732fab2adad7e415d6a5c6ee6ccaf8beca284
+:RECORDED_AT: 2026-12-31T02:52:05.976Z
+:STAGE: independent
+:RECORDER: verifier-d1d7b6cb
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit d13395a0 added require_coordinator_at re-checks to api/orchestration/admission_grant.rs:294-295 and api/orchestration/batch_read.rs:1387-1392 when coordinator_authorized is true, and added cascade_revoked, expired, and one_time_only coordinator grant tests (7 tests total in coordinator_authority_tests; 4ea35f59 and d1d7b6cb updated the batch_read revocation fixture and per-item error assertions). Coordinator-reported Cargo pass (289/289, 0 failed, 0 ignored) includes coordinator_authority_tests 7 and batch_read 22. Kept TODO because api/orchestration/mod.rs:419-421 still returns Ok(()) when authority.json has zero grants for Principal::Human("coordinator") (token-only bootstrap fallback when ungranted), and full Node/API/CLI enforcement before every action remains unproven end-to-end. Not accepted.
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d
@@ -407,6 +419,18 @@ Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 0258ed50 re
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit aeccdace (merged at ba5422a4) added exit_signal, verification_commit, and acceptance_recorded to api/types/orchestration.rs::RunView, batch_read.rs::node_run_snapshot, api/orchestration/mod.rs::run_view_in_state, and batch_read.rs::human_acceptance_facts_from_view, closing the hardcoded-None gap noted on f201fb94. Kept TODO because: (1) live spec.org scenario-title lookup from disk is not implemented (spec_ref still points to .torcho/tspec/changes/<change>/tasks.org#<leaf>); (2) no Cargo test rerun is recorded on aeccdace/6f17ada6 for human_acceptance_facts_from_view_matches_run_record_projection or cli/orch/tests.rs. Not accepted.
+*** [PARTIAL] 2026-12-31T02:52:07.414Z TODO kept open on d1d7b6cb (d13395a0): live spec.org scenario lookup wired (batch_read 22/22); cli/orch/tests.rs not in 289/289 run
+:PROPERTIES:
+:ID: 0d4fa509-1a7c-495a-8413-4cdc9fc2506d
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: 35c19e416e3b44f6863b59bb7b0bb0236a505b7d33a358cf57e703d906871f8a
+:RECORDED_AT: 2026-12-31T02:52:07.414Z
+:STAGE: independent
+:RECORDER: verifier-d1d7b6cb
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit d13395a0 added resolve_spec_scenarios in api/orchestration/batch_read.rs:856-933 (plus graph::resolve_planning_dir), reading tasks.org Criteria and matching live specs/**/spec.org Scenario headings from full["cwd"] without copying prose or writing files, and added tests in batch_read/tests.rs:1060 and cli/orch/tests.rs:1288. Coordinator-reported Cargo pass (289/289) includes batch_read 22. Kept TODO because cli/orch/tests.rs::get_full_human_projection_renders_live_spec_scenarios_from_cwd is not in the coordinator-reported 289/289 target list, and human_acceptance_facts_from_run (batch_read.rs:780) still sets spec_root to None. Not accepted.
 * TODO Record information and sign-off events that gate wait release
 :PROPERTIES:
 :ID: bf059b2a-7d51-4964-af35-80a1d9341e48
