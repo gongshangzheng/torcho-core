@@ -67,37 +67,34 @@ fn nodes_for_worktree(state: &CoreStateFile, worktree_uuid: &str) -> BTreeSet<St
         .collect()
 }
 
-pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Result<NodeGraphResult, RpcError> {
-    if core.peer.is_some() || crate::api::from_afar(core) {
-        return Err(RpcError::new(
-            "role_denied",
-            "node.graph requires a local authorized control connection",
-            "query node.graph locally with coordinator.token or a bound run capability",
-        ));
-    }
-    let st = core.lock();
+fn authorized_node_scope(
+    core: Ctx<'_>,
+    st: &crate::runtime::State,
+    method: &str,
+    caller: Option<&str>,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+    coordinator_token: Option<&str>,
+) -> Result<(bool, BTreeSet<String>, Option<String>), RpcError> {
     if let Some(err) = st.orchestration.core_error() {
         return Err(err.clone());
     }
-    let bound_run = super::invoking_run(&st, p.run_capability.as_deref(), p.run_generation)
+    let bound_run = super::invoking_run(st, run_capability, run_generation)
         .map(|run| roles::recorded_role(run).map(|role| (run.run_id.clone(), role)))
         .transpose()?;
     let suppressed = bound_run.is_none()
-        && p.caller
-            .as_deref()
-            .is_some_and(|caller| roles::active_run_for_terminal(&st.orchestration.core, caller).is_some());
-    let coordinator =
-        bound_run.is_none() && !suppressed && identity::coordinator(core.core, p.coordinator_token.as_deref());
+        && caller.is_some_and(|caller| roles::active_run_for_terminal(&st.orchestration.core, caller).is_some());
+    let coordinator = bound_run.is_none() && !suppressed && identity::coordinator(core.core, coordinator_token);
     if !coordinator && bound_run.is_none() {
         return Err(RpcError::new(
             "role_denied",
-            "node.graph requires valid coordinator.token credentials or a bound run capability",
+            format!("{method} requires valid coordinator.token credentials or a bound run capability"),
             "pass --coordinator-token or query from an authorized run terminal",
         ));
     }
 
     let state = st.orchestration.core.state();
-    let (mut visible, caller_worktree) = if coordinator {
+    let (visible, caller_worktree) = if coordinator {
         (state.nodes.keys().cloned().collect::<BTreeSet<_>>(), None)
     } else {
         let (run_id, _) = bound_run.expect("bound run checked above");
@@ -112,6 +109,62 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
         nodes.insert(run.node_uuid.clone());
         (nodes, wt)
     };
+    Ok((coordinator, visible, caller_worktree))
+}
+
+fn resolve_visible_node(
+    state: &CoreStateFile,
+    raw: &str,
+    visible: &BTreeSet<String>,
+) -> Result<String, RpcError> {
+    if !crate::orchestration::handles::is_canonical_id(raw) {
+        let matches: Vec<&str> = state
+            .nodes
+            .values()
+            .filter(|node| node.handle == raw && visible.contains(&node.node_uuid))
+            .map(|node| node.node_uuid.as_str())
+            .collect();
+        match matches.as_slice() {
+            [id] => return Ok((*id).to_string()),
+            [] => {}
+            _ => {
+                return Err(RpcError::new(
+                    "ambiguous_handle",
+                    format!("ambiguous node handle {raw:?} in the caller scope"),
+                    "narrow the caller scope and retry",
+                ));
+            }
+        }
+    }
+    if state.nodes.contains_key(raw) && visible.contains(raw) {
+        return Ok(raw.to_string());
+    }
+    Err(RpcError::new(
+        "not_found",
+        format!("node {raw} not found"),
+        "run `torcho get --graph` to inspect visible nodes",
+    ))
+}
+
+pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Result<NodeGraphResult, RpcError> {
+    if core.peer.is_some() || crate::api::from_afar(core) {
+        return Err(RpcError::new(
+            "role_denied",
+            "node.graph requires a local authorized control connection",
+            "query node.graph locally with coordinator.token or a bound run capability",
+        ));
+    }
+    let st = core.lock();
+    let (coordinator, mut visible, caller_worktree) = authorized_node_scope(
+        core,
+        &st,
+        "node.graph",
+        p.caller.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.coordinator_token.as_deref(),
+    )?;
+    let state = st.orchestration.core.state();
 
     if let Some(session_uuid) = p.session_uuid.as_deref() {
         let Some(session) = state.sessions.get(session_uuid) else {
@@ -210,39 +263,25 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
 }
 
 pub(in crate::api) async fn node_get(core: Ctx<'_>, p: NodeGetParams) -> Result<NodeGetResult, RpcError> {
-    let graph = match node_graph(
-        core,
-        NodeGraphParams {
-            node_id: Some(p.node.clone()),
-            session_uuid: None,
-            worktree_uuid: None,
-            caller: p.caller,
-            run_capability: p.run_capability,
-            run_generation: p.run_generation,
-            coordinator_token: p.coordinator_token,
-        },
-    )
-    .await
-    {
-        Ok(graph) => graph,
-        Err(error) if error.kind == "role_denied" && error.message.contains("outside the authorized graph scope") => {
-            return Err(RpcError::new(
-                "not_found",
-                format!("node {} not found", p.node),
-                "run `torcho get --graph` to inspect visible nodes",
-            ));
-        }
-        Err(error) => return Err(error),
-    };
-    let node_uuid = graph.selected_node_uuid.ok_or_else(|| {
-        RpcError::new(
-            "not_found",
-            format!("node {} not found", p.node),
-            "run `torcho get --graph` to inspect visible nodes",
-        )
-    })?;
+    if core.peer.is_some() || crate::api::from_afar(core) {
+        return Err(RpcError::new(
+            "role_denied",
+            "node.get requires a local authorized control connection",
+            "query node.get locally with coordinator.token or a bound run capability",
+        ));
+    }
     let st = core.lock();
+    let (_, visible, _) = authorized_node_scope(
+        core,
+        &st,
+        "node.get",
+        p.caller.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.coordinator_token.as_deref(),
+    )?;
     let state = st.orchestration.core.state();
+    let node_uuid = resolve_visible_node(state, &p.node, &visible)?;
     let node = state.nodes.get(&node_uuid).ok_or_else(|| {
         RpcError::new(
             "not_found",
@@ -251,14 +290,21 @@ pub(in crate::api) async fn node_get(core: Ctx<'_>, p: NodeGetParams) -> Result<
         )
     })?;
     let agent = agent_for_node(state, &node_uuid);
-    let current_run = state
-        .runs
-        .values()
-        .filter(|run| run.node_uuid == node_uuid)
-        .max_by_key(|run| run.attempt);
+    let current_run = state.runs.values().filter(|run| run.node_uuid == node_uuid).max_by_key(|run| run.attempt);
     let children = agent
         .into_iter()
-        .map(|agent| NodeChildView { handle: agent.handle.clone(), state: agent.state })
+        .filter_map(|agent| {
+            let handle = agent
+                .terminal_address
+                .as_deref()
+                .and_then(crate::terminals::parse_id)
+                .and_then(|id| st.reg.terminals.get(&id))
+                .and_then(|terminal| terminal.terminal_label.as_ref())
+                .filter(|label| label.space == crate::terminals::CHILD_LABEL_SPACE)
+                .map(|label| label.label.clone())
+                .or_else(|| (!agent.handle.is_empty()).then(|| agent.handle.clone()))?;
+            Some(NodeChildView { handle, state: agent.state })
+        })
         .collect();
     Ok(NodeGetResult {
         handle: node.handle.clone(),

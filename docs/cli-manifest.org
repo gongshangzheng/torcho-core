@@ -27,8 +27,8 @@ Valid =AUDIENCE= values: =model=, =operator=, =internal=.
 | torcho | authority | model | keep | Grants, revoke, approve, role-switch, snapshot (operator: migrate-legacy); origin: torcho-authority-and-permissions, torcho-cli-entity-discovery |
 | torcho | role | model | rename-or-merge | Live CLI exposes catalog/self; target is role list/show (self moves to authority snapshot); origin: torcho-role-calibration (1c621bc1), target in torcho-cli-entity-discovery |
 | torcho | decision | model | keep | Static decision trees and cursors (operator: tree-put, tick); origin: torcho-decision-tree (6a9a102b), torcho-cli-entity-discovery |
-| torcho | node | model | keep | Node attention waits and resume (target adds node show); origin: torcho-human-attention-node-fsm (53e2f59b), torcho-cli-entity-discovery |
-| torcho | group | model | keep | Mode-bound Groups and board (group search now; operator: join/state/monitor; target adds list/show); origin: native-torcho-swarm (6a9a102b, de231960), torcho-cli-entity-discovery |
+| torcho | node | model | keep | Node attention waits, resume, and show (node.get); origin: torcho-human-attention-node-fsm (53e2f59b), torcho-cli-entity-discovery |
+| torcho | group | model | keep | Mode-bound Groups and board (list/show/search; operator: join/state/monitor); origin: native-torcho-swarm (6a9a102b, de231960), torcho-cli-entity-discovery |
 | torcho | conversation | model | remove | removed; group search moved to torcho group search (owner-approved 2026-12-30, no alias); origin: torcho-conversation-search (3a7edde9) |
 | torcho | agent | model | remove | -> torcho child list (no model agent scope; keep agent.list RPC for machine consumers); origin: torcho-agent-ls (3ec1f69b, 6a9a102b), target in torcho-cli-entity-discovery |
 | torcho | handoff | operator | keep | Agent handoff transactions (handoff list); origin: torcho-handoff (72bbbde3), torcho-handoff-portable, torcho-cli-entity-discovery |

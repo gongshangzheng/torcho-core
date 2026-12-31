@@ -186,10 +186,12 @@ fn compact_preflight_item(item: &Value) -> Value {
     let mut payload = item.clone();
     if let Some(object) = payload.as_object_mut() {
         object.remove("worktree_uuid");
-        object.insert("retention_intents".into(), item["retention_intent_handles"].clone());
-        object.insert("active_agents".into(), item["active_agent_handles"].clone());
-        object.remove("retention_intent_handles");
-        object.remove("active_agent_handles");
+        if let Some(handles) = object.remove("retention_intent_handles") {
+            object.insert("retention_intents".into(), handles);
+        }
+        if let Some(handles) = object.remove("active_agent_handles") {
+            object.insert("active_agents".into(), handles);
+        }
     }
     payload
 }
@@ -203,7 +205,7 @@ fn compact_preflight_items(payload: &Value) -> Value {
 
 fn describe_worktree_list(payload: &Value) -> String {
     let rows = payload["worktrees"].as_array().into_iter().flatten().collect::<Vec<_>>();
-    let mut widths = [7, 4, 6];
+    let mut widths = [6, 4, 6];
     for row in &rows {
         for (index, key) in ["handle", "name", "branch"].into_iter().enumerate() {
             widths[index] = widths[index].max(row[key].as_str().unwrap_or("-").chars().count());
