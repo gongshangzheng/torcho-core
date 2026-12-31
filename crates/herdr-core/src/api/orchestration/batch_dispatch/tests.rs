@@ -2444,7 +2444,11 @@ fn prompt_terminal_finish_skips_normal_turn_end_and_verify() {
             defaults: BatchDefaults::default(),
             items: vec![BatchCommitItem {
                 task: None,
-                overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+                overrides: BatchItemOverride {
+                    worktree_uuid: Some("w1".into()),
+                    prompt: Some("prompt task".into()),
+                    ..Default::default()
+                },
                 claim: None,
                 target: batch::BatchExecutionTarget::New,
                 node_uuid: Some("n-prompt-exit".into()),

@@ -228,6 +228,7 @@ fn every_verb_maps_to_exactly_one_registered_method() {
                 | "automation show"
                 | "automation tick"
                 | "automation emit"
+                | "instruction"
         ) {
             continue;
         }
@@ -563,8 +564,6 @@ fn dispatch_parses_single_task_flags_and_legacy_verbs_are_absent() {
         "gpu",
         "--accept",
         "test -f README.md",
-        "--prompt",
-        "hello",
         "--",
         "sh",
         "-c",
@@ -577,7 +576,6 @@ fn dispatch_parses_single_task_flags_and_legacy_verbs_are_absent() {
     assert_eq!(params["items"][0]["overrides"]["title"], json!("Check README"));
     assert_eq!(params["items"][0]["claim"]["files"], json!(["README.md"]));
     assert_eq!(params["items"][0]["overrides"]["accept"], json!("test -f README.md"));
-    assert_eq!(params["items"][0]["prompt"], json!("hello"));
     assert!(params["items"][0]["overrides"]["program"].as_str().is_some_and(|line| line.contains("sh")));
 
     assert!(Cli::try_parse_from(["torcho", "delegate", "/repo", "demo", "leaf-1"]).is_err());

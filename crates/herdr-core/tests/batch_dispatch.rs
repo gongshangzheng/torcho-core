@@ -464,8 +464,11 @@ fn post_commit_partial_failure_exits_13_and_preserves_started_sibling() {
     let preflight = torcho_ok(&s, &["--json", "worktree", "preflight", &w1, &w2]);
     let snapshots = preflight.as_array().expect("two worktree snapshots");
     assert_eq!(snapshots.len(), 2, "{preflight}");
-    let failed_wt = snapshots.iter().find(|row| row["worktree_uuid"] == w1).expect("w1 snapshot");
-    let started_wt = snapshots.iter().find(|row| row["worktree_uuid"] == w2).expect("w2 snapshot");
+    let failed_wt = &snapshots[0];
+    let started_wt = &snapshots[1];
+    assert!(failed_wt.get("worktree_uuid").is_none() && started_wt.get("worktree_uuid").is_none(), "{preflight}");
+    assert!(failed_wt["handle"].as_str().is_some_and(|h| !h.is_empty()), "{preflight}");
+    assert!(started_wt["handle"].as_str().is_some_and(|h| !h.is_empty()), "{preflight}");
     assert_eq!(failed_wt["state"], "retained", "failed item releases its binding: {preflight}");
     assert!(
         failed_wt["active_agents"].as_array().is_none_or(Vec::is_empty),
@@ -473,7 +476,14 @@ fn post_commit_partial_failure_exits_13_and_preserves_started_sibling() {
     );
     assert_eq!(started_wt["state"], "leased", "{preflight}");
     let started_agent = started["agent_uuid"].as_str().expect("started agent");
-    assert!(started_wt["active_agents"].as_array().unwrap().iter().any(|agent| agent == started_agent), "{preflight}");
+    assert!(!started_wt["active_agents"].as_array().unwrap().is_empty(), "{preflight}");
+    assert!(
+        started_wt["preflight"].as_array().unwrap().iter().any(|gate| {
+            gate["name"] == "occupancy"
+                && gate["fact"].as_str().is_some_and(|f| f.contains(&w2) && f.contains(started_agent))
+        }),
+        "{preflight}"
+    );
     let batch = torcho_ok(&s, &["--json", "get", "--batch", "req-partial"]);
     assert_eq!(batch["status"], "partial", "{batch}");
     assert_eq!(batch["items"].as_array().unwrap().len(), 2, "{batch}");
@@ -621,10 +631,15 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     outputs.push(graph_full.to_string());
 
     let preflight_one = torcho_ok(&s, &["--json", "worktree", "preflight", &w1]);
-    assert_eq!(preflight_one["worktree_uuid"], w1, "{preflight_one}");
+    assert!(preflight_one.get("worktree_uuid").is_none(), "{preflight_one}");
+    assert!(preflight_one["handle"].as_str().is_some_and(|h| !h.is_empty()), "{preflight_one}");
     assert_eq!(preflight_one["state"], "leased", "{preflight_one}");
+    assert!(!preflight_one["active_agents"].as_array().unwrap().is_empty(), "{preflight_one}");
     assert!(
-        preflight_one["active_agents"].as_array().unwrap().iter().any(|agent| agent == batch_agent.as_str()),
+        preflight_one["preflight"].as_array().unwrap().iter().any(|gate| {
+            gate["name"] == "occupancy"
+                && gate["fact"].as_str().is_some_and(|f| f.contains(&w1) && f.contains(batch_agent.as_str()))
+        }),
         "{preflight_one}"
     );
     outputs.push(preflight_one.to_string());

@@ -539,9 +539,8 @@ async fn workspace_preflight_reads_authoritative_agents_leases_and_retention_int
     {
         let mut st = core.lock();
         let path = root.join("missing-worktree");
-        st.orchestration.workspaces.workspaces.insert(
-            workspace_id.into(),
-            WorkspaceRecord {
+        st.orchestration
+            .insert_workspace(WorkspaceRecord {
                 workspace_id: workspace_id.into(),
                 generation: 7,
                 repo_id: "repo-1".into(),
@@ -550,8 +549,8 @@ async fn workspace_preflight_reads_authoritative_agents_leases_and_retention_int
                 created_ms: 1,
                 common_dir: path.join(".git").to_string_lossy().into_owned(),
                 name: "ws".into(),
-            },
-        );
+            })
+            .unwrap();
         let agent = |uuid: &str, state: AgentState, worktree: Option<&str>, retention: Option<(&str, &str)>| AgentRow {
             agent_uuid: uuid.into(),
             handle: uuid.into(),

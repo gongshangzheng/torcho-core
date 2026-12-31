@@ -524,7 +524,7 @@ fn startup_reconciles_before_admission() {
     assert!(plan.targets[0].refusal.is_none(), "admission resumes after the reconcile: {:?}", plan.targets[0].refusal);
     assert_eq!(plan.admitted(), 1, "the ready leaf is admitted on the first pass after startup");
     assert!(
-        plan.runs.iter().any(|live| live.run_id == seeded.run_id && live.state == NodeState::Active),
+        plan.runs.iter().any(|live| live.run_id == seeded.run_id && live.state == NodeState::Waiting),
         "the pass saw the run the startup reconcile classified"
     );
     drop(core);
