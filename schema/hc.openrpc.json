@@ -224,6 +224,12 @@
           "handle": {
             "type": "string"
           },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "parent": {
             "type": [
               "string",
@@ -1854,6 +1860,60 @@
         ],
         "type": "string"
       },
+      "ChildKillError": {
+        "properties": {
+          "hint": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message",
+          "hint"
+        ],
+        "type": "object"
+      },
+      "ChildKillItem": {
+        "properties": {
+          "child": {
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChildKillError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Terminal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "child",
+          "ok"
+        ],
+        "type": "object"
+      },
       "Children": {
         "enum": [
           "any",
@@ -3120,6 +3180,20 @@
         ],
         "type": "object"
       },
+      "GroupListResult": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GroupSummaryView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "type": "object"
+      },
       "GroupMode": {
         "enum": [
           "hierarchical",
@@ -3202,6 +3276,61 @@
           "active"
         ],
         "type": "string"
+      },
+      "GroupSummaryView": {
+        "properties": {
+          "acceptance_gate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "board": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handle": {
+            "type": "string"
+          },
+          "history_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/GroupMode"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/GroupState"
+          }
+        },
+        "required": [
+          "handle",
+          "mode",
+          "state",
+          "revision"
+        ],
+        "type": "object"
       },
       "GroupView": {
         "properties": {
@@ -4329,6 +4458,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "handle": {
+            "type": "string"
+          },
           "head_after": {
             "type": "string"
           },
@@ -5026,6 +5158,21 @@
         ],
         "type": "object"
       },
+      "NodeChildView": {
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentState"
+          }
+        },
+        "required": [
+          "handle",
+          "state"
+        ],
+        "type": "object"
+      },
       "NodeConfirmScopeResult": {
         "properties": {
           "confirmation": {
@@ -5034,6 +5181,69 @@
         },
         "required": [
           "confirmation"
+        ],
+        "type": "object"
+      },
+      "NodeGetResult": {
+        "properties": {
+          "attempt": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/NodeChildView"
+            },
+            "type": "array"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "node_kind": {
+            "$ref": "#/components/schemas/NodeKind"
+          },
+          "revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "run": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeState"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "wait_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "handle",
+          "node_kind",
+          "state",
+          "attempt",
+          "revision",
+          "title",
+          "summary"
         ],
         "type": "object"
       },
@@ -5811,6 +6021,9 @@
               "$ref": "#/components/schemas/AdvisoryDiagnostic"
             },
             "type": "array"
+          },
+          "handle": {
+            "type": "string"
           },
           "items": {
             "items": {
@@ -7219,6 +7432,12 @@
           },
           "failure_reason": {
             "description": "Why a deterministic command failed (nonzero_exit, timeout, start_failed, cancelled).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handle": {
             "type": [
               "string",
               "null"
@@ -9171,6 +9390,27 @@
         ],
         "type": "object"
       },
+      "TerminalKillResult": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Terminal"
+          },
+          {
+            "properties": {
+              "results": {
+                "items": {
+                  "$ref": "#/components/schemas/ChildKillItem"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "results"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TerminalLabel": {
         "properties": {
           "label": {
@@ -9583,6 +9823,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "handle": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -9611,6 +9854,7 @@
         },
         "required": [
           "workspace_id",
+          "handle",
           "generation",
           "repo_id",
           "path",
@@ -9675,6 +9919,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "handle": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -9690,6 +9937,7 @@
         },
         "required": [
           "workspace_id",
+          "handle",
           "generation",
           "repo_id",
           "path",
@@ -9804,15 +10052,30 @@
       },
       "WorktreeSnapshot": {
         "properties": {
+          "active_agent_handles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "active_agents": {
             "items": {
               "type": "string"
             },
             "type": "array"
           },
+          "handle": {
+            "type": "string"
+          },
           "preflight": {
             "items": {
               "$ref": "#/components/schemas/PreflightGate"
+            },
+            "type": "array"
+          },
+          "retention_intent_handles": {
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -9831,9 +10094,12 @@
         },
         "required": [
           "worktree_uuid",
+          "handle",
           "state",
           "retention_intents",
           "active_agents",
+          "retention_intent_handles",
+          "active_agent_handles",
           "preflight"
         ],
         "type": "object"
@@ -11061,6 +11327,38 @@
           }
         },
         {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "The terminal: `t7`, a name, or `machine/t7`.",
           "name": "terminal",
           "required": true,
@@ -11078,7 +11376,7 @@
       }
     },
     {
-      "description": "End the program: hangup, then terminate, then kill. Returns the observed result.",
+      "description": "End one terminal, or retire a direct parent's idle child handles in one validated request with ordered outcomes.",
       "errors": [
         {
           "code": -32000,
@@ -11107,6 +11405,55 @@
             "kind": "denied"
           },
           "message": "denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "child_busy"
+          },
+          "message": "child_busy"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
         }
       ],
       "name": "terminal.kill",
@@ -11125,6 +11472,28 @@
           }
         },
         {
+          "description": "Managed child handles to retire in one request, in output order.",
+          "name": "children",
+          "required": false,
+          "schema": {
+            "description": "Managed child handles to retire in one request, in output order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Run-bound guard override: proceed even though an active run is\nbound to this terminal.",
           "name": "force",
           "required": false,
@@ -11132,6 +11501,28 @@
             "default": false,
             "description": "Run-bound guard override: proceed even though an active run is\nbound to this terminal.",
             "type": "boolean"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -11147,7 +11538,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/Terminal"
+          "$ref": "#/components/schemas/TerminalKillResult"
         }
       }
     },
@@ -11206,6 +11597,28 @@
           }
         },
         {
+          "description": "Managed child handles to retire in one request, in output order.",
+          "name": "children",
+          "required": false,
+          "schema": {
+            "description": "Managed child handles to retire in one request, in output order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Run-bound guard override: proceed even though an active run is\nbound to this terminal.",
           "name": "force",
           "required": false,
@@ -11213,6 +11626,28 @@
             "default": false,
             "description": "Run-bound guard override: proceed even though an active run is\nbound to this terminal.",
             "type": "boolean"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -12269,6 +12704,60 @@
       "name": "terminal.interrupt",
       "paramStructure": "by-name",
       "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Managed child handle resolved and authorized by Core.",
+          "name": "child",
+          "required": false,
+          "schema": {
+            "description": "Managed child handle resolved and authorized by Core.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         {
           "description": "The terminal: `t7`, a name, or `machine/t7`.",
           "name": "terminal",
@@ -14359,11 +14848,114 @@
       }
     },
     {
-      "description": "List registered repositories and workspaces with their generations.",
-      "errors": [],
+      "description": "List caller-visible repositories and worktrees with their persisted semantic handles and generations.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "ambiguous_handle"
+          },
+          "message": "ambiguous_handle"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
       "name": "workspace.list",
       "paramStructure": "by-name",
-      "params": [],
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Filter to worktrees under this path prefix.",
+          "name": "path",
+          "required": false,
+          "schema": {
+            "description": "Filter to worktrees under this path prefix.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Worktree UUID or semantic handle.",
+          "name": "worktree",
+          "required": false,
+          "schema": {
+            "description": "Worktree UUID or semantic handle.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
       "result": {
         "name": "result",
         "schema": {
@@ -15939,12 +16531,34 @@
           }
         },
         {
+          "description": "Return only the managed direct child with this persisted handle.",
+          "name": "child",
+          "required": false,
+          "schema": {
+            "description": "Return only the managed direct child with this persisted handle.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "List only direct children of the resolved caller (the default scope).",
           "name": "children",
           "required": false,
           "schema": {
             "default": false,
             "description": "List only direct children of the resolved caller (the default scope).",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Include managed CMD children in the projection.",
+          "name": "commands",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "Include managed CMD children in the projection.",
             "type": "boolean"
           }
         },
@@ -16004,12 +16618,12 @@
           }
         },
         {
-          "description": "Append the bound workspace name column and JSON field.",
+          "description": "Append the bound Worktree handle column and JSON field.",
           "name": "workspace",
           "required": false,
           "schema": {
             "default": false,
-            "description": "Append the bound workspace name column and JSON field.",
+            "description": "Append the bound Worktree handle column and JSON field.",
             "type": "boolean"
           }
         }
@@ -16236,7 +16850,7 @@
       }
     },
     {
-      "description": "Read a bounded segment of a settled run's captured result log without exposing filesystem paths.",
+      "description": "Resolve a Run handle under current authority and read a bounded captured log segment locally or from its owning machine.",
       "errors": [
         {
           "code": -32000,
@@ -16279,6 +16893,13 @@
             "kind": "not_found"
           },
           "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "ambiguous_handle"
+          },
+          "message": "ambiguous_handle"
         },
         {
           "code": -32000,
@@ -16665,6 +17286,18 @@
           "name": "caller",
           "required": false,
           "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Managed child handle resolved and authorized by Core.",
+          "name": "child",
+          "required": false,
+          "schema": {
+            "description": "Managed child handle resolved and authorized by Core.",
             "type": [
               "string",
               "null"
@@ -17939,6 +18572,114 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/NodeGraphResult"
+        }
+      }
+    },
+    {
+      "description": "Read one authorized Node with its worktree, current Run, child Agent, and wait reason.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "ambiguous_handle"
+          },
+          "message": "ambiguous_handle"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "node.get",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Node handle or UUID.",
+          "name": "node",
+          "required": true,
+          "schema": {
+            "description": "Node handle or UUID.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/NodeGetResult"
         }
       }
     },
@@ -21423,6 +22164,213 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/NodeAttentionResult"
+        }
+      }
+    },
+    {
+      "description": "List caller-visible Groups with persisted handles and bound board summaries.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "ambiguous_handle"
+          },
+          "message": "ambiguous_handle"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unresolved"
+          },
+          "message": "unresolved"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_binding"
+          },
+          "message": "invalid_binding"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "group.list",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GroupListResult"
+        }
+      }
+    },
+    {
+      "description": "Read one caller-visible Group by persisted handle or internal UUID.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "ambiguous_handle"
+          },
+          "message": "ambiguous_handle"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "unresolved"
+          },
+          "message": "unresolved"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_binding"
+          },
+          "message": "invalid_binding"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "group.get",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Group handle or UUID.",
+          "name": "group",
+          "required": true,
+          "schema": {
+            "description": "Group handle or UUID.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/GroupSummaryView"
         }
       }
     },
