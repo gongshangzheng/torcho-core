@@ -1,12 +1,12 @@
 //! Daemon finish hook driving `core_sm::NodeState` transitions directly from
 //! observed PTY exit facts. No 9-state or `ParkKind` logic remains.
 
-use crate::orchestration::core_sm::{NodeEvent, NodeState, NodeWaitInfo, ResumeState};
+use crate::orchestration::core_sm::{NodeEvent, NodeKind, NodeState, NodeTransitionContext, NodeWaitInfo, ResumeState};
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::run::parking;
 use crate::orchestration::run::transition::{self, Observed};
 use crate::orchestration::run::verdict;
-use crate::orchestration::run::{ParkCause, Run, Survival, VerifyRecord};
+use crate::orchestration::run::{ParkCause, Round, Run, Survival, VerifyRecord};
 use crate::orchestration::types::{RecoveryOwner, WaitOwner, WaitReason};
 use crate::orchestration::verify_state;
 use crate::orchestration::workspace::Table as WorkspaceTable;
@@ -164,13 +164,50 @@ pub fn observe_finish_in(
     Ok(Finish::Recorded)
 }
 
+pub fn settle_prompt_turn(
+    runs: &mut CoreStore,
+    run_id: &str,
+    attempt: u32,
+    turn_event: &verdict::RunFactEvent,
+    round: &Round,
+    return_recorded: bool,
+    now_ms: u64,
+) -> Result<bool, RpcError> {
+    let Some(record) = runs.get(run_id, attempt).cloned() else {
+        return Ok(false);
+    };
+    let Some(node) = runs.run_node(&record) else {
+        return Ok(false);
+    };
+    if node.node_kind != NodeKind::Prompt
+        || node.state != NodeState::Active
+        || record.is_long_lived()
+        || record.chain.is_some()
+    {
+        return Ok(false);
+    }
+    let settlement = verdict::prompt_settlement_for_turn(&record, node, turn_event, round, return_recorded);
+    if !settlement.ready() {
+        return Ok(false);
+    }
+    let note = settlement.delivery_key.clone().unwrap_or_default();
+    let observed = Observed {
+        now_ms,
+        ctx: NodeTransitionContext { prompt_settlement: Some(settlement), ..Default::default() },
+        note,
+        ..Default::default()
+    };
+    transition::apply(runs, &record.run_id, record.attempt, NodeEvent::NormalTurnEnd, &observed)?;
+    Ok(true)
+}
+
 fn enter_verifying(
     runs: &mut CoreStore,
     workspaces: &WorkspaceTable,
     record: &Run,
     now_ms: u64,
 ) -> Result<Finish, RpcError> {
-    if runs.run_node(record).is_some_and(|node| node.node_kind == crate::orchestration::core_sm::NodeKind::Prompt) {
+    if runs.run_node(record).is_some_and(|node| node.node_kind == NodeKind::Prompt) {
         return Ok(Finish::Recorded);
     }
     if let Some(entry) = verify_state::guard_entry(record, workspaces)? {
@@ -374,5 +411,51 @@ mod tests {
         assert_eq!(after.last_exit.code, Some(0));
         assert_eq!(after.last_exit.observed_ms, Some(3000));
         assert!(!after.evidence.recorded);
+    }
+
+    #[test]
+    fn settle_prompt_turn_completes_once_and_rejects_stale_or_unready_turns() {
+        let mut record = sample_record(NodeState::Active);
+        record.parent_terminal = Some("t-parent".into());
+        let run_id = record.run_id.clone();
+        let node_uuid = record.node_uuid.clone();
+        let mut runs = CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record.clone(), NodeState::Active);
+
+        let done_round = Round {
+            round: 1,
+            state: "done".into(),
+            ended_ms: 2000,
+            final_text: "final reply".into(),
+            delivered_ms: None,
+        };
+        let turn_event = verdict::record_turn_end_fact(&mut record, 1, false, 2000);
+
+        assert!(!settle_prompt_turn(&mut runs, &run_id, 1, &turn_event, &done_round, true, 2000).unwrap());
+        assert_eq!(runs.run_state(runs.get(&run_id, 1).unwrap()), NodeState::Active);
+
+        runs.state_mut().nodes.get_mut(&node_uuid).expect("node").node_kind = NodeKind::Prompt;
+
+        let waiting_event = verdict::record_turn_end_fact(&mut record, 1, true, 2000);
+        assert!(!settle_prompt_turn(&mut runs, &run_id, 1, &waiting_event, &done_round, true, 2000).unwrap());
+        let idle_round = Round { state: "idle".into(), ..done_round.clone() };
+        assert!(!settle_prompt_turn(&mut runs, &run_id, 1, &turn_event, &idle_round, true, 2000).unwrap());
+        let blank_round = Round { final_text: "   ".into(), ..done_round.clone() };
+        assert!(!settle_prompt_turn(&mut runs, &run_id, 1, &turn_event, &blank_round, true, 2000).unwrap());
+        assert!(!settle_prompt_turn(&mut runs, &run_id, 1, &turn_event, &done_round, false, 2000).unwrap());
+        assert_eq!(runs.run_state(runs.get(&run_id, 1).unwrap()), NodeState::Active);
+
+        assert!(settle_prompt_turn(&mut runs, &run_id, 1, &turn_event, &done_round, true, 2500).unwrap());
+        let after = runs.get(&run_id, 1).expect("record");
+        assert_eq!(runs.run_state(after), NodeState::Completed);
+        assert_eq!(after.outcome, Some(crate::orchestration::run::Outcome::Completed));
+        assert_eq!(after.last_exit, crate::orchestration::run::LastExit::default());
+        assert!(!after.evidence.recorded);
+        let expected_key = format!("delivery:{}", verdict::prompt_turn_key(after, 1));
+        assert_eq!(after.history.last().expect("edge").note, expected_key);
+        let rev = runs.run_node(after).expect("node").revision;
+
+        assert!(!settle_prompt_turn(&mut runs, &run_id, 1, &turn_event, &done_round, true, 3000).unwrap());
+        assert_eq!(runs.run_node(runs.get(&run_id, 1).unwrap()).expect("node").revision, rev);
     }
 }
