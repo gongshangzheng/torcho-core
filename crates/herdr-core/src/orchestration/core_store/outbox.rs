@@ -59,11 +59,13 @@ impl CoreStore {
                         _ => None,
                     };
                     match updated {
-                        Some((node, old_attempt)) => {
-                            self.state.nodes.insert(node.node_uuid.clone(), node.clone());
-                            self.advance_run_attempt(&node, old_attempt);
-                            Ok(OutboxStatus::Applied)
-                        }
+                        Some((node, old_attempt)) => match self.advance_run_attempt(&node, old_attempt) {
+                            Ok(()) => {
+                                self.state.nodes.insert(node.node_uuid.clone(), node);
+                                Ok(OutboxStatus::Applied)
+                            }
+                            Err(error) => Err(error.kind),
+                        },
                         None => Err(KIND_STALE_INTENT.to_string()),
                     }
                 }

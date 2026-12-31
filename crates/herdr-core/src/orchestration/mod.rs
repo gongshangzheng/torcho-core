@@ -154,11 +154,13 @@ impl Tables {
             && self.workspaces.unreadable.is_none()
             && self.workspaces.take_dirty()
         {
-            self.core.sync_from_legacy_table(
+            if let Err(error) = self.core.sync_from_legacy_table(
                 &self.workspaces.repos,
                 &self.workspaces.workspaces,
                 &self.machine_id,
-            );
+            ) {
+                self.core_error = Some(error);
+            }
         }
     }
 
