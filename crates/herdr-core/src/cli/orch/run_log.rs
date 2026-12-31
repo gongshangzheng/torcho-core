@@ -88,3 +88,53 @@ fn describe(result: &Value) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn describe_reports_state_truncation_incomplete_and_next_range() {
+        let rendered = describe(&json!({
+            "text": "alpha\nbeta",
+            "start_line": 2,
+            "end_line": 3,
+            "lines_returned": 2,
+            "total_lines": 5,
+            "state": "available",
+            "truncated": true,
+            "incomplete": true,
+            "next_range": {"offset": 4, "limit": 2}
+        }));
+        assert_eq!(
+            rendered,
+            "alpha\nbeta\nlines 2-3 of 5 (2 returned); state=available; truncated; incomplete; next --lines 4:5"
+        );
+        let ref_only = describe(&json!({
+            "text": "machine=mac-b run=run-1 attempt=1 bytes=5000 total_lines=10\nok\n",
+            "start_line": 1,
+            "end_line": 10,
+            "lines_returned": 0,
+            "total_lines": 10,
+            "state": "reference_only",
+            "truncated": true,
+            "incomplete": false,
+            "next_range": {"offset": 1, "limit": 1}
+        }));
+        assert!(ref_only.contains("state=reference_only; truncated; next --lines 1:1"), "{ref_only}");
+        assert!(!ref_only.contains("\n\n"), "{ref_only}");
+    }
+
+    #[test]
+    fn line_range_and_positive_u32_reject_invalid_bounds() {
+        let parsed = line_range("10:20").unwrap();
+        assert_eq!((parsed.start, parsed.end), (10, 20));
+        assert_eq!(positive_u32("7").unwrap(), 7);
+        for bad in ["0", "abc", "-1"] {
+            assert!(positive_u32(bad).is_err(), "{bad}");
+        }
+        for bad in ["0:5", "5:4", "10", "1:0"] {
+            assert!(line_range(bad).is_err(), "{bad}");
+        }
+    }
+}
