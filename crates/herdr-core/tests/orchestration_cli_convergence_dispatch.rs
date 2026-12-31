@@ -626,7 +626,9 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     let source = state["agents"]["source-agent-0000000000000000000"].clone();
     assert_eq!(source["worktree_uuid"], w2.as_str(), "fork leaves the source agent worktree unchanged");
 
-    let child_wt_path = torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"]
+    let mut conn = s.connect();
+    let workspace_list = conn.call(1, "workspace.list", json!({}));
+    let child_wt_path = workspace_list["result"]["workspaces"]
         .as_array()
         .and_then(|list| list.iter().find(|ws| ws["workspace_id"] == child_worktree.as_str()))
         .and_then(|ws| ws["path"].as_str())

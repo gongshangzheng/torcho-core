@@ -48,8 +48,11 @@ fn init_repo(root: &Path, name: &str) -> PathBuf {
         "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n",
     )
     .expect("proposal");
-    std::fs::write(repo.join(".torcho/tspec/changes/reuse/design.org"), "#+TITLE: Design\n\nIt works.\n")
-        .expect("design");
+    std::fs::write(
+        repo.join(".torcho/tspec/changes/reuse/design.org"),
+        "#+TITLE: Design\n\n* Context\nTests need a valid design artifact.\n\n* Architecture & Module Breakdown\nA single test change owns the repository fixture.\n\n* Approach\nCreate the change files and commit them in the scratch repository.\n\n* Risks & Boundaries\nOnly test fixtures are affected; no production behavior changes.\n",
+    )
+    .expect("design");
     std::fs::write(
         repo.join(".torcho/tspec/changes/reuse/specs/demo/spec.org"),
         "#+TITLE: Spec Delta\n\n* Purpose\n\nDemo capability for tests.\n\n* ADDED Requirements\n\n** Requirement: Demo works\nThe system SHALL work.\n\n*** Scenario: It works\n- *WHEN* asked\n- *THEN* it works\n",
@@ -205,6 +208,18 @@ fn wait_capability(path: &Path) -> (String, u64) {
 }
 
 fn issue_grant(conn: &mut Conn, id: u64, grant_id: &str, grantee: Value, action: &str, scope: &str) -> Value {
+    issue_grant_actions(conn, id, grant_id, grantee, &[(action, scope)])
+}
+
+fn issue_grant_actions(
+    conn: &mut Conn,
+    id: u64,
+    grant_id: &str,
+    grantee: Value,
+    actions: &[(&str, &str)],
+) -> Value {
+    let rules: Vec<Value> =
+        actions.iter().map(|(action, scope)| json!({"action": action, "scope": scope, "tier": "allow"})).collect();
     let reply = rpc(
         conn,
         id,
@@ -216,7 +231,7 @@ fn issue_grant(conn: &mut Conn, id: u64, grant_id: &str, grantee: Value, action:
                 "issuer": {"kind": "human", "id": "owner"},
                 "grantee": grantee,
                 "domain": "project_authority",
-                "rules": [{"action": action, "scope": scope, "tier": "allow"}],
+                "rules": rules,
                 "expires_at_ms": now_ms() + 3_600_000,
                 "budget_limit": null,
                 "revocation_epoch": 0,
@@ -327,13 +342,12 @@ fn live_accept_and_settle_preserves_terminal_and_exposes_reuse_candidate() {
     git(&workspace, &["commit", "-qm", "branch delta"]);
 
     let mut conn = long_conn(&s);
-    issue_grant(
+    issue_grant_actions(
         &mut conn,
         2,
         "coordinator-verify",
         json!({"kind": "human", "id": "coordinator"}),
-        "VerificationPassed",
-        "*",
+        &[("VerificationPassed", "*"), ("operation:authority_issue", "*"), ("operation:delegate", "*")],
     );
     issue_grant(&mut conn, 3, "agent-write", json!({"kind": "agent", "id": agent_uuid}), "code:write", "crates/a");
 
@@ -1105,13 +1119,12 @@ fn live_settled_candidate_respects_reuse_gates_without_auto_dispatch() {
     let agent_uuid = run["agent_uuid"].as_str().expect("agent uuid").to_string();
     let agent_handle = core_state(&s)["agents"][&agent_uuid]["handle"].as_str().expect("agent handle").to_string();
     let mut conn = long_conn(&s);
-    issue_grant(
+    issue_grant_actions(
         &mut conn,
         2,
         "coordinator-verify",
         json!({"kind": "human", "id": "coordinator"}),
-        "VerificationPassed",
-        "*",
+        &[("VerificationPassed", "*"), ("operation:delegate", "*")],
     );
     let (run_revision, node_revision, agent_revision) = revisions(&s, &run_id, &node_uuid, &agent_uuid);
     let accepted = rpc(
@@ -1283,13 +1296,17 @@ fn live_settled_candidate_with_residual_queue_is_not_reusable() {
         state["nodes"][&node_uuid]["state"] == "active" && state["agents"][&agent_uuid]["state"] == "active"
     });
     let mut conn = long_conn(&s);
-    issue_grant(
+    issue_grant_actions(
         &mut conn,
         2,
         "coordinator-verify",
         json!({"kind": "human", "id": "coordinator"}),
-        "VerificationPassed",
-        "*",
+        &[
+            ("VerificationPassed", "*"),
+            ("operation:delegate", "*"),
+            ("operation:workspace_create", "*"),
+            ("operation:authority_write_scope_request", "*"),
+        ],
     );
     let (run_revision, node_revision, agent_revision) = revisions(&s, &run_id, &node_uuid, &agent_uuid);
     let accepted = rpc(

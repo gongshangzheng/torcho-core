@@ -30,6 +30,7 @@ pub(super) enum DiagnosticCode {
     ConfigDrift,
     InvalidConfig,
     RoleDenied,
+    AttenuationViolation,
     PermissionDenied,
     Denied,
     NeedsAuthority,
@@ -83,6 +84,7 @@ impl DiagnosticCode {
         Self::ConfigDrift,
         Self::InvalidConfig,
         Self::RoleDenied,
+        Self::AttenuationViolation,
         Self::PermissionDenied,
         Self::Denied,
         Self::NeedsAuthority,
@@ -135,6 +137,7 @@ impl DiagnosticCode {
             Self::ConfigDrift => "config_drift",
             Self::InvalidConfig => "invalid_config",
             Self::RoleDenied => "role_denied",
+            Self::AttenuationViolation => "attenuation_violation",
             Self::PermissionDenied => "permission_denied",
             Self::Denied => "denied",
             Self::NeedsAuthority => "needs_authority",
@@ -188,6 +191,7 @@ impl DiagnosticCode {
             "config_drift" => Self::ConfigDrift,
             "invalid_config" => Self::InvalidConfig,
             "role_denied" => Self::RoleDenied,
+            "attenuation_violation" => Self::AttenuationViolation,
             "permission_denied" => Self::PermissionDenied,
             "denied" => Self::Denied,
             "needs_authority" => Self::NeedsAuthority,
@@ -238,6 +242,7 @@ impl DiagnosticCode {
             | Self::ConfigDrift
             | Self::InvalidConfig
             | Self::RoleDenied
+            | Self::AttenuationViolation
             | Self::PermissionDenied
             | Self::Denied
             | Self::NeedsAuthority

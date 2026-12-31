@@ -385,7 +385,7 @@ impl Core {
         let Some(state) = terminal.status.as_ref().map(|s| s.state.clone()) else {
             return;
         };
-        let mut recorded = false;
+        let mut recorded;
         let mut promote = Vec::new();
         {
             let Some(mut next) = st
