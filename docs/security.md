@@ -57,6 +57,23 @@ Remote installation skips the global skill refresh on that machine and reports t
 Forgetting a machine removes the connection here, not its remote programs or state.
 See [machines](machines.md).
 
+## Supervision state machine
+
+The orchestration API models a Node with eight states: `pending`, `ready`, `active`, `waiting`, `verifying`, `completed`, `failed`, and `cancelled`.
+An Agent has five states: `ready`, `idle`, `active`, `failed`, and `retired`; `retired` is the only terminal state.
+Each Agent's `parent_agent_uuid` is fixed at creation, and startup rejects a missing parent or a cycle in the parent tree.
+Spawned Subagents are visible by default; `--window none` requests an explicitly headless Subagent.
+
+Groups have only the `active` state.
+The modes are `hierarchical`, `claim_board`, and `best_of_n`.
+`claim_board` and `best_of_n` require a non-empty objective `acceptance_gate`, and claims check affinity and permission.
+A decision posted to a Group has one winning claimant: `decision.claim_group` compares the observed Node revision with the stored revision and returns `revision_conflict` unless they match.
+
+The former nine-state `Run::State` and its `NeedsHuman` state are retired.
+Exclusive Worktree/Agent occupancy, `Node.attempt`, and the Agent queue now carry work ownership and reuse.
+The public `lease.*` RPC family and its lease table are also retired.
+Legacy `runs.json`, `leases.json`, and `workspaces.json` fail closed with `legacy_format_refused`; core does not parse, migrate, or import them.
+
 ## State and endpoints
 
 | Item | Default |

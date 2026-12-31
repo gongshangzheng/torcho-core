@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, session_stopped, start, torcho_bin};
-use common::{Conn, Session};
+use common::orchestration::{COORDINATOR, TOKEN, digest, session_stopped, start, torcho_bin, write_runs};
+use common::{Conn, Session, pid_alive, wait_until};
 use herdr_core::orchestration::authority::{
     ACTION_CODE_WRITE, AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
 };
@@ -207,6 +207,21 @@ fn torcho_error(s: &Session, args: &[&str]) -> serde_json::Value {
     })
 }
 
+fn core_state(s: &Session) -> serde_json::Value {
+    serde_json::from_slice(
+        &std::fs::read(s.root.join("state/herdr-core/test/orchestration/core-state.json")).expect("core-state"),
+    )
+    .expect("core-state json")
+}
+
+fn assert_startup_reconciled(s: &Session) {
+    assert_eq!(
+        s.json(&["server", "status"])["torcho_startup_reconciled"],
+        true,
+        "startup reconciliation must finish before the core serves requests"
+    );
+}
+
 #[test]
 fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_claim() {
     let s = session_stopped();
@@ -355,6 +370,126 @@ fn core_sm_rpcs_enforce_compact_queries_decision_tree_exits_affinity_and_cas_cla
 }
 
 #[test]
+fn core_sm_rpcs_claim_group_decisions_once_through_the_api() {
+    let s = session_stopped();
+    seed_core_state(&s);
+    start(&s);
+    let mut conn = long_conn(&s);
+
+    let created = conn.call(
+        30,
+        "group.create",
+        json!({
+            "group_uuid": "g-post",
+            "mode": "hierarchical",
+            "owner_agent_uuid": "parent-1",
+            "initial_members": ["child-1", "peer-1"],
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(created["result"]["group"]["group_uuid"], "g-post", "{created}");
+
+    let put = conn.call(31, "decision.tree_put", json!({ "tree": triage_tree(), "coordinator_token": COORDINATOR }));
+    assert_eq!(put["result"]["tree_id"], "triage", "{put}");
+
+    let started = conn.call(
+        32,
+        "decision.start",
+        json!({
+            "node_uuid": "node-1",
+            "tree_id": "triage",
+            "wait_owner": "agent:child-1",
+            "ttl_seconds": 3600,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(started["result"]["node_state"], "waiting", "{started}");
+
+    let routing = conn.call(
+        33,
+        "decision.answer",
+        json!({ "node_uuid": "node-1", "slug": "unknown", "coordinator_token": COORDINATOR }),
+    );
+    assert!(
+        routing["result"]["pending_hint"]
+            .as_str()
+            .is_some_and(|hint| hint.contains("options: forward_parent, post_group, needs_authority")),
+        "{routing}"
+    );
+    let posted = conn.call(
+        34,
+        "decision.answer",
+        json!({ "node_uuid": "node-1", "slug": "post_group", "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(posted["result"]["node_state"], "waiting", "{posted}");
+
+    let unclaimed = conn.call(
+        35,
+        "decision.answer",
+        json!({ "node_uuid": "node-1", "slug": "keep-shape", "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(unclaimed["error"]["data"]["kind"], "decision_claim_conflict", "{unclaimed}");
+
+    let expected_revision = core_state(&s)["nodes"]["node-1"]["revision"].as_u64().expect("node revision");
+    let outsider = conn.call(
+        36,
+        "decision.claim_group",
+        json!({
+            "node_uuid": "node-1",
+            "claimant_agent_uuid": "outsider",
+            "expected_node_revision": expected_revision,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(outsider["error"]["data"]["kind"], "invalid_transition", "{outsider}");
+
+    let claimed = conn.call(
+        37,
+        "decision.claim_group",
+        json!({
+            "node_uuid": "node-1",
+            "claimant_agent_uuid": "peer-1",
+            "expected_node_revision": expected_revision,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(claimed["result"]["group_uuid"], "g-post", "{claimed}");
+    assert_eq!(claimed["result"]["winner_agent_uuid"], "peer-1", "{claimed}");
+    assert_eq!(claimed["result"]["node_revision"], expected_revision + 1, "{claimed}");
+
+    let duplicate = conn.call(
+        38,
+        "decision.claim_group",
+        json!({
+            "node_uuid": "node-1",
+            "claimant_agent_uuid": "child-1",
+            "expected_node_revision": expected_revision,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(duplicate["error"]["data"]["kind"], "revision_conflict", "{duplicate}");
+
+    let claimed_again = conn.call(
+        39,
+        "decision.claim_group",
+        json!({
+            "node_uuid": "node-1",
+            "claimant_agent_uuid": "child-1",
+            "expected_node_revision": expected_revision + 1,
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(claimed_again["error"]["data"]["kind"], "decision_claim_conflict", "{claimed_again}");
+
+    let answered = conn.call(
+        40,
+        "decision.answer",
+        json!({ "node_uuid": "node-1", "slug": "keep-shape", "coordinator_token": COORDINATOR }),
+    );
+    assert_eq!(answered["result"]["leaf_action"], "continue", "{answered}");
+}
+
+#[test]
 fn core_sm_rpcs_refuse_legacy_runs_json_closed() {
     let s = session_stopped();
     let dir = s.root.join("state/herdr-core/test/orchestration");
@@ -364,6 +499,64 @@ fn core_sm_rpcs_refuse_legacy_runs_json_closed() {
     let mut conn = long_conn(&s);
     let reply = conn.call(1, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
     assert_eq!(reply["error"]["data"]["kind"], "legacy_format_refused", "{reply}");
+}
+
+#[test]
+fn core_sm_rpcs_refuse_legacy_leases_json_closed() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("leases.json"), b"{}").unwrap();
+    start(&s);
+    let mut conn = long_conn(&s);
+    let reply = conn.call(1, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
+    assert_eq!(reply["error"]["data"]["kind"], "legacy_format_refused", "{reply}");
+}
+
+#[test]
+fn core_sm_rpcs_reconcile_a_crashed_active_run_once_across_sigkill_restart() {
+    let s = session_stopped();
+    let dir = s.root.join("state/herdr-core/test/orchestration");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run_uuid = "crashed-run-1";
+    let run = json!({
+        "run_uuid": run_uuid,
+        "attempt": 1,
+        "state": "active",
+        "reclaim_policy": "when_done",
+        "survival": "independent",
+        "role": "coordinator",
+        "work_role": "coordinator",
+        "claim": {"scope": "unscoped", "files": [], "resources": []},
+        "task": {"change": "demo", "leaf": "leaf", "source": "openspec"},
+        "acceptance": [],
+        "terminal": "crashed-terminal",
+        "workspace_id": null,
+        "capability_digest": digest(TOKEN),
+        "capability_generation": 1,
+        "evidence": {"recorded": false},
+        "report": {"status": "unknown", "attempt": 1},
+        "last_exit": {"code": 0, "observed_ms": 1},
+        "created_ms": 1,
+        "updated_ms": 1,
+        "history": [],
+    });
+    write_runs(&dir.join("runs.json"), &[run]).unwrap();
+
+    start(&s);
+    assert_startup_reconciled(&s);
+    let first = core_state(&s)["runs"].clone();
+    assert_eq!(first[run_uuid]["outcome"], "missing", "{first}");
+
+    let pid = s.json(&["server", "status"])["pid"].as_i64().expect("core pid");
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+    wait_until("crashed core exits", || !pid_alive(pid));
+    wait_until("crashed core socket closes", || !s.connect_ok());
+
+    start(&s);
+    assert_startup_reconciled(&s);
+    let second = core_state(&s)["runs"].clone();
+    assert_eq!(second, first, "the restarted reconcile must not rewrite an already classified run");
 }
 
 #[test]

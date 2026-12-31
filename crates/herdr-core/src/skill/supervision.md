@@ -6,10 +6,10 @@ description: "Use torcho for supervised multi-agent actions: dispatch tasks into
 # torcho: model-facing state-machine actions
 
 Use `torcho <command> --help` for options. One command sends one request;
-`--json` emits machine output. Missing args exit `2`; pre-RPC
-dispatch refusals exit `12`; core unavailable exits `5`. `--help` and
-`--version` exit `0`; arguments after `--` belong to the program. Use
-`hc --skill` for terminals.
+`--json` emits machine output. Missing args exit `2`, pre-RPC refusals
+exit `12`, and core unavailable exits `5`; `--help` and `--version` exit
+`0`, and arguments after `--` belong to the program. Use `hc --skill` for
+terminals.
 
 ## State machine
 
@@ -18,15 +18,18 @@ dispatch refusals exit `12`; core unavailable exits `5`. `--help` and
 - Node, agent, and run carry independent UUIDs (`run_uuid` addresses get, wait,
   and kill; responses include `node_uuid` and `agent_uuid`). An agent tracks
   role, work role, terminal, workspace, parent, and state (`ready`, `idle`,
-  `active`, `failed`, `retired`).
-- Semantic handles use `<role>-<seq>` (for example `worker-1`) for agents and
-  `node-<seq>` (for example `node-1`) for nodes. Canonical UUID/32-hex IDs (for
-  example `0123456789abcdef0123456789abcdef`) remain accepted everywhere; handles
-  are scoped to the current core (`core-state.json` `format_version = 6` does
-  not auto-migrate older versions).
-- Groups are `hierarchical`, `claim_board`, or `best_of_n` (only state
-  `active`). `claim_board` and `best_of_n` require `--acceptance-gate`, and
-  claiming checks affinity and permission.
+  `active`, `failed`, `retired`); `parent_agent_uuid` is immutable.
+  Subagents are visible by default; `--window none` means headless.
+- Semantic handles use `<role>-<seq>` (`worker-1`) and `node-<seq>` (`node-1`).
+  Canonical UUID/32-hex IDs (`0123456789abcdef0123456789abcdef`) remain accepted;
+  handles are scoped to the current core (`format_version = 6`, no auto-migration).
+- Groups are `hierarchical`, `claim_board`, or `best_of_n` (state `active`
+  only). The latter two require `--acceptance-gate`; claims check affinity
+  and permission.
+- The former nine-state `Run::State`, `NeedsHuman`, public lease RPCs, and
+  the lease table are retired. Worktree/Agent exclusivity, `Node.attempt`,
+  and the Agent queue carry occupancy. Legacy `runs.json`, `leases.json`, and
+  `workspaces.json` fail closed.
 - Decision trees are acyclic, depth <= 3. Pending questions stay in
   `Waiting(decision_pending)`; responses include:
   `decision pending: <tree>/<question> (<depth>/<max>) | <prompt> | options: ... | expires_at=<ms>`.
@@ -42,8 +45,7 @@ dispatch refusals exit `12`; core unavailable exits `5`. `--help` and
   multiple targets refuse pre-RPC (exit `12`). `--harness codex` emits
   `-c model_reasoning_effort=<level>` (`none|minimal|low|medium|high|xhigh|max|ultra|persistent`);
   `pi` emits `--thinking <level>` (`off|minimal|low|medium|high|xhigh|max`);
-  both pass `--model <id>` unchecked. Example:
-  `torcho dispatch <checkout> <req> --task direct:x --harness codex --effort high`.
+  both pass `--model <id>` unchecked.
 - Item targets: omitted creates a new Agent and worktree; `to` (`--to <handle>`)
   reuses an Agent/worktree via `queue_reservation`; `fork` (`--fork <handle>`)
   derives a new Agent/worktree from an Active/Idle claude or pi session
@@ -58,13 +60,11 @@ dispatch refusals exit `12`; core unavailable exits `5`. `--help` and
 - `torcho handoff request <handoff_id> <source> <target> <node> <worktree>
   --expected-revision <n> --summary <text> --next-steps <text> --reason <text>
   --source-grant <id> --target-grant <id> --mode full_session|compact|portable
-  --source-session <JSON>` persists takeover: Mode A matches agent, provider,
-  model, and account home (`TORCHO_HANDOFF_MODE`, `TORCHO_HANDOFF_SESSION`);
-  Mode B compacts privately (daily: send "/compact"); `portable`
-  imports a redacted agy conversation into pi. Offline `torcho handoff conversation <handoff_id>
-  --source-conversation <agy-id> --target-cwd <dir> --target-role <role>
-  --next-steps <text> --reason <text>` imports without touching source grants;
-  `launch` starts it and `get` inspects it.
+  --source-session <JSON>` persists takeover: `full_session` matches agent,
+  provider, model, and account home; `compact` compacts privately; `portable`
+  imports a redacted agy conversation into pi. Offline `torcho handoff
+  conversation` imports without source grants; `launch` starts it and `get`
+  inspects it.
 - `torcho run list` lists attention runs (`active`, `waiting`, `verifying`, `failed`)
   as `<handle> · <state> · <work_role> · <title>`; `--all` expands hidden runs
   and `--full` prints full records. Passing `--checkout <repo> --change <change>

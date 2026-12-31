@@ -33,11 +33,32 @@ pub struct DecisionAnswerParams {
     pub node_uuid: String,
     /// Option slug declared by the current question.
     pub slug: String,
-    /// Audit reason kept by the answer path; required when the slug lands on an escalate leaf.
+    /// Audit reason kept by the answer path when non-blank; an escalate leaf defaults to `escalate`.
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
     pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionClaimGroupParams {
+    /// Node UUID or handle of the decision posted to a Group.
+    pub node_uuid: String,
+    /// UUID or handle of the Active Group member claiming the decision.
+    pub claimant_agent_uuid: String,
+    /// Node revision read before the claim; the claim succeeds only if it is unchanged.
+    pub expected_node_revision: u64,
+    #[serde(default)]
+    pub coordinator_token: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct DecisionClaimGroupResult {
+    pub node_uuid: String,
+    pub group_uuid: String,
+    pub winner_agent_uuid: String,
+    pub node_revision: u64,
+    pub needs_you_id: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]

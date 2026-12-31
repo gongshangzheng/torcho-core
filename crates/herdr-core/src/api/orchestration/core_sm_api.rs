@@ -6,11 +6,11 @@
 use super::Ctx;
 use super::handles::{resolve_agent, resolve_node};
 use crate::api::types::{
-    DecisionAnswerParams, DecisionAnswerResult, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams,
-    DecisionStatusResult, DecisionTickItem, DecisionTickParams, DecisionTickResult, DecisionTreePutParams,
-    DecisionTreePutResult, GroupClaimParams, GroupClaimResult, GroupCreateParams, GroupView, NodeAttentionResult,
-    NodeBlockParams, NodeConfirmScopeParams, NodeConfirmScopeResult, NodePauseParams, NodeRecordReleaseParams,
-    NodeRequirementsChangedParams, NodeResumeParams,
+    DecisionAnswerParams, DecisionAnswerResult, DecisionClaimGroupParams, DecisionClaimGroupResult,
+    DecisionEscalateParams, DecisionStartParams, DecisionStatusParams, DecisionStatusResult, DecisionTickItem,
+    DecisionTickParams, DecisionTickResult, DecisionTreePutParams, DecisionTreePutResult, GroupClaimParams,
+    GroupClaimResult, GroupCreateParams, GroupView, NodeAttentionResult, NodeBlockParams, NodeConfirmScopeParams,
+    NodeConfirmScopeResult, NodePauseParams, NodeRecordReleaseParams, NodeRequirementsChangedParams, NodeResumeParams,
 };
 use crate::orchestration::authority::{Principal, WriteScope, write_scope};
 use crate::orchestration::collab::{
@@ -246,6 +246,26 @@ pub(in crate::api) async fn decision_answer(
         cursor: receipt.cursor,
         pending_hint: receipt.pending_hint,
         needs_you_id,
+    })
+}
+
+pub(in crate::api) async fn decision_claim_group(
+    core: Ctx<'_>,
+    p: DecisionClaimGroupParams,
+) -> Result<DecisionClaimGroupResult, RpcError> {
+    super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:group_decision_claim")?;
+    let mut st = core.lock();
+    check_core_ready(&st)?;
+    let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
+    let claimant = resolve_agent(&st.orchestration.core, &p.claimant_agent_uuid)?;
+    let receipt = st.orchestration.core.claim_group_decision(&node_uuid, &claimant, p.expected_node_revision)?;
+    st.orchestration.save_core_state()?;
+    Ok(DecisionClaimGroupResult {
+        node_uuid,
+        group_uuid: receipt.group_uuid,
+        winner_agent_uuid: receipt.winner_agent_uuid,
+        node_revision: receipt.node_revision,
+        needs_you_id: receipt.needs_you_id,
     })
 }
 
