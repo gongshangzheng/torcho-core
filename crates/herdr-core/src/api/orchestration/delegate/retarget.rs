@@ -426,14 +426,7 @@ pub(super) async fn run_retarget(
         // before any Node or Run state is written; a failure here fails closed
         // with no side effects, and every later failure restores the previous
         // lease atomically.
-        let lease_path = decision::lease_path_for(&core.paths.state, &agent_uuid).ok_or_else(|| {
-            RpcError::new(
-                decision::KIND_PRECONDITION,
-                format!("agent {agent_uuid} is not a safe lease credential identifier"),
-                "retarget fails closed unless the lease credential can be stored safely",
-            )
-        })?;
-        let previous_lease = std::fs::read(&lease_path).ok();
+        let previous_lease = decision::read_lease_credential_bytes(&core.paths.state, &agent_uuid)?;
         let delivered = decision::write_lease_credential(
             &core.paths.state,
             &decision::LeaseCredential {
