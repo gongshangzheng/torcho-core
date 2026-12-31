@@ -502,6 +502,26 @@ mod tests {
         }
     }
 
+    fn seed_labeled_agent(st: &mut crate::runtime::State, id: &str, handle: &str, parent: Option<&str>, wt: Option<&str>) {
+        let term_id = st
+            .reg
+            .create(crate::terminals::NewTerminal { argv: vec!["sh".into()], cwd: "/tmp".into(), ..Default::default() }, 1)
+            .unwrap();
+        let addr = st.reg.terminals.get(&term_id).unwrap().address.clone();
+        st.reg
+            .assign_terminal_label(
+                term_id,
+                crate::terminals::CHILD_LABEL_SPACE,
+                Some(handle),
+                crate::terminals::LabelSource::Dispatch,
+                Some(id),
+            )
+            .unwrap();
+        let mut agent = seed_agent(id, handle, parent, wt);
+        agent.terminal_address = Some(addr);
+        st.orchestration.core.insert_agent(agent).unwrap();
+    }
+
     fn seed_node(id: &str) -> NodeRow {
         NodeRow {
             node_uuid: id.into(),
@@ -610,9 +630,9 @@ mod tests {
                     remote_identity: None,
                 })
                 .unwrap();
-            st.orchestration.core.insert_agent(seed_agent("parent", "parent-a", None, Some("wt-main"))).unwrap();
-            st.orchestration.core.insert_agent(seed_agent("child", "child-a", Some("parent"), Some("wt-1"))).unwrap();
-            st.orchestration.core.insert_agent(seed_agent("stranger", "stranger-a", None, None)).unwrap();
+            seed_labeled_agent(&mut st, "parent", "parent-a", None, Some("wt-main"));
+            seed_labeled_agent(&mut st, "child", "child-a", Some("parent"), Some("wt-1"));
+            seed_labeled_agent(&mut st, "stranger", "stranger-a", None, None);
             seed_auth_run(&mut st.orchestration.core, "run-parent", "n-parent", "parent", Some("wt-main"), &parent_tok);
             seed_auth_run(&mut st.orchestration.core, "run-child", "n-child", "child", Some("wt-1"), &child_tok);
             seed_auth_run(
@@ -1111,7 +1131,7 @@ mod tests {
                 WorktreeFileWriteParams {
                     worktree: "wt-1".into(),
                     path: path.into(),
-                    caller: Some("child-a".into()),
+                    caller: Some("child".into()),
                     data: crate::put::encode(b"mutated"),
                     node_uuid: Some("n-child".into()),
                     coordinator_token: None,
@@ -1150,7 +1170,7 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "docs/infra/guide.org".into(),
-                caller: Some("child-a".into()),
+                caller: Some("child".into()),
                 data: crate::put::encode(b"updated-doc"),
                 node_uuid: Some("n-child".into()),
                 coordinator_token: None,
@@ -1168,7 +1188,7 @@ mod tests {
             WorktreeFileReadParams {
                 worktree: "wt-1".into(),
                 path: "infra/prod/settings.toml".into(),
-                caller: Some("child-a".into()),
+                caller: Some("child".into()),
                 offset: None,
                 limit: None,
                 node_uuid: Some("n-child".into()),
@@ -1186,7 +1206,7 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "infra/prod/settings.toml".into(),
-                caller: Some("child-a".into()),
+                caller: Some("child".into()),
                 data: crate::put::encode(b"spoofed-node"),
                 node_uuid: Some("n-other".into()),
                 coordinator_token: None,
@@ -1217,7 +1237,7 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "infra/prod/settings.toml".into(),
-                caller: Some("child-a".into()),
+                caller: Some("child".into()),
                 data: crate::put::encode(b"blocked"),
                 node_uuid: Some("n-child".into()),
                 coordinator_token: None,
@@ -1238,7 +1258,7 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "../outside.txt".into(),
-                caller: Some("child-a".into()),
+                caller: Some("child".into()),
                 data: crate::put::encode(b"escape"),
                 node_uuid: Some("n-child".into()),
                 coordinator_token: None,

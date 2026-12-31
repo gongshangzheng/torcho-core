@@ -642,7 +642,7 @@ fn linked_worktree_fork_item_on_bare_checkout_is_refused_without_side_effects() 
         {
             "task": {"source": "direct", "task_key": "linked-fork"},
             "claim": {"scope": "proven", "files": ["b.txt"], "resources": []},
-            "fork": "executor-source",
+            "fork": "source-agent-0000000000000000000",
             "overrides": {"program": "sleep 30"}
         }
     ])

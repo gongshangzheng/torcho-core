@@ -599,7 +599,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     let fork_items = json!([{
         "task": {"source": "direct", "task_key": "fork-task"},
         "claim": {"scope": "whole_repository", "files": [], "resources": []},
-        "fork": "executor-source",
+        "fork": "source-agent-0000000000000000000",
         "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
     }]);
     let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-fork", "--input", &fork_items.to_string()]);
@@ -668,7 +668,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
         {
             "task": {"source": "direct", "task_key": "fork-cleanup"},
             "claim": {"scope": "whole_repository", "files": [], "resources": []},
-            "fork": "executor-source",
+            "fork": "source-agent-0000000000000000000",
             "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
         },
         {
@@ -696,7 +696,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     let expanded_fork = json!([{
         "task": {"source": "direct", "task_key": "fork-attenuation-denied"},
         "claim": {"scope": "whole_repository", "files": [], "resources": []},
-        "fork": "executor-source",
+        "fork": "source-agent-0000000000000000000",
         "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
     }]);
     let denied_out = torcho(

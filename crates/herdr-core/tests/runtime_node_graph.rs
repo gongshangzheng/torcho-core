@@ -1616,6 +1616,19 @@ fn seed_idle_retarget_agent(
     );
     assert!(launched.get("result").is_some(), "terminal.run failed: {launched}");
     assert_eq!(launched["result"]["address"], "t1", "{launched}");
+    let assigned = rpc(
+        &mut conn,
+        1001,
+        "terminal.label_assign",
+        json!({
+            "terminal": "t1",
+            "space": herdr_core::terminals::CHILD_LABEL_SPACE,
+            "label": "executor-retarget",
+            "source": "dispatch",
+            "owner": agent_uuid,
+        }),
+    );
+    assert!(assigned.get("result").is_some(), "terminal.label_assign failed: {assigned}");
     std::thread::sleep(std::time::Duration::from_millis(600));
     (node_uuid.to_string(), run_uuid.to_string())
 }

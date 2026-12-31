@@ -478,7 +478,18 @@ pub fn release_queue_head(
         expected_attempt: head.expected_attempt,
         head_ended: true,
     });
-    if let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(agent_uuid)
+    let terminal_live = st
+        .orchestration
+        .core
+        .state()
+        .agents
+        .get(agent_uuid)
+        .and_then(|agent| agent.terminal_address.as_deref())
+        .and_then(crate::terminals::parse_id)
+        .and_then(|id| st.reg.terminals.get(&id))
+        .is_some_and(|terminal| terminal.is_live());
+    if !terminal_live
+        && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(agent_uuid)
         && agent.terminal_address.take().is_some()
     {
         agent.revision = agent.revision.saturating_add(1);

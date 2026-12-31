@@ -949,24 +949,28 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let is_assigned_verifier =
         work_role == crate::orchestration::roles::WorkRole::Verifier && p.verifier_binding.is_some();
     let verifier_handle = if is_assigned_verifier {
-        let st = core.lock();
-        match st
-            .orchestration
-            .core
-            .state()
-            .agents
-            .get(&agent_uuid)
-            .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent))
-        {
-            Some(label) => Some(label),
-            None => match st.reg.next_semantic_terminal_label(crate::terminals::CHILD_LABEL_SPACE, &agent_uuid) {
-                Ok(label) => Some(label),
-                Err(err) => {
-                    drop(st);
-                    park_step(core, &run_id, attempt, "verifier terminal label", &err).await;
-                    return Err(err);
-                }
-            },
+        let label_res = {
+            let st = core.lock();
+            match st
+                .orchestration
+                .core
+                .state()
+                .agents
+                .get(&agent_uuid)
+                .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent))
+            {
+                Some(label) => Ok(label),
+                None => st
+                    .reg
+                    .next_semantic_terminal_label(crate::terminals::CHILD_LABEL_SPACE, &agent_uuid),
+            }
+        };
+        match label_res {
+            Ok(label) => Some(label),
+            Err(err) => {
+                park_step(core, &run_id, attempt, "verifier terminal label", &err).await;
+                return Err(err);
+            }
         }
     } else {
         None
