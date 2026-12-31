@@ -103,6 +103,18 @@ Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256. Closed upstream gaps: sync_from_legacy_table retired (742e7544), restore_lease_credential settled by owner decision 3A (fe49ec38), dispatch --window wired and tested (orchestration_core_sm_e2e 7/0/0 on 41240228), and cargo check --all-targets passed with 0 warnings. Gate remains TODO (Waves 1-5 blocked) because torcho-core-state-machine-impl leaves 22068c9c (needs-you-<seq>, CoreStateFile.runs), 4163898c (m0 rerun), 24d2db70, and 54c21b5f (orchestration_sandbox) remain TODO.
+**** [PARTIAL] 2026-12-31T13:14:45.827Z d40eae18: m0 13/0/0 clears 4163898c schema gate; 22068c9c/4163898c/24d2db70/54c21b5f still TODO
+:PROPERTIES:
+:ID: f65a9f4e-7fff-4093-b4a6-c6a28947d876
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: e3208e4a67bddfe912a4797dc9d3fb22b6c1e94b8f8766a2bce4d7a5cb159b8e
+:RECORDED_AT: 2026-12-31T13:14:45.827Z
+:STAGE: independent
+:RECORDER: verifier-d40eae18
+:VERIFICATION_MODE: manual
+:END:
+Verified directly in queenfish verify_d40eae18.log: m0 passed 13/0/0 with 0 warnings, clearing the schema gate on 4163898c. Gate remains TODO because torcho-core-state-machine-impl leaves 22068c9c (needs-you-<seq>, CoreStateFile.runs), 4163898c, 24d2db70, and 54c21b5f (orchestration_sandbox) remain TODO.
 
 * TODO Wave 1：核心底座并行实施（3 路文件互斥）
 :PROPERTIES:

@@ -312,6 +312,18 @@ Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256. Prior --window gap is closed: cli/orch.rs:665 and dispatch.rs:80 expose --window auto|tab|none, tested by orchestration_core_sm_e2e::torcho_dispatch_window_defaults_visible_and_honors_none_and_tab_refusal (7/0/0 on 41240228). Kept TODO because DEPENDS_ON 22068c9c remains TODO and m0 was not rerun on 77d6b256 after api.rs/api/types/schema changes.
+*** [PARTIAL] 2026-12-31T13:14:45.099Z d40eae18: m0 13/0/0 green (0 warnings); sole remaining blocker is DEPENDS_ON 22068c9c
+:PROPERTIES:
+:ID: 46265acb-0017-45d6-872e-5e1578d480f3
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 569916e4bcc5d40bfb791630a28ba50689a32e3142446d71d670144839be9f8c
+:RECORDED_AT: 2026-12-31T13:14:45.099Z
+:STAGE: independent
+:RECORDER: verifier-d40eae18
+:VERIFICATION_MODE: manual
+:END:
+Verified directly in queenfish verify_d40eae18.log: m0 passed 13/0/0 (including the_schema_is_openrpc_and_the_committed_file_matches_the_code) with 0 warnings. Prior --window and m0 blockers are both cleared. Kept TODO solely because DEPENDS_ON 22068c9c remains TODO (needs-you-<seq>, CoreStateFile.runs).
 
 * TODO Align skill manuals, boundaries, and security documentation
 :PROPERTIES:
@@ -390,3 +402,15 @@ Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256 (0 warnings) and 41240228 int_all18 log: orchestration_core_sm_e2e 7/0/0 (includes torcho_dispatch_window_defaults_visible_and_honors_none_and_tab_refusal) and orchestration_authority 4/0/0 passed; cli_docs 4/0/0 and skill 25/0/0 passed on 77d6b256. Kept TODO because DEPENDS_ON 4163898c and 24d2db70 remain TODO, and m0 plus orchestration_sandbox were not in 77d6b256/41240228 logs.
+*** [PARTIAL] 2026-12-31T13:14:45.225Z d40eae18: m0 13/0/0 green (0 warnings); deps 4163898c/24d2db70 and orchestration_sandbox remain open
+:PROPERTIES:
+:ID: c18bce5f-6f0a-4b74-a8a5-33d38d613083
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: c2a97aa477b95c68ff577a2316f36b10eead57ffc4116090678138bd417c7b32
+:RECORDED_AT: 2026-12-31T13:14:45.225Z
+:STAGE: independent
+:RECORDER: verifier-d40eae18
+:VERIFICATION_MODE: manual
+:END:
+Verified directly in queenfish verify_d40eae18.log: m0 passed 13/0/0 with 0 warnings (alongside prior 41240228 orchestration_core_sm_e2e 7/0/0, orchestration_authority 4/0/0, and 77d6b256 cli_docs 4/0/0, skill 25/0/0). Kept TODO because DEPENDS_ON 4163898c/24d2db70 remain TODO and orchestration_sandbox was not in the 77d6b256/41240228/d40eae18 logs.

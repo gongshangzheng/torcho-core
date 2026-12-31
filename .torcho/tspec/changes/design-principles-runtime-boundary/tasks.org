@@ -108,3 +108,15 @@ Code-only preparation audit on origin/master d295e82e (no Cargo, no install, no 
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256 (incorporating mako dfe7c9d8 and cli_docs.rs:683 fix). Passed: cli_docs 4/0/0, skill 25/0/0 (77d6b256); cli_output_slimming 6/0/0, orchestration_authority 4/0/0, orchestration_identity 16/0/0, orchestration_semantic_handles 2/0/0, core_sm_engine 7/0/0, orchestration_direct_delegate 7/0/0 (41240228). Kept TODO: DEPENDS_ON dpr00001 still DOING; text_sizes FAILED 1 on 41240228 (runtime_node_graph.rs 121407 bytes; 32 pre-existing files > 49152 bytes); --lib guidance::tests not run on 77d6b256; installed replay pending.
+*** [PARTIAL] 2026-12-31T13:14:45.452Z d40eae18: guidance::tests 3/0/0 green (0 warnings); dpr00001, text_sizes failure, and installed replay remain open
+:PROPERTIES:
+:ID: 62fa280f-4b7b-4084-8616-0bcc47eeaaf3
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: fa6324187fa97c18cd322e5dfc8e3a0b470895d9d8089819a817c7293c5bbee4
+:RECORDED_AT: 2026-12-31T13:14:45.452Z
+:STAGE: independent
+:RECORDER: verifier-d40eae18
+:VERIFICATION_MODE: manual
+:END:
+Verified directly in queenfish verify_d40eae18.log: guidance::tests passed 3/0/0 with 0 warnings (at_budget_sample_stays_silent, default_sources_are_real_untruncated_guidance_and_consistent_with_role_defaults, over_budget_sample_measures_whole_text_not_individual_lines). Kept TODO because DEPENDS_ON dpr00001 remains DOING, text_sizes failed 1 on 41240228 (32 pre-existing files > 49152 bytes), and installed-version replay remains pending.

@@ -181,11 +181,12 @@ Independent verification on torcho-core origin/master 77d6b256 (0 warnings, inst
 :END:
 Accepted by verifier-77d6b256 after independent verification.
 
-* TODO Update manuals, CLI docs and regenerated schema for the converged surface
+* DONE Update manuals, CLI docs and regenerated schema for the converged surface
 :PROPERTIES:
 :ID: 61209092-e287-4892-b918-0c3a64dda4b5
 :HANDLE: update-manuals-cli-docs-and-regenerated-schema-for-the-converged-surface
 :DEPENDS_ON: 9e2ef9fe-7ba2-415c-9b33-9f78a3363e48
+:DRIVER: orca
 :END:
 更新 ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、CLI 文档测试与相关帮助示例，只记录 ~torcho dispatch~、~torcho get --batch~、三种互斥输入形式、逐项 ~to~ / ~fork~ / ~cmd~ 目标、运行期 ~Node~ 可省略 ~Task~、~cmd~ 通过详情与批次视图可查看成功/失败/超时/取消/结束、退出码、耗时与输出摘要，以及 ~0/12/13/14~ 退出码，不保留 ~delegate~ 或顶层 ~batch~ 的旧用法。API 类型变化后按仓库约定通过 ~HC_UPDATE_SCHEMA=1~ 重新生成 ~schema/hc.openrpc.json~。
 ** Criteria
@@ -215,6 +216,28 @@ Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, 
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256 (0 warnings, installed PROVENANCE.json verified). DEPENDS_ON 9e2ef9fe is now DONE. seacucumber 0b3b8bd8/f50566bc and 77d6b256 updated supervision.md (187 lines, 11900 bytes) and skills/torcho/SKILL.md for --input/--input-file and 7 removed flags. Queenfish logs pass cli_docs 4/0/0, skill 25/0/0, brand_surface 6/0/0. Kept TODO because m0 was not rerun in 77d6b256 or 41240228 logs while git diff --stat d1d7b6cb..77d6b256 shows +1420/-66 across api.rs, api/types/, and schema/hc.openrpc.json; also note stale --items wording in task text.
+*** [PASS] 2026-12-31T13:14:44.610Z d40eae18: m0 13/0/0, cli_docs 4/0/0, skill 25/0/0, brand_surface 6/0/0, 0 warnings; all criteria met
+:PROPERTIES:
+:ID: d307909d-7e12-4c32-92d7-47f9d03c8832
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: e402a9810576f6ce6a9d9986efbe16b42b74993049e48c5bf311bd42caad7e88
+:RECORDED_AT: 2026-12-31T13:14:44.610Z
+:STAGE: independent
+:RECORDER: verifier-d40eae18
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on origin/master d40eae18 (zero Rust/schema diff from 77d6b256). Queenfish verify_d40eae18.log passed m0 13/0/0 (including the_schema_is_openrpc_and_the_committed_file_matches_the_code) with 0 warnings; verify_clusters1_6.log passed cli_docs 4/0/0, skill 25/0/0, and brand_surface 6/0/0. supervision.md (187 lines, 11900 bytes) and skills/torcho/SKILL.md document torcho dispatch (--input/--input-file replacing retired --items/--items-file, 7 dead flags removed), torcho get --batch, to/fork/cmd targets, optional task, cmd lifecycle/query fields, and exit codes 0/12/13/14 with no legacy delegate/batch examples. DEPENDS_ON 9e2ef9fe is DONE. Note: original Criteria text still spells --items before the 0b3b8bd8 rename to --input. All criteria 100% met.
+*** [PASS] 2026-12-31T13:14:44.970Z Accepted by verifier-d40eae18
+:PROPERTIES:
+:ID: 208d3fb6-4860-4f34-b695-570255ed7c67
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: e402a9810576f6ce6a9d9986efbe16b42b74993049e48c5bf311bd42caad7e88
+:RECORDED_AT: 2026-12-31T13:14:44.970Z
+:RECORDER: verifier-d40eae18
+:END:
+Accepted by verifier-d40eae18 after independent verification.
 
 * TODO Verify converged dispatch and get end to end in isolated PTY sessions
 :PROPERTIES:

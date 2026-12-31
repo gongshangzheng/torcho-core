@@ -42,6 +42,18 @@ Code-only audit (no Cargo run): ~core_store/mod.rs:459-564~ (forbidden, read-onl
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256 (incorporating snook df092e0f). Fixed: recover.rs:355-370 parks Missing Active runs in Waiting(NeedsAuthority) with ParkCause::NoTerminalToAdopt; core_sm/mod.rs:446 adds PromptSettlement; batch_finish.rs:313 and run/hooks.rs:173 skip NormalTurnEnd/enter_verifying for NodeKind::Prompt; batch_finish.rs:450 rejects empty acceptance outcomes with evidence_not_recorded; run/verdict.rs:28-94 adds disjoint RunFactEvent::{TurnEnded, ExecutorExited}. Kept TODO because PromptSettlement and RunFactEvent::turn_ended have zero production callers outside unit tests, batch_finish.rs:322 and run.rs:1194 still emit NormalTurnEnd for non-Prompt kinds, and no lib test run on 77d6b256 covers core_sm, run::recover, run::hooks, run::verdict, or batch_finish (lib_check ran 6 cli tests only).
+*** [PARTIAL] 2026-12-31T13:14:45.575Z d40eae18: core_sm::tests 14/0/0 verified in log; lib_recover/lib_verdict 0 tests in log; zero prod callers remain
+:PROPERTIES:
+:ID: 67ef8656-9f74-4ad8-a0d7-e344194c343f
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 8aa8cfe32980c39fd16bcd397fd6f71996b01245af07c6c6906246f8bcdbe0c8
+:RECORDED_AT: 2026-12-31T13:14:45.575Z
+:STAGE: independent
+:RECORDER: verifier-d40eae18
+:VERIFICATION_MODE: manual
+:END:
+Verified directly in queenfish verify_d40eae18.log: orchestration::core_sm::tests passed 14/0/0 (including prompt_settlement_requires_bound_returned_turn_and_never_enters_verifying) with 0 warnings. Discrepancy noted: lib_recover and lib_verdict both printed running 0 tests (1198 filtered out) in verify_d40eae18.log (task message cited 3/0/0 and 5/0/0, not present in that log file). Kept TODO because PromptSettlement and RunFactEvent::turn_ended still have zero production callers and batch_finish.rs:322/run.rs:1194 still emit NormalTurnEnd for non-Prompt kinds.
 * TODO Add restart and exit integration tests
 :PROPERTIES:
 :ID: rra00002-0000-4000-8000-000000000002
