@@ -136,6 +136,15 @@ Re-audited torcho-core base 1931f163 without Cargo: git ls-files shows packaging
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). git ls-files confirms packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent; git grep across crates/herdr-core/src/ returned zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-app, herdr-sidebar, install-sidebar, sheet-side-roles, sidebar_row, sidebar_present, sidebar_root, sidebar_assets, sidebar_matches, enable_sidebar, disable_sidebar, Kind::Sidebar, and SIDEBAR_PATH. cli/config.rs and skill/mod.rs were last modified in 401893bd (ancestor of 2d992576), but cargo test -p herdr-core --lib cli is not in the supplied f201fb94 green test list. Kept TODO.
+**** [PARTIAL] 2026-12-31T05:10:38.937Z Audit on f458e170: no sidebar code, manual, or bundled asset remains; --lib cli Cargo test unrun
+:PROPERTIES:
+:ID: b3a2db4b-d81c-453c-94fe-6f03638ec726
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: d11b25f167305c9d05b09108ab56074cae99ca55666ce0db4169ddf8e21459bb
+:RECORDED_AT: 2026-12-31T05:10:38.937Z
+:END:
+Audited torcho-core origin/master f458e170 without Cargo (docs-only pass). git ls-files confirms packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent; git grep over all tracked files outside .torcho/tspec returned zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-app, Herdr Desktop sidebar, herdr-sidebar, install-sidebar, sheet-side-roles, HERDR_APP_HOME, main-roles, herdr.png, sidebar_row, sidebar_present, sidebar_root, sidebar_assets, sidebar_matches, enable_sidebar, disable_sidebar, Kind::Sidebar, and SIDEBAR_PATH. crates/herdr-core/src/cli/config.rs Kind is Skill/Tspec/Hooks only, and the enable dispatch at lines 693-697 has no sidebar arm. Remaining hits are intentional guards owned by Wave 2 leaf 697b6bcf child 221: negative assertions at crates/herdr-core/tests/cli_docs.rs:556 and crates/herdr-core/tests/skill.rs:102 and 344, historical CHANGELOG entries, and unrelated network UI wording client sidebars in api/types/mod.rs:987, cli/network.rs:37, docs/commands.md:392, and schema/hc.openrpc.json. No obsolete sidebar file was left to delete, so this pass edits no source, manual, or bundled asset. Kept TODO: cargo test -p herdr-core --lib cli has no recorded green run on f458e170.
 ** DONE 清理安装器、发布归档与回滚流程中的侧边栏步骤
 :PROPERTIES:
 :ID: 697b6bcf-0b1c-4383-9682-901070c9b528
