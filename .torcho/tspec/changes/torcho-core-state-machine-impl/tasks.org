@@ -241,6 +241,18 @@ Independent verification on 2d992576 (incorporating c7ec8ce0/3d950833). Verified
 :VERIFICATION_MODE: manual
 :END:
 Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (incorporating eb07b70c/d0fcf118 and da02f357; no Rust edits, no Cargo). Closed since f458e170: decision.claim_group RPC is wired (api.rs:378, api/orchestration/core_sm_api.rs:252, schema/hc.openrpc.json; verified by orchestration_core_sm_e2e 6/6); DecisionAnswerParams::reason doc comment aligned (api/types/orchestration/handoff_decision.rs:36); dead legacy WorkspaceFile loader retired (da02f357). Kept TODO because these concrete items remain live on 259d3ea2: (1) sync_from_legacy_table (orchestration/core_store/worktree.rs:97) is still called by orchestration/mod.rs:157 via workspaces.mark_dirty() in api/orchestration/batch_dispatch/fork.rs:35,150,219,242 and api/orchestration/workspace.rs:296,676; (2) restore_lease_credential (orchestration/retarget.rs:329) is still called in api/orchestration/delegate/retarget.rs:75,451,565 (no owner waiver recorded); (3) decision numbering still uses needs-you-<seq> (core_store/mod.rs:2541, core_store/decision_tree.rs) instead of (owner_agent_uuid, seq) / dec-<N>; (4) CoreStateFile.runs still persists at core_store/mod.rs:288; (5) zero-warning herdr-core lib compilation proof is not explicitly stated (cargo check --all-targets reported green).
+*** [PARTIAL] 2026-12-31T10:41:52.548Z Audit on d8983e9b: zero-warning build/lib cli closed; legacy sync, retarget lease, needs-you seq, and runs remain
+:PROPERTIES:
+:ID: e48fd642-9455-4fab-aa41-d53f09176cb1
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 74366dcdd3dde604537d0e5999bc0a28830aebe8f133fc198919996839d12cab
+:RECORDED_AT: 2026-12-31T10:41:52.548Z
+:STAGE: independent
+:RECORDER: verifier-d8983e9b
+:VERIFICATION_MODE: manual
+:END:
+Independent docs/tspec-only audit on torcho-core origin/master d8983e9b (incorporating 85430ac4; no Rust edits, no Cargo). Zero-warning proof is now satisfied (cargo check --all-targets 0 warnings, lib cli 83/83, guidance 3/3, skill 25/25, cli_docs 3/3, config_cli 16/16, brand_surface 1/1). Kept TODO because concrete code gaps remain live on d8983e9b: (1) sync_from_legacy_table (orchestration/core_store/worktree.rs:97); (2) restore_lease_credential (orchestration/retarget.rs:329, called at api/orchestration/delegate/retarget.rs:75,451,565); (3) needs-you-<seq> numbering (core_store/mod.rs:2541, orchestration/handles.rs:9) instead of (owner_agent_uuid, seq) / dec-<N>; (4) CoreStateFile.runs persistence (core_store/mod.rs:288).
 
 * TODO Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
 :PROPERTIES:
