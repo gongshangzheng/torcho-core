@@ -171,8 +171,16 @@ pub(in crate::api) async fn workspace_create(
         PreparedCreate::Reused(record, provisioning) => {
             save(core).await?;
             let st = core.lock();
+            if let Some(err) = st.orchestration.core_error() {
+                return Err(err.clone());
+            }
+            let handle = st
+                .orchestration
+                .core
+                .worktree_handle(&record.workspace_id)
+                .ok_or_else(|| not_found("worktree handle", &record.workspace_id))?;
             return Ok(WorkspaceCreateResult {
-                record: workspace_view_in_state(&st, &record),
+                record: workspace_view(&record, handle),
                 reused: true,
                 provisioning,
             });
@@ -304,7 +312,15 @@ pub(in crate::api) async fn workspace_create(
     save(core).await?;
     let record = {
         let st = core.lock();
-        workspace_view_in_state(&st, &outcome.record)
+        if let Some(err) = st.orchestration.core_error() {
+            return Err(err.clone());
+        }
+        let handle = st
+            .orchestration
+            .core
+            .worktree_handle(&outcome.record.workspace_id)
+            .ok_or_else(|| not_found("worktree handle", &outcome.record.workspace_id))?;
+        workspace_view(&outcome.record, handle)
     };
     Ok(WorkspaceCreateResult {
         record,
@@ -325,6 +341,9 @@ pub(in crate::api) async fn workspace_list(
         p.run_generation,
     )?;
     let st = core.lock();
+    if let Some(err) = st.orchestration.core_error() {
+        return Err(err.clone());
+    }
     let core_store = &st.orchestration.core;
     let selected = p
         .worktree
@@ -368,16 +387,16 @@ fn worktree_visible(st: &crate::runtime::State, worktree_uuid: &str, caller_agen
     let Some(caller_agent) = caller_agent else { return true };
     let state = st.orchestration.core.state();
     state.runs.values().any(|run| {
-        run.agent_uuid == caller_agent
-            && run.workspace_id.as_deref() == Some(worktree_uuid)
-    }) || state
-        .agents
-        .values()
-        .any(|agent| {
-            agent.worktree_uuid.as_deref() == Some(worktree_uuid)
-                && (agent.agent_uuid == caller_agent || agent.parent_agent_uuid.as_deref() == Some(caller_agent))
-        })
-        || state.worktree_bindings.get(worktree_uuid).is_some_and(|holder| holder == caller_agent)
+        run.workspace_id.as_deref() == Some(worktree_uuid)
+            && (run.agent_uuid == caller_agent
+                || state
+                    .agents
+                    .get(&run.agent_uuid)
+                    .is_some_and(|agent| agent.parent_agent_uuid.as_deref() == Some(caller_agent)))
+    }) || state.agents.values().any(|agent| {
+        agent.worktree_uuid.as_deref() == Some(worktree_uuid)
+            && (agent.agent_uuid == caller_agent || agent.parent_agent_uuid.as_deref() == Some(caller_agent))
+    }) || state.worktree_bindings.get(worktree_uuid).is_some_and(|holder| holder == caller_agent)
 }
 
 fn workspace_caller_agent(
@@ -487,15 +506,15 @@ pub(in crate::api) async fn workspace_preflight(
         Operation::WorkspacePreflight,
     )?;
     space_guard(core, p.run_capability.as_deref(), p.run_generation)?;
-    let (workspace_id, handle) = resolve_workspace_record(
+    let (record, handle) = resolve_workspace_record(
         core.core,
         &p.workspace_id,
         p.caller.as_deref(),
         p.coordinator_token.as_deref(),
         p.run_capability.as_deref(),
         p.run_generation,
-    )?
-    .map(|(record, handle)| (record.workspace_id, handle))?;
+    )?;
+    let workspace_id = record.workspace_id;
     let barrier_path = barrier(core).path().to_path_buf();
     let (record, receipt, exclude_pids, authoritative) = {
         let st = core.lock();
@@ -545,7 +564,7 @@ pub(in crate::api) async fn workspace_merge(core: Ctx<'_>, p: WorkspaceMergePara
         Operation::WorkspaceMerge,
     )?;
     let (record, locks, handle) = {
-        let (record, _) = resolve_workspace_record(
+        let (record, handle) = resolve_workspace_record(
             core.core,
             &p.workspace_id,
             p.caller.as_deref(),
@@ -554,12 +573,6 @@ pub(in crate::api) async fn workspace_merge(core: Ctx<'_>, p: WorkspaceMergePara
             p.run_generation,
         )?;
         let st = core.lock();
-        let handle = st
-            .orchestration
-            .core
-            .worktree_handle(&record.workspace_id)
-            .ok_or_else(|| not_found("worktree handle", &record.workspace_id))?
-            .to_string();
         (record, st.orchestration.merge_locks.clone(), handle)
     };
     let core_arc = core.core.clone();
@@ -599,15 +612,15 @@ pub(in crate::api) async fn workspace_remove(
         Operation::WorkspaceRemove,
     )?;
     space_guard(core, p.run_capability.as_deref(), p.run_generation)?;
-    let (workspace_id, handle) = resolve_workspace_record(
+    let (record, handle) = resolve_workspace_record(
         core.core,
         &p.workspace_id,
         p.caller.as_deref(),
         p.coordinator_token.as_deref(),
         p.run_capability.as_deref(),
         p.run_generation,
-    )?
-    .map(|(record, handle)| (record.workspace_id, handle))?;
+    )?;
+    let workspace_id = record.workspace_id;
     let barrier_path = barrier(core).path().to_path_buf();
     let (record, receipt, exclude_pids, authoritative, guard) = {
         let mut st = core.lock();

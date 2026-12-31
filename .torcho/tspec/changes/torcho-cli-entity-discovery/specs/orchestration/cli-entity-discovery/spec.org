@@ -4,7 +4,11 @@
 * ADDED Requirements
 
 ** Requirement: Entity-scoped command surface has one entry per action
-模型面向的 ~torcho~ 按实体设 scope，集合动词统一 ~list~。目标树保留顶层 ~dispatch~、~get~、~read~、~wait~、~instructions~ 及 operator 的 ~doctor~、~recover~，并提供 ~run list/log/cancel/accept/settle~、~child list/show/send/interrupt/kill~、现有 ~node pause/requirements-changed/block/confirm-scope/record-release/resume~ 加 ~node show~、~group list/show/create/claim/send/search/wait~、~worktree list/show/preflight/merge/remove~、~file read/write~、~role~、~authority~、~handoff conversation/list/get/request/launch/cancel~、~decision~、~config~、~automation register/list/show/tick/emit~；屏障清理唯一归 ~recover barrier clear~。~torcho ls~、~kill~、~send~、~accept~、~settle~、~barrier~、~conversation~、~report~、~agent ls~、~run kill~、~torcho child file~ 与目标域上的 ~ls~ 拼写 MUST 在本地拒绝（退出码 2），不发 RPC，不留别名。不设模型 ~agent~ 域；机器 RPC 保留另见机器契约条款。
+模型面向的 ~torcho~ 按实体设 scope，集合动词统一 ~list~，每个动作保留唯一入口。已移除的旧入口与目标域上的 ~ls~ 拼写 MUST 在本地以退出码 2 拒绝，不发 RPC，不留别名。不设模型 ~agent~ 域；机器 RPC 保留另见机器契约条款。
+
+*** Scenario: Scoped command trees expose their target actions
+- *WHEN* 检查 ~torcho~ 目标命令树
+- *THEN* 顶层保留 ~dispatch~、~get~、~read~、~wait~、~instructions~ 及 operator 的 ~doctor~、~recover~；各 scope 提供 ~run list/log/cancel/accept/settle~、~child list/show/send/interrupt/kill~、~node pause/requirements-changed/block/confirm-scope/record-release/resume/show~、~group list/show/create/claim/send/search/wait~、~worktree list/show/preflight/merge/remove~、~file read/write~、~role~、~authority~、~handoff conversation/list/get/request/launch/cancel~、~decision~、~config~、~automation register/list/show/tick/emit~
 
 *** Scenario: Removed commands fail locally without RPC
 - *WHEN* 模型调用 ~torcho ls~、~torcho kill~、~torcho send~、~torcho accept~、~torcho settle~、~torcho barrier~、~torcho conversation~、~torcho report~、~torcho agent ls~、~torcho run ls~、~torcho run kill~ 或 ~torcho child file read~
