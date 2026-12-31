@@ -166,7 +166,7 @@ mod tests {
         };
 
         let (t1, addr1) = mk_terminal(&mut reg);
-        let (t2, addr2) = mk_terminal(&mut reg);
+        let (_t2, addr2) = mk_terminal(&mut reg);
         let (t_cmd, _) = mk_terminal(&mut reg);
         let (t_stale, _) = mk_terminal(&mut reg);
 

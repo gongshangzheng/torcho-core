@@ -31,13 +31,18 @@ pub fn encode_core_state(rows: &[Value]) -> Vec<u8> {
             object.insert("agent_uuid".into(), json!(agent_uuid));
         }
         runs.insert(id.clone(), normalized);
+        let title = row["task"]["title"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("node-{}", &id[..id.len().min(8)]));
         nodes.insert(
             node_uuid.clone(),
             json!({
                 "node_uuid": node_uuid,
                 "handle": format!("node-{}", &id[..id.len().min(8)]),
                 "node_kind": "task",
-                "title": format!("node-{}", &id[..id.len().min(8)]),
+                "title": title,
                 "summary": format!("node-{}", &id[..id.len().min(8)]),
                 "revision": 0,
                 "state": node_state,
