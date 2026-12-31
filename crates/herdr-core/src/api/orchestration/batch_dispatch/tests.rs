@@ -1025,6 +1025,7 @@ async fn queued_to_promotion_drains_pending_heads_after_synchronous_launch_failu
                         target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
                         node_uuid: Some((*node_uuid).into()),
                         agent_uuid: Some("a-target".into()),
+                        worktree_uuid: None,
                         attempt: Some(0),
                     })
                     .collect(),
