@@ -255,13 +255,13 @@ Verified on torcho-core f201fb94 (docs/tspec-only; no Rust edits, no Cargo requi
 :RECORDER: verifier-f201fb94
 :END:
 Accepted by verifier-f201fb94 after independent verification.
-* TODO Wave 2: torcho-core 测试与手册清理
+* DONE Wave 2: torcho-core 测试与手册清理
 :PROPERTIES:
 :ID: 584ec663-8e14-48a3-bb23-d981f2dcac85
 :HANDLE: wave-2-torcho-core
 :END:
 单叶子，依赖 Wave 1 的两个叶子完成。
-** TODO 清理侧边栏测试并更新手册与 README
+** DONE 清理侧边栏测试并更新手册与 README
 :PROPERTIES:
 :ID: 589f5300-694e-4661-8be2-fff327bc5434
 :HANDLE: readme
@@ -331,6 +331,28 @@ Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust
 :VERIFICATION_MODE: manual
 :END:
 Independent docs/tspec-only audit on torcho-core origin/master d8983e9b (no Rust edits, no Cargo). DEPENDS_ON f46f45dc and 697b6bcf are both DONE, so this leaf is now unblocked (newlyReady). crates/herdr-core/tests/sidebar_install.rs and sidebar_install_windows.rs are absent; git grep across crates/herdr-core/tests/, README.md, skills/, and crates/herdr-core/src/skill/ returned zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_APP_CONFIG_DIR, sheet-side-roles, or install-sidebar; remaining herdr-sidebar hits are negative assertions (cli_docs.rs:556, skill.rs:102, 344) and herdr-app# is a historical CHANGELOG assertion (brand_surface.rs:140). README.md:7 and skills/herdr-core/SKILL.md:15 both point to torcho-app --skill. Supplied d8983e9b evidence verifies --test config_cli (16/16), --test cli_docs (3/3), --test skill (25/25), and --test brand_surface (1/1). Kept TODO solely because cargo test -p herdr-core --test distribution has no recorded green run on d8983e9b or 259d3ea2.
+**** [PASS] 2026-12-31T11:49:54.781Z Wave 2 sidebar test/doc cleanup verified on d295e82e; distribution 21/21 and prior suites green
+:PROPERTIES:
+:ID: a6e4af04-dc6e-4666-b054-46eb2f2e742b
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: dbd31c236d6d4674f224f71e9a65a5a4221acbe3801162c0959e309274820b02
+:RECORDED_AT: 2026-12-31T11:49:54.781Z
+:STAGE: independent
+:RECORDER: verifier-d295e82e
+:VERIFICATION_MODE: manual
+:END:
+Independent docs/tspec-only verification on torcho-core origin/master d295e82e (no Rust edits, no Cargo run). DEPENDS_ON f46f45dc and 697b6bcf are both DONE. crates/herdr-core/tests/sidebar_install.rs and sidebar_install_windows.rs are absent; search across crates/herdr-core/tests/, crates/herdr-core/src/skill/, skills/, and README.md returned zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_APP_CONFIG_DIR, sheet-side-roles, install-sidebar, or herdr-app; remaining herdr-sidebar hits are negative assertions only (cli_docs.rs:556, skill.rs:102,344). README.md:7 and skills/herdr-core/SKILL.md:15 point only to torcho-app --skill as an independent external tool. Zero diff exists between d8983e9b and d295e82e across config_cli.rs, cli_docs.rs, distribution.rs, skill.rs, README.md, skills/, and crates/herdr-core/src/skill/. Prior record-5 verified config_cli (16/16), cli_docs (3/3), skill (25/25), and brand_surface (1/1) green on d8983e9b, and supplied d295e82e verification confirms distribution (21/21) and cargo check (0 warnings). All criteria are 100% met.
+**** [PASS] 2026-12-31T11:49:56.443Z Accepted by verifier-d295e82e
+:PROPERTIES:
+:ID: ab00c9d1-bd03-47bd-b793-64c85ed53252
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: dbd31c236d6d4674f224f71e9a65a5a4221acbe3801162c0959e309274820b02
+:RECORDED_AT: 2026-12-31T11:49:56.443Z
+:RECORDER: verifier-d295e82e
+:END:
+Accepted by verifier-d295e82e after independent verification.
 * TODO Wave 3: torcho-app 独立仓 fork 基线与品牌替换
 :PROPERTIES:
 :ID: ba933902-183d-4bab-87be-23d9eae7de94

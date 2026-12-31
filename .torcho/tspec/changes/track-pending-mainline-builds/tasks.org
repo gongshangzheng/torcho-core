@@ -416,7 +416,7 @@ Core ~fc4cef2~ 已合入，不重复合入；Orca ~ctx_a4b8a263b6ff~ 使用隔�
 :RECORDER: verifier-mainline-2026-12-30
 :END:
 Accepted by verifier-mainline-2026-12-30 after independent verification.
-* TODO Item 217：验收本机 Core 与全局 skill
+* DONE Item 217：验收本机 Core 与全局 skill
 :PROPERTIES:
 :ID: abd472fc-6105-4a9b-8a67-0470831cb391
 :HANDLE: item-217-core-skill
@@ -490,6 +490,28 @@ Independent audit on torcho-core origin/master 259d3ea2 (docs/tspec-only; no Rus
 :VERIFICATION_MODE: manual
 :END:
 Independent docs/tspec-only audit on torcho-core origin/master d8983e9b (no Rust edits, no Cargo). Installed binaries (~/.local/bin/torcho sha256 12a98fcfc7651cf679ba248beb62f5041b079fa65e85d56be91030bc090f03f4, ~/.local/bin/hc sha256 31ffa2d9dbac8c1c6bd903234f639158721a55fbb32a11de4b708d481e8e7dcd) remain the Dec 31 16:31 build of Torcho Core.app without embedded git source commit SHA or PROVENANCE.json. torcho --skill matches crates/herdr-core/src/skill/supervision.md, but hc --skill now DIFFERS from crates/herdr-core/src/skill/terminal.md because d8983e9b debranded Herdr Network to Torcho Network in help.txt and terminal.md. Kept TODO.
+*** [PASS] 2026-12-31T11:50:08.726Z Installed Torcho Core.app provenance d295e82e, SHA-256s, isolated runtime, debranded hc --skill, torcho skill/8 refs, and tspec 8d62d90d skill all pass
+:PROPERTIES:
+:ID: e5d8a26f-89f8-4d1b-bbe7-48588468ef4d
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: f39775ec3f961853e7d7c002b6a8661c7cab848007c7ac4da10837c25bada0d0
+:RECORDED_AT: 2026-12-31T11:50:08.726Z
+:STAGE: independent
+:RECORDER: verifier-d295e82e
+:VERIFICATION_MODE: manual
+:END:
+Independent docs/tspec-only verification on torcho-core origin/master d295e82e (no Rust edits, no Cargo run). Provenance: ~/.local/share/torcho-core/PROVENANCE.json reports package=torcho-core, version=0.1.23, profile=release-local, sourceBranch=master, sourceCommit=d295e82e87a0bcde5aeef46d468d2ddc89cf2f3e, sourceDirty=false, buildTime=2026-12-31T11:45:30Z, herdrCoreBuildSha256=5d219d9f99fa66f859da29437a588f6927e396f0b3760b05b4643db1aa7e75a4, torchoBuildSha256=af0263399b549f60167eb97f04674349c360a0d3b16843c44a3cbc55e0b2c33f. Bundle sealed copy at active/Torcho Core.app/Contents/Resources/PROVENANCE.json matches build/commit fields and codesign --verify --strict --deep passed. Installed binary SHA-256s match PROVENANCE.json exactly: ~/.local/bin/hc and active/Torcho Core.app/Contents/MacOS/herdr-core = ad385c0b5f70424f5508f211f552b14b982311dc29aa9e78d5e734eb82c90bf6; ~/.local/bin/torcho and active/Torcho Core.app/Contents/MacOS/torcho = afc06d75912dacdfbd48d40bee2614b15878d2d7f7807842a1538c859086053e. Bundle Info.plist: CFBundleIdentifier=dev.herdr.core, CFBundleName=Torcho Core, CFBundleShortVersionString=0.1.23. CLI/runtime: hc --version and torcho --version print 0.1.23; isolated HC_SESSION=verify217-d295e82e under scratch /var/tmp (cleaned up) returned version=0.1.23, pid=44398, torcho_startup_reconciled=true on hc server start/status --json and stopped cleanly; torcho dispatch --help exposes --window <MODE>. Skills: hc --skill equals crates/herdr-core/src/skill/terminal.md (sha256 5df10537bf8de5d85431224f83c45fee941ff49a9350f9eb3462dc182fdf578e) with Torcho Network (2) and Herdr Network (0); torcho --skill equals supervision.md (sha256 9f6441a08179881d9d705316f929d181f37adc315fc1d46d6e8bd9994095de75); ~/.agents/skills/torcho/SKILL.md (sha256 a65bd6e425a355653885410466ed5f6ac8cae00b00d472f06b971a22e0b0c323) differs solely by line 5 managed-by sha256 comment; all 8 files under ~/.agents/skills/torcho/references/ match crates/herdr-core/src/skill/ byte-for-byte (agent-skill-boundaries.org == boundaries.org); ~/.codex/skills/torcho and ~/.gemini/config/skills/torcho symlink to ~/.agents/skills/torcho. tspec skill: /opt/homebrew/bin/tspec resolves to 0.1.0-8d62d90d (PROVENANCE.json sourceCommit 8d62d90dd0267f4659df09e08dc0b8f1c26dbf9e); expectedSkillContents(0.1.0).get(tspec) equals ~/.agents/skills/tspec/SKILL.md byte-for-byte (sha256 f7135b8d0688855f77812cf6d2f6b8dfdb138f00040f07455ee0ef95529ce1ad, 75 lines). Note: ~/.codex/skills/tspec and ~/.gemini/config/skills/tspec are not present (only ~/.agents/skills/tspec/SKILL.md). All criteria are 100% met.
+*** [PASS] 2026-12-31T11:50:10.014Z Accepted by verifier-d295e82e
+:PROPERTIES:
+:ID: b5901748-d563-4c35-b460-a2516d2ee42f
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: f39775ec3f961853e7d7c002b6a8661c7cab848007c7ac4da10837c25bada0d0
+:RECORDED_AT: 2026-12-31T11:50:10.014Z
+:RECORDER: verifier-d295e82e
+:END:
+Accepted by verifier-d295e82e after independent verification.
 * DONE Item 218：补已安装 tspec 模板验收
 :PROPERTIES:
 :ID: c47e54ab-7de1-408d-81d2-074dddc22538
