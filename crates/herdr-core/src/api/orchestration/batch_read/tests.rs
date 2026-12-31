@@ -1116,7 +1116,7 @@ async fn coordinator_revocation_blocks_batch_read_immediately() {
         t.pid = Some(2020);
         t.program_started_ms = Some(1000);
         screen(&mut st, 20, "coordinator-revoked-secret\r\n");
-        st.orchestration.core.put_run(bound_run("revoked-read", "t20", Some(2020), Some(1000))).unwrap();
+        st.orchestration.core.put_run(bound_run("revoked-read", &crate::terminals::address(20), Some(2020), Some(1000))).unwrap();
     }
     let dir = core.paths.state.join(crate::orchestration::DIR);
     let mut authority = crate::orchestration::persistence::load_authority(&dir).unwrap();
