@@ -16159,6 +16159,13 @@
         {
           "code": -32000,
           "data": {
+            "kind": "desktop_space_unavailable"
+          },
+          "message": "desktop_space_unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
             "kind": "unavailable"
           },
           "message": "unavailable"
@@ -16319,6 +16326,18 @@
             },
             "description": "RPC-only trusted-submit verifier bindings keyed by task key.",
             "type": "object"
+          }
+        },
+        {
+          "description": "`auto` (default), `tab`, or `none`.",
+          "name": "window",
+          "required": false,
+          "schema": {
+            "description": "`auto` (default), `tab`, or `none`.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       ],

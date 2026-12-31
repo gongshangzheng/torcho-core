@@ -673,6 +673,9 @@ struct DispatchArgs {
     /// JSON file holding a frozen dispatch scope object, or - to read stdin.
     #[arg(long = "scope-file", value_name = "PATH")]
     scope_file: Option<String>,
+    /// Desktop window mode: auto (default), tab, or none (headless).
+    #[arg(long = "window", value_name = "MODE")]
+    window: Option<String>,
     /// Single-task program argv after --.
     #[arg(last = true, allow_hyphen_values = true)]
     program: Vec<String>,

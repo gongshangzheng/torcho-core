@@ -73,9 +73,15 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         items_file,
         scope: inline_scope,
         scope_file,
+        window,
         program,
         full: _,
     } = p;
+    if let Some(mode) = window.as_deref()
+        && !matches!(mode, "auto" | "tab" | "none")
+    {
+        return Err(RpcError::invalid_params(format!("window {mode:?} is not auto, tab, or none")));
+    }
     let single_marker = task.is_some()
         || to.is_some()
         || independent_acceptance
@@ -259,6 +265,9 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
     map.insert("items".into(), Value::Array(items));
     if let Some(scope_value) = scope_value {
         map.insert("scope".into(), scope_value);
+    }
+    if let Some(window) = window {
+        map.insert("window".into(), json!(window));
     }
     let mut base = Value::Object(map);
     if !base.get("checkout").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {

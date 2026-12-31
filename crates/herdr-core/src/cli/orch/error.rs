@@ -13,6 +13,7 @@ pub(super) enum DiagnosticCode {
     MachineUnknown,
     Unavailable,
     InvalidParams,
+    DesktopSpaceUnavailable,
     NeedsTarget,
     NeedsUpdate,
     Config,
@@ -64,6 +65,7 @@ impl DiagnosticCode {
         Self::MachineUnknown,
         Self::Unavailable,
         Self::InvalidParams,
+        Self::DesktopSpaceUnavailable,
         Self::NeedsTarget,
         Self::NeedsUpdate,
         Self::Config,
@@ -114,6 +116,7 @@ impl DiagnosticCode {
             Self::MachineUnknown => "machine_unknown",
             Self::Unavailable => "unavailable",
             Self::InvalidParams => "invalid_params",
+            Self::DesktopSpaceUnavailable => "desktop_space_unavailable",
             Self::NeedsTarget => "needs_target",
             Self::NeedsUpdate => "needs_update",
             Self::Config => "config",
@@ -165,6 +168,7 @@ impl DiagnosticCode {
             "machine_unknown" => Self::MachineUnknown,
             "unavailable" | "runtime_unavailable" => Self::Unavailable,
             "invalid_params" => Self::InvalidParams,
+            "desktop_space_unavailable" => Self::DesktopSpaceUnavailable,
             "needs_target" => Self::NeedsTarget,
             "needs_update" => Self::NeedsUpdate,
             "config" => Self::Config,
@@ -223,6 +227,7 @@ impl DiagnosticCode {
             Self::AutomationScriptPath => 15,
             Self::Cancelled => 130,
             Self::BareRepository
+            | Self::DesktopSpaceUnavailable
             | Self::GitFailed
             | Self::BatchRefused
             | Self::StartupReconcilePending

@@ -263,7 +263,7 @@ methods! { Ctx<'_>;
         errors ["role_denied", "invalid_params", "desktop_space_unavailable", "unavailable", "repo_not_registered", "leaf_held", "internal"];
     "batch.dispatch" => batch_dispatch, BatchDispatchParams => BatchDispatchResult,
         "Dispatch a batch of explicitly selected OpenSpec or direct tasks: read-only preparation, server fingerprint, single-snapshot admission, then per-item terminal start with isolated failures and idempotent replay.",
-        errors ["role_denied", "batch_refused", "idempotency_conflict", "startup_reconcile_pending", "invalid_params", "unavailable", "internal"];
+        errors ["role_denied", "batch_refused", "idempotency_conflict", "startup_reconcile_pending", "invalid_params", "desktop_space_unavailable", "unavailable", "internal"];
     "run.list" => orchestration::run_list, RunListParams => RunListResult,
         "List run records, optionally filtered by state or run id.",
         errors ["invalid_params", "internal"];

@@ -743,11 +743,47 @@ fn authority_subcommands_and_role_json_flags_parse() {
 }
 
 #[test]
-fn retired_delegate_only_flags_are_absent() {
+fn retired_delegate_only_flags_are_absent_and_dispatch_window_is_wired() {
     assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--sandbox", "readonly"]).is_err());
-    assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--window", "auto"]).is_err());
     assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--workspace", "ws1"]).is_err());
     assert!(Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--chain", "c.json"]).is_err());
+    for mode in ["auto", "tab", "none"] {
+        let cli = Cli::try_parse_from([
+            "torcho",
+            "dispatch",
+            "/repo",
+            "req",
+            "--direct",
+            "--task-id",
+            "t1",
+            "--window",
+            mode,
+            "--",
+            "true",
+        ])
+        .unwrap_or_else(|err| panic!("dispatch --window {mode} should parse: {err}"));
+        let Cmd::Dispatch(p) = cli.cmd else { panic!("expected dispatch") };
+        let params = dispatch_request(p).expect("window mode accepted");
+        assert_eq!(params["window"], json!(mode));
+    }
+    let bad = Cli::try_parse_from([
+        "torcho",
+        "dispatch",
+        "/repo",
+        "req",
+        "--direct",
+        "--task-id",
+        "t1",
+        "--window",
+        "bogus",
+        "--",
+        "true",
+    ])
+    .expect("clap parses string window before validation");
+    let Cmd::Dispatch(p) = bad.cmd else { panic!("expected dispatch") };
+    let err = dispatch_request(p).expect_err("invalid window rejected");
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("auto, tab, or none"), "{}", err.message);
 }
 
 #[test]

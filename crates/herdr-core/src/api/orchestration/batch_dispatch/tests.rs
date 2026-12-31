@@ -571,6 +571,7 @@ async fn processor_stages_entities_commits_once_and_replays_without_side_effects
         claims: BTreeMap::new(),
         forks: BTreeMap::new(),
         verifier_bindings: BTreeMap::new(),
+        window: None,
     };
     let now = crate::runtime::now_ms();
     let sample = Ok(Sample {
