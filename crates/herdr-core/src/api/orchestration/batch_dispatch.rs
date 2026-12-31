@@ -106,11 +106,16 @@ fn validate_static(
 ) -> Result<(), RpcError> {
     validate_roles(checkout, normalized, caller, caller_work_role)?;
     for (index, item) in normalized.items.iter().enumerate() {
+        let label = item.display_key(index);
         if matches!(item.target, batch::BatchExecutionTarget::Cmd { .. }) {
-            continue;
-        }
-        if item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
-            return Err(missing_program_error(&item.display_key(index)));
+            if item.effective.cwd.as_deref().is_none_or(|cwd| cwd.trim().is_empty()) {
+                return Err(RpcError::invalid_params(format!(
+                    "batch item {label} cmd target requires a non-blank cwd"
+                ))
+                .with_hint("pass overrides.cwd or --cwd for the command working directory"));
+            }
+        } else if item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
+            return Err(missing_program_error(&label));
         }
     }
     Ok(())
@@ -837,8 +842,15 @@ pub(crate) async fn promote_queued_node(
     agent_uuid: String,
 ) {
     let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: false };
-    if let Err(error) = promote_queued_node_in(&call, &scope, &agent_uuid).await {
-        eprintln!("core: cannot promote queued batch node: {}", error.message);
+    loop {
+        match promote_queued_node_in(&call, &scope, &agent_uuid).await {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(error) => {
+                eprintln!("core: cannot promote queued batch node: {}", error.message);
+                break;
+            }
+        }
     }
 }
 
@@ -853,7 +865,11 @@ fn queued_parent_terminal(
         .filter(|parent| !parent.trim().is_empty())
 }
 
-async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid: &str) -> Result<(), RpcError> {
+async fn promote_queued_node_in(
+    call: Ctx<'_>,
+    scope: &BatchScopeKey,
+    agent_uuid: &str,
+) -> Result<bool, RpcError> {
     let (
         node_uuid,
         item,
@@ -875,15 +891,15 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
             .get(agent_uuid)
             .cloned()
             .ok_or_else(|| RpcError::internal("queued agent is missing"))?;
-        let Some(head) = agent.node_queue.first().cloned() else { return Ok(()) };
+        let Some(head) = agent.node_queue.first().cloned() else { return Ok(false) };
         let record = st.orchestration.core.state().batches.get(scope)?.clone();
         let Some(item) =
             record.items.iter().find(|item| item.node_uuid.as_deref() == Some(head.node_uuid.as_str())).cloned()
         else {
-            return Ok(());
+            return Ok(false);
         };
         if item.state != BatchItemState::Pending {
-            return Ok(());
+            return Ok(false);
         }
         let node_revision = st
             .orchestration
@@ -1049,10 +1065,19 @@ async fn promote_queued_node_in(call: Ctx<'_>, scope: &BatchScopeKey, agent_uuid
     let latest = start_item(call, scope, &node_uuid, tx, run_params, role, crate::runtime::now_ms()).await?;
     let state =
         latest.items.iter().find(|row| row.node_uuid.as_deref() == Some(node_uuid.as_str())).map(|row| row.state);
-    if state != Some(BatchItemState::Failed) {
-        guard.disarm();
+    if state == Some(BatchItemState::Failed) {
+        let has_next = call
+            .lock()
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(agent_uuid)
+            .is_some_and(|agent| !agent.node_queue.is_empty());
+        return Ok(has_next);
     }
-    Ok(())
+    guard.disarm();
+    Ok(false)
 }
 
 pub(super) async fn timeout_batch_cmd(
@@ -1105,6 +1130,15 @@ pub(super) async fn timeout_batch_cmd(
             });
         let observed_exit_code =
             terminal_id.and_then(|id| st.reg.terminals.get(&id)).and_then(|terminal| terminal.exit_code);
+        let now = crate::runtime::now_ms();
+        let observed_duration_ms = terminal_id
+            .and_then(|id| st.reg.terminals.get(&id))
+            .map(|terminal| {
+                terminal
+                    .finished_ms
+                    .unwrap_or(now)
+                    .saturating_sub(terminal.program_started_ms.unwrap_or(terminal.created_ms))
+            });
         if let Some(id) = terminal_id
             && st.reg.terminals.get(&id).is_some_and(|t| t.is_live())
         {
@@ -1115,7 +1149,7 @@ pub(super) async fn timeout_batch_cmd(
             outcome: "failed".into(),
             termination_reason: Some("timeout".into()),
             exit_code: observed_exit_code,
-            duration_ms: item.effective.timeout_ms,
+            duration_ms: observed_duration_ms,
             output_summary,
             failure_reason: Some("timeout".into()),
             stdout_path,

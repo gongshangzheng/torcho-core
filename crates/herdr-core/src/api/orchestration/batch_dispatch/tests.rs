@@ -244,6 +244,39 @@ fn cmd_item_stages_only_a_node_without_agent_run_or_admission_transaction() {
 }
 
 #[test]
+fn cmd_static_gate_requires_cwd_before_admission() {
+    let input = BatchCommitInput {
+        batch_id: "batch-cmd-cwd".into(),
+        scope: BatchScopeKey::new("core", "store", "req-cmd-cwd"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults::default(),
+        items: vec![BatchCommitItem {
+            task: None,
+            overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+            claim: None,
+            target: batch::BatchExecutionTarget::Cmd { shell: "true".into() },
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let err = check_static_for_gate(
+        &input,
+        Path::new("/var/tmp"),
+        crate::orchestration::roles::Role::Planner,
+        Some(crate::orchestration::roles::WorkRole::Planner),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("item:0") && err.message.contains("cwd"), "{}", err.message);
+}
+
+#[test]
 fn idle_to_target_uses_idle_agent_write_scope_when_no_run_scope_exists() {
     let mut base_store = CoreStore::empty();
     base_store
@@ -729,10 +762,304 @@ fn to_target_reuses_agent_serializes_queue_and_rejects_mismatched_worktree() {
     assert_eq!(queued[1].admission_id, "batch:batch-to:1");
     assert!(snapshot.core.state().nodes[&queued[0].node_uuid].queue_reservation.is_some());
     assert!(snapshot.core.state().nodes[&queued[1].node_uuid].queue_reservation.is_some());
+    let first_node = queued[0].node_uuid.clone();
+    let record = snapshot.core.state().batches.get(&prepared.input.scope).unwrap();
+    assert_eq!(record.items[0].worktree_uuid.as_deref(), Some("w1"));
+    snapshot
+        .core
+        .tx_batch_launch_intent(&prepared.input.scope, &first_node, Some("a-target"), 0, "t100", 1001)
+        .unwrap();
 
     let mismatch = validate_reused_worktree(&snapshot.core, "a-target", "w2", "adm-mismatch").unwrap_err();
     assert_eq!(mismatch.kind, "precondition_unmet");
     assert!(mismatch.message.contains("w1") && mismatch.message.contains("w2"));
+}
+
+#[test]
+fn to_target_without_bound_worktree_refuses_without_creating_a_node() {
+    let mut store = CoreStore::empty();
+    store
+        .insert_agent(AgentRow {
+            agent_uuid: "a-target".into(),
+            handle: "worker-1".into(),
+            display_name: "worker-1".into(),
+            revision: 0,
+            state: AgentState::Idle,
+            parent_agent_uuid: None,
+            worktree_uuid: None,
+            node_queue: vec![],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    let input = BatchCommitInput {
+        batch_id: "batch-to-unbound".into(),
+        scope: BatchScopeKey::new("core", "store", "req-to-unbound"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some("executor".into()), program: Some("true".into()), ..Default::default() },
+        items: vec![BatchCommitItem {
+            task: None,
+            overrides: BatchItemOverride {
+                prompt: Some("reuse me".into()),
+                worktree_uuid: Some("w1".into()),
+                ..Default::default()
+            },
+            claim: None,
+            target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+    let mut snapshot = DispatchSnapshot { core: store };
+    let err =
+        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), None, &BTreeMap::new())
+            .unwrap_err();
+    assert_eq!(err.kind, "precondition_unmet");
+    assert!(err.message.contains("no bound worktree"), "{}", err.message);
+    assert!(snapshot.core.state().nodes.is_empty());
+    assert!(snapshot.core.runs().is_empty());
+}
+
+#[test]
+fn to_launch_failure_keeps_reused_worktree_lease_and_releases_queue_head() {
+    let mut store = CoreStore::empty();
+    store
+        .insert_agent(AgentRow {
+            agent_uuid: "a-target".into(),
+            handle: "worker-1".into(),
+            display_name: "worker-1".into(),
+            revision: 0,
+            state: AgentState::Idle,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("w1".into()),
+            node_queue: vec![],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    let input = BatchCommitInput {
+        batch_id: "batch-to-failed-launch".into(),
+        scope: BatchScopeKey::new("core", "store", "req-to-failed-launch"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some("executor".into()), program: Some("true".into()), ..Default::default() },
+        items: (0..2)
+            .map(|index| BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride { prompt: Some(format!("step {index}")), ..Default::default() },
+                claim: None,
+                target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+                node_uuid: None,
+                agent_uuid: None,
+                worktree_uuid: None,
+                attempt: None,
+            })
+            .collect(),
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+    let mut snapshot = DispatchSnapshot { core: store };
+    let (items, transactions) =
+        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), None, &BTreeMap::new())
+            .unwrap();
+    let facts = Facts { now_ms: 1000, startup_reconciled: true, ..Default::default() };
+    let sample = Ok(Sample {
+        host: None,
+        load1: 0.1,
+        load5: 0.1,
+        cpus: 8,
+        available_bytes: 16 << 30,
+        cpu_free_percent: 100,
+        live_run_terminals: Some(0),
+        sampled_ms: 1000,
+    });
+    let context = AdmissionContext {
+        targets: &[],
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items,
+        transactions: &transactions,
+    };
+    with_lock(|| admit(&mut snapshot, &prepared, &context, |_| Ok(()))).unwrap();
+
+    let scope = prepared.input.scope.clone();
+    let first = snapshot.core.state().agents["a-target"].node_queue[0].clone();
+    let second = snapshot.core.state().agents["a-target"].node_queue[1].clone();
+    let node_revision = snapshot.core.state().nodes[&first.node_uuid].revision;
+    let agent_revision = snapshot.core.state().agents["a-target"].revision;
+    snapshot
+        .core
+        .tx_dispatch_start(DispatchStartTx {
+            node_uuid: first.node_uuid.clone(),
+            expected_node_revision: node_revision,
+            agent_uuid: "a-target".into(),
+            expected_agent_revision: agent_revision,
+            admission_id: first.admission_id.clone(),
+        })
+        .unwrap();
+    let record = snapshot
+        .core
+        .tx_batch_launch_finish(
+            &scope,
+            &first.node_uuid,
+            BatchItemState::Failed,
+            Some(1),
+            Some("spawn failed".into()),
+            1002,
+        )
+        .unwrap();
+    assert_eq!(record.items[0].state, BatchItemState::Failed);
+    assert_eq!(record.items[1].state, BatchItemState::Pending);
+    let state = snapshot.core.state();
+    assert_eq!(state.nodes[&first.node_uuid].state, NodeState::Ready);
+    assert_eq!(state.agents["a-target"].state, AgentState::Idle);
+    assert_eq!(state.agents["a-target"].worktree_uuid.as_deref(), Some("w1"));
+    assert_eq!(state.worktree_bindings.get("w1").map(String::as_str), Some("a-target"));
+    assert_eq!(state.agents["a-target"].node_queue.len(), 1);
+    assert_eq!(state.agents["a-target"].node_queue[0].node_uuid, second.node_uuid);
+}
+
+#[tokio::test]
+async fn queued_to_promotion_drains_pending_heads_after_synchronous_launch_failures() {
+    let (core, root) = test_core();
+    let scope = BatchScopeKey::new("core", "store", "req-promote-failures");
+    let node_uuids = ["n-to-1", "n-to-2", "n-to-3"];
+    {
+        let mut st = core.lock();
+        let mut missing_worktree = workspace("w1");
+        missing_worktree.path = root.join("missing-worktree").display().to_string();
+        st.orchestration.workspaces.workspaces.insert("w1".into(), missing_worktree);
+        st.orchestration.workspaces.workspaces.insert("w2".into(), workspace("w2"));
+        st.orchestration
+            .core
+            .insert_agent(AgentRow {
+                agent_uuid: "a-target".into(),
+                handle: "worker-1".into(),
+                display_name: "worker-1".into(),
+                revision: 0,
+                state: AgentState::Idle,
+                parent_agent_uuid: None,
+                worktree_uuid: Some("w2".into()),
+                node_queue: vec![],
+                inbox: vec![],
+                worktree_retention_intent_key: None,
+                revocation_epoch: 0,
+                sandbox_state: EnforcementState::Disabled,
+                window_mode: AgentWindowMode::Visible,
+                terminal_address: None,
+                session: None,
+            })
+            .unwrap();
+        for node_uuid in node_uuids {
+            st.orchestration
+                .core
+                .insert_node(NodeRow {
+                    node_uuid: node_uuid.into(),
+                    handle: format!("handle-{node_uuid}"),
+                    node_kind: crate::orchestration::core_sm::NodeKind::Prompt,
+                    title: "queued prompt".into(),
+                    summary: "queued prompt".into(),
+                    revision: 0,
+                    state: NodeState::Ready,
+                    attempt: 0,
+                    queue_reservation: None,
+                    wait: None,
+                    park_cause: None,
+                    code_writers: BTreeSet::new(),
+                    deterministic_receipt: None,
+                    decision_cursor: None,
+                })
+                .unwrap();
+        }
+        st.orchestration
+            .core
+            .state_mut()
+            .worktree_bindings
+            .insert("w1".into(), "a-target".into());
+        st.orchestration
+            .core
+            .state_mut()
+            .batches
+            .commit(&BatchCommitInput {
+                batch_id: "batch-promote-failures".into(),
+                scope: scope.clone(),
+                repo_id: "repo".into(),
+                changes: Vec::new(),
+                defaults: BatchDefaults {
+                    role: Some("executor".into()),
+                    program: Some("true".into()),
+                    ..Default::default()
+                },
+                items: node_uuids
+                    .iter()
+                    .enumerate()
+                    .map(|(index, node_uuid)| BatchCommitItem {
+                        task: None,
+                        overrides: BatchItemOverride {
+                            prompt: Some(format!("queued step {index}")),
+                            worktree_uuid: Some("w1".into()),
+                            ..Default::default()
+                        },
+                        claim: None,
+                        target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+                        node_uuid: Some((*node_uuid).into()),
+                        agent_uuid: Some("a-target".into()),
+                        attempt: Some(0),
+                    })
+                    .collect(),
+                source_sha256: BTreeMap::new(),
+                scope_digest: None,
+                now_ms: 1000,
+            })
+            .unwrap();
+        for (index, node_uuid) in node_uuids.iter().enumerate() {
+            let admission_id = format!("batch:batch-promote-failures:{index}");
+            if let Some(node) = st.orchestration.core.state_mut().nodes.get_mut(*node_uuid) {
+                node.queue_reservation = Some(crate::orchestration::core_sm::QueueReservation {
+                    agent_uuid: "a-target".into(),
+                    admission_id: admission_id.clone(),
+                });
+            }
+            let agent = st.orchestration.core.state_mut().agents.get_mut("a-target").unwrap();
+            agent.node_queue.push(crate::orchestration::core_sm::QueueEntry {
+                node_uuid: (*node_uuid).into(),
+                admission_id,
+                expected_attempt: 0,
+            });
+        }
+        st.orchestration.save_core_state().unwrap();
+    }
+
+    promote_queued_node(core.clone(), scope.clone(), "a-target".into()).await;
+
+    let st = core.lock();
+    assert!(st.orchestration.core.state().agents["a-target"].node_queue.is_empty());
+    let record = st.orchestration.core.state().batches.get(&scope).unwrap();
+    assert!(record.items.iter().all(|item| item.state == BatchItemState::Failed), "{record:?}");
+    drop(st);
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -1318,6 +1645,7 @@ async fn cmd_authority_wait_bridge_blocks_ready_node_records_wake_and_reports_pa
 async fn timeout_batch_cmd_preserves_observed_exit_code_and_marks_terminal_killing() {
     let (core, root) = test_core();
     let scope = BatchScopeKey::new("core", "store", "req-cmd-timeout-unit");
+    let started_ms = crate::runtime::now_ms().saturating_sub(250);
     let term_id = {
         let mut st = core.lock();
         let term_id = st
@@ -1329,7 +1657,7 @@ async fn timeout_batch_cmd_preserves_observed_exit_code_and_marks_terminal_killi
                     identity: "test".into(),
                     ..Default::default()
                 },
-                1000,
+                started_ms,
             )
             .unwrap();
         let address = crate::terminals::address(term_id);
@@ -1396,7 +1724,8 @@ async fn timeout_batch_cmd_preserves_observed_exit_code_and_marks_terminal_killi
     assert_eq!(result.termination_reason.as_deref(), Some("timeout"));
     assert_eq!(result.failure_reason.as_deref(), Some("timeout"));
     assert_eq!(result.exit_code, Some(17));
-    assert_eq!(result.duration_ms, Some(250));
+    let duration_ms = result.duration_ms.expect("timeout duration is observed");
+    assert!((250..5_000).contains(&duration_ms), "unexpected observed timeout duration {duration_ms}");
     assert_eq!(st.orchestration.core.state().nodes["n-cmd-to"].state, NodeState::Failed);
     assert!(!st.killing.contains(&term_id));
     assert_eq!(st.reg.terminals[&term_id].reason.as_deref(), Some("killed"));
