@@ -624,7 +624,7 @@ fn describe_group_list(result: &Value) -> String {
     let groups = result["groups"].as_array().into_iter().flatten().collect::<Vec<_>>();
     let mut widths = [6, 11, 7, 8, 7];
     for group in &groups {
-        let values = [
+        for (index, value) in [
             group["handle"].as_str().unwrap_or("-").to_string(),
             serde_json::to_string(&group["mode"]).unwrap_or_default().trim_matches('"').to_string(),
             serde_json::to_string(&group["state"]).unwrap_or_default().trim_matches('"').to_string(),

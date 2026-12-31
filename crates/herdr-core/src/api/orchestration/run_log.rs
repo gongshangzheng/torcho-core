@@ -80,13 +80,13 @@ fn resolve_run(
     }
     match authorized.as_slice() {
         [run_id] => Ok(run_id.clone()),
-        [] => deferred.unwrap_or_else(|| {
+        [] => Err(deferred.unwrap_or_else(|| {
             RpcError::new(
                 "not_found",
                 format!("run {raw} not found"),
                 "run `torcho run list` and use a visible Run handle",
             )
-        }),
+        })),
         _ => Err(RpcError::new(
             "ambiguous_handle",
             format!("run handle {raw:?} is ambiguous in the caller scope"),
