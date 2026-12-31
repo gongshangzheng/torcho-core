@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 pub(super) enum DiagnosticCode {
     Usage,
     UnknownHarness,
+    UnknownInstructionKey,
     NotFound,
     MachineUnknown,
     Unavailable,
@@ -61,6 +62,7 @@ impl DiagnosticCode {
     pub(super) const ALL: &[Self] = &[
         Self::Usage,
         Self::UnknownHarness,
+        Self::UnknownInstructionKey,
         Self::NotFound,
         Self::MachineUnknown,
         Self::Unavailable,
@@ -112,6 +114,7 @@ impl DiagnosticCode {
         match self {
             Self::Usage => "usage",
             Self::UnknownHarness => "unknown_harness",
+            Self::UnknownInstructionKey => "unknown_instruction_key",
             Self::NotFound => "not_found",
             Self::MachineUnknown => "machine_unknown",
             Self::Unavailable => "unavailable",
@@ -164,6 +167,7 @@ impl DiagnosticCode {
         match kind {
             "usage" => Self::Usage,
             "unknown_harness" => Self::UnknownHarness,
+            "unknown_instruction_key" => Self::UnknownInstructionKey,
             "not_found" => Self::NotFound,
             "machine_unknown" => Self::MachineUnknown,
             "unavailable" | "runtime_unavailable" => Self::Unavailable,
@@ -259,6 +263,7 @@ impl DiagnosticCode {
             | Self::GroupArchived
             | Self::NeedsUpdate
             | Self::Unresolved
+            | Self::UnknownInstructionKey
             | Self::InternalError => 1,
         }
     }

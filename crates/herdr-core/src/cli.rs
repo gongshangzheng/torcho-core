@@ -83,9 +83,9 @@ enum Cmd {
     Put(PutParams),
     /// Run one program without a terminal, here or on a machine: exactly what it wrote, and its exit code.
     Exec(ExecParams),
-    /// Stream binary stdin, stdout and stderr through Herdr Network.
+    /// Stream binary stdin, stdout and stderr through Torcho Network.
     Stream {
-        /// Herdr Network machine to run on.
+        /// Torcho Network machine to run on.
         #[arg(long, value_name = "MACHINE")]
         on: String,
         /// Directory on that machine (defaults to its home).
@@ -95,9 +95,9 @@ enum Cmd {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         argv: Vec<String>,
     },
-    /// Forward a local loopback port to a Herdr Network machine.
+    /// Forward a local loopback port to a Torcho Network machine.
     Forward {
-        /// Herdr Network machine serving the remote port.
+        /// Torcho Network machine serving the remote port.
         machine: String,
         /// One port for both ends, or separate local and remote ports.
         #[arg(value_name="PORT|LOCAL:REMOTE",value_parser=streams::ports)]

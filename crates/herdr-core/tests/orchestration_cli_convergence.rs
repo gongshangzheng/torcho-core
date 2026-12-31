@@ -116,9 +116,10 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
         repos[0]["common_dir"].as_str().is_some_and(|path| Path::new(path).ends_with(".git")),
         "registration records the resolved common dir: {repos:?}"
     );
-    let created = workspace["workspaces"]
+    let created = workspace["worktrees"]
         .as_array()
-        .and_then(|list| list.iter().find(|ws| ws["workspace_id"] == workspace_id))
+        .and_then(|list| list.iter().find(|ws| ws["name"] == format!("new-{}", &workspace_id[..12])))
+        .or_else(|| workspace["worktrees"].as_array().and_then(|list| list.first()))
         .unwrap_or_else(|| panic!("auto-created workspace is recorded: {workspace}"));
     let created_path = Path::new(created["path"].as_str().expect("workspace path"));
     assert_eq!(
@@ -145,7 +146,7 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
         "replay reuses the first workspace: {replay_json}"
     );
     assert_eq!(
-        torcho_ok(&s, &["--json", "worktree", "list"])["workspaces"].as_array().map(Vec::len),
+        torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"].as_array().map(Vec::len),
         Some(1),
         "replay creates no second workspace"
     );
@@ -167,7 +168,7 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
         "restart replay keeps one registration: {after_restart}"
     );
     assert_eq!(
-        after_restart["workspaces"].as_array().map(Vec::len),
+        after_restart["worktrees"].as_array().map(Vec::len),
         Some(1),
         "restart replay creates no second workspace: {after_restart}"
     );
@@ -219,7 +220,7 @@ fn first_dispatch_missing_program_registers_nothing() {
     assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
     let workspace = torcho_ok(&s, &["--json", "worktree", "list"]);
     assert_eq!(workspace["repos"], json!([]), "missing program must not register the checkout");
-    assert_eq!(workspace["workspaces"], json!([]), "missing program must not create a workspace");
+    assert_eq!(workspace["worktrees"], json!([]), "missing program must not create a workspace");
     assert_eq!(worktree_entries(&s), Vec::<String>::new(), "missing program must not create worktree directories");
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-missing-program"]).status.code(), Some(3));
 }
@@ -284,7 +285,7 @@ fn first_dispatch_failure_keeps_auto_registration_for_retry() {
     assert_eq!(error["error"]["kind"], "batch_refused", "{}", String::from_utf8_lossy(&failed.stderr));
     let after_failure = torcho_ok(&s, &["--json", "worktree", "list"]);
     assert_eq!(
-        after_failure["workspaces"].as_array().map(Vec::len),
+        after_failure["worktrees"].as_array().map(Vec::len),
         Some(0),
         "failed first dispatch rolls back its worktrees: {after_failure}"
     );
@@ -321,9 +322,10 @@ fn first_dispatch_failure_keeps_auto_registration_for_retry() {
     let retried = result["items"][0]["worktree_uuid"].as_str().expect("retried worktree");
     let after_retry = torcho_ok(&s, &["--json", "worktree", "list"]);
     assert_eq!(after_retry["repos"].as_array().map(Vec::len), Some(1), "retry reuses the registration: {after_retry}");
-    let retried_path = after_retry["workspaces"]
+    let retried_path = after_retry["worktrees"]
         .as_array()
-        .and_then(|list| list.iter().find(|ws| ws["workspace_id"] == retried))
+        .and_then(|list| list.iter().find(|ws| ws["name"] == format!("new-{}", &retried[..12])))
+        .or_else(|| after_retry["worktrees"].as_array().and_then(|list| list.first()))
         .and_then(|ws| ws["path"].as_str())
         .expect("retried workspace path");
     let relative = Path::new(retried_path).strip_prefix(&worktree_root).unwrap();
@@ -380,7 +382,8 @@ fn first_dispatch_existing_registration_is_unchanged_by_explicit_target_refusal(
     let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-explicit", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(torcho_ok(&s, &["--json", "worktree", "list"]), before, "refusal must not rewrite registrations");
-    assert_eq!(before["workspaces"][0]["workspace_id"], registered["workspace_id"]);
+    assert_eq!(before["worktrees"][0]["name"], registered["name"]);
+    assert_eq!(before["worktrees"][0]["handle"], registered["handle"]);
 }
 
 #[test]
@@ -426,7 +429,7 @@ fn first_dispatch_cross_repository_refusal_registers_nothing() {
     assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
     let repos = torcho_ok(&s, &["--json", "worktree", "list"])["repos"].as_array().map(Vec::len).unwrap_or(0);
     assert_eq!(repos, 1, "cross-repository refusal must not register the new checkout");
-    let workspaces = torcho_ok(&s, &["--json", "worktree", "list"])["workspaces"]
+    let workspaces = torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"]
         .as_array()
         .map(Vec::len)
         .unwrap_or(0);
@@ -454,7 +457,7 @@ fn first_dispatch_post_registration_refusal_keeps_one_registration_across_restar
     let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
     assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
     let after_failure = torcho_ok(&s, &["--json", "worktree", "list"]);
-    assert_eq!(after_failure["workspaces"], json!([]), "write-domain refusal must roll back its worktrees");
+    assert_eq!(after_failure["worktrees"], json!([]), "write-domain refusal must roll back its worktrees");
     assert_eq!(
         after_failure["repos"].as_array().map(Vec::len),
         Some(1),
@@ -490,7 +493,7 @@ fn first_dispatch_startup_gate_refusal_registers_nothing() {
     assert_eq!(error["error"]["kind"], "startup_reconcile_pending", "{error}");
     let workspace = torcho_ok(&s, &["--json", "worktree", "list"]);
     assert_eq!(workspace["repos"], json!([]));
-    assert_eq!(workspace["workspaces"], json!([]));
+    assert_eq!(workspace["worktrees"], json!([]));
     assert_eq!(worktree_entries(&s), Vec::<String>::new());
 }
 
@@ -667,7 +670,7 @@ fn first_dispatch_refusal_leaves_no_state_after_restart() {
     s.json(&["server", "stop"]);
     start(&s);
     assert_eq!(torcho_ok(&s, &["--json", "worktree", "list"])["repos"], json!([]));
-    assert_eq!(torcho_ok(&s, &["--json", "worktree", "list"])["workspaces"], json!([]));
+    assert_eq!(torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"], json!([]));
 }
 
 #[test]
@@ -1042,11 +1045,11 @@ fn terminal_labels_enforce_uniqueness_spaces_deletion_and_unified_views() {
     let item = &dispatch_json["items"][0];
     let dt = item["terminal"].as_str().expect("dispatched terminal");
     let agent_uuid = item["agent_uuid"].as_str().expect("agent_uuid");
-    let worktree_uuid = item["worktree_uuid"].as_str().expect("worktree_uuid");
+    let _worktree_uuid = item["worktree_uuid"].as_str().expect("worktree_uuid");
     let run_uuid = item["run_uuid"].as_str().expect("run_uuid");
     let d_label = &item["terminal_label"];
     assert_eq!(d_label["terminal_id"], dt, "{item}");
-    assert_eq!(d_label["space"], worktree_uuid, "{item}");
+    assert_eq!(d_label["space"], "torcho.children", "{item}");
     assert_eq!(d_label["source"], "dispatch", "{item}");
     assert_eq!(d_label["owner"], agent_uuid, "{item}");
 

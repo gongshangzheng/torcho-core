@@ -535,7 +535,7 @@ async fn workspace_preflight_reads_authoritative_agents_leases_and_retention_int
     let token = "44".repeat(32);
     Arc::get_mut(&mut core).unwrap().coordinator_digest =
         Some(crate::orchestration::identity::digest(&token).expect("digest"));
-    let workspace_id = "ws-authoritative";
+    let workspace_id = "0123456789abcdef01234567";
     {
         let mut st = core.lock();
         let path = root.join("missing-worktree");

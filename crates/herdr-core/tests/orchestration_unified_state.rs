@@ -86,30 +86,29 @@ fn cmd_dispatch_creates_node_without_agent_or_run_and_applies_acceptance() {
 #[test]
 fn get_and_wait_project_pending_decisions_and_reject_identity_aliases() {
     let s = session_stopped();
-    let row = json!({
-        "run_uuid": "run1",
-        "node_uuid": "node1",
-        "agent_uuid": "agent1",
-        "attempt": 1,
-        "state": "active",
-        "reclaim_policy": "when_done",
-        "survival": "ephemeral_parent",
-        "role": "worker",
-        "work_role": "executor",
-        "task": {"change": "", "leaf": "decide", "source": "direct"},
-        "acceptance": [],
-        "claim": {"scope": "whole_repository", "files": [], "resources": []},
-        "evidence": {"recorded": false},
-        "report": {"status": "unknown", "attempt": 0},
-        "last_exit": {},
-        "created_ms": 1,
-        "updated_ms": 1,
-        "history": []
-    });
-    let seed_path = s.root.join("state/herdr-core/test/orchestration/runs.json");
-    std::fs::create_dir_all(seed_path.parent().unwrap()).unwrap();
-    common::orchestration::write_runs(&seed_path, &[row]).expect("seed core state");
     start(&s);
+    let workspace_id = scratch_workspace(&s);
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "decide"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "overrides": {"worktree_uuid": workspace_id, "program": "sh -c 'sleep 60'"}
+    }]);
+    let dispatched = torcho_json(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &s.root.join("repo").display().to_string(),
+            "req-decide",
+            "--input",
+            &items.to_string(),
+        ],
+    );
+    let item = &dispatched["items"][0];
+    let run_id = item["run_uuid"].as_str().expect("run_uuid").to_string();
+    let node_uuid = item["node_uuid"].as_str().expect("node_uuid").to_string();
+    let agent_uuid = item["agent_uuid"].as_str().expect("agent_uuid").to_string();
+    let terminal = item["terminal"].as_str().expect("terminal").to_string();
     let tree = json!({
         "tree_id": "triage",
         "root_id": "q1",
@@ -131,31 +130,32 @@ fn get_and_wait_project_pending_decisions_and_reject_identity_aliases() {
     let started = conn.call(
         2,
         "decision.start",
-        json!({"node_uuid": "node1", "tree_id": "triage", "wait_owner": "human:owner", "coordinator_token": COORDINATOR}),
+        json!({"node_uuid": &node_uuid, "tree_id": "triage", "wait_owner": "human:owner", "coordinator_token": COORDINATOR}),
     );
     assert!(started.get("result").is_some(), "{started}");
-    let got = conn.call(3, "run.get", json!({"run_id": "run1", "attempt": 1}));
+    let got = conn.call(3, "run.get", json!({"run_id": &run_id, "attempt": 1}));
     let result = got.get("result").unwrap_or_else(|| panic!("run.get failed: {got}"));
     assert_eq!(result["state"], "waiting", "{result}");
-    assert_eq!(result["node_uuid"], "node1");
-    assert_eq!(result["decision_pending"]["node_uuid"], "node1");
+    assert_eq!(result["node_uuid"], node_uuid);
+    assert_eq!(result["decision_pending"]["node_uuid"], node_uuid);
     assert_eq!(result["decision_pending"]["tree_id"], "triage");
     assert_eq!(result["decision_pending"]["question_id"], "q1");
     assert_eq!(result["decision_pending"]["needs_you_id"], "needs-you-1", "{result}");
     assert_eq!(result["park_reason"]["needs_you_id"], "needs-you-1", "{result}");
     assert!(result["decision_pending"]["pending_hint"].as_str().unwrap().contains("decision pending: triage/q1"));
-    let waited = conn.call(4, "run.wait", json!({"run_id": "run1", "attempt": 1, "timeout": 0.2}));
+    let waited = conn.call(4, "run.wait", json!({"run_id": &run_id, "attempt": 1, "timeout": 0.2}));
     let wait = waited.get("result").unwrap_or_else(|| panic!("run.wait failed: {waited}"));
     assert_eq!(wait["ended"], true, "{wait}");
     assert_eq!(wait["run"]["park_reason"]["wait_cause"], "decision_pending", "{wait}");
     assert!(wait["wait_reason"].as_str().unwrap().contains("decision_pending"), "{wait}");
     assert_eq!(wait["decision_pending"]["question_id"], "q1", "{wait}");
     assert_eq!(wait["decision_pending"]["needs_you_id"], "needs-you-1", "{wait}");
-    let alias_node = conn.call(5, "run.get", json!({"run_id": "node1", "attempt": 1}));
+    let alias_node = conn.call(5, "run.get", json!({"run_id": &node_uuid, "attempt": 1}));
     assert_eq!(alias_node["error"]["data"]["kind"], "not_found", "{alias_node}");
     let alias_agent =
-        conn.call(6, "run.kill", json!({"run_id": "agent1", "attempt": 1, "coordinator_token": COORDINATOR}));
+        conn.call(6, "run.kill", json!({"run_id": &agent_uuid, "attempt": 1, "coordinator_token": COORDINATOR}));
     assert_eq!(alias_agent["error"]["data"]["kind"], "not_found", "{alias_agent}");
+    let _ = conn.call(7, "terminal.kill", json!({"terminal": &terminal, "force": true}));
 }
 
 #[test]

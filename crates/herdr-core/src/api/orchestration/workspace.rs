@@ -367,10 +367,11 @@ pub(in crate::api) async fn workspace_list(
             .repos()
             .values()
             .filter(|repo| {
-                core_store
-                    .worktrees()
-                    .values()
-                    .any(|worktree| worktree.repo_id == repo.repo_id && worktree_visible(&st, &worktree.worktree_uuid, caller_agent.as_deref()))
+                caller_agent.is_none()
+                    || core_store.worktrees().values().any(|worktree| {
+                        worktree.repo_id == repo.repo_id
+                            && worktree_visible(&st, &worktree.worktree_uuid, caller_agent.as_deref())
+                    })
             })
             .map(|r| RepoView {
                 repo_id: r.repo_id.clone(),
@@ -457,13 +458,26 @@ pub(in crate::api) fn resolve_worktree_ids(
     let caller_agent =
         workspace_caller_agent(core, caller, coordinator_token, run_capability, run_generation)?;
     let st = core.lock();
-    raw.iter()
-        .map(|raw| {
-            st.orchestration
-                .core
-                .resolve_worktree_handle(raw, |id| worktree_visible(&st, id, caller_agent.as_deref()))
-        })
-        .collect()
+    let mut resolved = Vec::with_capacity(raw.len());
+    let mut missing = Vec::new();
+    for item in raw {
+        match st
+            .orchestration
+            .core
+            .resolve_worktree_handle(item, |id| worktree_visible(&st, id, caller_agent.as_deref()))
+        {
+            Ok(id) => resolved.push(id),
+            Err(error) if error.kind == "not_found" => missing.push(item.as_str()),
+            Err(error) => return Err(error),
+        }
+    }
+    if missing.len() == 1 {
+        return Err(not_found("worktree", missing[0]));
+    }
+    if !missing.is_empty() {
+        return Err(RpcError::new("not_found", format!("unknown IDs: {missing:?}"), "check all requested IDs"));
+    }
+    Ok(resolved)
 }
 
 fn resolve_workspace_record(

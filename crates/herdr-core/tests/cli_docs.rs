@@ -680,7 +680,7 @@ fn runtime_boundary_help_and_design_principles_are_offline() {
     }
     assert!(principles.contains("Recovery"), "embedded design principles miss Recovery");
 
-    let root = read_help(&["--help"]);
+    let root = read_torcho_help(&["--help"]);
     for scope in [
         "dispatch",
         "run",

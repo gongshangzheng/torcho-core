@@ -46,8 +46,7 @@ terminals.
   `--items-file` spellings are rejected locally as unknown arguments
   (exit `2`, no RPC). `--store-id`, `--batch-id`, `--change`,
   `--default-role`, `--default-accept`, `--default-prompt`/`--prompt`, and
-  `--full` are not dispatch flags; passing them to `torcho dispatch` also
-  fails locally (exit `2`). `--harness codex` emits
+  `--full` are not dispatch flags and fail locally (exit `2`). `--harness codex` emits
   `-c model_reasoning_effort=<level>` (`none|minimal|low|medium|high|xhigh|max|ultra|persistent`);
   `pi` emits `--thinking <level>` (`off|minimal|low|medium|high|xhigh|max`);
   both pass `--model <id>` unchecked.
@@ -112,9 +111,8 @@ terminals.
   keeps the last 40 lines clipped at 200 chars (`--lines all` and `--max-width 0`
   lift bounds). `torcho wait <run_id>` waits for terminal/waiting;
   `torcho run cancel <run_id>` cancels the Run without retiring its Agent.
-- Report disposition is automatic at settle: non-empty trailing output is
-  preserved, reliably empty is absent-confirmed, unreadable stays unknown.
-  Final replies follow `Conclusion:` / `Evidence:` / `Uncovered:`.
+- Report disposition is automatic at settle (preserved, absent-confirmed, or
+  unknown). Replies follow `Conclusion:` / `Evidence:` / `Uncovered:`.
 - `torcho run accept <run_id> --run-revision <n> --node-revision <n>
   --agent-revision <n> [--attempt <n>]` runs frozen acceptance commands for a
   live attempt (`run.accept`; coordinator token or independent verifier only,
