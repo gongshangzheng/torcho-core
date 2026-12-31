@@ -43,9 +43,8 @@ pub(super) struct RunLogArgs {
 }
 
 pub(super) fn run(paths: &Paths, args: RunLogArgs) -> Result<Out, RpcError> {
-    let (run_id, _attempt) = super::child::resolve_run(paths, &args.run)?;
     let mut params = add_auth_keys(json!({
-        "run_id": run_id,
+        "run_id": args.run,
         "caller": super::super::caller(),
     }));
     if let Some(tail) = args.tail {

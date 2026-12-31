@@ -63,7 +63,7 @@ pub(super) fn describe_workspace_preflight_batch(payload: &Value, single: bool) 
     for item in items {
         let mut lines = vec![format!(
             "worktree {}: {}",
-            item["worktree_uuid"].as_str().unwrap_or("?"),
+            item["handle"].as_str().unwrap_or("?"),
             item["state"].as_str().unwrap_or("?")
         )];
         if let Some(intents) = item["retention_intents"].as_array().filter(|list| !list.is_empty()) {

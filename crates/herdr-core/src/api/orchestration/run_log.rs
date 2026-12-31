@@ -50,7 +50,53 @@ fn latest_attempt(st: &crate::runtime::State, run_id: &str) -> Option<u32> {
     st.orchestration.core.runs().get(run_id).map(|run| run.attempt)
 }
 
+fn resolve_run(
+    core: Ctx<'_>,
+    auth: &super::batch_read::ReadCallerAuth,
+    raw: &str,
+) -> Result<String, RpcError> {
+    let candidates = {
+        let st = core.lock();
+        let state = st.orchestration.core.state();
+        if state.runs.contains_key(raw) {
+            vec![raw.to_string()]
+        } else {
+            state
+                .run_handles
+                .iter()
+                .filter(|(_, handle)| handle.as_str() == raw)
+                .map(|(run_id, _)| run_id.clone())
+                .collect()
+        }
+    };
+    let mut authorized = Vec::new();
+    let mut deferred = None;
+    for run_id in candidates {
+        match super::batch_read::authorize_run_log(core, auth, &run_id, None) {
+            Ok(()) => authorized.push(run_id),
+            Err(error) if error.kind == "permission_denied" => {}
+            Err(error) => deferred = Some(error),
+        }
+    }
+    match authorized.as_slice() {
+        [run_id] => Ok(run_id.clone()),
+        [] => deferred.unwrap_or_else(|| {
+            RpcError::new(
+                "not_found",
+                format!("run {raw} not found"),
+                "run `torcho run list` and use a visible Run handle",
+            )
+        }),
+        _ => Err(RpcError::new(
+            "ambiguous_handle",
+            format!("run handle {raw:?} is ambiguous in the caller scope"),
+            "narrow the caller scope and retry",
+        )),
+    }
+}
+
 pub(in crate::api) async fn run_log(core: Ctx<'_>, p: RunLogParams) -> Result<RunLogResult, RpcError> {
+    let mut p = p;
     let query = query(&p)?;
     let max_bytes = max_bytes(p.max_bytes)?;
     let auth = super::read_caller_auth(
@@ -60,7 +106,7 @@ pub(in crate::api) async fn run_log(core: Ctx<'_>, p: RunLogParams) -> Result<Ru
         p.run_capability.as_deref(),
         p.run_generation,
     )?;
-    super::batch_read::authorize_run_log(core, &auth, &p.run_id, None)?;
+    p.run_id = resolve_run(core, &auth, &p.run_id)?;
     let (run_id, attempt, machine) = {
         let st = core.lock();
         let attempt = latest_attempt(&st, &p.run_id).ok_or_else(|| {

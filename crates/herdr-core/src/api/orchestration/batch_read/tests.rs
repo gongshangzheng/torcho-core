@@ -40,6 +40,7 @@ fn run(id: &str) -> RunSnapshot {
         env_keys: Vec::new(),
         full: RunView {
             run_id: format!("run-{id}"),
+            handle: None,
             run_uuid: Some(format!("run-{id}")),
             node_uuid: Some(id.into()),
             node_kind: Some(crate::orchestration::core_sm::NodeKind::Task),
@@ -171,9 +172,12 @@ fn graph_workspace_and_terminal_reads_preserve_order_and_limits() {
         "w".into(),
         WorktreeSnapshot {
             worktree_uuid: "w".into(),
+            handle: "amber-fox".into(),
             state: "retained".into(),
             retention_intents: vec!["agent".into()],
             active_agents: vec!["agent".into()],
+            retention_intent_handles: vec!["agent-handle".into()],
+            active_agent_handles: vec!["agent-handle".into()],
             preflight: vec![],
         },
     )]);

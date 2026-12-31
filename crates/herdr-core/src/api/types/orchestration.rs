@@ -61,6 +61,7 @@ pub struct WorkspaceCreateParams {
 #[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct WorkspaceView {
     pub workspace_id: String,
+    pub handle: String,
     pub generation: u64,
     pub repo_id: String,
     pub path: String,
@@ -93,6 +94,30 @@ pub struct WorkspaceListResult {
     pub repos: Vec<RepoView>,
 }
 
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Default)]
+pub struct WorkspaceListParams {
+    /// Worktree UUID or semantic handle.
+    #[arg(long = "worktree", value_name = "WORKTREE")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    /// Filter to worktrees under this path prefix.
+    #[arg(long, value_name = "PATH")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
+}
+
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct WorkspacePreflightParams {
     pub workspace_id: String,
@@ -119,6 +144,8 @@ pub struct PreflightItemView {
 #[derive(Serialize, JsonSchema)]
 pub struct PreflightResult {
     pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub handle: String,
     pub items: Vec<PreflightItemView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preserved: Vec<PreservedLink>,
@@ -149,6 +176,8 @@ pub struct WorkspaceMergeParams {
 #[derive(Serialize, JsonSchema)]
 pub struct MergeResult {
     pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub handle: String,
     pub head_before: String,
     pub head_after: String,
     pub fast_forward: bool,
@@ -201,6 +230,8 @@ pub struct DecisionPendingView {
 #[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct RunView {
     pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -984,6 +1015,10 @@ pub struct RunSendParams {
     #[serde(alias = "run_uuid")]
     #[arg(value_name = "RUN_ID")]
     pub run_id: Option<String>,
+    /// Managed child handle resolved and authorized by Core.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<String>,
     /// Pasted, then submitted with the program's submit key.
     #[arg(value_name = "TEXT")]
     pub text: Option<String>,
@@ -1484,6 +1519,106 @@ pub struct BarrierClearResult {
     pub reason: String,
     pub operation_id: String,
     pub cleared_ms: u64,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema, Default)]
+pub struct GroupListParams {
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct GroupGetParams {
+    /// Group handle or UUID.
+    pub group: String,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct GroupSummaryView {
+    pub handle: String,
+    pub mode: crate::orchestration::core_sm::GroupMode,
+    pub state: crate::orchestration::core_sm::GroupState,
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_gate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_ref: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
+pub struct GroupListResult {
+    pub groups: Vec<GroupSummaryView>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct NodeGetParams {
+    /// Node handle or UUID.
+    pub node: String,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct NodeChildView {
+    pub handle: String,
+    pub state: crate::orchestration::core_sm::AgentState,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct NodeGetResult {
+    pub handle: String,
+    pub node_kind: crate::orchestration::core_sm::NodeKind,
+    pub state: crate::orchestration::core_sm::NodeState,
+    pub attempt: u32,
+    pub revision: u64,
+    pub title: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<NodeChildView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_reason: Option<String>,
 }
 
 mod authority_role;

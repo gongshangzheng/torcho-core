@@ -9,7 +9,7 @@ pub(super) struct ChildListArgs {
     /// Include retired direct children.
     #[arg(long)]
     pub all: bool,
-    /// Append the bound workspace name column.
+    /// Append the bound Worktree handle column.
     #[arg(long)]
     pub workspace: bool,
     /// Append the parent agent handle column.
@@ -79,6 +79,7 @@ pub(super) fn run(paths: &Paths, action: ChildCmd) -> Result<(Out, i32), RpcErro
 fn list(paths: &Paths, args: ChildListArgs) -> Result<Out, RpcError> {
     let params = AgentListParams {
         children: true,
+        commands: true,
         all: args.all,
         workspace: args.workspace,
         parent: args.parent,
@@ -91,16 +92,24 @@ fn list(paths: &Paths, args: ChildListArgs) -> Result<Out, RpcError> {
 }
 
 fn show(paths: &Paths, args: ChildShowArgs) -> Result<Out, RpcError> {
-    let params =
-        AgentListParams { children: true, all: true, workspace: true, parent: true, run: true, ..Default::default() };
+    let params = AgentListParams {
+        child: Some(args.child),
+        children: true,
+        commands: true,
+        all: true,
+        workspace: true,
+        parent: true,
+        run: true,
+        ..Default::default()
+    };
     let result = call(paths, "agent.list", with_caller(paths, to(&params)))?;
     let row = result["agents"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|row| row["handle"].as_str() == Some(args.child.as_str()))
+        .next()
         .ok_or_else(|| {
-            RpcError::new("not_found", format!("child {:?} not found", args.child), "run `torcho child list --all`")
+            RpcError::new("not_found", "child not found", "run `torcho child list --all`")
         })?
         .clone();
     let human = describe_show(&row);
@@ -108,12 +117,12 @@ fn show(paths: &Paths, args: ChildShowArgs) -> Result<Out, RpcError> {
 }
 
 fn send(paths: &Paths, args: ChildSendArgs) -> Result<Out, RpcError> {
-    let (run_id, attempt) = resolve_run(paths, &args.child)?;
     let params = RunSendParams {
-        run_id: Some(run_id),
+        run_id: None,
+        child: Some(args.child),
         text: Some(args.text),
         parent: None,
-        attempt,
+        attempt: 1,
         force: args.force,
         only_if: args.only_if,
         wait: args.wait,
@@ -128,73 +137,35 @@ fn send(paths: &Paths, args: ChildSendArgs) -> Result<Out, RpcError> {
 }
 
 fn interrupt(paths: &Paths, args: ChildInterruptArgs) -> Result<Out, RpcError> {
-    let params = InterruptParams { terminal: resolve_terminal(paths, &args.child)?, timeout: args.timeout };
-    let result = call(paths, "terminal.interrupt", with_caller(paths, to(&params)))?;
+    let params = InterruptParams {
+        terminal: String::new(),
+        child: Some(args.child),
+        timeout: args.timeout,
+        caller: Some(super::super::caller()),
+        coordinator_token: None,
+        run_capability: None,
+        run_generation: None,
+    };
+    let result = call(paths, "terminal.interrupt", with_caller(paths, add_auth_keys(to(&params))))?;
     let human =
         format!("sent {}: {}", result["key"].as_str().unwrap_or("?"), result["outcome"].as_str().unwrap_or("?"));
     Ok(Out { human, json: result })
 }
 
 fn kill(paths: &Paths, args: ChildKillArgs) -> Result<(Out, i32), RpcError> {
-    let mut results = Vec::with_capacity(args.children.len());
-    let mut failed = false;
-    for child in args.children {
-        let outcome = resolve_terminal(paths, &child).and_then(|terminal| {
-            let params = TerminalForceParams { terminal, force: false, caller: None };
-            call(paths, "terminal.kill", with_caller(paths, to(&params)))
-        });
-        match outcome {
-            Ok(value) => results.push(json!({"child": child, "ok": true, "result": value})),
-            Err(error) => {
-                failed = true;
-                results.push(json!({"child": child, "ok": false, "error": error.to_json()}));
-            }
-        }
-    }
-    let payload = json!({"results": results});
+    let params = TerminalForceParams {
+        terminal: String::new(),
+        children: args.children,
+        force: false,
+        caller: Some(super::super::caller()),
+        coordinator_token: None,
+        run_capability: None,
+        run_generation: None,
+    };
+    let payload = call(paths, "terminal.kill", with_caller(paths, add_auth_keys(to(&params))))?;
     let human = describe_kill_results(&payload);
+    let failed = payload["results"].as_array().is_some_and(|results| results.iter().any(|item| item["ok"] != true));
     Ok((Out { human, json: payload }, if failed { 1 } else { 0 }))
-}
-
-pub(super) fn resolve_run(paths: &Paths, child: &str) -> Result<(String, u32), RpcError> {
-    let result = call(paths, "run.list", with_caller(paths, json!({})))?;
-    let runs = result["runs"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if let Some(run) = runs.iter().find(|run| run_matches(run, child)) {
-        return Ok(run_target(run, child));
-    }
-    if let Some(terminal) = find_terminal(paths, child)?
-        && let Some(run) = runs.iter().find(|run| run["terminal"].as_str() == Some(terminal.as_str()))
-    {
-        return Ok(run_target(run, child));
-    }
-    Ok((child.to_string(), 1))
-}
-
-fn run_target(run: &Value, child: &str) -> (String, u32) {
-    (run["run_id"].as_str().unwrap_or(child).to_string(), run["attempt"].as_u64().unwrap_or(1).try_into().unwrap_or(1))
-}
-
-fn run_matches(run: &Value, child: &str) -> bool {
-    ["run_id", "run_uuid", "terminal"].iter().any(|key| run[*key].as_str() == Some(child))
-        || run["terminal_label"]["label"].as_str() == Some(child)
-}
-
-fn resolve_terminal(paths: &Paths, child: &str) -> Result<String, RpcError> {
-    Ok(find_terminal(paths, child)?.unwrap_or_else(|| child.to_string()))
-}
-
-fn find_terminal(paths: &Paths, child: &str) -> Result<Option<String>, RpcError> {
-    let result = call(paths, "terminal.list", with_caller(paths, json!({"all": true})))?;
-    Ok(result["terminals"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|terminal| {
-            terminal["address"].as_str() == Some(child)
-                || terminal["name"].as_str() == Some(child)
-                || terminal["terminal_label"]["label"].as_str() == Some(child)
-        })
-        .and_then(|terminal| terminal["address"].as_str().map(str::to_string)))
 }
 
 fn describe_list(result: &Value, args: &ChildListArgs) -> String {
@@ -215,7 +186,7 @@ fn describe_list(result: &Value, args: &ChildListArgs) -> String {
         .map(|row| {
             let mut cells = vec![
                 cell(row.get("handle")),
-                "agent".to_string(),
+                cell(row.get("kind")),
                 cell(row.get("role")),
                 cell(row.get("state")),
                 latest(row),
@@ -252,7 +223,7 @@ fn describe_list(result: &Value, args: &ChildListArgs) -> String {
 fn describe_show(row: &Value) -> String {
     [
         ("CHILD", cell(row.get("handle"))),
-        ("TYPE", "agent".to_string()),
+        ("TYPE", cell(row.get("kind"))),
         ("ROLE", cell(row.get("role"))),
         ("STATE", cell(row.get("state"))),
         ("LATEST", latest(row)),
@@ -279,8 +250,8 @@ fn describe_kill_results(payload: &Value) -> String {
                 let error = &item["error"];
                 format!(
                     "{child}: {}: {}",
-                    error["data"]["kind"].as_str().unwrap_or("error"),
-                    error["message"].as_str().unwrap_or("kill failed")
+                    error["kind"].as_str().or(error["data"]["kind"].as_str()).unwrap_or("error"),
+                    error["message"].as_str().or(error["data"]["message"].as_str()).unwrap_or("kill failed")
                 )
             }
         })
@@ -289,10 +260,11 @@ fn describe_kill_results(payload: &Value) -> String {
 }
 
 fn latest(row: &Value) -> String {
+    let limit = if row.get("kind").and_then(Value::as_str) == Some("cmd") { 120 } else { LATEST_MAX_WIDTH };
     row.get("title")
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
-        .map(|text| clip_chars(&one_line(text), LATEST_MAX_WIDTH))
+        .map(|text| clip_chars(&one_line(text), limit))
         .unwrap_or_else(|| "-".to_string())
 }
 

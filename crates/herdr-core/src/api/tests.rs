@@ -212,6 +212,7 @@ fn parent_send_accepts_only_the_bound_live_child_parent_pair() {
     };
     let params = |caller: &str, token: &str| crate::api::types::RunSendParams {
         run_id: None,
+        child: None,
         text: None,
         parent: Some("final".into()),
         attempt: 1,

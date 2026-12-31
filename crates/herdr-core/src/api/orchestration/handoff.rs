@@ -439,6 +439,7 @@ async fn compact_control(
                 core,
                 crate::api::types::RunSendParams {
                     run_id: Some(latest_run_id),
+                    child: None,
                     text: Some(command.into()),
                     parent: None,
                     attempt,

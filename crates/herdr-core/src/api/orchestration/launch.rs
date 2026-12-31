@@ -142,21 +142,19 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                 };
                 match crate::orchestration::batch::decide_batch_binding(&facts) {
                     crate::orchestration::batch::BindingDecision::Bound { .. } => {
-                        let label_space = terminal
-                            .and_then(|t| t.labels.get(crate::terminals::SPACE_LABEL).cloned())
-                            .or_else(|| run.and_then(|r| r.workspace_id.clone()));
-                        let desired_label = terminal.and_then(|t| t.name.clone());
                         let terminal_live = terminal.is_some_and(|t| t.is_live());
-                        if terminal_live
-                            && let Some(space) = label_space
-                            && let Err(err) = st.reg.assign_terminal_label(
+                        let label_result = terminal_live
+                            .then(|| {
+                                st.reg.assign_semantic_terminal_label(
                                 reserved_id,
-                                &space,
-                                desired_label.as_deref(),
+                                crate::terminals::CHILD_LABEL_SPACE,
+                                expected_agent,
                                 crate::terminals::LabelSource::Dispatch,
                                 Some(expected_agent),
                             )
-                        {
+                            })
+                            .transpose();
+                        if let Err(err) = label_result {
                             (BatchItemState::Failed, Some(err.message))
                         } else {
                             if terminal_live {
@@ -191,6 +189,17 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                 } else if !parent_resolved {
                     (BatchItemState::Failed, Some("declared parent could not be resolved".into()))
                 } else {
+                    if terminal.is_some_and(|terminal| terminal.is_live())
+                        && let Err(error) = st.reg.assign_semantic_terminal_label(
+                            reserved_id,
+                            crate::terminals::CHILD_LABEL_SPACE,
+                            &item.node_uuid,
+                            crate::terminals::LabelSource::Dispatch,
+                            None,
+                        )
+                    {
+                        return Err(error);
+                    }
                     st.orchestration.core.tx_batch_launch_started(
                         &item.scope,
                         &item.node_uuid,

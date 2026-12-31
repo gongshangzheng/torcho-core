@@ -136,9 +136,9 @@ methods! { Ctx<'_>;
     "terminal.get" => terminal_get, TerminalParams => Public,
         "One terminal's facts, live or finished.",
         errors ["not_found", "machine_unknown", "denied"];
-    "terminal.kill" => terminal_kill, TerminalForceParams => Public,
-        "End the program: hangup, then terminate, then kill. Returns the observed result.",
-        errors ["not_found", "machine_unknown", "unavailable", "denied"];
+    "terminal.kill" => terminal_kill, TerminalForceParams => TerminalKillResult,
+        "End one terminal, or retire a direct parent's idle child handles in one validated request with ordered outcomes.",
+        errors ["not_found", "machine_unknown", "unavailable", "denied", "role_denied", "child_busy", "invalid_params", "invalid_transition", "revision_conflict", "recovery_required", "internal"];
     "terminal.rm" => terminal_rm, TerminalForceParams => RemoveResult,
         "Remove a finished terminal.",
         errors ["not_found", "machine_unknown", "live", "unavailable", "denied"];
@@ -240,9 +240,9 @@ methods! { Ctx<'_>;
     "workspace.create" => orchestration::workspace_create, WorkspaceCreateParams => WorkspaceCreateResult,
         "Create and provision a repository workspace (worktree) for a branch with optional checkout shaping and per-task run isolation; registers the repository on first use.",
         errors ["invalid_workspace_name", "repo_not_registered", "workspace_exists", "branch_held", "bare_repository", "worktree_root_unconfigured", "shared_root_unconfigured", "invalid_provisioning_path", "absolute_path_forbidden_in_repo_config", "unsupported_provisioning_config", "overlapping_provisioning_paths", "path_escape_refused", "copy_conflict", "forbidden_path_present", "per_task_output_conflict", "per_task_base_unprotected", "lockfile_drift", "deps_writeback_refused", "shared_link_conflict", "invalid_provisioning_source", "role_denied", "invalid_params", "unavailable", "internal"];
-    "workspace.list" => orchestration::workspace_list, Empty => WorkspaceListResult,
-        "List registered repositories and workspaces with their generations.",
-        errors [];
+    "workspace.list" => orchestration::workspace_list, WorkspaceListParams => WorkspaceListResult,
+        "List caller-visible repositories and worktrees with their persisted semantic handles and generations.",
+        errors ["role_denied", "not_found", "ambiguous_handle", "recovery_required", "internal"];
     "workspace.preflight" => orchestration::workspace_preflight, WorkspacePreflightParams => PreflightResult,
         "Evaluate the six preflight items (including ignored-entry whitelist, preserved external links, authoritative occupancy, and advisory diagnostics) without mutating anything.",
         errors ["workspace_not_found", "recovery_required", "role_denied", "invalid_params", "unavailable", "internal"];
@@ -280,8 +280,8 @@ methods! { Ctx<'_>;
         "Read the original live local terminal bound to a run attempt.",
         errors ["denied", "not_found", "run_unbound", "run_not_executing", "binding_lost", "invalid_params", "internal"];
     "run.log" => orchestration::run_log, RunLogParams => RunLogResult,
-        "Read a bounded segment of a settled run's captured result log without exposing filesystem paths.",
-        errors ["denied", "role_denied", "permission_denied", "needs_authority", "recovery_required", "not_found", "out_of_range", "not_text", "invalid_params", "machine_unknown", "unavailable", "internal"];
+        "Resolve a Run handle under current authority and read a bounded captured log segment locally or from its owning machine.",
+        errors ["denied", "role_denied", "permission_denied", "needs_authority", "recovery_required", "not_found", "ambiguous_handle", "out_of_range", "not_text", "invalid_params", "machine_unknown", "unavailable", "internal"];
     "run.read_batch" => run_read_batch, RunReadBatchParams => RunReadBatchResult,
         "Read terminal tails for up to 64 run IDs (max 1 MiB response) in input order, authorizing each resolved target and returning `{id, ok, ...}` or `{id, ok: false, error}` per item.",
         errors ["denied", "permission_denied", "not_found", "response_too_large", "invalid_params", "internal"];
@@ -312,6 +312,9 @@ methods! { Ctx<'_>;
     "node.graph" => orchestration::node_graph::node_graph, NodeGraphParams => NodeGraphResult,
         "Read the persisted read-only runtime Node causal graph scoped to an authorized session, worktree, or node.",
         errors ["role_denied", "not_found", "recovery_required", "invalid_params", "internal"];
+    "node.get" => orchestration::node_graph::node_get, NodeGetParams => NodeGetResult,
+        "Read one authorized Node with its worktree, current Run, child Agent, and wait reason.",
+        errors ["role_denied", "not_found", "ambiguous_handle", "recovery_required", "invalid_params", "internal"];
     "batch.get" => batch_get, BatchGetParams => BatchGetResult,
         "Read one or more persisted batch audit records by request_id in input order; missing or cross-core IDs fail the whole batch.",
         errors ["not_found", "invalid_params", "internal"];
@@ -399,6 +402,12 @@ methods! { Ctx<'_>;
     "node.record_release" => orchestration::node_record_release, NodeRecordReleaseParams => NodeAttentionResult,
         "Append an authorization release record for a node wait without changing node state. Resumed and scope-confirmed records are machine-written. Requires coordinator credentials.",
         errors ["role_denied", "not_found", "invalid_params", "invalid_transition", "self_verification_denied", "recovery_required", "internal"];
+    "group.list" => orchestration::group_list, GroupListParams => GroupListResult,
+        "List caller-visible Groups with persisted handles and bound board summaries.",
+        errors ["role_denied", "not_found", "ambiguous_handle", "unresolved", "invalid_binding", "internal"];
+    "group.get" => orchestration::group_get, GroupGetParams => GroupSummaryView,
+        "Read one caller-visible Group by persisted handle or internal UUID.",
+        errors ["role_denied", "not_found", "ambiguous_handle", "unresolved", "invalid_binding", "internal"];
     "group.create" => orchestration::group_create, GroupCreateParams => GroupView,
         "Create a mode-bound Group; claim_board and best_of_n require an objective acceptance_gate. Requires coordinator credentials.",
         errors ["role_denied", "owner_required", "acceptance_required", "invalid_transition", "internal"];

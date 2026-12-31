@@ -354,9 +354,12 @@ pub struct PreflightGate {
 #[derive(Serialize, JsonSchema, Clone, Debug)]
 pub struct WorktreeSnapshot {
     pub worktree_uuid: String,
+    pub handle: String,
     pub state: String,
     pub retention_intents: Vec<String>,
     pub active_agents: Vec<String>,
+    pub retention_intent_handles: Vec<String>,
+    pub active_agent_handles: Vec<String>,
     pub preflight: Vec<PreflightGate>,
 }
 
@@ -597,6 +600,7 @@ pub(super) fn node_run_snapshot(st: &State, node: &crate::orchestration::core_sm
     let pause_records = st.orchestration.core.pause_records_for(&node.node_uuid);
     let full = RunView {
         run_id: run_uuid.clone(),
+        handle: st.orchestration.core.run_handle(&run_uuid).map(str::to_string),
         run_uuid: Some(run_uuid.clone()),
         node_uuid: Some(node.node_uuid.clone()),
         node_kind: Some(node.node_kind),
@@ -1526,18 +1530,24 @@ pub async fn run_read_batch_from_core(
 
 struct WorktreeMetadata {
     worktree_uuid: String,
+    handle: String,
     state: String,
     retention_intents: Vec<String>,
     active_agents: Vec<String>,
+    retention_intent_handles: Vec<String>,
+    active_agent_handles: Vec<String>,
 }
 
 impl WorktreeMetadata {
     fn snapshot(self, preflight: Vec<PreflightGate>) -> WorktreeSnapshot {
         WorktreeSnapshot {
             worktree_uuid: self.worktree_uuid,
+            handle: self.handle,
             state: self.state,
             retention_intents: self.retention_intents,
             active_agents: self.active_agents,
+            retention_intent_handles: self.retention_intent_handles,
+            active_agent_handles: self.active_agent_handles,
             preflight,
         }
     }
@@ -1595,11 +1605,34 @@ fn worktree_metadata(st: &State, worktree_uuid: &str) -> Option<WorktreeMetadata
     } else {
         "ready"
     };
+    let agent_handle = |agent_uuid: &str| {
+        state.agents.get(agent_uuid).and_then(|agent| {
+            agent
+                .terminal_address
+                .as_deref()
+                .and_then(crate::terminals::parse_id)
+                .and_then(|id| st.reg.terminals.get(&id))
+                .and_then(|terminal| terminal.terminal_label.as_ref())
+                .filter(|label| label.space == crate::terminals::CHILD_LABEL_SPACE)
+                .map(|label| label.label.clone())
+                .or_else(|| (!agent.handle.is_empty()).then(|| agent.handle.clone()))
+        })
+    };
+    let active_agent_handles = active.iter().filter_map(|uuid| agent_handle(uuid)).collect();
+    let retention_intent_handles = retention.iter().filter_map(|uuid| agent_handle(uuid)).collect();
     Some(WorktreeMetadata {
         worktree_uuid: worktree_uuid.to_string(),
+        handle: st
+            .orchestration
+            .core
+            .worktree_handle(worktree_uuid)
+            .expect("worktree semantic handles are ensured at CoreStore load")
+            .to_string(),
         state: state_name.to_string(),
         retention_intents: retention.into_iter().collect(),
         active_agents: active.into_iter().collect(),
+        retention_intent_handles,
+        active_agent_handles,
     })
 }
 
