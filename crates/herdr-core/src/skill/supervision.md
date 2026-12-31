@@ -172,6 +172,17 @@ terminals.
 - Role gates authorize actions; `deny` returns `permission_denied`, `ask`
   suspends with `needs_authority`. Delegation checks `can_delegate` and
   `can_grant_delegation`; see `docs/authority-policy.md` (`policy.yaml`).
+- Declarative global (`<config_dir>/policy.yaml`) and project
+  (`<checkout>/.torcho/config/policy.yaml`) rules evaluate together with
+  `deny > ask_human > escalate_parent`; project rules cannot weaken global
+  rules, and rules never grant authority. `when.command_prefix` gates
+  deterministic batch `cmd` launches; joint `when.action: file.write` and
+  `when.path_glob` gate confined Worktree writes. `ask_human` and
+  `escalate_parent` move the bound Node to `waiting` (`needs_authority`) with
+  a `needs_you` item and notify the verified direct parent on
+  `escalate_parent`; satisfy once with `torcho authority approve`. `deny` or
+  an unavailable route or wait context returns non-requestable
+  `permission_denied` without parking or notifying.
 - Keep recorded role, write scope, and worktree ownership;
   never bypass the state machine with raw worktree changes.
 - Long-lived planner rounds keep one run, terminal, workspace, and role;

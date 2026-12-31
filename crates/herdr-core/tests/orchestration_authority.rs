@@ -802,3 +802,350 @@ fn authority_role_switch_notifies_live_target_and_handles_refusal_and_unreachabl
         "CLI human output must explain undelivered notification: {cli_stdout}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn policy_rules_command_and_combined_config_end_to_end() {
+    use common::orchestration::{COORDINATOR, session_stopped, start, workspace_create, write_token_file};
+    use herdr_core::orchestration::authority::PermissionTier;
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    let s = session_stopped();
+    write_token_file(&s, COORDINATOR.as_bytes(), 0o600);
+    let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+    let wt = workspace_create(&s, &repo_s, "wt-policy", "feat/policy", "HEAD");
+    let wt_path = PathBuf::from(wt["path"].as_str().expect("worktree path"));
+    let wt_canon = fs::canonicalize(&wt_path).expect("canonical worktree").display().to_string();
+
+    let bin_dir = s.root.join("bin");
+    fs::create_dir_all(&bin_dir).expect("bin dir");
+    let gh_path = bin_dir.join("gh");
+    fs::write(&gh_path, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$GH_MARKER_FILE\"\n").expect("gh fixture");
+    fs::set_permissions(&gh_path, fs::Permissions::from_mode(0o755)).expect("chmod gh");
+    let marker = s.root.join("gh-calls.log");
+    let path_env = format!("{}:/usr/bin:/bin", bin_dir.display());
+    let marker_env = marker.display().to_string();
+
+    let global_policy = s.root.join("config/torcho/policy.yaml");
+    let project_policy = repo.join(".torcho/config/policy.yaml");
+    fs::create_dir_all(global_policy.parent().unwrap()).expect("global policy dir");
+    fs::create_dir_all(project_policy.parent().unwrap()).expect("project policy dir");
+    let orch_dir = s.root.join("state/herdr-core/test/orchestration");
+    let core_state_path = orch_dir.join("core-state.json");
+
+    let mut conn = s.connect();
+    let mut next_id = 1_u64;
+    let call_rpc = |conn: &mut common::Conn, next_id: &mut u64, method: &str, params: Value| -> Value {
+        let id = *next_id;
+        *next_id += 1;
+        conn.call(id, method, params)
+    };
+    let make_grant = |grant_id: &str, grantee: Principal| PermissionGrant {
+        grant_id: grant_id.into(),
+        parent_grant_id: None,
+        issuer: Principal::Human("owner".into()),
+        grantee,
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: vec![PermissionRule::new("cmd:exec", "*", PermissionTier::Allow)],
+        expires_at_ms: None,
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    for (id, grantee) in [
+        ("g-owner", Principal::Human("owner".into())),
+        ("g-coord", Principal::Human("coordinator".into())),
+        ("g-agent-other", Principal::Agent("other-agent".into())),
+    ] {
+        let issued = call_rpc(
+            &mut conn,
+            &mut next_id,
+            "authority.issue",
+            json!({"child": make_grant(id, grantee), "coordinator_token": COORDINATOR}),
+        );
+        assert!(issued.get("result").is_some(), "issue {id} failed: {issued}");
+    }
+
+    let dispatch_cmd = |conn: &mut common::Conn, next_id: &mut u64, request_id: &str, shell: &str| -> Value {
+        call_rpc(
+            conn,
+            next_id,
+            "batch.dispatch",
+            json!({
+                "checkout": repo_s,
+                "request_id": request_id,
+                "coordinator_token": COORDINATOR,
+                "items": [{
+                    "cmd": shell,
+                    "cwd": wt_canon,
+                    "env": {
+                        "PATH": path_env,
+                        "GH_MARKER_FILE": marker_env,
+                    },
+                }],
+            }),
+        )
+    };
+
+    fs::write(
+        &global_policy,
+        concat!(
+            "rules:\n",
+            "  - name: pr-requires-owner\n",
+            "    when:\n",
+            "      command_prefix: [\"gh pr create\", \"gh pr merge\"]\n",
+            "    effect: ask_human\n",
+            "    reason: \"owner must approve PR mutation\"\n",
+        ),
+    )
+    .expect("write global policy");
+
+    let create_reply = dispatch_cmd(&mut conn, &mut next_id, "req-cmd-create", "gh pr create --draft");
+    assert_eq!(create_reply["error"]["data"]["kind"], KIND_NEEDS_AUTHORITY, "{create_reply}");
+    let create_msg = create_reply["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        create_msg.contains("pr-requires-owner")
+            && create_msg.contains("owner must approve PR mutation")
+            && create_msg.contains("needs_you_id="),
+        "{create_msg}"
+    );
+    let merge_reply = dispatch_cmd(&mut conn, &mut next_id, "req-cmd-merge", "gh pr merge 42");
+    assert_eq!(merge_reply["error"]["data"]["kind"], KIND_NEEDS_AUTHORITY, "{merge_reply}");
+    assert!(!marker.exists(), "blocked commands must not launch gh");
+
+    let auth_after_block = load_authority(&orch_dir).expect("load authority after block");
+    assert_eq!(auth_after_block.pending_requests.len(), 2);
+    assert!(auth_after_block.pending_requests.values().all(|req| {
+        req.action == "cmd:exec" && req.wait_owner == Some(Principal::Human("owner".into()))
+    }));
+    let audit_after_block = AuthorityAudit::new(&orch_dir).read().expect("read authority audit");
+    let first_suspend = audit_after_block
+        .iter()
+        .find_map(|event| match event {
+            AuthorityAuditEvent::NeedsAuthoritySuspended { node_id, request_id, request_digest, .. } => {
+                Some((node_id.clone(), request_id.clone(), request_digest.clone()))
+            }
+            _ => None,
+        })
+        .expect("NeedsAuthoritySuspended recorded");
+    let core_state: Value = serde_json::from_slice(&fs::read(&core_state_path).expect("core-state")).expect("json");
+    let node_row = &core_state["nodes"][&first_suspend.0];
+    assert_eq!(node_row["state"], "waiting", "{node_row}");
+    assert_eq!(node_row["wait"]["wait_cause"], "needs_authority", "{node_row}");
+    assert_eq!(node_row["wait"]["wait_owner"], "human:owner", "{node_row}");
+    assert!(node_row["wait"]["needs_you_id"].is_string(), "{node_row}");
+    assert!(
+        core_state["wake_payloads"].as_array().is_some_and(|rows| rows.iter().any(|p| {
+            p["node_uuid"] == first_suspend.0
+                && p["kind"] == "authority"
+                && p["question"].as_str().is_some_and(|q| q.contains("pr-requires-owner"))
+        })),
+        "expected authority wake payload for {}",
+        first_suspend.0
+    );
+
+    let agent_approve = call_rpc(
+        &mut conn,
+        &mut next_id,
+        "authority.approve",
+        json!({
+            "request_id": first_suspend.1,
+            "approver": {"kind": "agent", "id": "other-agent"},
+            "approver_grant_id": "g-agent-other",
+            "expected_digest": first_suspend.2,
+            "new_grant_id": "g-bad-agent",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    assert_eq!(agent_approve["error"]["data"]["kind"], KIND_PERMISSION_DENIED, "{agent_approve}");
+
+    let human_approve = call_rpc(
+        &mut conn,
+        &mut next_id,
+        "authority.approve",
+        json!({
+            "request_id": first_suspend.1,
+            "approver": {"kind": "human", "id": "owner"},
+            "approver_grant_id": "g-owner",
+            "expected_digest": first_suspend.2,
+            "new_grant_id": "g-human-once",
+            "coordinator_token": COORDINATOR,
+        }),
+    );
+    let human_grant = human_approve.get("result").and_then(|r| r.get("grant")).expect("human approval grant");
+    assert_eq!(human_grant["one_time"], true, "{human_grant}");
+    assert!(
+        human_grant["bound_params_digest"].as_str().is_some_and(|d| d.starts_with("policy:ask_human:")),
+        "{human_grant}"
+    );
+
+    for (req_id, shell, expected_line) in [
+        ("req-cmd-preview", "gh pr create-preview", "pr create-preview"),
+        ("req-cmd-view", "gh pr view", "pr view"),
+    ] {
+        let reply = dispatch_cmd(&mut conn, &mut next_id, req_id, shell);
+        let node_uuid = reply["result"]["items"][0]["node_uuid"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{req_id} failed: {reply}"))
+            .to_string();
+        common::wait_until_for(&format!("{req_id} completes"), Duration::from_secs(15), || {
+            let state: Value =
+                fs::read(&core_state_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+            state["nodes"][&node_uuid]["state"] == "completed"
+        });
+        let calls = fs::read_to_string(&marker).expect("gh marker log");
+        assert!(calls.lines().any(|line| line == expected_line), "missing {expected_line:?} in {calls:?}");
+    }
+    let marker_after_unblocked = fs::read_to_string(&marker).expect("gh marker log");
+    assert!(!marker_after_unblocked.contains("pr create --draft"), "{marker_after_unblocked}");
+    assert!(!marker_after_unblocked.contains("pr merge 42"), "{marker_after_unblocked}");
+
+    fs::write(&project_policy, "rules:\n  - name: broken\n    effect: allow\n").expect("write invalid policy");
+    let invalid_reply = dispatch_cmd(&mut conn, &mut next_id, "req-cmd-invalid", "gh pr view");
+    assert_eq!(invalid_reply["error"]["data"]["kind"], "invalid_config", "{invalid_reply}");
+    assert!(invalid_reply["error"]["message"].as_str().is_some_and(|m| m.contains("policy.yaml")), "{invalid_reply}");
+    let state_text = fs::read_to_string(&core_state_path).expect("core-state text");
+    assert!(!state_text.contains("req-cmd-invalid"), "invalid policy must fail before batch commit");
+    assert_eq!(fs::read_to_string(&marker).expect("marker unchanged"), marker_after_unblocked);
+
+    fs::write(
+        &global_policy,
+        concat!(
+            "rules:\n",
+            "  - name: pr-requires-owner\n",
+            "    when:\n",
+            "      command_prefix: [\"gh pr create\"]\n",
+            "    effect: ask_human\n",
+            "    reason: \"global ask\"\n",
+            "  - name: second-ask\n",
+            "    when:\n",
+            "      command_prefix: [\"gh pr create\"]\n",
+            "    effect: ask_human\n",
+            "    reason: \"second declaration\"\n",
+        ),
+    )
+    .expect("global ask rules");
+    fs::write(
+        &project_policy,
+        concat!(
+            "rules:\n",
+            "  - name: pr-requires-owner\n",
+            "    when:\n",
+            "      command_prefix: [\"gh pr create\"]\n",
+            "    effect: escalate_parent\n",
+            "    reason: \"project escalate\"\n",
+        ),
+    )
+    .expect("project escalate rule");
+    let collide_ask = dispatch_cmd(&mut conn, &mut next_id, "req-cmd-collide-ask", "gh pr create --body a");
+    assert_eq!(collide_ask["error"]["data"]["kind"], KIND_NEEDS_AUTHORITY, "{collide_ask}");
+    assert!(collide_ask["error"]["message"].as_str().is_some_and(|m| m.contains("global ask")), "{collide_ask}");
+    let pending_before_deny = load_authority(&orch_dir).expect("authority before deny").pending_requests.len();
+
+    fs::write(
+        &global_policy,
+        concat!(
+            "rules:\n",
+            "  - name: pr-requires-owner\n",
+            "    when:\n",
+            "      command_prefix: [\"gh pr create\"]\n",
+            "    effect: deny\n",
+            "    reason: \"global deny\"\n",
+        ),
+    )
+    .expect("global deny rule");
+    fs::write(
+        &project_policy,
+        concat!(
+            "rules:\n",
+            "  - name: pr-requires-owner\n",
+            "    when:\n",
+            "      command_prefix: [\"gh pr create\"]\n",
+            "    effect: ask_human\n",
+            "    reason: \"project ask\"\n",
+        ),
+    )
+    .expect("project ask rule");
+    let collide_g_deny = dispatch_cmd(&mut conn, &mut next_id, "req-cmd-collide-gdeny", "gh pr create --body b");
+    assert_eq!(collide_g_deny["error"]["data"]["kind"], KIND_PERMISSION_DENIED, "{collide_g_deny}");
+    assert!(
+        collide_g_deny["error"]["message"].as_str().is_some_and(|m| m.contains("global deny")),
+        "{collide_g_deny}"
+    );
+    assert_eq!(load_authority(&orch_dir).expect("authority after gdeny").pending_requests.len(), pending_before_deny);
+
+    fs::write(
+        &global_policy,
+        concat!(
+            "rules:\n",
+            "  - name: pr-requires-owner\n",
+            "    when:\n",
+            "      command_prefix: [\"gh pr create\"]\n",
+            "    effect: ask_human\n",
+            "    reason: \"global ask\"\n",
+        ),
+    )
+    .expect("global ask rule");
+    fs::write(
+        &project_policy,
+        concat!(
+            "rules:\n",
+            "  - name: pr-requires-owner\n",
+            "    when:\n",
+            "      command_prefix: [\"gh pr create\"]\n",
+            "    effect: deny\n",
+            "    reason: \"project deny\"\n",
+        ),
+    )
+    .expect("project deny rule");
+    let collide_p_deny = dispatch_cmd(&mut conn, &mut next_id, "req-cmd-collide-pdeny", "gh pr create --body c");
+    assert_eq!(collide_p_deny["error"]["data"]["kind"], KIND_PERMISSION_DENIED, "{collide_p_deny}");
+    assert!(
+        collide_p_deny["error"]["message"].as_str().is_some_and(|m| m.contains("project deny")),
+        "{collide_p_deny}"
+    );
+    assert_eq!(load_authority(&orch_dir).expect("authority after pdeny").pending_requests.len(), pending_before_deny);
+    let final_audit = AuthorityAudit::new(&orch_dir).read().expect("final audit");
+    assert!(final_audit.iter().any(|e| matches!(e, AuthorityAuditEvent::PermissionDenied { requestable: false, .. })));
+
+    let combined = concat!(
+        "rules:\n",
+        "  - name: pr-requires-owner\n",
+        "    when:\n",
+        "      command_prefix: [\"gh pr create\", \"gh pr merge\"]\n",
+        "    effect: ask_human\n",
+        "    reason: \"owner approves PR\"\n",
+        "  - name: critical-path-escalate\n",
+        "    when:\n",
+        "      action: file.write\n",
+        "      path_glob: [\"infra/**\", \"migrations/**\"]\n",
+        "    effect: escalate_parent\n",
+        "    reason: \"critical dir requires parent\"\n",
+    );
+    fs::write(&global_policy, combined).expect("combined global policy");
+    fs::write(&project_policy, combined).expect("combined project policy");
+    let combined_blocked = dispatch_cmd(&mut conn, &mut next_id, "req-cmd-combined-block", "gh pr create --body d");
+    assert_eq!(combined_blocked["error"]["data"]["kind"], KIND_NEEDS_AUTHORITY, "{combined_blocked}");
+    assert_eq!(fs::read_to_string(&marker).expect("marker still unchanged"), marker_after_unblocked);
+
+    let combined_ok = dispatch_cmd(&mut conn, &mut next_id, "req-cmd-combined-ok", "gh pr view");
+    let combined_node = combined_ok["result"]["items"][0]["node_uuid"].as_str().expect("combined node").to_string();
+    common::wait_until_for("combined view completes", Duration::from_secs(15), || {
+        let state: Value =
+            fs::read(&core_state_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        state["nodes"][&combined_node]["state"] == "completed"
+    });
+    let combined_marker = fs::read_to_string(&marker).expect("combined marker");
+    assert_eq!(combined_marker.lines().filter(|line| *line == "pr view").count(), 2, "{combined_marker}");
+    assert!(!combined_marker.contains("pr create --body"), "{combined_marker}");
+}

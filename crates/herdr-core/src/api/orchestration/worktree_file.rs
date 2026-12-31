@@ -836,6 +836,11 @@ mod tests {
             wt_dir.join(".torcho/config/policy.yaml"),
             concat!(
                 "rules:\n",
+                "  - name: cmd-gate-combined\n",
+                "    when:\n",
+                "      command_prefix: [\"gh pr create\"]\n",
+                "    effect: ask_human\n",
+                "    reason: \"owner approves PR\"\n",
                 "  - name: critical-path-escalate\n",
                 "    when:\n",
                 "      action: file.write\n",
