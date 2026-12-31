@@ -18,6 +18,6 @@ Core actions:
 - Handoffs: `torcho handoff request ... --mode full_session|compact|portable`, `torcho handoff conversation ...` (agy to pi), `list`, `launch/get/cancel`.
 - Groups: `torcho group create`, `torcho group claim`, `torcho group send`, `torcho group search <handle>`, `torcho group join`, `torcho group roster`, `torcho group state`, `torcho group wait`, `torcho group monitor`. Runs use `run_uuid`; `get`/`wait` report `node_uuid` and `agent_uuid`.
 - Files: `torcho file read|write --worktree <uuid> <path> --caller <agent>`.
-- Self check: `torcho role self` (effective grants); `torcho role catalog` (resolved templates).
+- Roles: `torcho role list` (resolved templates); `torcho role show <role>...` (declared permissions and source).
 
 Stay within recorded role and write scope, keep parent-child links immutable, and use decision and group state machines instead of side channels.

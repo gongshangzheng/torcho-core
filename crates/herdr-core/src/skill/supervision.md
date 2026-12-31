@@ -104,9 +104,12 @@ terminals.
 - `torcho worktree` covers list, show, preflight, merge, and remove; creation
   is `torcho dispatch` or `workspace.create`; no `worktree create` or
   `merge --remove`.
-- `torcho role self` inside a run terminal reports effective grants, work role,
-  role contract, and the checkout command for re-checking (capability only;
-  labels/prompts are display data).
+- `torcho role list [--checkout <path>]` lists available role templates and
+  `torcho role show <role>... [--checkout <path>]` prints declared permissions
+  and source in input order. `torcho authority request --write <path>...`
+  submits a write-scope extension request for the bound run, and
+  `torcho authority reject <request-handle> <reason>` rejects a pending
+  request with an audited reason.
 - `torcho read <id...> [--tail <bytes>] [--lines <n|all>] [--max-width <n>]`
   keeps the last 40 lines clipped at 200 chars (`--lines all` and `--max-width 0`
   lift bounds). `torcho wait <run_id>` waits for terminal/waiting;

@@ -7,113 +7,120 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub(super) enum RoleCmd {
-    /// List the resolved role catalog for a checkout; prompts are not included.
-    Catalog(RoleCatalogArgs),
-    /// Show the caller's own effective permissions from its run capability.
-    #[command(name = "self")]
-    SelfCheck(RoleSelfArgs),
+    /// List available role templates and their sources for a checkout.
+    List(RoleListArgs),
+    /// Show declared permissions and source for one or more roles.
+    Show(RoleShowArgs),
 }
 
 #[derive(clap::Args)]
-pub(super) struct RoleCatalogArgs {
+pub(super) struct RoleListArgs {
     /// Checkout whose user and repo roles.json are read; defaults to the current directory.
     #[arg(long)]
     pub checkout: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
-pub(super) struct RoleSelfArgs {
-    /// Checkout used to resolve the role contract; defaults to the caller's workspace.
+pub(super) struct RoleShowArgs {
+    /// One or more role template names to inspect, in output order.
+    #[arg(required = true, value_name = "ROLE")]
+    pub roles: Vec<String>,
+    /// Checkout whose user and repo roles.json are read; defaults to the current directory.
     #[arg(long)]
     pub checkout: Option<PathBuf>,
 }
 
-pub(super) fn run_role(action: RoleCmd) -> Result<(Option<Out>, i32), RpcError> {
-    let paths = Paths::from_env()?;
-    let catalog = matches!(&action, RoleCmd::Catalog(_));
-    let checkout = match &action {
-        RoleCmd::Catalog(args) => Some(super::super::role::checkout(args.checkout.clone())?),
-        RoleCmd::SelfCheck(args) => super::super::role::resolve_checkout(args.checkout.clone())?,
+fn resolve_checkout(given: Option<PathBuf>) -> Result<PathBuf, RpcError> {
+    let path = match given {
+        Some(path) => path,
+        None => std::env::current_dir().map_err(|error| {
+            RpcError::new(
+                "unavailable",
+                format!("cannot resolve the current directory: {error}"),
+                "pass --checkout <path>",
+            )
+        })?,
     };
-    let checkout = checkout.map(|path| path.display().to_string());
-    let params = match &action {
-        RoleCmd::Catalog(_) => json!({"checkout": checkout}),
-        RoleCmd::SelfCheck(_) => json!({
-            "checkout": checkout,
-            "run_capability": null,
-            "run_generation": null,
-        }),
-    };
-    let method = if catalog { "authority.roles_list" } else { "authority.self" };
-    let value = call(&paths, method, with_caller(&paths, params))?;
-    let human = describe_role(&value, catalog);
-    Ok((Some(Out { human, json: value }), 0))
+    std::path::absolute(&path).map_err(|error| {
+        RpcError::new(
+            "unavailable",
+            format!("cannot resolve checkout {}: {error}", path.display()),
+            "pass an absolute --checkout <path>",
+        )
+    })
 }
 
-fn describe_role(value: &Value, catalog: bool) -> String {
-    if catalog {
-        let checkout = value["checkout"].as_str().unwrap_or("?");
-        let roles = value["roles"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-        let mut lines = vec![format!("checkout: {checkout}"), format!("roles: {}", roles.len())];
-        for role in roles {
-            let rules = role["rules"].as_object();
-            let counts = rules.map_or(0, |rules| rules.len());
-            let preset = role["preset"].as_str().unwrap_or("none");
-            lines.push(format!(
-                "  {} source={} preset={} rules={counts} digest={}",
-                role["name"].as_str().unwrap_or("?"),
-                role["source"].as_str().unwrap_or("?"),
-                preset,
-                role["content_digest"].as_str().unwrap_or("?"),
-            ));
-        }
-        return lines.join("\n");
-    }
-    let snapshot = &value["snapshot"];
-    let rules = snapshot["effective_rules"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    let by_tier = |tier: &str| {
-        rules
-            .iter()
-            .filter(|rule| rule["tier"].as_str() == Some(tier))
-            .map(|rule| {
-                format!("{} ({})", rule["action"].as_str().unwrap_or("?"), rule["scope"].as_str().unwrap_or("?"))
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
+pub(super) fn run_role(action: RoleCmd) -> Result<(Option<Out>, i32), RpcError> {
+    let paths = Paths::from_env()?;
+    let given = match &action {
+        RoleCmd::List(args) => args.checkout.clone(),
+        RoleCmd::Show(args) => args.checkout.clone(),
     };
-    let join = |items: &[&str]| if items.is_empty() { "none".to_string() } else { items.join(", ") };
-    let grants = snapshot["active_grant_ids"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    let grant_ids: Vec<&str> = grants.iter().filter_map(Value::as_str).collect();
-    let delegation = &value["delegation"];
-    let targets: Vec<&str> = delegation["targets"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    let delegation_targets: Vec<&str> =
-        delegation["delegation_targets"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    [
-        format!("role_name: {}", value["role_name"].as_str().unwrap_or("?")),
-        format!("work_role: {}", value["work_role"].as_str().unwrap_or("?")),
-        format!("permission: {}", value["permission"].as_str().unwrap_or("?")),
-        format!(
-            "run: {} attempt {} state {}",
-            value["run_id"].as_str().unwrap_or("?"),
-            value["attempt"].as_u64().unwrap_or(0),
-            value["run_state"].as_str().unwrap_or("?")
-        ),
-        format!("agent_uuid: {}", value["agent_uuid"].as_str().unwrap_or("?")),
-        format!("checkout: {}", value["checkout"].as_str().unwrap_or("?")),
-        format!("active_grants: {}", join(&grant_ids)),
-        format!("allow: {}", by_tier("allow")),
-        format!("ask: {}", by_tier("ask")),
-        format!("deny: {}", by_tier("deny")),
-        format!(
-            "delegation: can_delegate={} can_grant_delegation={} targets={} delegation_targets={}",
-            delegation["can_delegate"].as_bool().unwrap_or(false),
-            delegation["can_grant_delegation"].as_bool().unwrap_or(false),
-            join(&targets),
-            join(&delegation_targets)
-        ),
-        format!("role_contract:\n{}", value["role_contract"].as_str().unwrap_or("")),
-        format!("derived_prompt:\n{}", value["derived_prompt"].as_str().unwrap_or("")),
-        format!("self_check_command: {}", value["self_check_command"].as_str().unwrap_or("?")),
-    ]
-    .join("\n")
+    let checkout = resolve_checkout(given)?;
+    let params = json!({"checkout": checkout.display().to_string()});
+    let value = call(&paths, "authority.roles_list", with_caller(&paths, params))?;
+    let out = match action {
+        RoleCmd::List(_) => Out { human: describe_role_list(&value), json: value },
+        RoleCmd::Show(args) => {
+            let selected = select_roles(&value, &args.roles)?;
+            let resolved_checkout = value["checkout"].as_str().unwrap_or("?");
+            let human = describe_role_show(resolved_checkout, &selected);
+            Out { human, json: json!({"checkout": value["checkout"], "roles": selected}) }
+        }
+    };
+    Ok((Some(out), 0))
+}
+
+pub(super) fn select_roles(value: &Value, requested: &[String]) -> Result<Vec<Value>, RpcError> {
+    let roles = value["roles"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut selected = Vec::with_capacity(requested.len());
+    for name in requested {
+        let Some(entry) = roles.iter().find(|role| role["name"].as_str() == Some(name.as_str())) else {
+            return Err(RpcError::new("not_found", format!("role {name:?} not found"), "run `torcho role list`"));
+        };
+        selected.push(entry.clone());
+    }
+    Ok(selected)
+}
+
+pub(super) fn describe_role_list(value: &Value) -> String {
+    let checkout = value["checkout"].as_str().unwrap_or("?");
+    let roles = value["roles"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut lines = vec![format!("checkout: {checkout}"), format!("roles: {}", roles.len())];
+    for role in roles {
+        let counts = role["rules"].as_object().map_or(0, |rules| rules.len());
+        let preset = role["preset"].as_str().unwrap_or("none");
+        lines.push(format!(
+            "  {} source={} preset={} rules={counts} digest={}",
+            role["name"].as_str().unwrap_or("?"),
+            role["source"].as_str().unwrap_or("?"),
+            preset,
+            role["content_digest"].as_str().unwrap_or("?"),
+        ));
+    }
+    lines.join("\n")
+}
+
+pub(super) fn describe_role_show(checkout: &str, roles: &[Value]) -> String {
+    let mut lines = vec![format!("checkout: {checkout}")];
+    for role in roles {
+        let preset = role["preset"].as_str().unwrap_or("none");
+        let work_role = role["work_role"].as_str().unwrap_or("none");
+        let permission = role["permission"].as_str().unwrap_or("none");
+        lines.push(format!(
+            "{} source={} preset={} work_role={} permission={} digest={}",
+            role["name"].as_str().unwrap_or("?"),
+            role["source"].as_str().unwrap_or("?"),
+            preset,
+            work_role,
+            permission,
+            role["content_digest"].as_str().unwrap_or("?"),
+        ));
+        if let Some(rules) = role["rules"].as_object() {
+            for (action, tier) in rules {
+                lines.push(format!("  {action}: {}", tier.as_str().unwrap_or("?")));
+            }
+        }
+    }
+    lines.join("\n")
 }

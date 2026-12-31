@@ -1,5 +1,5 @@
-//! Isolated end-to-end tests for Slice 1: role catalog reads, run-capability
-//! self checks, and live role-switch reflection with self-check commands.
+//! Isolated end-to-end tests for Slice 1: role list/show reads, run-capability
+//! authority.self checks, and live role-switch reflection with self-check commands.
 //! Uses a temporary XDG tree, a unique `HC_SESSION`, a real core, and real PTYs.
 
 #[allow(dead_code)]
@@ -125,7 +125,7 @@ fn role_catalog_tracks_add_update_remove_and_rejects_invalid_json() {
         &s,
         r#"[{"name":"DocReviewer","permissions":{"rules":{"code:write":"deny","openspec:edit":"ask"}}}]"#,
     );
-    let listed = torcho_json(&s, &["role", "catalog", "--checkout", checkout.to_str().unwrap(), "--json"]);
+    let listed = torcho_json(&s, &["role", "list", "--checkout", checkout.to_str().unwrap(), "--json"]);
     let doc = listed["roles"].as_array().unwrap().iter().find(|r| r["name"] == "DocReviewer").unwrap();
     assert_eq!(doc["role_name"], "DocReviewer");
     assert!(doc["work_role"].is_null());
@@ -139,7 +139,7 @@ fn role_catalog_tracks_add_update_remove_and_rejects_invalid_json() {
         &s,
         r#"[{"name":"DocReviewer","permissions":{"base":"Executor","rules":{"openspec:edit":"deny"}}}]"#,
     );
-    let updated = torcho_json(&s, &["role", "catalog", "--checkout", checkout.to_str().unwrap(), "--json"]);
+    let updated = torcho_json(&s, &["role", "list", "--checkout", checkout.to_str().unwrap(), "--json"]);
     let doc = updated["roles"].as_array().unwrap().iter().find(|r| r["name"] == "DocReviewer").unwrap();
     assert_eq!(doc["work_role"], "executor");
     assert_eq!(doc["permission"], "worker");
@@ -147,11 +147,11 @@ fn role_catalog_tracks_add_update_remove_and_rejects_invalid_json() {
     assert_eq!(doc["rules"]["openspec:edit"], "deny");
 
     write_user_roles(&s, "[]");
-    let removed = torcho_json(&s, &["role", "catalog", "--checkout", checkout.to_str().unwrap(), "--json"]);
+    let removed = torcho_json(&s, &["role", "list", "--checkout", checkout.to_str().unwrap(), "--json"]);
     assert!(!removed["roles"].as_array().unwrap().iter().any(|r| r["name"] == "DocReviewer"));
 
     write_user_roles(&s, "{not json");
-    let out = torcho(&s, &["role", "catalog", "--checkout", checkout.to_str().unwrap(), "--json"]);
+    let out = torcho(&s, &["role", "list", "--checkout", checkout.to_str().unwrap(), "--json"]);
     assert!(!out.status.success());
     let error: Value = serde_json::from_slice(&out.stderr).expect("error json");
     assert_eq!(error["error"]["kind"], "invalid_role_profile");
@@ -161,23 +161,21 @@ fn role_catalog_tracks_add_update_remove_and_rejects_invalid_json() {
 #[test]
 fn role_self_requires_capability_and_reflects_live_role_switch() {
     let (s, agent_uuid) = prepare_self_session();
-    let out = torcho(&s, &["role", "self", "--json"]);
-    assert!(!out.status.success());
-    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
-    assert_eq!(error["error"]["kind"], "permission_denied");
-    assert!(!out.stderr.windows(TOKEN.len()).any(|w| w == TOKEN.as_bytes()));
-
     let repo = s.root.join("repo");
-    let out = s
-        .program(torcho_bin())
-        .env("TORCHO_RUN_ID", "run1")
-        .env("TORCHO_LEASE_TOKEN", TOKEN)
-        .env("TORCHO_LEASE_GENERATION", "1")
-        .args(["role", "self", "--checkout", repo.to_str().unwrap(), "--json"])
-        .output()
-        .expect("role self");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let self_view: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut conn = s.connect();
+    let missing = conn.call(1, "authority.self", json!({"checkout": repo.display().to_string()}));
+    assert_eq!(missing["error"]["data"]["kind"], "permission_denied", "{missing}");
+
+    let before = conn.call(
+        2,
+        "authority.self",
+        json!({
+            "checkout": repo.display().to_string(),
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    let self_view = before.get("result").unwrap_or_else(|| panic!("authority.self failed: {before}"));
     assert_eq!(self_view["agent_uuid"], agent_uuid);
     assert_eq!(self_view["run_id"], "run1");
     assert_eq!(self_view["role_name"], "Planner");
@@ -186,11 +184,10 @@ fn role_self_requires_capability_and_reflects_live_role_switch() {
     assert_eq!(self_view["snapshot"]["active_grant_ids"], json!(["g-plan"]));
     assert!(self_view["role_contract"].as_str().unwrap().contains("## Role contract: planner"));
     assert!(self_view["derived_prompt"].as_str().unwrap().contains("仅作只读说明"));
-    assert!(!out.stdout.windows(TOKEN.len()).any(|w| w == TOKEN.as_bytes()));
+    assert!(!serde_json::to_string(&before).unwrap().contains(TOKEN));
 
-    let mut conn = s.connect();
     let switched = conn.call(
-        1,
+        3,
         "authority.role_switch",
         json!({
             "actor": {"kind": "agent", "id": "arch-1"},
@@ -219,16 +216,16 @@ fn role_self_requires_capability_and_reflects_live_role_switch() {
     );
     assert_eq!(snap["result"]["snapshot"]["active_grant_ids"], json!(["g-verifier"]));
 
-    let out = s
-        .program(torcho_bin())
-        .env("TORCHO_RUN_ID", "run1")
-        .env("TORCHO_LEASE_TOKEN", TOKEN)
-        .env("TORCHO_LEASE_GENERATION", "1")
-        .args(["role", "self", "--checkout", repo.to_str().unwrap(), "--json"])
-        .output()
-        .expect("role self after switch");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let after: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let after_resp = conn.call(
+        4,
+        "authority.self",
+        json!({
+            "checkout": repo.display().to_string(),
+            "run_capability": TOKEN,
+            "run_generation": 1,
+        }),
+    );
+    let after = after_resp.get("result").unwrap_or_else(|| panic!("authority.self after switch failed: {after_resp}"));
     assert_eq!(after["snapshot"]["active_grant_ids"], json!(["g-verifier"]));
     assert_eq!(after["role_name"], "Verifier");
     assert_eq!(after["work_role"], "verifier");
@@ -337,7 +334,7 @@ fn role_switch_updates_labels_emits_event_and_queues_reminder_for_next_send() {
     let reminders = state["queued_notifications"][unreachable].as_array().expect("queued reminder persisted");
     assert!(reminders.iter().any(|r| {
         let text = r.as_str().unwrap_or_default();
-        text.contains("torcho role self") && text.contains("torcho role catalog")
+        text.contains("torcho role self") && text.contains("torcho role list")
     }));
 
     // Verify pending intent reconciled at startup blocks protected operations.
@@ -497,57 +494,19 @@ fn migrate_legacy_skips_revoked_and_expired_grants_and_rejects_granted_non_owner
 }
 
 #[test]
-fn role_self_runs_in_the_dispatched_terminal_and_reports_the_same_identity() {
-    let (s, agent_uuid) = prepare_self_session();
-    let token_file = s.root.join("lease-token");
-    fs::write(&token_file, TOKEN).expect("lease token file");
-    let mut conn = s.connect();
-    let started = conn.call(
-        1,
-        "terminal.run",
-        json!({
-            "argv": ["sh", "-c", "stty -echo; printf 'READY\\n'; IFS= read -r line; eval \"$line\""],
-            "bg": true,
-            "keep": true,
-            "cwd": s.root.join("repo").display().to_string(),
-        }),
-    );
-    let address = started["result"]["address"].as_str().expect("live run terminal");
-    common::wait_until("shell is ready to receive self check", || {
-        conn.call(10, "terminal.read", json!({"terminal": address}))["result"]["text"]
-            .as_str()
-            .is_some_and(|text| text.contains("READY"))
-    });
-    let sent = conn.call(
-        2,
-        "terminal.send",
-        json!({
-            "terminal": address,
-            "text": format!(
-                "TORCHO_RUN_ID=run1 TORCHO_LEASE_TOKEN=\"$(cat {})\" TORCHO_LEASE_GENERATION=1 {} role self --checkout {} --json",
-                token_file.display(),
-                torcho_bin().display(),
-                s.root.join("repo").display()
-            ),
-        }),
-    );
-    assert!(sent.get("error").is_none(), "{sent}");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let mut text = String::new();
-    while std::time::Instant::now() < deadline {
-        let read = conn.call(3, "terminal.read", json!({"terminal": address}));
-        text = read["result"]["text"].as_str().unwrap_or_default().to_string();
-        if text.contains("self_check_command") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let compact: String = text.split_whitespace().collect();
-    assert!(compact.contains("\"run_id\":\"run1\""), "{text}");
-    assert!(compact.contains(&format!("\"agent_uuid\":\"{agent_uuid}\"")), "{text}");
-    assert!(compact.contains("\"work_role\":\"planner\""), "{text}");
-    assert!(compact.contains("g-plan"), "{text}");
-    assert!(!compact.contains(TOKEN), "self check leaked the capability token: {text}");
+fn role_show_returns_requested_templates_in_order_and_rejects_unknown() {
+    let s = session_stopped();
+    start(&s);
+    let checkout = checkout(&s);
+    let shown =
+        torcho_json(&s, &["role", "show", "Executor", "Planner", "--checkout", checkout.to_str().unwrap(), "--json"]);
+    let names: Vec<&str> = shown["roles"].as_array().unwrap().iter().filter_map(|role| role["name"].as_str()).collect();
+    assert_eq!(names, vec!["Executor", "Planner"]);
+
+    let out = torcho(&s, &["role", "show", "DoesNotExist", "--checkout", checkout.to_str().unwrap(), "--json"]);
+    assert!(!out.status.success());
+    let error: Value = serde_json::from_slice(&out.stderr).expect("error json");
+    assert_eq!(error["error"]["kind"], "not_found");
 }
 
 #[test]
@@ -563,7 +522,7 @@ fn role_catalog_does_not_write_profiles_or_expose_prompts() {
     fs::create_dir_all(profile.parent().unwrap()).unwrap();
     fs::write(&profile, "---\ninvalid: [\n---\nTOP-SECRET-PROFILE").unwrap();
     let before = fs::metadata(s.root.join("config/torcho-core/templates/roles.json")).unwrap().len();
-    let listed = torcho_json(&s, &["role", "catalog", "--checkout", checkout.to_str().unwrap(), "--json"]);
+    let listed = torcho_json(&s, &["role", "list", "--checkout", checkout.to_str().unwrap(), "--json"]);
     let text = serde_json::to_string(&listed).unwrap();
     assert!(!text.contains("TOP-SECRET-PROMPT"));
     assert!(!text.contains("TOP-SECRET-PROFILE"));

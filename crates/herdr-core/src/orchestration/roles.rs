@@ -333,7 +333,7 @@ pub fn delegation_denied_refusal(key: &'static str, target: WorkRole, source: &s
     permission_denied_error(format!("{source} may not delegate {}: the caller lacks {key}", target.name()))
 }
 
-/// The delegate targets shown by offline `torcho authority roles`, split into
+/// The delegate targets for a work role, split into
 /// `(targets, delegation_targets)`: targets without the delegation keys first,
 /// then targets that themselves carry `can_delegate = Allow`.
 pub fn delegation_targets(

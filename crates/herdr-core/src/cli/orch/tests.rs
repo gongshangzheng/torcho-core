@@ -166,8 +166,8 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("handoff list".into(), "handoff.list"),
         ("handoff launch".into(), "handoff.launch"),
         ("handoff cancel".into(), "handoff.cancel"),
-        ("role catalog".into(), "authority.roles_list"),
-        ("role self".into(), "authority.self"),
+        ("role list".into(), "authority.roles_list"),
+        ("role show".into(), "authority.roles_list"),
         ("file read".into(), "worktree.file_read"),
         ("file write".into(), "worktree.file_write"),
     ]
@@ -209,13 +209,13 @@ fn every_verb_maps_to_exactly_one_registered_method() {
         if matches!(
             verb.as_str(),
             "doctor"
-                | "authority roles"
                 | "authority list"
+                | "authority request"
                 | "authority revoke"
                 | "authority approve"
+                | "authority reject"
                 | "authority role-switch"
                 | "authority snapshot"
-                | "authority migrate-legacy"
                 | "config list"
                 | "config enable"
                 | "config disable"
@@ -712,32 +712,208 @@ fn authority_subcommands_and_role_json_flags_parse() {
     let revoke = Cli::try_parse_from(["torcho", "authority", "revoke", "g-arch", "--active-effect", "fx-1"])
         .expect("authority revoke parses");
     assert!(matches!(revoke.cmd, Cmd::Authority { action: AuthorityCmd::Revoke(_) }));
-    let roles = Cli::try_parse_from(["torcho", "authority", "roles", "planner", "--checkout", "/repo"])
-        .expect("authority roles parses");
-    match roles.cmd {
-        Cmd::Authority { action: AuthorityCmd::Roles(args) } => {
-            assert_eq!(args.role.as_deref(), Some("planner"));
+    let request = Cli::try_parse_from(["torcho", "authority", "request", "--write", "src/a.rs", "--write", "src/b.rs"])
+        .expect("authority request parses");
+    match request.cmd {
+        Cmd::Authority { action: AuthorityCmd::Request(args) } => {
+            assert_eq!(args.write, vec!["src/a.rs".to_string(), "src/b.rs".to_string()]);
+        }
+        _ => panic!("expected authority request"),
+    }
+    let reject = Cli::try_parse_from(["torcho", "authority", "reject", "req-1", "out of scope"])
+        .expect("authority reject parses");
+    match reject.cmd {
+        Cmd::Authority { action: AuthorityCmd::Reject(args) } => {
+            assert_eq!(args.request_id, "req-1");
+            assert_eq!(args.reason, "out of scope");
+        }
+        _ => panic!("expected authority reject"),
+    }
+    assert!(Cli::try_parse_from(["torcho", "authority", "request"]).is_err(), "request requires --write");
+    assert!(Cli::try_parse_from(["torcho", "authority", "reject", "req-1"]).is_err(), "reject requires reason");
+    assert!(Cli::try_parse_from(["torcho", "authority", "roles"]).is_err(), "authority roles is retired");
+    assert!(Cli::try_parse_from(["torcho", "authority", "migrate-legacy"]).is_err(), "migrate-legacy is retired");
+    let listed = Cli::try_parse_from(["torcho", "role", "list", "--checkout", "/repo"]).expect("role list parses");
+    match listed.cmd {
+        Cmd::Role { action: RoleCmd::List(args) } => {
             assert_eq!(args.checkout.as_deref(), Some(std::path::Path::new("/repo")));
         }
-        _ => panic!("expected authority roles"),
+        _ => panic!("expected role list"),
     }
-    let catalog =
-        Cli::try_parse_from(["torcho", "role", "catalog", "--checkout", "/repo"]).expect("role catalog parses");
-    match catalog.cmd {
-        Cmd::Role { action: RoleCmd::Catalog(args) } => {
+    let shown = Cli::try_parse_from(["torcho", "role", "show", "Planner", "Executor", "--checkout", "/repo"])
+        .expect("role show parses");
+    match shown.cmd {
+        Cmd::Role { action: RoleCmd::Show(args) } => {
+            assert_eq!(args.roles, vec!["Planner".to_string(), "Executor".to_string()]);
             assert_eq!(args.checkout.as_deref(), Some(std::path::Path::new("/repo")));
         }
-        _ => panic!("expected role catalog"),
+        _ => panic!("expected role show"),
     }
-    let self_check = Cli::try_parse_from(["torcho", "role", "self", "--checkout", "/repo"]).expect("role self parses");
-    match self_check.cmd {
-        Cmd::Role { action: RoleCmd::SelfCheck(args) } => {
-            assert_eq!(args.checkout.as_deref(), Some(std::path::Path::new("/repo")));
-        }
-        _ => panic!("expected role self"),
-    }
-    assert!(Cli::try_parse_from(["torcho", "role", "planner"]).is_err(), "role takes only catalog and self");
+    assert!(Cli::try_parse_from(["torcho", "role", "show"]).is_err(), "role show requires at least one role");
+    assert!(Cli::try_parse_from(["torcho", "role", "catalog"]).is_err(), "role catalog is retired");
+    assert!(Cli::try_parse_from(["torcho", "role", "self"]).is_err(), "role self is retired");
+    assert!(Cli::try_parse_from(["torcho", "role", "planner"]).is_err(), "role takes only list and show");
     assert!(Cli::try_parse_from(["torcho", "skill", "check"]).is_err(), "top-level skill is retired");
+}
+
+#[test]
+fn role_show_selects_requested_roles_in_order_and_errors_on_missing() {
+    let payload = json!({
+        "checkout": "/repo",
+        "roles": [
+            {
+                "name": "Planner",
+                "source": "builtin",
+                "preset": "Planner",
+                "work_role": "planner",
+                "permission": "planner",
+                "content_digest": "d1",
+                "rules": {"repo:read": "allow"},
+            },
+            {
+                "name": "Executor",
+                "source": "builtin",
+                "preset": "Executor",
+                "work_role": "executor",
+                "permission": "worker",
+                "content_digest": "d2",
+                "rules": {"code:write": "allow"},
+            },
+        ],
+    });
+    let selected = select_roles(&payload, &["Executor".into(), "Planner".into()]).unwrap();
+    let names: Vec<&str> = selected.iter().filter_map(|role| role["name"].as_str()).collect();
+    assert_eq!(names, vec!["Executor", "Planner"]);
+    let human = describe_role_show("/repo", &selected);
+    assert!(human.contains("checkout: /repo"), "{human}");
+    assert!(human.contains("Executor source=builtin preset=Executor work_role=executor permission=worker"), "{human}");
+    assert!(human.contains("  code:write: allow"), "{human}");
+    assert!(human.find("Executor").unwrap() < human.find("Planner").unwrap(), "{human}");
+
+    let err = select_roles(&payload, &["Missing".into()]).unwrap_err();
+    assert_eq!(err.kind, "not_found");
+    assert!(err.message.contains("Missing"), "{}", err.message);
+}
+
+#[test]
+fn build_write_scope_request_params_derives_binding_and_normalizes_paths() {
+    let mut store = crate::orchestration::core_store::CoreStore::empty();
+    store
+        .insert_worktree(crate::orchestration::core_store::WorktreeRecord {
+            worktree_uuid: "wt-1".into(),
+            generation: 3,
+            repo_id: "repo-1".into(),
+            path: "/repo".into(),
+            branch: "feat/scope".into(),
+            created_ms: 1,
+            common_dir: "/repo/.git".into(),
+            name: "wt-1".into(),
+            machine_id: "m1".into(),
+            protected: false,
+            remote_identity: None,
+        })
+        .unwrap();
+    store
+        .insert_agent(crate::orchestration::core_sm::AgentRow {
+            agent_uuid: "agent-1".into(),
+            handle: "worker-a".into(),
+            display_name: "worker-a".into(),
+            revision: 0,
+            state: crate::orchestration::core_sm::AgentState::Active,
+            parent_agent_uuid: Some("agent-parent".into()),
+            worktree_uuid: Some("wt-1".into()),
+            node_queue: Vec::new(),
+            inbox: Vec::new(),
+            worktree_retention_intent_key: None,
+            revocation_epoch: 2,
+            sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
+            window_mode: crate::orchestration::core_sm::AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    store
+        .insert_node(crate::orchestration::core_sm::NodeRow {
+            node_uuid: "node-1".into(),
+            handle: "task-a".into(),
+            node_kind: crate::orchestration::core_sm::NodeKind::Task,
+            title: "scope test".into(),
+            summary: "scope summary".into(),
+            revision: 0,
+            state: crate::orchestration::core_sm::NodeState::Active,
+            attempt: 1,
+            queue_reservation: None,
+            wait: None,
+            park_cause: None,
+            code_writers: std::collections::BTreeSet::new(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        })
+        .unwrap();
+    store
+        .put_run(crate::orchestration::run::Run {
+            run_id: "run-1".into(),
+            node_uuid: "node-1".into(),
+            agent_uuid: "agent-1".into(),
+            attempt: 1,
+            revision: 0,
+            reclaim_policy: crate::orchestration::run::ReclaimPolicy::WhenDone,
+            survival: crate::orchestration::run::Survival::EphemeralParent,
+            role: "worker".into(),
+            work_role: Some("executor".into()),
+            task: crate::orchestration::run::TaskRef::direct("t1", None),
+            acceptance: Vec::new(),
+            acceptance_record: None,
+            retained_attempts: Vec::new(),
+            settlement: None,
+            machine: None,
+            terminal: None,
+            workspace_id: Some("wt-1".into()),
+            repo_id: Some("repo-1".into()),
+            claim: None,
+            handover_claim_change: None,
+            capability_digest: None,
+            capability_generation: None,
+            bound_pid: None,
+            bound_started_ms: None,
+            parent_terminal: None,
+            parent_exited_ms: None,
+            handover: None,
+            evidence: Default::default(),
+            verify: None,
+            report: Default::default(),
+            rounds: Vec::new(),
+            chain: None,
+            last_exit: Default::default(),
+            stop_evidence: None,
+            outcome: None,
+            created_ms: 1,
+            updated_ms: 1,
+            history: Vec::new(),
+        })
+        .unwrap();
+
+    let params =
+        build_write_scope_request_params(&store, "run-1", &["./src/a.rs".into(), "src/a.rs".into(), "src/b.rs".into()])
+            .unwrap();
+    let replay = build_write_scope_request_params(&store, "run-1", &["src/a.rs".into(), "src/b.rs".into()]).unwrap();
+    assert_eq!(params, replay, "normalized equivalent paths produce identical request");
+    assert_eq!(params["requester_agent_uuid"], "agent-1");
+    assert_eq!(params["node_uuid"], "node-1");
+    assert_eq!(params["worktree_uuid"], "wt-1");
+    assert_eq!(params["worktree_generation"], 3);
+    assert_eq!(params["scope_version"], 0);
+    assert_eq!(params["permission_epoch"], 2);
+    assert_eq!(params["approver_agent_uuid"], "agent-parent");
+    assert_eq!(
+        params["requested_scopes"],
+        json!([
+            {"kind": "file", "value": "src/a.rs"},
+            {"kind": "file", "value": "src/b.rs"},
+        ])
+    );
+    assert!(build_write_scope_request_params(&store, "run-1", &["../escape.rs".into()]).is_err());
+    assert_eq!(build_write_scope_request_params(&store, "missing-run", &["src/a.rs".into()]).unwrap_err().kind, "not_found");
 }
 
 #[test]
