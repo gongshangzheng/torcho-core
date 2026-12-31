@@ -147,12 +147,12 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                         let label_result = terminal_live
                             .then(|| {
                                 st.reg.assign_semantic_terminal_label(
-                                reserved_id,
-                                crate::terminals::CHILD_LABEL_SPACE,
-                                expected_agent,
-                                crate::terminals::LabelSource::Dispatch,
-                                Some(expected_agent),
-                            )
+                                    reserved_id,
+                                    crate::terminals::CHILD_LABEL_SPACE,
+                                    expected_agent,
+                                    crate::terminals::LabelSource::Dispatch,
+                                    Some(expected_agent),
+                                )
                             })
                             .transpose();
                         if let Err(err) = label_result {
@@ -191,25 +191,33 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                     (BatchItemState::Failed, Some("declared parent could not be resolved".into()))
                 } else {
                     let terminal_live = terminal.is_some_and(|terminal| terminal.is_live());
-                    if terminal_live {
-                        st.reg.assign_semantic_terminal_label(
-                            reserved_id,
-                            crate::terminals::CHILD_LABEL_SPACE,
+                    let label_result = terminal_live
+                        .then(|| {
+                            st.reg.assign_semantic_terminal_label(
+                                reserved_id,
+                                crate::terminals::CHILD_LABEL_SPACE,
+                                &item.node_uuid,
+                                crate::terminals::LabelSource::Dispatch,
+                                None,
+                            )
+                        })
+                        .transpose();
+                    if let Err(err) = label_result {
+                        (BatchItemState::Failed, Some(err.message))
+                    } else {
+                        if terminal_live {
+                            core.save(&st);
+                        }
+                        st.orchestration.core.tx_batch_launch_started(
+                            &item.scope,
                             &item.node_uuid,
-                            crate::terminals::LabelSource::Dispatch,
-                            None,
+                            item.attempt,
+                            &address,
+                            parent_terminal.as_deref(),
+                            item.now_ms,
                         )?;
-                        core.save(&st);
+                        (outcome, reason)
                     }
-                    st.orchestration.core.tx_batch_launch_started(
-                        &item.scope,
-                        &item.node_uuid,
-                        item.attempt,
-                        &address,
-                        parent_terminal.as_deref(),
-                        item.now_ms,
-                    )?;
-                    (outcome, reason)
                 }
             } else {
                 (outcome, reason)
