@@ -37,7 +37,7 @@ Valid =AUDIENCE= values: =model=, =operator=, =internal=.
 | torcho | run | model | keep | Run scope: list, log, cancel, accept, settle (replaces top-level ls, kill, accept, settle); origin: torcho-cli-entity-discovery, owner-approved 2026-12-30 |
 | torcho | child | model | keep | Child scope: list, show, send, interrupt, kill (replaces agent ls and top-level send); CMD projection and server handle resolution remain Slice 2; origin: torcho-cli-entity-discovery |
 | torcho | worktree | model | keep | Worktree scope: list, show, preflight, merge, remove (replaces workspace, no model create; workspace.* RPCs remain); origin: torcho-cli-entity-discovery |
-| torcho | instructions | model | planned | Offline semantic-key guidance lookup (--list, --content, no --full); origin: torcho-cli-entity-discovery |
+| torcho | instruction | model | keep | Offline semantic-key guidance lookup (--list, --content, no --full); origin: torcho-cli-entity-discovery |
 | hc | run | operator | keep | Start program or template in a terminal |
 | hc | ls | operator | keep | List live terminals (--all includes finished) |
 | hc | get | operator | keep | Show one terminal |

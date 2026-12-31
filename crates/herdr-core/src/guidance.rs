@@ -22,6 +22,7 @@ Uncovered: <what was not covered; none when complete>";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GuidanceSource<'a> {
     pub key: &'static str,
+    pub description: &'static str,
     pub path: &'static str,
     pub line: u32,
     pub cargo_input: &'static str,
@@ -71,6 +72,7 @@ pub fn default_guidance_sources() -> Vec<GuidanceSource<'static>> {
     vec![
         GuidanceSource {
             key: "role.report_contract",
+            description: "Final reply sections for supervised run reports.",
             path: file!(),
             line: REPORT_CONTRACT_LINE,
             cargo_input: "src/guidance.rs",
@@ -79,6 +81,7 @@ pub fn default_guidance_sources() -> Vec<GuidanceSource<'static>> {
         },
         GuidanceSource {
             key: "skill.torcho_stub",
+            description: "Installable torcho skill stub pointing to the supervision manual.",
             path: "skills/torcho/SKILL.md",
             line: 1,
             cargo_input: "../../skills/torcho/SKILL.md",
@@ -101,6 +104,7 @@ mod tests {
         let text = "word\n".repeat(31);
         let source = GuidanceSource {
             key: "test.multiline",
+            description: "multiline sample",
             path: "test/guidance.md",
             line: 7,
             cargo_input: "test/guidance.md",
@@ -125,6 +129,7 @@ mod tests {
         let text = "word ".repeat(30);
         let source = GuidanceSource {
             key: "test.at_budget",
+            description: "at-budget sample",
             path: "test/guidance.md",
             line: 1,
             cargo_input: "test/guidance.md",
@@ -146,6 +151,7 @@ mod tests {
         assert_eq!(measurements.len(), sources.len());
         for (source, m) in sources.iter().zip(&measurements) {
             assert!(!source.text.is_empty());
+            assert!(!source.description.is_empty());
             assert_eq!(m.key, source.key);
             assert_eq!(m.words, source.text.split_whitespace().count());
             assert_eq!(m.bytes, source.text.len());
