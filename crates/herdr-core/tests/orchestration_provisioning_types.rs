@@ -1,6 +1,6 @@
 use herdr_core::orchestration::types::{
     CheckoutMode, ManagedLinkKind, ManagedLinkMode, ManagedLinkRecord, PerTaskOutputRecord, PreservedLink,
-    ProvisioningReceipt, RepoRecord, WaitReason, WorkspaceFile, WorkspaceRecord, WorktreeHolderKey,
+    ProvisioningReceipt, RepoRecord, WaitReason, WorkspaceRecord, WorktreeHolderKey,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -271,23 +271,13 @@ fn workspace_record_carries_no_run_context_or_dual_write_digest_and_rejects_them
         common_dir: repo.common_dir.clone(),
         name: "anemone".into(),
     };
-    let file = WorkspaceFile {
-        repos: BTreeMap::from([(repo.repo_id.clone(), repo)]),
-        workspaces: BTreeMap::from([(workspace.workspace_id.clone(), workspace.clone())]),
-    };
-
-    for (label, val) in [
-        ("WorkspaceRecord", serde_json::to_value(&workspace).unwrap()),
-        ("WorkspaceFile", serde_json::to_value(&file).unwrap()),
-    ] {
-        let mut keys = Vec::new();
-        collect_keys(&val, &mut keys);
-        for key in keys {
-            let lower = key.to_ascii_lowercase();
-            assert!(!lower.contains("run"), "{label} must not carry run context field {key:?}");
-            assert!(!lower.contains("digest"), "{label} must not carry dual-write digest field {key:?}");
-            assert!(!lower.contains("worktree_json"), "{label} must not carry legacy metadata field {key:?}");
-        }
+    let mut keys = Vec::new();
+    collect_keys(&serde_json::to_value(&workspace).unwrap(), &mut keys);
+    for key in keys {
+        let lower = key.to_ascii_lowercase();
+        assert!(!lower.contains("run"), "WorkspaceRecord must not carry run context field {key:?}");
+        assert!(!lower.contains("digest"), "WorkspaceRecord must not carry dual-write digest field {key:?}");
+        assert!(!lower.contains("worktree_json"), "WorkspaceRecord must not carry legacy metadata field {key:?}");
     }
 
     for forbidden in ["run_id", "syncedConfigDigest", "synced_config_digest", "worktree_json", "modelPools"] {
@@ -296,13 +286,6 @@ fn workspace_record_carries_no_run_context_or_dual_write_digest_and_rejects_them
         assert!(
             serde_json::from_value::<WorkspaceRecord>(ws_val).is_err(),
             "WorkspaceRecord must reject forbidden field {forbidden}"
-        );
-
-        let mut file_val = serde_json::to_value(&file).unwrap();
-        file_val.as_object_mut().unwrap().insert(forbidden.into(), json!("forbidden"));
-        assert!(
-            serde_json::from_value::<WorkspaceFile>(file_val).is_err(),
-            "WorkspaceFile must reject forbidden field {forbidden}"
         );
     }
 }

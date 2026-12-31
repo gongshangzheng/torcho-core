@@ -1,4 +1,5 @@
 use herdr_core::config::HostProvisioningRoots;
+use herdr_core::orchestration::core_store::CoreStore;
 use herdr_core::orchestration::git;
 use herdr_core::orchestration::occupancy::AuthoritativeFacts;
 use herdr_core::orchestration::provisioning::{
@@ -78,6 +79,10 @@ fn seed_repo_with_config(base: &Path, config_toml: &str) -> (PathBuf, PathBuf, P
     (main, wt_root, shared, state_dir)
 }
 
+fn workspace_table(state_dir: &Path) -> WorkspaceTable {
+    WorkspaceTable::from_core_store(&CoreStore::empty(), state_dir.join(RECEIPTS_FILE))
+}
+
 fn host_roots(shared: &Path) -> HostProvisioningRoots {
     HostProvisioningRoots { shared_root: Some(shared.to_path_buf()), overrides: BTreeMap::new() }
 }
@@ -153,8 +158,7 @@ async fn create_provisions_worktree_persists_backend_receipt_and_leaves_zero_roo
     let exclude_path = main.join(".git/info/exclude");
     let exclude_before = std::fs::read(&exclude_path).expect("read info/exclude");
 
-    let ws_file = state_dir.join("workspaces.json");
-    let mut table = WorkspaceTable::load(&ws_file);
+    let mut table = workspace_table(&state_dir);
     table.register_repository(&main, 1000).await.expect("register repo");
 
     let roots = host_roots(&shared);
@@ -185,7 +189,7 @@ async fn create_provisions_worktree_persists_backend_receipt_and_leaves_zero_roo
     assert!(!ws.join(".worktree.json").exists(), "must never write .worktree.json in worktree root");
     assert_eq!(std::fs::read(&exclude_path).expect("read exclude after"), exclude_before);
 
-    // Backend receipt is persisted beside workspaces.json.
+    // Backend receipt is persisted independently of core-state.json.
     let receipts_file = state_dir.join(RECEIPTS_FILE);
     assert!(receipts_file.exists(), "backend receipts file persisted");
     let receipt = table.receipt_for(&outcome.record.workspace_id).expect("receipt in memory");
@@ -219,8 +223,8 @@ async fn create_provisions_worktree_persists_backend_receipt_and_leaves_zero_roo
     assert_eq!(receipt.per_task_outputs[0].partition_key, "run-alpha");
     assert!(Path::new(&receipt.per_task_outputs[0].output_path).is_dir());
 
-    // Reloading table from disk restores receipts without losing data.
-    let reloaded = WorkspaceTable::load(&ws_file);
+    // Reloading from the backend receipt file restores receipts without old state.
+    let reloaded = workspace_table(&state_dir);
     assert_eq!(reloaded.receipt_for(&outcome.record.workspace_id), Some(receipt));
 }
 
@@ -243,8 +247,7 @@ lockfiles = ["package.json", "pnpm-lock.yaml"]
     let (main, wt_root, shared, state_dir) = seed_repo_with_config(&s.0, config_toml);
     std::fs::create_dir_all(main.join("node_modules")).expect("node_modules dir");
 
-    let ws_file = state_dir.join("workspaces.json");
-    let mut table = WorkspaceTable::load(&ws_file);
+    let mut table = workspace_table(&state_dir);
     table.register_repository(&main, 1000).await.expect("register repo");
 
     // First create succeeds on a fresh repo with matching lockfiles.
@@ -284,7 +287,7 @@ lockfiles = ["package.json", "pnpm-lock.yaml"]
     assert_eq!(ev.branch, "topic/broken");
 
     // Reloading confirms failure evidence is persisted in backend store.
-    let reloaded = WorkspaceTable::load(&ws_file);
+    let reloaded = workspace_table(&state_dir);
     assert_eq!(reloaded.failure_evidence.len(), 1);
     assert_eq!(reloaded.failure_evidence.values().next().expect("ev").error_kind, KIND_LOCKFILE_DRIFT);
     assert!(std::fs::read(shared.join("checkpoints/pretrained/base.pt")).expect("shared intact") == b"weights-intact");
@@ -294,8 +297,7 @@ lockfiles = ["package.json", "pnpm-lock.yaml"]
 async fn leased_worktree_enforces_bidirectional_one_to_one_exclusivity() {
     let s = scratch("exclusivity");
     let (main, wt_root, shared, state_dir) = seed_repo_with_config(&s.0, standard_config_toml());
-    let ws_file = state_dir.join("workspaces.json");
-    let mut table = WorkspaceTable::load(&ws_file);
+    let mut table = workspace_table(&state_dir);
     table.register_repository(&main, 1000).await.expect("register repo");
 
     let roots = host_roots(&shared);
@@ -366,8 +368,7 @@ async fn leased_worktree_enforces_bidirectional_one_to_one_exclusivity() {
 async fn remove_worktree_preserves_shared_and_per_task_outputs_and_blocks_reclaim() {
     let s = scratch("remove-preserve");
     let (main, wt_root, shared, state_dir) = seed_repo_with_config(&s.0, standard_config_toml());
-    let ws_file = state_dir.join("workspaces.json");
-    let mut table = WorkspaceTable::load(&ws_file);
+    let mut table = workspace_table(&state_dir);
     table.register_repository(&main, 1000).await.expect("register repo");
 
     let roots = host_roots(&shared);
@@ -471,8 +472,7 @@ async fn remove_worktree_preserves_shared_and_per_task_outputs_and_blocks_reclai
 async fn cleanup_per_task_output_enforces_cas_refs_policy_signature_and_audits_success() {
     let s = scratch("cleanup-auth");
     let (main, wt_root, shared, state_dir) = seed_repo_with_config(&s.0, standard_config_toml());
-    let ws_file = state_dir.join("workspaces.json");
-    let mut table = WorkspaceTable::load(&ws_file);
+    let mut table = workspace_table(&state_dir);
     table.register_repository(&main, 1000).await.expect("register repo");
 
     let roots = host_roots(&shared);
