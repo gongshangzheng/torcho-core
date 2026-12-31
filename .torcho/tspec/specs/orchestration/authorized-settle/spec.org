@@ -1,0 +1,247 @@
+#+TITLE: orchestration/authorized-settle Specification
+
+* Purpose
+
+定义在终端仍 live、工作树归属与可信会话绑定保持不变时，由 coordinator 显式结案已有 attempt 的行为。该能力不改变退出观察和自动验证路径，只为满足验收的活终端尝试提供受权终态转换。
+
+* Requirements
+
+** Requirement: Acceptance and settlement derive principals from credentials only
+~run.accept~ SHALL derive its principal from exactly one verified credential: a coordinator token, or a non-terminal verifier Run proved by ~run_capability + run_generation~. When both or neither credential forms are present, the request MUST be rejected as invalid parameters before state is read for mutation. A self-reported principal, terminal address, role preset, or run record ownership MUST NOT supply verifier identity.
+
+*** Scenario: Verifier identity comes only from a verified credential
+- *WHEN* a caller supplies exactly one valid coordinator token or one valid verifier run capability plus generation to ~run.accept~
+- *THEN* the stored verifier principal is ~Human("coordinator")~ or ~Agent(verifier_run_uuid)~, and no caller-supplied principal field is accepted
+
+*** Scenario: Ambiguous or missing verifier credential is refused
+- *WHEN* ~run.accept~ receives both credential forms, neither, or a run capability without a generation
+- *THEN* the request fails as ~invalid_params~ or ~role_denied~ with zero state writes
+
+*** Scenario: Coordinator still needs the verification grant
+- *WHEN* a verified coordinator calls ~run.accept~ but the coordinator principal has no effective ~VerificationPassed=Allow~ rule covering the attempt scope
+- *THEN* the request is refused with ~permission_denied~ or ~needs_authority~ and no acceptance record is created
+
+*** Scenario: Code writer cannot verify its own attempt
+- *WHEN* the derived verifier principal is an Agent listed in the attempt's code writers, or is the target attempt's own Run
+- *THEN* the request is refused as ~self_verification_denied~ and no acceptance record is created
+
+** Requirement: An active attempt has one durable acceptance record per attempt
+~run.accept~ SHALL persist an attempt-scoped ~AttemptAcceptance~ record through the phases ~accepting~, ~passed~, ~rejected~, and ~interrupted~. It MUST first commit ~accepting~, then execute the frozen non-empty acceptance command set outside the state lock, and then commit exactly one terminal acceptance phase. A second ~run.accept~ for the same attempt MUST NOT re-execute commands or overwrite the record.
+
+*** Scenario: Acceptance records accepting before commands run
+- *WHEN* an authorized verifier accepts an active live attempt with matching CAS facts and at least one frozen command
+- *THEN* the Run holds an ~accepting~ record with verifier identity, command digest, command count, binding digest and start time before any command starts
+
+*** Scenario: Successful acceptance becomes passed
+- *WHEN* every frozen command exits zero, HEAD and clean-worktree results are unchanged across execution, and the binding digest is stable
+- *THEN* the same record becomes ~passed~ with per-command outcomes, HEADs, cleanliness flags and finish time
+
+*** Scenario: Failed acceptance becomes rejected
+- *WHEN* a command exits nonzero, times out, cannot start, HEAD moves, the worktree is dirty, or execution is cancelled
+- *THEN* the record becomes ~rejected~ with a typed failure code and MUST NOT become ~passed~
+
+*** Scenario: Restart turns accepting into interrupted
+- *WHEN* Core stops or restarts while a record is still ~accepting~ and no terminal phase was persisted
+- *THEN* startup recovery changes that record to ~interrupted~ with a revision increment, and commands are not rerun automatically
+
+*** Scenario: Repeated acceptance is refused
+- *WHEN* ~run.accept~ is called again while the attempt has an ~accepting~, ~passed~, ~rejected~, or ~interrupted~ record
+- *THEN* it returns ~acceptance_in_progress~ or ~acceptance_already_recorded~ with no second execution, record overwrite, or revision change
+
+*** Scenario: Acceptance record stores facts without command output
+- *WHEN* any acceptance phase is persisted
+- *THEN* it records command indices, digests, exit codes, timeout/signal/could-not-run flags, HEADs, cleanliness, binding digest and timestamps, and stores no stdout, stderr or terminal text
+
+** Requirement: Only a verified coordinator may settle a live attempt
+~run.settle~ SHALL require a verified coordinator credential. A run capability, generation, terminal address, or possession of a run record MUST NOT grant settlement authority. An unauthorized request SHALL fail with a typed role denial before any state write, and the caller MUST NOT be able to sign its own acceptance.
+
+*** Scenario: Coordinator settles an accepted live attempt
+- *WHEN* a verified coordinator supplies a valid run/attempt and matching CAS facts for an accepted live attempt
+- *THEN* the attempt is settled and the returned view names the new Run/Node/Agent versions
+
+*** Scenario: Worker capability cannot self-settle
+- *WHEN* a subagent presents only its run capability or generation to ~run.settle~
+- *THEN* the request is rejected as ~role_denied~ and Run, Node, Agent, workspace, terminal, and audit state remain unchanged
+
+*** Scenario: Missing or wrong coordinator token is refused
+- *WHEN* a caller omits the coordinator credential or presents a non-matching token
+- *THEN* the request is rejected without exposing credential material
+
+** Requirement: Settlement requires a passed live acceptance record
+The current attempt SHALL have an immutable ~AttemptAcceptance~ with ~phase = passed~, at least one declared command, every command outcome, acceptance start/end HEAD, clean-worktree results, and a verifier distinct from the attempt's code writers. A model turn end, report disposition, terminal status word, missing record, failed command, dirty worktree, changed HEAD, or self-verification SHALL NOT satisfy the gate.
+
+*** Scenario: Acceptance evidence is bound to the current commands
+- *WHEN* the record's ~commands_digest~ differs from the current ~Run.acceptance~ digest
+- *THEN* settlement returns ~acceptance_stale~ and leaves the attempt active
+
+*** Scenario: Acceptance evidence is bound to the current workspace and live binding
+- *WHEN* the current HEAD differs from the recorded end HEAD, the worktree is no longer clean, or the binding digest changed
+- *THEN* settlement returns ~head_changed~, ~workspace_dirty~, or ~binding_mismatch~ and leaves the attempt active
+
+*** Scenario: Passed independent acceptance enables settlement
+- *WHEN* the attempt has a ~passed~ record with non-empty all-zero command outcomes, stable HEAD, clean worktree, and an independent verifier
+- *THEN* settlement may proceed if all other guards hold
+
+*** Scenario: Missing acceptance record is refused without inference
+- *WHEN* a coordinator calls ~run.settle~ for an active live attempt that has no attempt acceptance record
+- *THEN* settlement returns ~acceptance_not_recorded~ and does not infer a pass from report, OSC status, or terminal text
+
+*** Scenario: Report or model completion alone is refused
+- *WHEN* a coordinator calls settle after a model turn ended or after ~run.report~, but no passed acceptance record exists
+- *THEN* settlement returns ~acceptance_not_recorded~ or ~acceptance_not_passed~ and no active state changes
+
+*** Scenario: Failed, empty, dirty, or self-verified acceptance is refused
+- *WHEN* an attempt has no acceptance command, a non-zero or timed-out command, a dirty worktree, a HEAD change, or a verifier equal to a code writer
+- *THEN* settlement is refused with ~acceptance_rejected~, ~acceptance_not_recorded~, ~acceptance_not_passed~, ~acceptance_stale~, ~workspace_dirty~, ~head_changed~, or ~self_verification_denied~ and the attempt remains unsettled
+
+** Requirement: Settlement preserves the live terminal and stable bindings
+Before writing, settlement SHALL verify that the bound terminal is still live with a pid, its program is not marked lost, and the terminal address, bound pid, program start marker, workspace/worktree generation, exclusive lease holder, and any trusted ~SessionRef~ match the attempt. The request MUST carry the Run, Node, and Agent monotonic revisions. A terminal exit, lost program, changed binding, or stale revision SHALL reject with zero state writes.
+
+*** Scenario: Live terminal is retained
+- *WHEN* settlement succeeds on an active attempt with a live Pi terminal
+- *THEN* the terminal remains live and keeps its pid, program marker, address, workspace binding, lease holder, and ~SessionRef~; only orchestration state changes
+
+*** Scenario: Exited or lost terminal is refused
+- *WHEN* the bound terminal is already finished, has no pid, or is marked program-lost before the transaction
+- *THEN* settlement returns ~terminal_not_live~ and no terminal, Run, Node, Agent, or workspace record is rewritten
+
+*** Scenario: Binding or SessionRef changed
+- *WHEN* the workspace generation, lease holder, terminal program binding, or trusted ~SessionRef~ no longer matches the attempt
+- *THEN* settlement returns ~binding_mismatch~ and no state is written
+
+*** Scenario: Stale CAS loses a race
+- *WHEN* a second settle uses a Run, Node, or Agent revision from before a terminal finish, retarget, or competing settle
+- *THEN* it returns ~revision_conflict~ and leaves the winner's state intact
+
+** Requirement: The live guard never reports an exit blocker
+The settlement guard SHALL be dedicated to live settlement. It MUST NOT call ~verification_blocker~ and MUST NOT return ~exit_not_proven~ or ~exit_nonzero~ for a live attempt. A missing or non-current terminal binding SHALL be reported as ~terminal_not_live~ or ~binding_mismatch~, and ~last_exit~ MUST remain unchanged.
+
+*** Scenario: Dedicated live guard does not reuse exit blockers
+- *WHEN* a live attempt fails the settlement guard for liveness or bindings
+- *THEN* the refusal is ~terminal_not_live~ or ~binding_mismatch~ and never ~exit_not_proven~ or ~exit_nonzero~
+
+*** Scenario: Settlement writes no synthesized exit fact
+- *WHEN* settlement commits for a live attempt that has no observed exit
+- *THEN* ~last_exit~ still carries no exit code or signal and the normal finish path remains unchanged
+
+** Requirement: Settlement is one atomic guarded transition
+A successful settlement SHALL transition the current non-terminal Node to ~completed~, the bound Agent to ~idle~, and record the Run's terminal settlement in one committed Core snapshot. The transition MUST be expressed by the state-machine event guard rather than direct field assignment, must update revisions/history, and must not synthesize an exit code or signal. Run, Node, and Agent SHALL each advance their own revision exactly once in the same snapshot.
+
+*** Scenario: Queue handling is unique to the settled attempt
+- *WHEN* the Agent queue is empty with no Node reservation
+- *THEN* settlement proceeds directly
+
+*** Scenario: One matching queue entry is removed atomically
+- *WHEN* exactly one queue entry and one reservation match the target Node and attempt
+- *THEN* both are removed in the same committed snapshot as the settlement
+
+*** Scenario: Atomic success is observable
+- *WHEN* a valid ~run.settle~ transaction commits
+- *THEN* one read after commit observes Node completed, Agent idle, incremented revisions/history, the persisted settlement record, and unchanged live terminal and worktree bindings
+
+*** Scenario: Duplicate settlement is refused
+- *WHEN* a coordinator repeats ~run.settle~ for an already settled attempt and the committed audit entry exists
+- *THEN* the request returns ~already_settled~ and does not append a duplicate edge, audit event, or change revisions
+
+*** Scenario: Duplicate settlement only repairs the missing audit
+- *WHEN* a coordinator repeats ~run.settle~ for an already settled attempt whose committed audit entry is missing
+- *THEN* the state is not advanced again, one deterministic audit entry is appended, and the response is ~audit_unavailable~ or ~already_settled~
+
+*** Scenario: Failure before commit rolls back all state
+- *WHEN* any guard or persistence step fails before the snapshot rename
+- *THEN* no partial Run/Node/Agent/workspace state is observable and the typed rejection is returned
+
+*** Scenario: Uncertain commit is reported as unknown
+- *WHEN* the snapshot rename succeeds but the following directory fsync fails
+- *THEN* the request returns ~commit_unknown~ or ~recovery_required~ and does not claim a rollback
+
+*** Scenario: Queue cleanup is part of the same transaction
+- *WHEN* exactly one queue entry and one reservation match the settled attempt
+- *THEN* both are removed in the same committed snapshot that completes the Node and Agent transition
+
+*** Scenario: Ambiguous queue state is refused
+- *WHEN* the Agent queue or Node reservation does not uniquely match the target attempt
+- *THEN* settlement returns ~queue_conflict~ with zero state writes
+
+** Requirement: Settlement leaves reuse hard gates unchanged
+Settlement SHALL NOT automatically dispatch a task, relax the existing Idle/Run-terminal/terminal-live/binding checks, alter role authorization, or release a worktree. After settlement, Item 215 candidate selection MAY include the Agent only when those existing gates also pass; the terminal still being live and the Agent being idle MUST remain separately represented facts.
+
+*** Scenario: Settled live Agent becomes eligible for the existing recommendation
+- *WHEN* a live attempt is settled successfully and all existing permission, lease, occupancy, cleanliness, and independent-acceptance gates pass
+- *THEN* a subsequent recommendation query can include that candidate without auto-dispatching it
+
+*** Scenario: Unsafe candidate remains excluded after settlement
+- *WHEN* a settled Agent is occupied, dirty, lacks a valid lease, or conflicts with a write domain or independent-acceptance requirement
+- *THEN* recommendation still excludes it and explicit retarget still refuses it
+
+*** Scenario: Live terminal is not synonymous with idle Agent
+- *WHEN* a Pi terminal remains live while the Agent/Node are active and no settlement has succeeded
+- *THEN* the terminal may be live, but the Agent is not a reuse candidate until a valid settlement or normal terminal-driven completion occurs
+
+** Requirement: Settlement records redacted audit events
+The Core SHALL maintain an append-only JSONL audit file ~orchestration/settle-audit.jsonl~ with a deterministic ~event_id~ for each committed, refused, or commit-unknown event. Each event SHALL contain the attempt identity, terminal/workspace references, principal kind, grant identifier, revision facts, acceptance identifier and phase, command digest and count, outcome, and typed refusal reason.
+
+*** Scenario: Audit fields are fixed and deterministic
+- *WHEN* any audit event is written
+- *THEN* it carries ~event_id~, operation, outcome, refusal code, run/node/agent UUIDs and revisions, principal kind, grant id, acceptance id and phase, commands digest and count, terminal/workspace references, session digest and time
+
+*** Scenario: Audit contains no secret or conversational material
+- *WHEN* an audit event is persisted for success, refusal, or commit-unknown
+- *THEN* it contains no raw token, capability, credential, terminal output, command output, harness conversation, or raw SessionRef path
+
+*** Scenario: Success audit is queryable and redacted
+- *WHEN* settlement succeeds
+- *THEN* its audit entry records the non-secret identifiers and outcome digest and contains no raw credential, terminal output, or session body
+
+*** Scenario: Refusal audit records reason only
+- *WHEN* settlement is refused for permission, CAS, binding, terminal, or acceptance
+- *THEN* at most one deterministic refusal entry names the typed reason without changing orchestration state or exposing secrets
+
+*** Scenario: Repeated refusal does not duplicate audit
+- *WHEN* the same refused request is retried after its deterministic refusal event was already appended
+- *THEN* the existing event is reused and a second line with the same ~event_id~ is not appended
+
+*** Scenario: Refusal audit can be retried after write failure
+- *WHEN* a refusal event could not be appended or fsynced
+- *THEN* the response is ~audit_unavailable~ with the original refusal code and the same request may retry to append that one deterministic event
+
+** Requirement: Audit follows state commit and reports durability failures
+The commit order SHALL be snapshot commit, then audit append with fsync, then success. Failure before the snapshot rename leaves no committed state and writes no success event. A snapshot committed but audit unavailable SHALL return ~audit_unavailable~ and permit one recovery append of the same deterministic ~committed~ event without advancing state or revisions; a later repeat SHALL return ~already_settled~ and append nothing.
+
+*** Scenario: Committed success with audit failure is recoverable
+- *WHEN* the state snapshot commits but the success audit append or fsync fails
+- *THEN* the request returns ~audit_unavailable~, a recovery path can append the one deterministic committed event later, and a subsequent repeated settle returns ~already_settled~ without another append
+
+*** Scenario: Audit failure does not report success
+- *WHEN* the append/fsync step cannot durably record the settlement result
+- *THEN* the request returns a failure and does not report a committed successful settlement
+
+*** Scenario: Torn audit tail blocks further appends
+- *WHEN* the settle audit file ends without a newline or contains an unparsable line
+- *THEN* further settle writes return ~recovery_required~ and the file is not truncated or rewritten
+
+** Requirement: Acceptance and settlement share one serializable snapshot
+~run.accept~ and ~run.settle~ SHALL write Run, Node, and Agent changes through one synchronous Core snapshot transaction, with no background-writer response. The transaction MUST compare all three supplied revisions before mutation, construct candidates in memory, and commit them by atomic rename. A Run revision that is unchanged, regressed, or skipped SHALL be rejected rather than accepted as a new version.
+
+*** Scenario: All three revisions advance by exactly one
+- *WHEN* a settlement commits
+- *THEN* Run, Node, and Agent revisions equal their supplied values plus one, and the persisted settlement record carries the same before and after values
+
+*** Scenario: Acceptance phase also advances the Run revision
+- *WHEN* an acceptance phase is committed
+- *THEN* the Run revision increases by exactly one and Node and Agent revisions are unchanged
+
+*** Scenario: Stale or skipped Run revision is rejected
+- *WHEN* a settle request supplies a Run revision that is unchanged, regressed, or skipped relative to the persisted Run
+- *THEN* the transaction fails with ~revision_conflict~ before any Run, Node, Agent or queue change
+
+** Requirement: Only v4 snapshots with consistent three-entity references load
+The Core SHALL reject a pre-v4 ~core-state.json~ with ~format_version_mismatch~ and a v4 snapshot with inconsistent Run/Node/Agent references with ~recovery_required~. It MUST NOT migrate, rewrite, partially load, or fabricate missing records.
+
+*** Scenario: Old format is refused without rewrite
+- *WHEN* Core loads a ~core-state.json~ whose ~format_version~ is not 4
+- *THEN* startup returns ~format_version_mismatch~ and the original file is unchanged
+
+*** Scenario: Inconsistent v4 reference is refused
+- *WHEN* a v4 Run references a missing Node or Agent, its key differs from its ~run_uuid~, or its settlement binds a non-passed or non-current attempt
+- *THEN* startup returns ~recovery_required~ and no partial state is served

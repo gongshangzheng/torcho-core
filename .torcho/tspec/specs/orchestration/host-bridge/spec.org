@@ -109,23 +109,24 @@ command; the shared clap tree SHALL live in ~cli/orch.rs~ and only the
 - *THEN* the call is refused with ~role_denied~ naming the worker tier, the operation, and the holder, and the record is unchanged
 
 ** Requirement: The kill and rm guard reads state and writes none
-~hc kill~ and ~hc rm~ SHALL refuse a terminal bound to an active run without
-~--force~, naming the run id and the ~torcho~ command to use. With
-~--force~ the terminal is killed or removed and the bound run parks through
-the orchestration module's own finish observation; the kill and rm handlers
-SHALL write no orchestration record.
+
+~hc kill~ and ~hc rm~ SHALL refuse a terminal bound to an active Run without ~--force~, naming the permitted Torcho Run cancellation path for an authorized caller. ~--force~ SHALL require explicit operator authority at the target resource; it stops or removes the terminal and the bound Run parks through the orchestration module's own finish observation. The handlers MUST NOT write orchestration records or confer Run cancel or Agent retire authority.
 
 *** Scenario: Kill refused while a run is active
-- *WHEN* ~hc kill~ is called on a terminal bound to an active run without ~--force~
-- *THEN* the call is refused naming the run and the terminal keeps running
+- *WHEN* ~hc kill~ is called on a terminal bound to an active Run without ~--force~
+- *THEN* the call is refused and the terminal keeps running
 
 *** Scenario: Forced kill parks the run
-- *WHEN* ~hc kill --force~ is called on that terminal
-- *THEN* the terminal ends and the run is parked with the unknown exit fact named
+- *WHEN* an authorized operator calls ~hc kill --force~ on that terminal
+- *THEN* the terminal ends and the Run is parked through its finish observation with the observed exit facts
+
+*** Scenario: Force does not expand authority
+- *WHEN* a caller lacking operator authority uses ~--force~ on the bound terminal
+- *THEN* the request is refused without a terminal signal or orchestration write
 
 *** Scenario: Plain terminals keep the released behaviour
-- *WHEN* ~hc kill~ or ~hc rm~ targets a terminal no run is bound to
-- *THEN* the behaviour is identical to the released behaviour
+- *WHEN* ~hc kill~ or ~hc rm~ targets an authorized terminal with no Run binding
+- *THEN* the terminal action retains its released behaviour
 
 ** Requirement: Run wait is event-driven
 ~run.wait~ SHALL return the record with ~ended: true~ on observing
@@ -196,7 +197,8 @@ orchestration state permanently wrong or make publication fail permanently.
 - *THEN* the board is rewritten from orchestration state at the current version
 
 ** Requirement: doctor and id report observed facts
-~torcho doctor~ SHALL consume ~torcho_startup_reconciled~, ~torcho_startup_error~ and ~torcho_unreadable_tables~ from server.status and SHALL keep its existing top-level keys. It SHALL write only for barrier clearing with a non-empty reason.
+
+~torcho doctor~ SHALL consume ~torcho_startup_reconciled~, ~torcho_startup_error~ and ~torcho_unreadable_tables~ from ~server.status~, preserve existing top-level keys and perform no writes. It MUST reject ~--clear-barrier~.
 
 *** Scenario: Doctor names the missing fact
 - *WHEN* a stale lease exists whose bound terminal has no proven exit
@@ -207,8 +209,8 @@ orchestration state permanently wrong or make publication fail permanently.
 - *THEN* ~torcho doctor~ lists each unreadable table and reports ~startup_reconciled: false~ with the retained startup error reason
 
 *** Scenario: Doctor reads the renamed status fields
-- *WHEN* server.status returns torcho_startup_reconciled false, a startup error and an unreadable table
-- *THEN* doctor reports those observed values under its existing top-level keys
+- *WHEN* ~server.status~ returns ~torcho_startup_reconciled~ false, a startup error and an unreadable table
+- *THEN* doctor reports those observed values and preserves ~host~, ~session~, ~socket~, ~core_id~, ~version~, ~holder~, ~barrier~, ~startup_reconciled~, ~startup_error~, ~unreadable_tables~ and ~git_locks~; summary and check items may be added
 
 ** Requirement: The manual tracks agent-facing behaviour
 The supervised manual SHALL name the four ~TORCHO_*~ variables, the persistent token path, the 0600 guard and the environment override. The terminal manual SHALL contain neither lease variable.
@@ -434,3 +436,33 @@ macOS bundle 安装 SHALL 只维护 ~active/Torcho Core.app~、~versions/~ 与 ~
 *** Scenario: HC_INSTALL_NO_SKILL skips the refresh explicitly
 - *WHEN* ~scripts/install-local.sh~ runs with ~HC_INSTALL_NO_SKILL=1~ against an isolated home whose global skill tree was tampered with before the run
 - *THEN* the script prints that the skill refresh was skipped, the tampered tree is left byte-identical, and no skill install or check command runs
+
+** Requirement: Recovery barrier clearance is explicit and audited
+
+Only ~torcho barrier clear --reason <reason>~ may request clearance through ~barrier.clear~. Core SHALL authenticate a coordinator outside the Run context, check the target machine and a nonblank reason, and audit the clearance and its reason.
+
+*** Scenario: Recovery clearance requires a distinct authorized action
+- *WHEN* a caller uses the removed doctor flag, uses the new action without authority or a reason, or uses the new action with valid coordinator authority and a reason
+- *THEN* only the final request clears the targeted recovery barrier and writes its audit record
+
+** Requirement: run.delegate accepts explicit retarget parameters
+~DelegateParams~ SHALL 新增 ~--to~（Agent 句柄或 UUID）与复用所需的 ~--prompt~，~run.delegate~ MUST 在参数边界拒绝 ~--to~ 与 ~--fork~ 组合，并保持未携带 ~--to~ 时的新建与 ~--fork~ 行为不变。
+
+*** Scenario: --to and --prompt route to retarget path
+- *WHEN* 调用方执行 ~torcho delegate --to <handle> --prompt <text>~
+- *THEN* 请求经 ~run.delegate~ 进入再指派路径，并在缺 ~--prompt~ 时以 ~invalid_params~ 拒绝
+
+*** Scenario: Existing new-agent and --fork calls unchanged
+- *WHEN* 请求不携带 ~--to~
+- *THEN* 新建 Agent 与 ~--fork <source>~ 的参数、准入与输出保持既有语义
+
+** Requirement: run.list exposes hot information and recommendation fields
+~RunView~ 与 ~run.list~ 结果 SHALL 暴露空闲 subagent 的最新提交、热目录、观察失败原因与相似度候选字段；面向人的 ~torcho ls~ 输出 MUST 保持紧凑，每行只显示身份、状态、最新提交与热目录，完整结构走 ~--json~ 或 ~--full~。
+
+*** Scenario: ls json includes latest_commit and hot_dirs
+- *WHEN* 调用方以 ~--json~ 调用 ~torcho ls~
+- *THEN* 结果包含 ~latest_commit~、~hot_dirs~、可选观察失败原因与推荐候选字段
+
+*** Scenario: Compact ls shows one line per idle subagent
+- *WHEN* 调用方在终端直接执行 ~torcho ls~ 且存在空闲 subagent
+- *THEN* 每个空闲 subagent 占一行紧凑文本，显示身份、状态、最新提交短 hash 与 subject、热目录
