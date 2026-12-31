@@ -33,18 +33,18 @@
 - *THEN* 系统返回类型化 ~not_found~，不返回空对象或其他 Core 的记录
 
 ** Requirement: Dispatch input forms are mutually exclusive and --json is output-only
-~torcho dispatch~ SHALL 仅接受三种互斥输入形式：单任务 CLI 旗标（含位置参数、选择器与顶层 ~--to~ / ~--fork~ / ~--cmd~）、内联 JSON 数组 ~--items '<json>'~、以及文件或标准输入 ~--items-file <path|->~。任一组合混用、全部缺失、空数组、JSON 无法解析或元素不满足项结构时 SHALL 在提交前以退出码 ~12~ 拒绝且不发出 RPC。全局 ~--json~ SHALL 仅选择输出格式，MUST NOT 作为输入 JSON 的替代名。
+~torcho dispatch~ SHALL 仅接受三种互斥输入形式：单任务 CLI 旗标（含位置参数、选择器与顶层 ~--to~ / ~--fork~ / ~--cmd~）、内联 JSON 数组 ~--input '<json>'~、以及文件或标准输入 ~--input-file <path|->~。已退役的 ~--items~ 与 ~--items-file~ SHALL 作为未知参数在本地以退出码 ~2~ 拒绝且不发出 RPC。任一有效组合混用、全部缺失、空数组、JSON 无法解析或元素不满足项结构时 SHALL 在提交前以退出码 ~12~ 拒绝且不发出 RPC。全局 ~--json~ SHALL 仅选择输出格式，MUST NOT 作为输入 JSON 的替代名。
 
 *** Scenario: Inline JSON array dispatches without temporary file
-- *WHEN* 调用方执行 ~torcho dispatch --items '[{"task":{"source":"direct","task_key":"check-readme"},"prompt":"inspect README"}]' --json~
+- *WHEN* 调用方执行 ~torcho dispatch <checkout> <request_id> --input '[{"task":{"source":"direct","task_key":"check-readme"},"prompt":"inspect README"}]' --json~
 - *THEN* CLI 直接解析内联 JSON 数组并发出一次 ~batch.dispatch~，输出为 JSON 格式
 
 *** Scenario: Items file and stdin share the array input contract
-- *WHEN* 调用方以 ~--items-file /tmp/items.json~ 或 ~--items-file -~ 并通过 stdin 提供 JSON 数组
-- *THEN* CLI 读取同一数组结构并发出一次 ~batch.dispatch~，行为与内联 ~--items~ 一致
+- *WHEN* 调用方以 ~--input-file /tmp/items.json~ 或 ~--input-file -~ 并通过 stdin 提供 JSON 数组
+- *THEN* CLI 读取同一数组结构并发出一次 ~batch.dispatch~，行为与内联 ~--input~ 一致
 
 *** Scenario: Mixing input forms refuses before any RPC
-- *WHEN* 调用方同时传入单任务旗标与 ~--items~、同时传入 ~--items~ 与 ~--items-file~，或提供无法解析的 JSON
+- *WHEN* 调用方同时传入单任务旗标与 ~--input~、同时传入 ~--input~ 与 ~--input-file~，或提供无法解析的 JSON
 - *THEN* 请求在提交前以退出码 ~12~ 拒绝，不创建批次记录、运行、工作区或终端
 
 ** Requirement: Runtime Nodes do not require a Task identity

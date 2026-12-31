@@ -43,7 +43,7 @@
 * ADDED Requirements
 
 ** Requirement: Converged CLI commands document and map one-to-one to API calls
-~torcho dispatch~ SHALL 将三种互斥输入形式解析为单次 ~batch.dispatch~ 调用；~torcho get~ SHALL 依据输入调用一次 ~run.get_batch~ 或 ~batch.get~。帮助文本、~crates/herdr-core/src/skill/supervision.md~ 与 ~skills/torcho/SKILL.md~ SHALL 只记录当前命令面并说明三种互斥输入形式、~--items~ 内联 JSON、~--items-file <path|->~、逐项目标字段与 ~--json~ 输出边界，不记录已删除命令的操作示例。
+~torcho dispatch~ SHALL 将三种互斥输入形式解析为单次 ~batch.dispatch~ 调用；~torcho get~ SHALL 依据输入调用一次 ~run.get_batch~ 或 ~batch.get~。帮助文本、~crates/herdr-core/src/skill/supervision.md~ 与 ~skills/torcho/SKILL.md~ SHALL 只记录当前命令面并说明三种互斥输入形式、~--input~ 内联 JSON、~--input-file <path|->~、已退役 ~--items~ / ~--items-file~ 拒绝边界、逐项目标字段与 ~--json~ 输出边界，不记录已删除命令的操作示例。
 
 *** Scenario: Help and manual list only the converged verbs
 - *WHEN* 用户读取 ~torcho --help~、~crates/herdr-core/src/skill/supervision.md~ 或 ~skills/torcho/SKILL.md~

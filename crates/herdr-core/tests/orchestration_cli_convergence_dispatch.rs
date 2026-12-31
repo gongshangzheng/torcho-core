@@ -75,6 +75,12 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     assert_eq!(detail["exit_code"], 0, "{detail}");
     assert!(detail["duration_ms"].is_number(), "{detail}");
     assert!(detail["output_summary"].as_str().is_some_and(|text| text.contains("cmd-summary-ok")), "{detail}");
+    let ok_state = core_state(&s);
+    assert!(
+        ok_state["nodes"][&node_uuid]["deterministic_receipt"].as_str().is_some_and(|r| r.contains("exit_code=0")),
+        "cmd exit 0 records non-empty deterministic_receipt: {}",
+        ok_state["nodes"][&node_uuid]
+    );
     let batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-ok"]);
     let item = &batch["items"][0];
     assert_eq!(item["ended"], true, "{batch}");
@@ -95,6 +101,56 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         state["runs"].as_object().is_none_or(|runs| runs.is_empty()),
         "cmd must not create a Run: {state}"
     );
+
+    let verify_gate = s.root.join("cmd-verify.gate");
+    let verify_accept = format!("while [ ! -f \"{}\" ]; do sleep 0.05; done", verify_gate.display());
+    let verify_items = json!([{
+        "cmd": "true",
+        "overrides": {"worktree_uuid": ws, "accept": verify_accept}
+    }]);
+    let verify_out =
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-verify", "--input", &verify_items.to_string()]);
+    assert_eq!(
+        verify_out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&verify_out.stdout),
+        String::from_utf8_lossy(&verify_out.stderr)
+    );
+    let verify_node = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-verify"])["items"][0]["node_uuid"]
+        .as_str()
+        .expect("verify node")
+        .to_string();
+    wait_until("cmd exit 0 enters verifying", 20, || {
+        let out = torcho(&s, &["--json", "get", &verify_node]);
+        out.status.success()
+            && serde_json::from_slice::<Value>(&out.stdout).ok().is_some_and(|value| value["state"] == "verifying")
+    });
+    let verifying_detail = torcho_ok(&s, &["--json", "get", &verify_node]);
+    assert_eq!(verifying_detail["state"], "verifying", "{verifying_detail}");
+    assert_eq!(verifying_detail["ended"], true, "{verifying_detail}");
+    assert_eq!(verifying_detail["outcome"], "succeeded", "{verifying_detail}");
+    assert_eq!(verifying_detail["exit_code"], 0, "{verifying_detail}");
+    assert!(verifying_detail["duration_ms"].is_number(), "{verifying_detail}");
+    let verifying_state = core_state(&s);
+    assert_eq!(verifying_state["nodes"][&verify_node]["state"], "verifying", "{verifying_state}");
+    assert!(
+        verifying_state["nodes"][&verify_node]["deterministic_receipt"]
+            .as_str()
+            .is_some_and(|r| r.contains("exit_code=0")),
+        "verifying cmd node holds non-empty deterministic_receipt: {}",
+        verifying_state["nodes"][&verify_node]
+    );
+    let verifying_batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-verify"]);
+    assert_eq!(verifying_batch["items"][0]["ended"], true, "{verifying_batch}");
+    assert_eq!(verifying_batch["items"][0]["outcome"], "succeeded", "{verifying_batch}");
+    assert_eq!(verifying_batch["items"][0]["exit_code"], 0, "{verifying_batch}");
+    std::fs::write(&verify_gate, b"go\n").expect("release cmd verify gate");
+    wait_until("cmd verify completes", 20, || {
+        let out = torcho(&s, &["--json", "get", &verify_node]);
+        out.status.success()
+            && serde_json::from_slice::<Value>(&out.stdout).ok().is_some_and(|value| value["state"] == "completed")
+    });
 
     let resource_conflict = json!([
         {
@@ -145,7 +201,16 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     assert_eq!(bad_detail["outcome"], "failed", "{bad_detail}");
     assert_eq!(bad_detail["exit_code"], 3, "{bad_detail}");
     assert_eq!(bad_detail["failure_reason"], "nonzero_exit", "{bad_detail}");
+    assert!(bad_detail["duration_ms"].is_number(), "{bad_detail}");
     assert!(bad_detail["output_summary"].as_str().is_some_and(|text| text.contains("bad-output")), "{bad_detail}");
+    let bad_batch_after = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-bad"]);
+    let bad_item = &bad_batch_after["items"][0];
+    assert_eq!(bad_item["ended"], true, "{bad_batch_after}");
+    assert_eq!(bad_item["outcome"], "failed", "{bad_batch_after}");
+    assert_eq!(bad_item["exit_code"], 3, "{bad_batch_after}");
+    assert_eq!(bad_item["failure_reason"], "nonzero_exit", "{bad_batch_after}");
+    assert!(bad_item["duration_ms"].is_number(), "{bad_batch_after}");
+    assert!(bad_item["output_summary"].as_str().is_some_and(|text| text.contains("bad-output")), "{bad_batch_after}");
     let state = core_state(&s);
     assert!(
         state["nodes"][&bad_node]["deterministic_receipt"].is_null(),
@@ -176,6 +241,19 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     assert_eq!(timeout_detail["node_uuid"], timeout_node.as_str(), "{timeout_detail}");
     assert_eq!(timeout_detail["outcome"], "failed", "{timeout_detail}");
     assert_eq!(timeout_detail["ended"], true, "{timeout_detail}");
+    assert!(timeout_detail["duration_ms"].is_number(), "{timeout_detail}");
+    let timeout_batch_after = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-timeout"]);
+    let timeout_item = &timeout_batch_after["items"][0];
+    assert_eq!(timeout_item["ended"], true, "{timeout_batch_after}");
+    assert_eq!(timeout_item["outcome"], "failed", "{timeout_batch_after}");
+    assert_eq!(timeout_item["failure_reason"], "timeout", "{timeout_batch_after}");
+    assert!(timeout_item["duration_ms"].is_number(), "{timeout_batch_after}");
+    let timeout_state = core_state(&s);
+    assert!(
+        timeout_state["nodes"][&timeout_node]["deterministic_receipt"].is_null(),
+        "timeout must not fabricate a deterministic receipt: {}",
+        timeout_state["nodes"][&timeout_node]
+    );
 
     let shared_cmds = json!([
         {"cmd": "true", "overrides": {"worktree_uuid": ws, "accept": "true"}},
@@ -230,6 +308,19 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     assert_eq!(cancel_detail["ended"], true, "{cancel_detail}");
     assert_eq!(cancel_detail["outcome"], "cancelled", "{cancel_detail}");
     assert_eq!(cancel_detail["failure_reason"], "cancelled", "{cancel_detail}");
+    assert!(cancel_detail["duration_ms"].is_number(), "{cancel_detail}");
+    let cancel_batch_after = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-cancel"]);
+    let cancel_item = &cancel_batch_after["items"][0];
+    assert_eq!(cancel_item["ended"], true, "{cancel_batch_after}");
+    assert_eq!(cancel_item["outcome"], "cancelled", "{cancel_batch_after}");
+    assert_eq!(cancel_item["failure_reason"], "cancelled", "{cancel_batch_after}");
+    assert!(cancel_item["duration_ms"].is_number(), "{cancel_batch_after}");
+    let cancel_state = core_state(&s);
+    assert!(
+        cancel_state["nodes"][&cancel_node]["deterministic_receipt"].is_null(),
+        "cancelled cmd must not fabricate a deterministic receipt: {}",
+        cancel_state["nodes"][&cancel_node]
+    );
 }
 
 #[test]
@@ -326,18 +417,69 @@ fn dispatch_input_forms_stdin_runtime_nodes_and_legacy_verbs() {
     assert!(!mixed_get.status.success(), "get --batch and run ids are mutually exclusive");
 }
 
+fn write_source_fork_grant(s: &Session, scope: &str) {
+    assert!(s.hc(&["server", "stop"]).status.success());
+    let path = s.root.join("state/herdr-core/test/orchestration/authorities.json");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create orchestration dir");
+    }
+    let mut doc: Value = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| json!({"grants": {}, "pending_requests": {}}));
+    doc["grants"]["source-fork-grant"] = json!({
+        "grant_id": "source-fork-grant",
+        "parent_grant_id": null,
+        "issuer": {"kind": "human", "id": "test-owner"},
+        "grantee": {"kind": "agent", "id": "source-agent-0000000000000000000"},
+        "domain": "project_authority",
+        "rules": [
+            {"action": "code:write", "scope": scope, "tier": "allow"},
+            {"action": "can_delegate", "scope": "*", "tier": "allow"},
+            {"action": "can_grant_delegation", "scope": "*", "tier": "allow"}
+        ],
+        "expires_at_ms": null,
+        "budget_limit": null,
+        "revocation_epoch": 0,
+        "one_time": false,
+        "consumed": false,
+        "status": "active",
+        "bound_params_digest": null,
+        "preset": null,
+        "source": null,
+        "content_digest": null
+    });
+    std::fs::write(&path, serde_json::to_vec_pretty(&doc).expect("encode authorities")).expect("write authorities");
+    start(s);
+}
+
 #[test]
 fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     let (s, repo, workspaces) = setup(2);
     let w1 = workspaces[0].clone();
     let w2 = workspaces[1].clone();
     let repo_s = repo.display().to_string();
-    let first = json!([{
-        "task": {"source": "direct", "task_key": "seed-task"},
-        "claim": {"scope": "whole_repository", "files": [], "resources": []},
-        "overrides": {"worktree_uuid": w1, "program": "sh -c 'exit 0'", "accept": "true"}
-    }]);
-    let seed_out = torcho(&s, &["--json", "dispatch", &repo_s, "req-seed", "--input", &first.to_string()]);
+    let seed_out = torcho(
+        &s,
+        &[
+            "--json",
+            "dispatch",
+            &repo_s,
+            "req-seed",
+            "--direct",
+            "--task-id",
+            "seed-task",
+            "--whole-repo",
+            "--default-worktree",
+            &w1,
+            "--accept",
+            "true",
+            "--",
+            "sh",
+            "-c",
+            "exit 0",
+        ],
+    );
     assert_eq!(
         seed_out.status.code(),
         Some(0),
@@ -356,18 +498,31 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     let agents_before = state_before["agents"].as_object().map(|map| map.len()).unwrap_or(0);
     let workspaces_before =
         torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"].as_array().map(|list| list.len()).unwrap_or(0);
+    let to_gate = s.root.join("to-1.gate");
+    let to_log = s.root.join("to-order.log");
+    let to1_program = format!(
+        "sh -c 'echo to-1-start >> \"{}\"; while [ ! -f \"{}\" ]; do sleep 0.05; done; echo to-1-end >> \"{}\"; exit 0'",
+        to_log.display(),
+        to_gate.display(),
+        to_log.display()
+    );
+    let to2_program = format!(
+        "sh -c 'echo to-2-start >> \"{}\"; echo to-2-end >> \"{}\"; exit 0'",
+        to_log.display(),
+        to_log.display()
+    );
     let queued = json!([
         {
             "task": {"source": "direct", "task_key": "to-1"},
             "claim": {"scope": "whole_repository", "files": [], "resources": []},
             "to": "executor-1",
-            "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+            "overrides": {"program": to1_program, "accept": "true"}
         },
         {
             "task": {"source": "direct", "task_key": "to-2"},
             "claim": {"scope": "whole_repository", "files": [], "resources": []},
             "to": "executor-1",
-            "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+            "overrides": {"program": to2_program, "accept": "true"}
         }
     ]);
     let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-to", "--input", &queued.to_string()]);
@@ -395,14 +550,40 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
         workspaces_before,
         "to creates no worktree"
     );
+    wait_until("to-1 runs while to-2 stays queued", 20, || {
+        let state = core_state(&s);
+        let log = std::fs::read_to_string(&to_log).unwrap_or_default();
+        state["nodes"][&node1]["state"] == "active" && log.contains("to-1-start")
+    });
+    let mid_state = core_state(&s);
+    assert_ne!(mid_state["nodes"][&node2]["state"], "active", "to-2 must wait behind to-1: {mid_state}");
+    assert_ne!(mid_state["nodes"][&node2]["state"], "completed", "to-2 must wait behind to-1: {mid_state}");
+    assert!(
+        mid_state["agents"][&agent_uuid]["node_queue"]
+            .as_array()
+            .is_some_and(|queue| queue.iter().any(|entry| entry["node_uuid"] == node2.as_str())),
+        "to-2 remains queued on reused agent: {}",
+        mid_state["agents"][&agent_uuid]["node_queue"]
+    );
+    let mid_log = std::fs::read_to_string(&to_log).unwrap_or_default();
+    assert!(!mid_log.contains("to-2-start"), "to-2 must not start concurrently with to-1: {mid_log:?}");
+    std::fs::write(&to_gate, b"go\n").expect("release to-1 gate");
     wait_until("to queue serializes and both complete", 30, || {
         let state = core_state(&s);
         state["nodes"][&node1]["state"] == "completed" && state["nodes"][&node2]["state"] == "completed"
     });
+    let final_log: Vec<String> =
+        std::fs::read_to_string(&to_log).unwrap_or_default().lines().map(str::to_string).collect();
+    assert_eq!(
+        final_log,
+        vec!["to-1-start", "to-1-end", "to-2-start", "to-2-end"],
+        "to items execute strictly in input order without overlap"
+    );
     let queue = &core_state(&s)["agents"][&agent_uuid]["node_queue"];
     assert!(queue.as_array().is_none_or(Vec::is_empty), "queue drained: {queue}");
 
     seed_fork_source(&s, &w2, "claude");
+    write_source_fork_grant(&s, "*");
     assert_eq!(
         torcho(
             &s,
@@ -445,6 +626,40 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
     let source = state["agents"]["source-agent-0000000000000000000"].clone();
     assert_eq!(source["worktree_uuid"], w2.as_str(), "fork leaves the source agent worktree unchanged");
 
+    let child_wt_path = torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"]
+        .as_array()
+        .and_then(|list| list.iter().find(|ws| ws["workspace_id"] == child_worktree.as_str()))
+        .and_then(|ws| ws["path"].as_str())
+        .expect("child worktree path")
+        .trim_end_matches('/')
+        .to_string();
+    let authorities: Value = serde_json::from_slice(
+        &std::fs::read(s.root.join("state/herdr-core/test/orchestration/authorities.json")).expect("authorities.json"),
+    )
+    .expect("parse authorities.json");
+    let child_grant = authorities["grants"]
+        .as_object()
+        .and_then(|grants| {
+            grants.values().find(|grant| {
+                grant["grantee"]["kind"] == "agent"
+                    && grant["grantee"]["id"] == child_agent.as_str()
+                    && grant["parent_grant_id"] == "source-fork-grant"
+            })
+        })
+        .unwrap_or_else(|| panic!("fork child grant missing: {authorities}"));
+    assert_eq!(child_grant["issuer"]["id"], "source-agent-0000000000000000000", "{child_grant}");
+    let child_rules = child_grant["rules"].as_array().expect("child grant rules");
+    let write_rule = child_rules
+        .iter()
+        .find(|rule| rule["action"] == "code:write" && rule["tier"] == "allow")
+        .unwrap_or_else(|| panic!("narrowed code:write rule missing: {child_grant}"));
+    assert_eq!(write_rule["scope"], child_wt_path.as_str(), "fork narrows code:write to child worktree: {child_grant}");
+    let grant_deleg = child_rules
+        .iter()
+        .find(|rule| rule["action"] == "can_grant_delegation")
+        .unwrap_or_else(|| panic!("can_grant_delegation rule missing: {child_grant}"));
+    assert_eq!(grant_deleg["tier"], "deny", "fork denies recursive grant delegation: {child_grant}");
+
     let workspaces_before_failure =
         torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"].as_array().map(|list| list.len()).unwrap_or(0);
     let failing_fork = json!([
@@ -472,6 +687,34 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
             == workspaces_before_failure
     });
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-fork-cleanup"]).status.code(), Some(3));
+
+    write_source_fork_grant(&s, "/unrelated/outside/scope");
+    let workspaces_before_attenuation =
+        torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"].as_array().map(|list| list.len()).unwrap_or(0);
+    let expanded_fork = json!([{
+        "task": {"source": "direct", "task_key": "fork-attenuation-denied"},
+        "claim": {"scope": "whole_repository", "files": [], "resources": []},
+        "fork": "executor-source",
+        "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
+    }]);
+    let denied_out = torcho(
+        &s,
+        &["--json", "dispatch", &repo_s, "req-fork-attenuation-denied", "--input", &expanded_fork.to_string()],
+    );
+    assert_eq!(
+        denied_out.status.code(),
+        Some(12),
+        "fork beyond parent code:write scope must refuse: stdout={} stderr={}",
+        String::from_utf8_lossy(&denied_out.stdout),
+        String::from_utf8_lossy(&denied_out.stderr)
+    );
+    let denied_err: Value = serde_json::from_slice(&denied_out.stderr).expect("attenuation refusal json");
+    assert_eq!(denied_err["error"]["kind"], "attenuation_violation", "{denied_err}");
+    assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-fork-attenuation-denied"]).status.code(), Some(3));
+    wait_until("attenuation-denied fork worktree cleanup", 10, || {
+        torcho_ok(&s, &["--json", "worktree", "list"])["worktrees"].as_array().map(|list| list.len()).unwrap_or(0)
+            == workspaces_before_attenuation
+    });
 }
 
 #[test]
