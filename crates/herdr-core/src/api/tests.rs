@@ -39,7 +39,7 @@ fn kill_guard_reads_and_never_writes() {
         let st = core.lock();
         (
             serde_json::to_vec(&st.orchestration.core.runs().values().collect::<Vec<_>>()).expect("runs serialize"),
-            serde_json::to_vec(&st.orchestration.workspaces.snapshot()).expect("workspaces serialize"),
+            serde_json::to_vec(&st.orchestration.workspaces.workspaces).expect("workspaces serialize"),
         )
     };
     let before = snapshot();

@@ -849,6 +849,51 @@ fn unreadable_file_fails_closed() {
 }
 
 #[test]
+fn valid_legacy_workspace_file_is_refused_not_loaded() {
+    let s = scratch();
+    let orch = s.0.join(crate::orchestration::DIR);
+    std::fs::create_dir_all(&orch).expect("orch dir");
+    let ws_file = orch.join("workspaces.json");
+    let legacy = br#"{
+        "repos": {
+            "repo-legacy": {
+                "repo_id": "repo-legacy",
+                "name": "legacy",
+                "common_dir": "/legacy/.git",
+                "registered_ms": 1
+            }
+        },
+        "workspaces": {
+            "wt-legacy": {
+                "workspace_id": "wt-legacy",
+                "generation": 1,
+                "repo_id": "repo-legacy",
+                "path": "/legacy/wt",
+                "branch": "main",
+                "created_ms": 2,
+                "common_dir": "/legacy/.git",
+                "name": "legacy"
+            }
+        }
+    }"#;
+    std::fs::write(&ws_file, legacy).expect("write legacy state");
+
+    let tables = crate::orchestration::Tables::load(&s.0).expect("Tables::load is infallible");
+
+    assert_eq!(
+        tables.core_error().expect("startup error").kind,
+        crate::orchestration::core_store::KIND_LEGACY_FORMAT_REFUSED
+    );
+    assert!(tables.workspaces.repos.is_empty(), "legacy repositories must not be loaded");
+    assert!(tables.workspaces.workspaces.is_empty(), "legacy worktrees must not be loaded");
+    assert!(
+        tables.workspaces.unreadable.as_deref().is_some_and(|reason| reason.contains("workspaces.json")),
+        "startup error must name the refused legacy file"
+    );
+    assert_eq!(std::fs::read(&ws_file).expect("read"), legacy, "legacy file must remain unchanged");
+}
+
+#[test]
 fn out_of_root_path_is_refused_before_creating_anything() {
     let s = scratch();
     let configured = s.0.join("managed-root");

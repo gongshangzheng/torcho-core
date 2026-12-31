@@ -6,8 +6,7 @@ use crate::orchestration::git;
 use crate::orchestration::occupancy::AuthoritativeFacts;
 use crate::orchestration::provisioning;
 use crate::orchestration::types::{
-    CheckoutMode, PerTaskOutputRecord, ProvisioningReceipt, RepoRecord, WorkspaceFile, WorkspaceRecord,
-    WorktreeHolderKey,
+    CheckoutMode, PerTaskOutputRecord, ProvisioningReceipt, RepoRecord, WorkspaceRecord, WorktreeHolderKey,
 };
 use crate::rpc::RpcError;
 use serde::{Deserialize, Serialize};
@@ -43,7 +42,7 @@ pub struct ProvisioningFailureEvidence {
 }
 
 /// On-disk backend store for provisioning receipts, archived `per-task`
-/// output claims, and provisioning failure evidence beside `workspaces.json`.
+/// output claims, and provisioning failure evidence beside `core-state.json`.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ProvisioningReceiptFile {
@@ -76,8 +75,8 @@ pub struct Table {
     pub creating_workspaces: BTreeSet<String>,
     pub removing_workspaces: BTreeSet<String>,
     pub reserving_workspaces: BTreeSet<String>,
-    /// Set when `workspaces.json` could not be read or parsed. Kept intact on
-    /// disk; mutations refuse with `unavailable` and `save_dirty` never overwrites.
+    /// Set when core state could not be loaded or refused a legacy table.
+    /// Mutations refuse with `unavailable`.
     pub unreadable: Option<String>,
     /// Set when `provisioning-receipts.json` could not be read or parsed.
     pub receipts_unreadable: Option<String>,
@@ -86,41 +85,8 @@ pub struct Table {
 }
 
 impl Table {
-    /// Never fails: a missing file is an empty table; an unreadable or corrupt
-    /// file is remembered in `unreadable` without renaming or overwriting it.
-    pub fn load(path: &Path) -> Table {
-        let (repos, workspaces, unreadable) = match std::fs::read(path) {
-            Ok(bytes) => match serde_json::from_slice::<WorkspaceFile>(&bytes) {
-                Ok(file) => (file.repos, file.workspaces, None),
-                Err(e) => (Default::default(), Default::default(), Some(format!("{}: {e}", path.display()))),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), Default::default(), None),
-            Err(e) => (Default::default(), Default::default(), Some(format!("{}: {e}", path.display()))),
-        };
-        let receipts_path = path.parent().filter(|p| !p.as_os_str().is_empty()).map(|dir| dir.join(RECEIPTS_FILE));
-        let (receipts, retained_outputs, failure_evidence, receipts_unreadable) = match receipts_path.as_deref() {
-            Some(rp) => load_receipt_file(rp),
-            None => (Default::default(), Default::default(), Default::default(), None),
-        };
-        Table {
-            repos,
-            workspaces,
-            receipts,
-            retained_outputs,
-            failure_evidence,
-            unreadable,
-            receipts_unreadable,
-            receipts_path,
-            ..Default::default()
-        }
-    }
-
-    pub fn set_receipts_path(&mut self, path: PathBuf) {
-        self.receipts_path = Some(path);
-    }
-
     /// Projects the in-memory workspace cache exclusively from `CoreStore`
-    /// (`core-state.json` v5) without reading `workspaces.json`.
+    /// (`core-state.json`) without reading `workspaces.json`.
     pub fn from_core_store(store: &crate::orchestration::core_store::CoreStore, receipts_path: PathBuf) -> Table {
         let workspaces = store
             .worktrees()
@@ -228,14 +194,10 @@ impl Table {
             return Err(err(
                 "unavailable",
                 format!("workspace records cannot be read: {why}"),
-                "inspect workspaces.json and `torcho doctor` before retrying".into(),
+                "inspect core-state.json and `torcho doctor` before retrying".into(),
             ));
         }
         Ok(())
-    }
-
-    pub fn snapshot(&self) -> WorkspaceFile {
-        WorkspaceFile { repos: self.repos.clone(), workspaces: self.workspaces.clone() }
     }
 
     /// Whether a save is due: clears the flag, so a burst writes once.

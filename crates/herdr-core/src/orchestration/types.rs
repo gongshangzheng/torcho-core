@@ -41,14 +41,6 @@ pub struct WorkspaceRecord {
     pub name: String,
 }
 
-/// The workspace file's on-disk shape.
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct WorkspaceFile {
-    pub repos: BTreeMap<String, RepoRecord>,
-    pub workspaces: BTreeMap<String, WorkspaceRecord>,
-}
-
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CheckoutMode {
@@ -520,17 +512,7 @@ mod tests {
             name: "mussel".into(),
         };
 
-        for (what, keys) in [
-            ("repo", keys(&repo)),
-            ("workspace", keys(&workspace)),
-            (
-                "workspace file",
-                keys(&WorkspaceFile {
-                    repos: BTreeMap::from([(repo.repo_id.clone(), repo.clone())]),
-                    workspaces: BTreeMap::from([(workspace.workspace_id.clone(), workspace.clone())]),
-                }),
-            ),
-        ] {
+        for (what, keys) in [("repo", keys(&repo)), ("workspace", keys(&workspace))] {
             for key in keys {
                 assert!(
                     !key.to_ascii_lowercase().contains("run"),
