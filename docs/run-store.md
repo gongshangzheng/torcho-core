@@ -3,7 +3,7 @@
 Orchestration state lives in `core-state.json` under the `orchestration/`
 directory of the session state directory. `swarm.json` remains beside it in the
 same directory as a separate side table. `core-state.json` is one JSON object
-whose `format_version` is `5`: the `nodes`, `agents`, `groups`, `outbox`,
+whose `format_version` is `6`: the `nodes`, `edges`, `agents`, `groups`, `outbox`,
 `worktree_bindings`, `handoffs`, `handoff_audit`, `decision_trees`,
 `role_switch_intents`, `queued_notifications`, `sessions`,
 `write_scope_requests`, `task_write_claims`, `approved_overlaps`,
@@ -31,7 +31,7 @@ the file path.
 - a legacy `runs.json`, `leases.json`, or `workspaces.json` file still sits in
   the orchestration directory (`legacy_format_refused`)
 - the file is corrupt JSON or carries unknown fields (`recovery_required`)
-- `format_version` is not `5` or an old `executions` field is present
+- `format_version` is not `6` or an old `executions` field is present
   (`format_version_mismatch`)
 - a run key or reference, node/agent identity, attempt binding, or acceptance
   command is invalid (`recovery_required`)
@@ -58,7 +58,7 @@ The rebuild procedure:
 4. Start the core. A missing `core-state.json` loads as an empty store; startup
    reconciliation and the board start from no run records.
 5. Admit runs again. The first save writes `core-state.json` at
-   `format_version = 5`. A record that must be kept is recreated through the
+   `format_version = 6`. A record that must be kept is recreated through the
    current RPC or CLI surface while the legacy bytes stay as an audit artifact.
 
 There is no compatibility layer, no automatic conversion, and no fallback
