@@ -1113,7 +1113,7 @@ impl From<RpcError> for ChildKillError {
     }
 }
 
-#[derive(Serialize, JsonSchema, Clone, Debug)]
+#[derive(Serialize, JsonSchema, Clone)]
 pub struct ChildKillItem {
     pub child: String,
     pub ok: bool,
