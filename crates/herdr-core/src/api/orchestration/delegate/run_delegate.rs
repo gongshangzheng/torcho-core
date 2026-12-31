@@ -103,7 +103,6 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         ));
     }
     let common = crate::orchestration::git::common_dir(&checkout).await?;
-    let fork = resolve_fork(core, p.fork.as_deref(), p.fork_through.as_deref(), &checkout).await?;
 
     let (mode, graphs, suggestion, role_title, role_id) =
         resolve_delegate_mode(core, &common, &checkout, parsed, explicit_role).await?;
@@ -159,6 +158,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         }
     }
     require_resolved_caller(core, caller_role, p.caller.as_deref())?;
+    let fork = resolve_fork(core, p.fork.as_deref(), p.fork_through.as_deref(), &checkout).await?;
     let caller_space = window::caller_space(core, p.caller.as_deref());
     let desktop_space = window::desktop_space(window, work_role, p.caller.as_deref(), caller_space.as_deref())?;
     let task_key = mode.task_key();
