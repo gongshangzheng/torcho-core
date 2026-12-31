@@ -1275,9 +1275,10 @@ mod tests {
         reg.retire_terminal_label(t4);
         reg.terminals.remove(&t4);
         assert_eq!(reg.resolve_by_label(CHILD_LABEL_SPACE, &generated_child.label).unwrap_err().kind, "not_found");
+        let replacement_terminal = reg.create(new(None), 1004).unwrap();
         let replacement = reg
             .assign_semantic_terminal_label(
-                reg.create(new(None), 1004).unwrap(),
+                replacement_terminal,
                 CHILD_LABEL_SPACE,
                 "agent-1",
                 LabelSource::Dispatch,

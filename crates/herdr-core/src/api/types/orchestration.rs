@@ -965,7 +965,7 @@ pub struct RunLogParams {
     pub run_generation: Option<u64>,
 }
 
-#[derive(Serialize, JsonSchema, Clone, Debug)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct RunLogResult {
     pub text: String,
     pub start_line: usize,
