@@ -155,7 +155,7 @@
 - *THEN* ~architect~ 保持仓库只读且仅允许写 ~AGENTS.md~，~planner~ 负责规划与任务状态编排，报告契约不改变任何验收或验证结果
 
 ** Requirement: Lowered profile permission governs in-run operations
-准入时固化的有效权限 SHALL 治理该运行的 RPC 角色门禁与离线 ~torcho authority roles~ 输出，而不改变工作角色与生命周期缺省。把 ~planner~ 或 ~architect~ 画像下调到 ~reviewer~ 或 ~worker~ SHALL 移除 ~delegate~ 与 ~workspace.create~ 权限；有效权限低于目标工作角色预设时委托 SHALL 被拒绝。委托采用双钥匙：调用方必须持有 ~can_delegate~，目标预设含 ~can_delegate = Allow~ 时还必须持有 ~can_grant_delegation~。
+运行中 RPC 门禁与当前视图 SHALL 使用调用者 Principal 在 ~AuthorityStore~ 的当前活跃 ~PermissionGrant~ 派生有效权限；准入时记录的工作角色与权限档位仅作审计，不得覆盖当前授权。把 ~planner~ 或 ~architect~ 画像下调到 ~reviewer~ 或 ~worker~ SHALL 收窄该运行获准时的初始授权，使 ~delegate~ 与 ~workspace.create~ 权限不可用；有效权限低于目标工作角色预设时委托 SHALL 被拒绝。委托采用双钥匙：调用方必须持有 ~can_delegate~，目标预设含 ~can_delegate = Allow~ 时还必须持有 ~can_grant_delegation~。
 
 *** Scenario: Lowered permission removes operations
 - *WHEN* 一个 ~planner~ 运行以画像 ~permission: reviewer~ 获准

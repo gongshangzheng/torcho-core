@@ -22,7 +22,7 @@
 - *THEN* the CLI reports an unknown subcommand, lists the current verbs without the removed names, and makes no RPC call
 
 ** Requirement: The single delegate verb and existing read surfaces expose direct runs
-旧 ~torcho delegate~ 命令 SHALL 被彻底删除并由 ~torcho dispatch~ 取代：单任务直传与多任务派发都通过一次 ~batch.dispatch~ 暴露直接运行与开放任务；RPC 已发布方法表、参数与结果字段保持原样且不新增重复方法。~torcho ls~ 与 ~torcho get~ SHALL 继续在既有字段之外呈现直传来源、任务 id、可选标题和固化声明；批次审计记录改由 ~torcho get --batch <batch_id>~ 读取。~torcho graph~ SHALL 保持 OpenSpec 专用，监督手册 SHALL 提供 ~dispatch~、~get --batch~、直传与交接的可校验示例。
+旧 ~torcho delegate~ 命令 SHALL 被彻底删除并由 ~torcho dispatch~ 取代：单任务直传与多任务派发都通过一次 ~batch.dispatch~ 暴露直接运行与开放任务；RPC 已发布方法表、参数与结果字段保持原样且不新增重复方法。~torcho run list~ 与 ~torcho get~ SHALL 继续在既有字段之外呈现直传来源、任务 id、可选标题和固化声明；批次审计记录改由 ~torcho get --batch <batch_id>~ 读取。顶层 ~torcho graph~ SHALL 保持退役；OpenSpec 任务图继续由 ~graph.list~ RPC 提供，运行时节点图由 ~torcho get --graph~ 读取。监督手册 SHALL 提供 ~dispatch~、~get --batch~、直传与交接的可校验示例。
 
 *** Scenario: torcho delegate is absent while run.delegate stays callable
 - *WHEN* a client calls ~run.delegate~ and a user runs ~torcho delegate~ or ~torcho dispatch~
@@ -33,7 +33,7 @@
 - *THEN* 已发布 RPC 方法映射与字段保持兼容，~torcho dispatch~ 单次映射到一次 ~batch.dispatch~，~torcho delegate~ 作为 CLI 命令不存在
 
 *** Scenario: Run views retain legacy fields and expose direct metadata
-- *WHEN* 用户用 ~torcho ls~ 和 ~torcho get~ 读取直传运行及既有图运行
+- *WHEN* 用户用 ~torcho run list~ 和 ~torcho get~ 读取直传运行及既有图运行
 - *THEN* 直传运行返回 ~source~、~task_id~、所给标题与 ~claim~，并保留字符串 ~change/leaf~；图运行保留原 ~change/leaf~，不呈现直传来源字段
 
 *** Scenario: Batch audit reads move under get --batch

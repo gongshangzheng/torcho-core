@@ -55,7 +55,7 @@
   - 观察到的退出码为 ~0~ 时写入非空 ~deterministic_receipt~ 并应用既有 ~NodeEvent::DeterministicCompleted~，节点进入 ~Verifying~ 后按现有验收流程结算为 ~Completed~ 或失败；
   - 非零退出码、执行超时、启动失败或终端丢失不产生 ~DeterministicCompleted~，按 ~Failed~ 记录原因，不自动重试或伪造成功；显式取消按既有取消转换进入 ~Cancelled~；
   - 在命令结束观察到达时，将可查询结果持久化到该节点对应的运行记录：~ended~（是否已结束）、~outcome~（~succeeded~、~failed~、~cancelled~ 或未结束时的运行中状态）、观察到的 ~exit_code~、~duration_ms~、受限且脱敏的 ~output_summary~，以及失败时的 ~failure_reason~（非零退出、~timeout~、启动失败或取消）；
-  - 该结果 SHALL 通过 ~torcho get <id>~、~torcho get --batch <batch_id>~ 以及 ~ls~ / 派发项等后续视图返回，不能只存在于一次性终端输出；未观察到的字段保持缺失并附原因，不从文本猜测退出码、耗时或成功状态；输出摘要仅截取有限尾部且不得包含令牌。
+  - 该结果 SHALL 通过 ~torcho get <id>~、~torcho get --batch <batch_id>~ 以及 ~torcho run list~ / 派发项等后续视图返回，不能只存在于一次性终端输出；未观察到的字段保持缺失并附原因，不从文本猜测退出码、耗时或成功状态；输出摘要仅截取有限尾部且不得包含令牌。
 - 运行期 ~Node~ 与既有生命周期的衔接：新节点仍以 ~node_uuid~ 和语义句柄标识，进入既定 ~Pending~/~Ready~/~Active~/~Verifying~ 等状态；~to~ / ~fork~ / 新建目标各自创建新的 ~Node~ 与 ~attempt~，旧节点、旧证据和旧绑定的审计保持原状；不新增状态机定义或 ~model.mmd~。
 
 ** 模块职责与文件布局

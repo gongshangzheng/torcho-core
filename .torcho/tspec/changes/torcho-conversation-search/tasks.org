@@ -19,8 +19,8 @@
 :HANDLE: conversation-search-show-rpc-cli
 :DRIVER: orca
 :END:
-新增 ~orchestration.conversation.search~ 与 ~orchestration.conversation.show~ 请求和响应类型，以及 ~torcho conversation search~、~torcho conversation show~ 子命令。显式定义 ~scope~、目标解析、关键词、时间、角色、作者或成员、kind、source、limit（默认 20，范围 1..100）、cursor 和稳定定位。为 group、Codex 和 unsupported provider 定义来源、定位句柄、来源版本、240 字符摘要上限、错误形状与展示字段；~show~ 只接受稳定定位，~before~ 与 ~after~ 默认 0、上限 50，~full=true~ 只取消本地摘要截断。默认人类文本与管道 JSON 都不返回完整正文。
-NOTE (code-only 2026-12-28): 已实现 ~orchestration.conversation.search/show~、~torcho conversation search/show~、精简人类文本与管道 JSON、稳定定位与绑定游标（含 ~historical_read_grant~ 隐藏 RPC 标志）。Cargo 未运行，conversation 与 CLI 测试仍待编译验证；新增 RPC 方法后 ~schema/hc.openrpc.json~ 已过期，Cargo 阶段须运行 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 重新生成并审阅。
+新增 ~orchestration.conversation.search~ 与 ~orchestration.conversation.show~ 请求和响应类型；Group Board 搜索的唯一模型 CLI 入口为 ~torcho group search <group-handle>~，不注册顶层 ~torcho conversation~ 命令，~orchestration.conversation.show~ 仅保留 RPC 路径。显式定义 ~scope~、目标解析、关键词、时间、角色、作者或成员、kind、source、limit（默认 20，范围 1..100）、cursor 和稳定定位。为 group、Codex 和 unsupported provider 定义来源、定位句柄、来源版本、240 字符摘要上限、错误形状与展示字段；~show~ 只接受稳定定位，~before~ 与 ~after~ 默认 0、上限 50，~full=true~ 只取消本地摘要截断。默认人类文本与管道 JSON 都不返回完整正文。
+NOTE (code-only 2026-12-28): 已实现 ~orchestration.conversation.search/show~、精简人类文本与管道 JSON、稳定定位与绑定游标（含 ~historical_read_grant~ 隐藏 RPC 标志）；早期候选的顶层 ~torcho conversation~ 命令现由 ~torcho group search~ 与仅 RPC 的 ~show~ 取代。Cargo 未运行，conversation 与 CLI 测试仍待编译验证；新增 RPC 方法后 ~schema/hc.openrpc.json~ 已过期，Cargo 阶段须运行 ~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~ 重新生成并审阅。
 NOTE (code-only 2026-12-29): ~tests/orchestration_conversation.rs~ 新增 ~conversation_contract_rejects_bad_scope_cursor_and_locator_before_reads~，覆盖缺失/未知 ~scope~、limit 边界、畸形游标、group 拒绝 ~role~、subagent 拒绝 ~kind~、unsupported ~source~ 与 show 非稳定定位；校验先于目标解析与读取。Cargo 未运行。
 *** Criteria
 缺少或未知 ~scope~、目标歧义、跨查询复用游标、跨来源版本游标、无效定位和未知 provider 均返回类型化错误；关键词、时间、角色与作者过滤只选择原始匹配消息；group 专用过滤在 subagent scope 被拒绝，反之亦然；默认输出只含少量摘要和定位，~show~ 的上下文窗口及 ~full~ 不绕过权限；覆盖 ~Unified read-only conversation API has explicit scope and target~ 的 ~Search requires an explicit scope~ 与 ~Search resolves a stable target without name ambiguity~、~Search filters are local, documented, and deterministic~ 的 ~Keyword, time, role, and author filters select only matching original messages~ 与 ~Scope-specific filters are rejected outside their domain~、~Search results are compact and carry stable locators~ 及 ~Pagination has stable ordering and bound cursors~ 的全部场景。
@@ -510,10 +510,10 @@ Audited HEAD 2d992576 (docs-only, no Cargo run). The 2026-12-28 record-1 claim t
 :HANDLE: e5a9d4b3-6c2b-4ead-c304-9a8b1f7c4ccc
 :DRIVER: orca
 :END:
-补充默认人类输出与管道 JSON 不泄露全文、20 条/240 字符摘要上限、~before~ / ~after~ / ~full~ 语义、帮助和手册描述 ~torcho conversation search~ / ~torcho conversation show~、权限拒绝、provider unsupported、分页游标与完整读取的契约测试；在隔离真实 core 上运行端到端搜索并记录观察结果。帮助不承诺 agy 或其他 unsupported provider，不出现 Pre-Change Discussion 实体或新状态机。
+补充默认人类输出与管道 JSON 不泄露全文、20 条/240 字符摘要上限、~before~ / ~after~ / ~full~ 语义、帮助和手册描述 ~torcho group search~ 与 RPC-only ~orchestration.conversation.show~、权限拒绝、provider unsupported、分页游标与完整读取的契约测试；覆盖顶层 ~torcho conversation~ 在本地拒绝且零 RPC。在隔离真实 core 上运行端到端搜索并记录观察结果。帮助不承诺 agy 或其他 unsupported provider，不出现 Pre-Change Discussion 实体或新状态机。
 NOTE (code-only 2026-12-28): 已更新 ~src/skill/swarm.md~ 与 ~src/skill/supervision.md~ 的 ~group.create~ 唯一建板与 conversation 命令说明；精简人类输出与管道 JSON 已实现。~cli_docs~、~skill~ 契约测试与隔离真实 core 端到端验收未运行（Cargo 禁止）。
 *** Criteria
-默认命令输出只有少量摘要与定位，完整正文必须使用 ~conversation show~ 或显式参数；帮助与技能说明只记录 Codex 为 v1 支持 provider；未使用终端屏幕、compact 或 ~fallback_summary~；不出现 Pre-Change Discussion 实体或新状态机；覆盖 ~No discussion lifecycle or index lifecycle is added~ 的 ~Requirement discussion remains in the provider session~ 及 conversation spec 的集成入口。
+默认命令输出只有少量摘要与定位，完整正文必须使用 ~orchestration.conversation.show~ RPC 或显式参数；帮助与技能说明只记录 Codex 为 v1 支持 provider；未使用终端屏幕、compact 或 ~fallback_summary~；不出现 Pre-Change Discussion 实体或新状态机；覆盖 ~No discussion lifecycle or index lifecycle is added~ 的 ~Requirement discussion remains in the provider session~ 及 conversation spec 的集成入口。
 
 *** Evidences
 **** [PARTIAL] 2026-12-28T10:41:15.000Z Compact output and docs verified; isolated real-core E2E remains open

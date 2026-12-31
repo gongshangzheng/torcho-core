@@ -238,7 +238,7 @@ Independent verification on 2d992576 (incorporating c7ec8ce0/3d950833). Verified
 :FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/swarm.rs,crates/herdr-core/src/cli/output.rs,crates/herdr-core/src/cli/tests.rs,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
 :DRIVER: orca
-:ACCEPTANCE: Exposes torcho agent ls with --children, --all, --parent, --workspace, --run and compact default output (--verbose opt-in) over agent.list, appends contextual single-line selection hints on torcho graph/delegate/ls, updates torcho delegate default visibility (--window none opt-in), removes torcho lease verbs and legacy flags, and regenerates schema/hc.openrpc.json cleanly via HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0.
+:ACCEPTANCE: Exposes torcho child list with --all, --parent, --workspace, --run and compact default output over agent.list, appends contextual single-line selection hints on current entity-scoped commands, updates torcho dispatch default visibility (--window none opt-in), removes torcho lease verbs and legacy flags, and regenerates schema/hc.openrpc.json cleanly via HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0.
 :END:
 Wave 4（与 ~24d2db70~ 文件完全互斥并行）：切换 CLI 命令面、精简默认载荷、注入按时机短提示词并刷新 OpenRPC Schema。
 ** Criteria
@@ -266,7 +266,7 @@ Wave 4（与 ~4163898c~ 文件完全互斥并行）：同步技能手册、边�
 :FILES: crates/herdr-core/tests/orchestration_core_sm_e2e.rs
 :RESOURCES: shared-cargo
 :DRIVER: orca
-:ACCEPTANCE: Isolated HC_SESSION=test E2E suite verifies unified agent.list parent-child queries through torcho agent ls, visible-by-default Subagent launch and --window none override, low-token compact default payloads, Group claim_board/best_of_n acceptance gate refusal and owner-only Wake, contextual CLI selection hints on graph/delegate/ls, legacy runs.json/leases.json startup refusal, and crash-restart reconciliation with zero leaked processes or local target dirs.
+:ACCEPTANCE: Isolated HC_SESSION=test E2E suite verifies unified agent.list parent-child queries through torcho child list, visible-by-default Subagent launch and --window none override, low-token compact default payloads, Group claim_board/best_of_n acceptance gate refusal and owner-only Wake, contextual CLI selection hints on current entity-scoped commands, legacy runs.json/leases.json startup refusal, and crash-restart reconciliation with zero leaked processes or local target dirs.
 :END:
 Wave 5：新增隔离端到端验收测试并执行全套回归门禁。
 ** Criteria

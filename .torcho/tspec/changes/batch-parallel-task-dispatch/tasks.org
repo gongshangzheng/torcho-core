@@ -190,11 +190,11 @@ Verified on torcho-core 9bae9b61 (docs/tspec-only; no Cargo). Commit 0ceb4187 la
 :ACCEPTANCE: cargo test -p herdr-core --lib cli::tests
 :DRIVER: orca
 :END:
-扩展 ~get~、~batch~、~graph~、~read~、~workspace preflight~、~kill~、~close~、~reap~、~send~（遵循 ~Group~ 规则）与批量派发命令；实现单 ID JSON 返回对象、多 ID 返回数组（对齐 ~item 156~）与退出码 ~0/12/13/14~ 映射；保证单次 CLI 调用对应一次 API 调用。
+扩展 ~get~、~read~ 与 ~worktree preflight~ 的批量形式并保留 ~dispatch~ 的批量派发，不注册已退役的 ~batch~、~graph~、~kill~、~close~、~reap~ 或 ~send~ 命令；实现单 ID JSON 返回对象、多 ID 返回数组（对齐 ~item 156~）与退出码 ~0/12/13/14~ 映射；保证单次 CLI 调用对应一次 API 调用。
 *** Criteria
 CLI 测试通过，验证参数解析、保序输出、退出码分类与一次调用语义。
 *** Code-only audit (2026-12-29, master 3350573f)
-- 既有实现：~torcho get <id...> [--full]~（~run.get_batch~）、~torcho read <id...>~（~run.read_batch~）、~torcho workspace preflight <worktree_uuid...>~（~workspace.preflight_batch~）与 ~torcho dispatch~（~batch.dispatch~，退出码 ~0/12/13/14~）已接入 ~crates/herdr-core/src/cli/orch.rs~。
+- 既有实现：~torcho get <id...> [--full]~（~run.get_batch~）、~torcho read <id...>~（~run.read_batch~）、~torcho worktree preflight <worktree_uuid...>~（~workspace.preflight_batch~）与 ~torcho dispatch~（~batch.dispatch~，退出码 ~0/12/13/14~）已接入 ~crates/herdr-core/src/cli/orch.rs~。
 - 已保留边界：~torcho get --graph [<node>]~（~node.graph~）保持不变；~torcho graph~ 按 ~d93a85d6~ 保持退役状态，未恢复（~graph.list~ 仍为 RPC-only）。
 - 本轮代码补齐（未运行 Cargo）：~torcho get --batch~ 改为可重复参数以支持多 ~request_id~ 调用 ~batch.get~ 并拒绝与 run id/~--full~/~--graph~ 混用（及禁止无 ~--batch~ 使用 ~--store-id~），提取 ~get_request~ 便于无 mock 单测；~torcho dispatch~ 新增 ~--scope <JSON>~ 与 ~--scope-file <PATH|->~，复用 ~api::batch::batch_dispatch_scope~ 做提交前校验；~describe_dispatch_result~ 修复无 ~task~ 运行时项显示 ~null~ 的问题并输出 ~stage=~。
 - 尚未实现（本轮不伪造客户端循环或虚构 RPC）：~api.rs~ 中仅有单项 ~run.kill~/~run.send~/~run.wait~/~run.recover~，尚无 ~run.kill_batch~/~close~/~reap~/~send_batch~ RPC；~verifier_bindings~ 按 ~api/types/orchestration.rs~ 约定保持 RPC-only。
