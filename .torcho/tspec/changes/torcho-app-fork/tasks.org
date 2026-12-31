@@ -145,6 +145,18 @@ Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). git ls-files confi
 :RECORDED_AT: 2026-12-31T05:10:38.937Z
 :END:
 Audited torcho-core origin/master f458e170 without Cargo (docs-only pass). git ls-files confirms packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent; git grep over all tracked files outside .torcho/tspec returned zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-app, Herdr Desktop sidebar, herdr-sidebar, install-sidebar, sheet-side-roles, HERDR_APP_HOME, main-roles, herdr.png, sidebar_row, sidebar_present, sidebar_root, sidebar_assets, sidebar_matches, enable_sidebar, disable_sidebar, Kind::Sidebar, and SIDEBAR_PATH. crates/herdr-core/src/cli/config.rs Kind is Skill/Tspec/Hooks only, and the enable dispatch at lines 693-697 has no sidebar arm. Remaining hits are intentional guards owned by Wave 2 leaf 697b6bcf child 221: negative assertions at crates/herdr-core/tests/cli_docs.rs:556 and crates/herdr-core/tests/skill.rs:102 and 344, historical CHANGELOG entries, and unrelated network UI wording client sidebars in api/types/mod.rs:987, cli/network.rs:37, docs/commands.md:392, and schema/hc.openrpc.json. No obsolete sidebar file was left to delete, so this pass edits no source, manual, or bundled asset. Kept TODO: cargo test -p herdr-core --lib cli has no recorded green run on f458e170.
+**** [PARTIAL] 2026-12-31T08:42:26.123Z Audit on 259d3ea2: sidebar code/assets absent and config Kind clean; --lib cli not in supplied green list
+:PROPERTIES:
+:ID: 275a105d-4978-425e-bbd2-7d4b47884ea2
+:SLUG: record-7
+:RESULT: partial
+:CRITERIA_SHA256: d11b25f167305c9d05b09108ab56074cae99ca55666ce0db4169ddf8e21459bb
+:RECORDED_AT: 2026-12-31T08:42:26.123Z
+:STAGE: independent
+:RECORDER: verifier-259d3ea2
+:VERIFICATION_MODE: manual
+:END:
+Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust edits, no Cargo). git ls-files confirms packaging/herdr-sidebar, scripts/install-sidebar.sh, scripts/install-sidebar.ps1, and crates/herdr-core/src/skill/sidebar.md are absent. Search across crates/herdr-core/src returned zero matches for HC_INSTALL_NO_SIDEBAR, HERDR_SIDEBAR_BUNDLE, HERDR_APP_CONFIG_DIR, herdr-app, herdr-sidebar, install-sidebar, sheet-side-roles, sidebar_row, sidebar_present, sidebar_root, sidebar_assets, sidebar_matches, enable_sidebar, disable_sidebar, Kind::Sidebar, and SIDEBAR_PATH. crates/herdr-core/src/cli/config.rs:87-90 enum Kind contains Skill, Tspec, and Hooks only (no sidebar arm at lines 693-697). Kept TODO: cargo test -p herdr-core --lib cli is not explicitly listed in the supplied 259d3ea2 green evidence (cargo check --all-targets, handles 7/7, m0 13/13, agent_ls 7/7, orchestration_workspace_cli 6/6, orchestration_core_sm_e2e 6/6, skill 25/25, cli_docs 3/3, plus prior 16-suite 243/243).
 ** DONE 清理安装器、发布归档与回滚流程中的侧边栏步骤
 :PROPERTIES:
 :ID: 697b6bcf-0b1c-4383-9682-901070c9b528
@@ -273,6 +285,18 @@ Verified torcho-core HEAD 05bda295 (no Cargo run): crates/herdr-core/tests/sideb
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). crates/herdr-core/tests/sidebar_install.rs and sidebar_install_windows.rs are absent; only negative assertions for herdr-sidebar remain in tests (cli_docs.rs:525, skill.rs:99,329). Kept TODO: (1) DEPENDS_ON Wave 1 leaves (f46f45dc, 697b6bcf) remain TODO. (2) cargo test -p herdr-core --test config_cli --test cli_docs --test distribution --test skill has no recorded green run on b8941c53/b37aade9. (3) README.md:7 and skills/herdr-core/SKILL.md:15 still name herdr-app (herdr-app --skill) as the external desktop tool, inconsistent with boundaries.org (torcho-app --skill) updated in 2399433e.
+**** [PARTIAL] 2026-12-31T08:42:27.198Z Audit on 259d3ea2: README/SKILL aligned to torcho-app, cli_docs 3/3 and skill 25/25 green; f46f45dc and config_cli/distribution remain open
+:PROPERTIES:
+:ID: 6d265cc3-29a7-4b9d-9921-16895f6d62d0
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: dbd31c236d6d4674f224f71e9a65a5a4221acbe3801162c0959e309274820b02
+:RECORDED_AT: 2026-12-31T08:42:27.198Z
+:STAGE: independent
+:RECORDER: verifier-259d3ea2
+:VERIFICATION_MODE: manual
+:END:
+Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust edits, no Cargo). crates/herdr-core/tests/sidebar_install.rs and sidebar_install_windows.rs are absent; only negative assertions for herdr-sidebar remain in tests (cli_docs.rs:556, skill.rs:102,344). README.md:7 and skills/herdr-core/SKILL.md:15 now both point to torcho-app --skill (prior herdr-app drift resolved). Supplied 259d3ea2 green evidence covers cli_docs (3/3) and skill (25/25). Kept TODO: DEPENDS_ON f46f45dc remains TODO, and explicit green records for cargo test -p herdr-core --test config_cli and --test distribution are not listed in the supplied 259d3ea2 test list.
 * TODO Wave 3: torcho-app 独立仓 fork 基线与品牌替换
 :PROPERTIES:
 :ID: ba933902-183d-4bab-87be-23d9eae7de94
