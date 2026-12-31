@@ -666,10 +666,8 @@ async fn plan_writes_nothing() {
     {
         let mut st = core.lock();
         if let Ok(common) = common {
-            let _ = st.orchestration.workspaces.register_repository_with_common_dir(&common, 1_000);
+            let _ = st.orchestration.register_repository_with_common_dir(&common, 1_000);
         }
-        st.orchestration.workspaces.mark_dirty();
-        st.orchestration.sync_workspaces_to_core();
         crate::orchestration::run::test_add_run(
             &mut st.orchestration.core,
             sample_run("c", "id-1.9"),

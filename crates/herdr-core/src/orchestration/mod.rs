@@ -79,7 +79,6 @@ pub struct Tables {
     core_error: Option<crate::rpc::RpcError>,
     files: Option<Files>,
     dir: Option<std::path::PathBuf>,
-    machine_id: String,
 }
 
 struct Files {
@@ -101,7 +100,6 @@ impl Default for Tables {
             core_error: None,
             files: None,
             dir: None,
-            machine_id: "local".into(),
         }
     }
 }
@@ -139,29 +137,46 @@ impl Tables {
             core_error,
             files: Some(files),
             dir: Some(dir),
-            machine_id: "local".into(),
         })
     }
 
     pub fn set_machine_id(&mut self, machine_id: &str) {
-        if !machine_id.trim().is_empty() {
-            self.machine_id = machine_id.to_string();
-        }
+        self.workspaces.set_machine_id(machine_id);
     }
 
-    pub fn sync_workspaces_to_core(&mut self) {
-        if self.core_error.is_none()
-            && self.workspaces.unreadable.is_none()
-            && self.workspaces.take_dirty()
-        {
-            if let Err(error) = self.core.sync_from_legacy_table(
-                &self.workspaces.repos,
-                &self.workspaces.workspaces,
-                &self.machine_id,
-            ) {
-                self.core_error = Some(error);
-            }
-        }
+    pub fn register_repository_with_common_dir(
+        &mut self,
+        common: &Path,
+        now_ms: u64,
+    ) -> Result<crate::orchestration::types::RepoRecord, crate::rpc::RpcError> {
+        self.workspaces.register_repository_with_common_dir(&mut self.core, common, now_ms)
+    }
+
+    pub fn bump_workspace_generation(&mut self, workspace_id: &str) -> Result<u64, crate::rpc::RpcError> {
+        self.workspaces.bump_generation(&mut self.core, workspace_id)
+    }
+
+    pub fn commit_workspace_create(
+        &mut self,
+        repo: &crate::orchestration::types::RepoRecord,
+        target_text: String,
+        name: &str,
+        branch: &str,
+        common: &Path,
+        now_ms: u64,
+    ) -> Result<workspace::CreateOutcome, crate::rpc::RpcError> {
+        workspace::commit_create(&mut self.workspaces, &mut self.core, repo, target_text, name, branch, common, now_ms)
+    }
+
+    pub fn insert_workspace(
+        &mut self,
+        record: crate::orchestration::types::WorkspaceRecord,
+    ) -> Result<(), crate::rpc::RpcError> {
+        self.workspaces.insert_workspace(&mut self.core, record)
+    }
+
+    pub fn remove_workspace(&mut self, workspace_id: &str) -> Option<crate::orchestration::types::WorkspaceRecord> {
+        self.workspaces.remove_workspace(&mut self.core, workspace_id)
     }
 
     pub fn core_error(&self) -> Option<&crate::rpc::RpcError> {
@@ -180,7 +195,6 @@ impl Tables {
         if let Some(err) = &self.core_error {
             return Err(err.clone());
         }
-        self.sync_workspaces_to_core();
         self.sync_group_boards();
         let Some(dir) = self.dir.clone() else {
             return Ok(());

@@ -2,6 +2,7 @@
 //! the single root. Identity is `workspace_id` and `generation`, never a path.
 
 use crate::config::HostProvisioningRoots;
+use crate::orchestration::core_store::{CoreStore, WorktreeRecord};
 use crate::orchestration::git;
 use crate::orchestration::occupancy::AuthoritativeFacts;
 use crate::orchestration::provisioning;
@@ -13,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const RECEIPTS_FILE: &str = "provisioning-receipts.json";
 
@@ -65,7 +65,6 @@ pub fn mint_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-#[derive(Default)]
 pub struct Table {
     pub repos: BTreeMap<String, RepoRecord>,
     pub workspaces: BTreeMap<String, WorkspaceRecord>,
@@ -75,38 +74,54 @@ pub struct Table {
     pub creating_workspaces: BTreeSet<String>,
     pub removing_workspaces: BTreeSet<String>,
     pub reserving_workspaces: BTreeSet<String>,
-    /// Set when core state could not be loaded or refused a legacy table.
+    /// Set when core state could not be loaded or failed validation.
     /// Mutations refuse with `unavailable`.
     pub unreadable: Option<String>,
     /// Set when `provisioning-receipts.json` could not be read or parsed.
     pub receipts_unreadable: Option<String>,
     receipts_path: Option<PathBuf>,
-    dirty: AtomicBool,
+    machine_id: String,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Table {
+            repos: BTreeMap::new(),
+            workspaces: BTreeMap::new(),
+            receipts: BTreeMap::new(),
+            retained_outputs: BTreeMap::new(),
+            failure_evidence: BTreeMap::new(),
+            creating_workspaces: BTreeSet::new(),
+            removing_workspaces: BTreeSet::new(),
+            reserving_workspaces: BTreeSet::new(),
+            unreadable: None,
+            receipts_unreadable: None,
+            receipts_path: None,
+            machine_id: "local".into(),
+        }
+    }
+}
+
+impl From<&WorktreeRecord> for WorkspaceRecord {
+    fn from(wt: &WorktreeRecord) -> Self {
+        Self {
+            workspace_id: wt.worktree_uuid.clone(),
+            generation: wt.generation,
+            repo_id: wt.repo_id.clone(),
+            path: wt.path.clone(),
+            branch: wt.branch.clone(),
+            created_ms: wt.created_ms,
+            common_dir: wt.common_dir.clone(),
+            name: wt.name.clone(),
+        }
+    }
 }
 
 impl Table {
     /// Projects the in-memory workspace cache exclusively from `CoreStore`
     /// (`core-state.json`) without reading `workspaces.json`.
     pub fn from_core_store(store: &crate::orchestration::core_store::CoreStore, receipts_path: PathBuf) -> Table {
-        let workspaces = store
-            .worktrees()
-            .iter()
-            .map(|(id, wt)| {
-                (
-                    id.clone(),
-                    WorkspaceRecord {
-                        workspace_id: wt.worktree_uuid.clone(),
-                        generation: wt.generation,
-                        repo_id: wt.repo_id.clone(),
-                        path: wt.path.clone(),
-                        branch: wt.branch.clone(),
-                        created_ms: wt.created_ms,
-                        common_dir: wt.common_dir.clone(),
-                        name: wt.name.clone(),
-                    },
-                )
-            })
-            .collect();
+        let workspaces = store.worktrees().iter().map(|(id, wt)| (id.clone(), WorkspaceRecord::from(wt))).collect();
         let (receipts, retained_outputs, failure_evidence, receipts_unreadable) = load_receipt_file(&receipts_path);
         Table {
             repos: store.repos().clone(),
@@ -121,8 +136,8 @@ impl Table {
         }
     }
 
-    /// Constructs a fail-closed empty cache when `CoreStore` startup failed or
-    /// refused a legacy table, blocking all mutations with `unavailable`.
+    /// Constructs a fail-closed empty cache when `CoreStore` startup failed,
+    /// blocking all mutations with `unavailable`.
     pub fn unreadable_with(reason: String, receipts_path: PathBuf) -> Table {
         let (receipts, retained_outputs, failure_evidence, receipts_unreadable) = load_receipt_file(&receipts_path);
         Table {
@@ -200,13 +215,22 @@ impl Table {
         Ok(())
     }
 
-    /// Whether a save is due: clears the flag, so a burst writes once.
-    pub fn take_dirty(&self) -> bool {
-        self.dirty.swap(false, Ordering::SeqCst)
+    pub fn set_machine_id(&mut self, machine_id: &str) {
+        if !machine_id.trim().is_empty() {
+            self.machine_id = machine_id.to_string();
+        }
     }
 
-    pub fn mark_dirty(&self) {
-        self.dirty.store(true, Ordering::SeqCst);
+    pub fn insert_workspace(&mut self, core: &mut CoreStore, record: WorkspaceRecord) -> Result<(), RpcError> {
+        self.ensure_readable()?;
+        core.insert_worktree(WorktreeRecord::from_legacy(&record, &self.machine_id, false))?;
+        self.workspaces.insert(record.workspace_id.clone(), record);
+        Ok(())
+    }
+
+    pub fn remove_workspace(&mut self, core: &mut CoreStore, workspace_id: &str) -> Option<WorkspaceRecord> {
+        let _ = core.remove_worktree(workspace_id);
+        self.workspaces.remove(workspace_id)
     }
 
     /// The registered repository a checkout belongs to, by resolved common
@@ -227,9 +251,15 @@ impl Table {
         self.repos.values().find(|repo| canonical_or_self(Path::new(&repo.common_dir)) == common).cloned()
     }
 
-    /// Pure in-memory repository registration from a pre-resolved `common_dir`.
+    /// Registers a repository from a pre-resolved `common_dir` directly into
+    /// `CoreStore` and mirrors the record into the workspace cache.
     /// Must only be called with a verified non-bare repository common directory.
-    pub fn register_repository_with_common_dir(&mut self, common: &Path, now_ms: u64) -> Result<RepoRecord, RpcError> {
+    pub fn register_repository_with_common_dir(
+        &mut self,
+        core: &mut CoreStore,
+        common: &Path,
+        now_ms: u64,
+    ) -> Result<RepoRecord, RpcError> {
         self.ensure_readable()?;
         let common = canonical_or_self(common);
         if let Some(existing) = self.repo_by_common_dir(&common) {
@@ -239,15 +269,20 @@ impl Table {
         let name = self.slot_name(&common, &repo_id)?;
         let record =
             RepoRecord { repo_id, name, common_dir: common.to_string_lossy().into_owned(), registered_ms: now_ms };
+        core.insert_repo(record.clone())?;
         self.repos.insert(record.repo_id.clone(), record.clone());
-        self.mark_dirty();
         Ok(record)
     }
 
     /// Records a repository by the common directory a checkout resolves to.
     /// Registering a second checkout of the same repository returns the
     /// existing record unchanged.
-    pub async fn register_repository(&mut self, checkout: &Path, now_ms: u64) -> Result<RepoRecord, RpcError> {
+    pub async fn register_repository(
+        &mut self,
+        core: &mut CoreStore,
+        checkout: &Path,
+        now_ms: u64,
+    ) -> Result<RepoRecord, RpcError> {
         if git::is_bare(checkout).await? {
             return Err(err(
                 KIND_BARE,
@@ -258,28 +293,27 @@ impl Table {
         }
         let common = git::common_dir(checkout).await?;
         let _remote = git::remote_identity(checkout).await;
-        self.register_repository_with_common_dir(&common, now_ms)
+        self.register_repository_with_common_dir(core, &common, now_ms)
     }
 
     /// Raises a workspace record's generation after a metadata change.
-    pub fn bump_generation(&mut self, workspace_id: &str) -> Result<u64, RpcError> {
+    pub fn bump_generation(&mut self, core: &mut CoreStore, workspace_id: &str) -> Result<u64, RpcError> {
         self.ensure_readable()?;
-        let record = self.workspaces.get_mut(workspace_id).ok_or_else(|| {
+        let current = self.workspaces.get(workspace_id).ok_or_else(|| {
             err(
                 KIND_NOT_FOUND,
                 format!("no workspace {workspace_id}"),
                 "run `torcho worktree list` to see registered worktrees".into(),
             )
         })?;
-        record.generation += 1;
-        let generation = record.generation;
+        let generation = core.tx_worktree_bump_generation(workspace_id, current.generation)?.generation;
+        self.workspaces.get_mut(workspace_id).expect("workspace checked above").generation = generation;
         if let Some(receipt) = self.receipts.get_mut(workspace_id) {
             receipt.generation = generation;
             if let Some(holder) = receipt.exclusive_holder.as_mut() {
                 holder.generation = generation;
             }
         }
-        self.mark_dirty();
         Ok(generation)
     }
 
@@ -703,9 +737,10 @@ pub async fn rollback_worktree_git(checkout: &Path, target: &Path) {
 }
 
 /// Phase 3 (under `Core.state`): re-check conflicts and commit the new
-/// `WorkspaceRecord` in memory.
+/// `WorkspaceRecord` to `CoreStore` and the workspace cache.
 pub fn commit_create(
     table: &mut Table,
+    core: &mut CoreStore,
     repo: &RepoRecord,
     target_text: String,
     name: &str,
@@ -738,8 +773,7 @@ pub fn commit_create(
         common_dir: canonical_or_self(common).to_string_lossy().into_owned(),
         name: name.to_string(),
     };
-    table.workspaces.insert(record.workspace_id.clone(), record.clone());
-    table.mark_dirty();
+    table.insert_workspace(core, record.clone())?;
     Ok(CreateOutcome { record, reused: false })
 }
 
@@ -837,6 +871,7 @@ pub async fn create_worktree_git_with_checkout(
 /// `ProvisioningReceipt` exclusively in backend state.
 pub async fn create_workspace_provisioned(
     table: &mut Table,
+    core: &mut CoreStore,
     req: CreateWithProvisioningRequest<'_>,
 ) -> Result<CreateOutcome, RpcError> {
     table.ensure_readable()?;
@@ -933,11 +968,25 @@ pub async fn create_workspace_provisioned(
         common_dir: canonical_or_self(&common).to_string_lossy().into_owned(),
         name: req.name.to_string(),
     };
-    table.workspaces.insert(workspace_id.clone(), record.clone());
+    if let Err(e) = table.insert_workspace(core, record.clone()) {
+        rollback_failed_provision(
+            table,
+            req.checkout,
+            &target,
+            req.branch,
+            created_branch,
+            &record.workspace_id,
+            generation,
+            &record.path,
+            &e,
+            req.now_ms,
+        )
+        .await;
+        return Err(e);
+    }
     table.receipts.insert(workspace_id, receipt);
-    table.mark_dirty();
     if let Err(e) = table.persist_receipts_if_configured() {
-        table.workspaces.remove(&record.workspace_id);
+        let _ = table.remove_workspace(core, &record.workspace_id);
         table.receipts.remove(&record.workspace_id);
         rollback_failed_provision(
             table,
@@ -993,6 +1042,7 @@ async fn rollback_failed_provision(
 /// Creates a managed worktree for `branch` from `base` and writes its record.
 pub async fn create_workspace(
     table: &mut Table,
+    core: &mut CoreStore,
     root: &Path,
     checkout: &Path,
     name: &str,
@@ -1006,7 +1056,7 @@ pub async fn create_workspace(
         CreatePlan::Create { target, target_text } => (target, target_text),
     };
     let common = create_worktree_git(checkout, &target, branch, base).await?;
-    commit_create(table, &repo, target_text, name, branch, &common, now_ms)
+    commit_create(table, core, &repo, target_text, name, branch, &common, now_ms)
 }
 
 mod cleanup;
@@ -1078,6 +1128,7 @@ pub async fn remove_worktree_git(record: &WorkspaceRecord) -> Result<(), RpcErro
 /// into `table.retained_outputs` so external outputs stay protected.
 pub async fn remove_workspace_with_facts(
     table: &mut Table,
+    core: &mut CoreStore,
     authoritative: &AuthoritativeFacts,
     barrier_path: &Path,
     workspace_id: &str,
@@ -1099,14 +1150,13 @@ pub async fn remove_workspace_with_facts(
         return Err(refusal);
     }
     remove_worktree_git(&record).await?;
-    table.workspaces.remove(workspace_id);
+    let _ = table.remove_workspace(core, workspace_id);
     if let Some(removed_receipt) = table.receipts.remove(workspace_id) {
         for output in removed_receipt.per_task_outputs {
             let key = canonical_or_self(Path::new(&output.output_path)).to_string_lossy().into_owned();
             table.retained_outputs.insert(key, output);
         }
     }
-    table.mark_dirty();
     table.persist_receipts_if_configured()?;
     Ok(record)
 }
@@ -1114,6 +1164,7 @@ pub async fn remove_workspace_with_facts(
 /// Removes a workspace: worktree, branch and record, in that order.
 pub async fn remove_workspace(
     table: &mut Table,
+    core: &mut CoreStore,
     barrier_path: &Path,
     workspace_id: &str,
     target: &str,
@@ -1121,6 +1172,7 @@ pub async fn remove_workspace(
 ) -> Result<WorkspaceRecord, RpcError> {
     remove_workspace_with_facts(
         table,
+        core,
         &AuthoritativeFacts::default(),
         barrier_path,
         workspace_id,

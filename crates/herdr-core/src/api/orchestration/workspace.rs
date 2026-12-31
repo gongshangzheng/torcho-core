@@ -144,7 +144,7 @@ pub(in crate::api) async fn workspace_create(
     let prepared = {
         let mut st = core.lock();
         st.orchestration.workspaces.ensure_receipts_readable()?;
-        let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
+        let repo = st.orchestration.register_repository_with_common_dir(&common, now_ms())?;
         match prepare_create(&st.orchestration.workspaces, &root, &repo, &p.name, &p.branch, &p.base)? {
             CreatePlan::Reused(record) => {
                 let receipt = st.orchestration.workspaces.receipt_for(&record.workspace_id).cloned();
@@ -286,14 +286,13 @@ pub(in crate::api) async fn workspace_create(
                 common_dir: canonical_or_self(&created_common).to_string_lossy().into_owned(),
                 name: p.name.clone(),
             };
-            st.orchestration.workspaces.workspaces.insert(workspace_id.clone(), record.clone());
+            st.orchestration.insert_workspace(record.clone())?;
             st.orchestration.workspaces.receipts.insert(workspace_id.clone(), receipt.clone());
             if let Err(e) = st.orchestration.workspaces.persist_receipts_if_configured() {
-                st.orchestration.workspaces.workspaces.remove(&workspace_id);
+                let _ = st.orchestration.remove_workspace(&workspace_id);
                 st.orchestration.workspaces.receipts.remove(&workspace_id);
                 return Err(e);
             }
-            st.orchestration.workspaces.mark_dirty();
             Ok(CreateOutcome { record, reused: false })
         })();
         guard.release(&mut st);
@@ -589,7 +588,7 @@ pub(in crate::api) async fn workspace_merge(core: Ctx<'_>, p: WorkspaceMergePara
         &|_, _| {},
         move |workspace_id: &str| {
             let mut st = core_arc.lock();
-            st.orchestration.workspaces.bump_generation(workspace_id)
+            st.orchestration.bump_workspace_generation(workspace_id)
         },
     )
     .await?;
@@ -661,19 +660,14 @@ pub(in crate::api) async fn workspace_remove(
     crate::orchestration::workspace::remove_worktree_git(&record).await?;
     let removed = {
         let mut st = core.lock();
-        let removed = st
-            .orchestration
-            .workspaces
-            .workspaces
-            .remove(&workspace_id)
-            .ok_or_else(|| not_found("workspace", &workspace_id))?;
+        let removed =
+            st.orchestration.remove_workspace(&workspace_id).ok_or_else(|| not_found("workspace", &workspace_id))?;
         if let Some(removed_receipt) = st.orchestration.workspaces.receipts.remove(&workspace_id) {
             for output in removed_receipt.per_task_outputs {
                 let key = canonical_or_self(Path::new(&output.output_path)).to_string_lossy().into_owned();
                 st.orchestration.workspaces.retained_outputs.insert(key, output);
             }
         }
-        st.orchestration.workspaces.mark_dirty();
         let _ = st.orchestration.workspaces.persist_receipts_if_configured();
         guard.release(&mut st);
         removed

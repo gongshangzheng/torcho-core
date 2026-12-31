@@ -188,12 +188,21 @@ pub fn park_provisioning_refusal(
 /// workspace creation. Nothing else has happened yet when this returns.
 pub async fn provision_workspace(
     workspaces: &mut crate::orchestration::workspace::Table,
+    core: &mut crate::orchestration::core_store::CoreStore,
     params: &ProvisionParams<'_>,
     now_ms: u64,
 ) -> Result<WorkspaceRecord, RpcError> {
-    let outcome =
-        create_workspace(workspaces, params.root, params.checkout, params.name, params.branch, params.base, now_ms)
-            .await?;
+    let outcome = create_workspace(
+        workspaces,
+        core,
+        params.root,
+        params.checkout,
+        params.name,
+        params.branch,
+        params.base,
+        now_ms,
+    )
+    .await?;
     Ok(outcome.record)
 }
 
@@ -229,7 +238,7 @@ pub async fn provision_run(
     terminal: &Terminal,
     now_ms: u64,
 ) -> Result<(Run, Vec<u8>), RpcError> {
-    let workspace = match provision_workspace(context.workspaces, params, now_ms).await {
+    let workspace = match provision_workspace(context.workspaces, runs, params, now_ms).await {
         Ok(record) => record,
         Err(err) => {
             park_blocked(
@@ -381,14 +390,21 @@ pub async fn provision_run_with_assets(
         return Err(err);
     }
 
-    let workspace =
-        match create_or_reuse_with_checkout(context.workspaces, &params.workspace, &checkout_plan, now_ms).await {
-            Ok(record) => record,
-            Err(err) => {
-                park_provisioning_refusal(runs, run_id, attempt, "workspace creation", &err, now_ms)?;
-                return Err(err);
-            }
-        };
+    let workspace = match create_or_reuse_with_checkout(
+        context.workspaces,
+        runs,
+        &params.workspace,
+        &checkout_plan,
+        now_ms,
+    )
+    .await
+    {
+        Ok(record) => record,
+        Err(err) => {
+            park_provisioning_refusal(runs, run_id, attempt, "workspace creation", &err, now_ms)?;
+            return Err(err);
+        }
+    };
 
     let holder = WorktreeHolderKey {
         agent_uuid: params.agent_uuid.to_string(),
@@ -469,12 +485,13 @@ pub async fn provision_run_with_assets(
 
 async fn create_or_reuse_with_checkout(
     workspaces: &mut workspace::Table,
+    core: &mut crate::orchestration::core_store::CoreStore,
     params: &ProvisionParams<'_>,
     checkout_plan: &provisioning::CheckoutPlan,
     now_ms: u64,
 ) -> Result<WorkspaceRecord, RpcError> {
     if !checkout_plan.uses_sparse_checkout {
-        return provision_workspace(workspaces, params, now_ms).await;
+        return provision_workspace(workspaces, core, params, now_ms).await;
     }
     let repo = workspaces.repo_for(params.checkout).await?;
     let (target, target_text) =
@@ -519,7 +536,7 @@ async fn create_or_reuse_with_checkout(
             return Err(err);
         }
     };
-    match workspace::commit_create(workspaces, &repo, target_text, params.name, params.branch, &common, now_ms) {
+    match workspace::commit_create(workspaces, core, &repo, target_text, params.name, params.branch, &common, now_ms) {
         Ok(outcome) => Ok(outcome.record),
         Err(err) => {
             rollback_worktree_git(params.checkout, &target).await;
@@ -650,7 +667,13 @@ mod tests {
         assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    async fn setup() -> (Scratch, crate::orchestration::workspace::Table, std::path::PathBuf, std::path::PathBuf) {
+    async fn setup() -> (
+        Scratch,
+        crate::orchestration::workspace::Table,
+        crate::orchestration::core_store::CoreStore,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
         let dir = std::env::temp_dir().join(format!("hc-prov-test-{}", crate::platform::random_hex()));
         std::fs::create_dir_all(&dir).expect("scratch");
         let main = dir.join("main");
@@ -662,9 +685,10 @@ mod tests {
         git(&main, &["add", "."]);
         git(&main, &["commit", "-m", "one"]);
         let mut workspaces = crate::orchestration::workspace::Table::default();
-        workspaces.register_repository(&main, 1000).await.expect("register");
+        let mut core = crate::orchestration::core_store::CoreStore::empty();
+        workspaces.register_repository(&mut core, &main, 1000).await.expect("register");
         let root = dir.join("root");
-        (Scratch(dir), workspaces, main, root)
+        (Scratch(dir), workspaces, core, main, root)
     }
 
     fn live_terminal() -> (Registry, u32) {
@@ -691,7 +715,7 @@ mod tests {
 
     #[tokio::test]
     async fn provision_runs_workspace_then_terminal_then_capability() {
-        let (_scratch, mut workspaces, main, root) = setup().await;
+        let (_scratch, mut workspaces, _core, main, root) = setup().await;
         let mut runs = admitted();
         let (reg, id) = live_terminal();
         let terminal = &reg.terminals[&id];
@@ -718,10 +742,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_busy_workspace_refusal_parks_blocked_and_leaves_the_terminal_alive() {
-        let (_scratch, mut workspaces, main, root) = setup().await;
+        let (_scratch, mut workspaces, mut core, main, root) = setup().await;
         let params =
             ProvisionParams { root: &root, checkout: &main, name: "alpha", branch: "topic/alpha", base: "main" };
-        let workspace = provision_workspace(&mut workspaces, &params, 1000).await.expect("workspace first");
+        let workspace = provision_workspace(&mut workspaces, &mut core, &params, 1000).await.expect("workspace first");
         assert!(Path::new(&workspace.path).exists(), "stage one is observable on disk");
 
         let mut runs = admitted();

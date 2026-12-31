@@ -463,7 +463,6 @@ pub(super) fn require_coordinator(core: &Core, token: Option<&str>, action: &str
 async fn save(core: &Core) -> Result<(), RpcError> {
     {
         let mut st = core.lock();
-        st.orchestration.sync_workspaces_to_core();
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);
     }
