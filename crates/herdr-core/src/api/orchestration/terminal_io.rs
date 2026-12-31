@@ -83,6 +83,34 @@ fn target(core: Ctx<'_>, run_id: String, attempt: u32) -> Result<(u32, Arc<Termi
     Ok((id, Arc::new(check)))
 }
 
+/// Internal send path for compact_control after the handoff RPC gate or during
+/// core startup recovery, where no plaintext coordinator token exists.
+pub(super) async fn send_for_compact(
+    core: Ctx<'_>,
+    run_id: String,
+    attempt: u32,
+    text: String,
+) -> Result<SendResult, RpcError> {
+    let timeout = wait_timeout(core, None)?;
+    let (id, check) = target(core, run_id, attempt)?;
+    terminal::send(
+        core,
+        id,
+        SendParams {
+            terminal: crate::terminals::address(id),
+            text,
+            force: false,
+            only_if: Some(IdleOrWorking::Idle),
+            wait: true,
+            timeout: None,
+            caller: None,
+        },
+        timeout,
+        Some(check.as_ref()),
+    )
+    .await
+}
+
 pub(in crate::api) async fn run_read(core: Ctx<'_>, p: RunReadParams) -> Result<ReadResult, RpcError> {
     local(core)?;
     let (id, check) = target(core, p.run_id, p.attempt)?;

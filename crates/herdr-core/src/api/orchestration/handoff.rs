@@ -338,16 +338,9 @@ pub(in crate::api) async fn handoff_request(
         let source_agent_uuid = managed_source_agent
             .clone()
             .ok_or_else(|| RpcError::invalid_params("compact handoff requires source_agent_uuid"))?;
-        let (outcome, summary) =
-            compact_control(core, p.coordinator_token.as_deref(), &source_agent_uuid, &source_session).await;
+        let (outcome, summary) = compact_control(core, &source_agent_uuid, &source_session).await;
         let mut st = core.lock();
-        let phase = st.orchestration.core.state().handoffs.get(&handoff_id).map(|h| h.record.phase.clone());
-        let native_after_source_exit = outcome == crate::orchestration::session_ops::CompactOutcome::Native
-            && matches!(phase, Some(HandoffPhase::SourceExited | HandoffPhase::Released));
-        if !native_after_source_exit {
-            st.orchestration.core.tx_handoff_compact_outcome(&handoff_id, outcome, summary.as_deref())?;
-            st.orchestration.save_core_state()?;
-        }
+        record_compact_outcome(&mut st, &handoff_id, outcome, summary.as_deref())?;
         if outcome == crate::orchestration::session_ops::CompactOutcome::Unavailable {
             return Err(RpcError::new(
                 "handoff_compact_unavailable",
@@ -358,30 +351,7 @@ pub(in crate::api) async fn handoff_request(
     }
     let kill_id = if let Some(source_agent_uuid) = managed_source_agent.as_deref() {
         let mut st = core.lock();
-        let source_address = st
-            .orchestration
-            .core
-            .state()
-            .agents
-            .get(source_agent_uuid)
-            .and_then(|agent| agent.terminal_address.clone());
-        let terminal_id = source_address.as_deref().and_then(crate::terminals::parse_id);
-        let mut kill = None;
-        let mut exited = false;
-        if let Some(terminal_id) = terminal_id {
-            match st.reg.terminals.get(&terminal_id) {
-                Some(terminal) if terminal.is_live() => {
-                    st.killing.insert(terminal_id);
-                    kill = Some(terminal_id);
-                }
-                Some(_) => exited = true,
-                None => {}
-            }
-        }
-        if exited {
-            core.advance_handoff_after_source_exit(&mut st, &handoff_id);
-        }
-        kill
+        collect_source_kill_or_advance(core.core, &mut st, &handoff_id, source_agent_uuid)
     } else {
         None
     };
@@ -392,6 +362,106 @@ pub(in crate::api) async fn handoff_request(
     handoff_in_state(&st, &handoff_id)
 }
 
+fn record_compact_outcome(
+    st: &mut crate::runtime::State,
+    handoff_id: &str,
+    outcome: crate::orchestration::session_ops::CompactOutcome,
+    summary: Option<&str>,
+) -> Result<(), RpcError> {
+    let phase = st.orchestration.core.state().handoffs.get(handoff_id).map(|h| h.record.phase.clone());
+    let native_after_source_exit = outcome == crate::orchestration::session_ops::CompactOutcome::Native
+        && matches!(phase, Some(HandoffPhase::SourceExited | HandoffPhase::Released));
+    if !native_after_source_exit {
+        st.orchestration.core.tx_handoff_compact_outcome(handoff_id, outcome, summary)?;
+        st.orchestration.save_core_state()?;
+    }
+    Ok(())
+}
+
+fn collect_source_kill_or_advance(
+    core: &crate::runtime::Core,
+    st: &mut crate::runtime::State,
+    handoff_id: &str,
+    source_agent_uuid: &str,
+) -> Option<u32> {
+    let source_address =
+        st.orchestration.core.state().agents.get(source_agent_uuid).and_then(|agent| agent.terminal_address.clone());
+    let terminal_id = source_address.as_deref().and_then(crate::terminals::parse_id);
+    let mut kill = None;
+    let mut exited = false;
+    if let Some(terminal_id) = terminal_id {
+        match st.reg.terminals.get(&terminal_id) {
+            Some(terminal) if terminal.is_live() => {
+                st.killing.insert(terminal_id);
+                kill = Some(terminal_id);
+            }
+            Some(_) => exited = true,
+            None => {}
+        }
+    }
+    if exited {
+        core.advance_handoff_after_source_exit(st, handoff_id);
+    }
+    kill
+}
+
+pub(in crate::api) async fn recover_compacting_handoff(core: std::sync::Arc<crate::runtime::Core>, handoff_id: String) {
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let (source_agent_uuid, source_session, observation) = {
+        let st = core.lock();
+        let Some(tx) = st.orchestration.core.state().handoffs.get(&handoff_id) else {
+            return;
+        };
+        if tx.record.request.mode != HandoffMode::Compact || tx.record.phase != HandoffPhase::Compacting {
+            return;
+        }
+        let Some(source_agent_uuid) = tx.record.request.source_agent_uuid.clone() else {
+            return;
+        };
+        let observation = st
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(&source_agent_uuid)
+            .and_then(|agent| agent.terminal_address.as_deref())
+            .map(|address| crate::runtime::handoff_launch_observation(&st, address))
+            .unwrap_or(HandoffLaunchObservation::Unknown);
+        (source_agent_uuid, tx.record.request.source_session.clone(), observation)
+    };
+    match observation {
+        HandoffLaunchObservation::Unknown => {}
+        HandoffLaunchObservation::Absent => {
+            let mut st = core.lock();
+            core.recover_absent_compacting_handoff(&mut st, &handoff_id, &source_agent_uuid);
+        }
+        HandoffLaunchObservation::Live => {
+            let (outcome, summary) = compact_control(&call, &source_agent_uuid, &source_session).await;
+            let kill_id = {
+                let mut st = core.lock();
+                let phase = st.orchestration.core.state().handoffs.get(&handoff_id).map(|h| h.record.phase.clone());
+                if !matches!(
+                    phase,
+                    Some(HandoffPhase::Compacting | HandoffPhase::SourceExited | HandoffPhase::Released)
+                ) {
+                    return;
+                }
+                if let Err(error) = record_compact_outcome(&mut st, &handoff_id, outcome, summary.as_deref()) {
+                    eprintln!("core: cannot record recovered compact outcome for {handoff_id}: {}", error.message);
+                    return;
+                }
+                if outcome == crate::orchestration::session_ops::CompactOutcome::Unavailable {
+                    return;
+                }
+                collect_source_kill_or_advance(&core, &mut st, &handoff_id, &source_agent_uuid)
+            };
+            if let Some(terminal_id) = kill_id {
+                core.kill(&[terminal_id]).await;
+            }
+        }
+    }
+}
+
 /// The private compact half of Mode B handoffs. No RPC exposes it: it asks the
 /// source's own session to compact when the agent kind answers /compact and
 /// the terminal reports Idle→turn end through OSC 7501, and otherwise renders
@@ -399,7 +469,6 @@ pub(in crate::api) async fn handoff_request(
 /// stays in session_ops.
 async fn compact_control(
     core: Ctx<'_>,
-    coordinator_token: Option<&str>,
     source_agent_uuid: &str,
     session: &crate::orchestration::role_adapters::SessionRef,
 ) -> (crate::orchestration::session_ops::CompactOutcome, Option<String>) {
@@ -435,25 +504,7 @@ async fn compact_control(
     };
     let send_completed = match compact_command(&session.agent) {
         Some(command) if live && terminal_present => {
-            let sent = super::run_send(
-                core,
-                crate::api::types::RunSendParams {
-                    run_id: Some(latest_run_id),
-                    child: None,
-                    text: Some(command.into()),
-                    parent: None,
-                    attempt,
-                    force: false,
-                    only_if: Some(crate::api::types::IdleOrWorking::Idle),
-                    wait: true,
-                    timeout: None,
-                    caller: None,
-                    coordinator_token: coordinator_token.map(str::to_string),
-                    run_capability: None,
-                    run_generation: None,
-                },
-            )
-            .await;
+            let sent = super::terminal_io::send_for_compact(core, latest_run_id, attempt, command.into()).await;
             match sent {
                 Ok(result) => result
                     .wait

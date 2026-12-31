@@ -69,9 +69,44 @@ impl Core {
         }
     }
 
+    pub(crate) fn recover_absent_compacting_handoff(&self, st: &mut State, id: &str, source_agent_uuid: &str) -> bool {
+        use crate::orchestration::handoff::{HandoffMode, HandoffPhase};
+        use crate::orchestration::session_ops::{Budget, CompactOutcome, fallback_summary};
+        let valid = st.orchestration.core.state().handoffs.get(id).is_some_and(|h| {
+            h.record.request.mode == HandoffMode::Compact && h.record.phase == HandoffPhase::Compacting
+        });
+        if !valid {
+            return false;
+        }
+        let summary = st
+            .orchestration
+            .core
+            .runs()
+            .values()
+            .filter(|run| run.agent_uuid == source_agent_uuid)
+            .max_by_key(|run| run.attempt)
+            .and_then(|run| fallback_summary(run, Budget::new(None)));
+        let (outcome, text) = match summary.as_deref() {
+            Some(text) => (CompactOutcome::FallbackSummary, Some(text)),
+            None => (CompactOutcome::Unavailable, None),
+        };
+        if let Err(error) = st.orchestration.core.tx_handoff_compact_outcome(id, outcome, text) {
+            let _ = writeln!(io::stderr(), "core: cannot record compact fallback for {id}: {}", error.message);
+            return false;
+        }
+        if let Err(error) = st.orchestration.save_core_state() {
+            let _ = writeln!(io::stderr(), "core: cannot persist compact fallback for {id}: {}", error.message);
+            return false;
+        }
+        if outcome == CompactOutcome::FallbackSummary {
+            self.advance_handoff_after_source_exit(st, id);
+        }
+        true
+    }
+
     pub(super) fn reconcile_handoffs_at_startup(&self) {
-        use crate::orchestration::core_store::{HandoffLaunchRecovery, HandoffLaunchState};
-        use crate::orchestration::handoff::HandoffPhase;
+        use crate::orchestration::core_store::{HandoffLaunchObservation, HandoffLaunchRecovery, HandoffLaunchState};
+        use crate::orchestration::handoff::{HandoffMode, HandoffPhase};
         let mut st = self.lock();
         let pending: Vec<(String, String, u32, Option<String>)> = st
             .orchestration
@@ -81,7 +116,7 @@ impl Core {
             .iter()
             .filter(|(_, h)| {
                 h.record.phase == HandoffPhase::Admitted
-                    && h.record.request.mode != crate::orchestration::handoff::HandoffMode::Portable
+                    && h.record.request.mode != HandoffMode::Portable
                     && matches!(
                         h.launch_state,
                         Some(HandoffLaunchState::PendingStart | HandoffLaunchState::LaunchAmbiguous)
@@ -95,7 +130,25 @@ impl Core {
                     .map(|node_uuid| (id.clone(), node_uuid, h.attempt, h.reserved_terminal_id.clone()))
             })
             .collect();
-        if pending.is_empty() {
+        let pending_compacting: Vec<(String, Option<String>, Option<String>)> = st
+            .orchestration
+            .core
+            .state()
+            .handoffs
+            .iter()
+            .filter(|(_, h)| {
+                h.record.request.mode == HandoffMode::Compact && h.record.phase == HandoffPhase::Compacting
+            })
+            .map(|(id, h)| {
+                let source_agent_uuid = h.record.request.source_agent_uuid.clone();
+                let source_address = source_agent_uuid
+                    .as_deref()
+                    .and_then(|source| st.orchestration.core.state().agents.get(source))
+                    .and_then(|agent| agent.terminal_address.clone());
+                (id.clone(), source_agent_uuid, source_address)
+            })
+            .collect();
+        if pending.is_empty() && pending_compacting.is_empty() {
             return;
         }
         let mut changed = false;
@@ -103,7 +156,7 @@ impl Core {
             let observation = reserved
                 .as_deref()
                 .map(|address| handoff_launch_observation(&st, address))
-                .unwrap_or(crate::orchestration::core_store::HandoffLaunchObservation::Unknown);
+                .unwrap_or(HandoffLaunchObservation::Unknown);
             match st.orchestration.core.reconcile_handoff_launch(&id, observation) {
                 Ok(HandoffLaunchRecovery::AdoptExisting) => {
                     match st.orchestration.core.tx_handoff_finish(&id, &node_uuid, attempt, true) {
@@ -129,6 +182,33 @@ impl Core {
         }
         if changed && let Err(error) = st.orchestration.save_core_state() {
             let _ = writeln!(io::stderr(), "core: cannot persist handoff launch recovery: {}", error.message);
+        }
+        for (id, source_agent_uuid, source_address) in pending_compacting {
+            let observation = source_address
+                .as_deref()
+                .map(|address| handoff_launch_observation(&st, address))
+                .unwrap_or(HandoffLaunchObservation::Unknown);
+            match observation {
+                HandoffLaunchObservation::Live => {
+                    let _ = self.jobs.send(crate::notes::Job::RecoverCompactingHandoff { handoff_id: id });
+                }
+                HandoffLaunchObservation::Absent => {
+                    if let Some(source_agent_uuid) = source_agent_uuid.as_deref() {
+                        self.recover_absent_compacting_handoff(&mut st, &id, source_agent_uuid);
+                    } else {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "core: keeping compacting handoff {id} barrier: source agent missing"
+                        );
+                    }
+                }
+                HandoffLaunchObservation::Unknown => {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "core: keeping compacting handoff {id} barrier: source liveness unknown"
+                    );
+                }
+            }
         }
     }
 
