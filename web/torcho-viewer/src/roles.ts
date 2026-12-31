@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { SnapshotReadError } from './snapshotSource.ts';
 
-export const LEGAL_ROLES = ['architect', 'planner', 'executor', 'reviewer', 'explorer', 'tester', 'writer', 'researcher', 'worker'] as const;
+export const LEGAL_ROLES = ['architect', 'planner', 'executor', 'reviewer', 'explorer', 'verifier', 'writer', 'researcher'] as const;
 
 export type LegalRole = (typeof LEGAL_ROLES)[number];
 export type PermissionTier = 'planner' | 'reviewer' | 'worker';
@@ -14,10 +14,9 @@ const CEILING: Record<LegalRole, PermissionTier> = {
   executor: 'worker',
   reviewer: 'reviewer',
   explorer: 'reviewer',
-  tester: 'worker',
+  verifier: 'worker',
   writer: 'worker',
   researcher: 'reviewer',
-  worker: 'worker',
 };
 
 const PERMISSION_RANK: Record<PermissionTier, number> = { planner: 2, reviewer: 1, worker: 0 };

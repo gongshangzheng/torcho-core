@@ -70,7 +70,7 @@
 *** 4. Roles 读写边界
 
 - 用户角色配置根固定为 ~/.config/torcho-core/roles/~，每个合法角色对应 ~<role>.md~；~torcho-core~ 的用户角色解析与 ~torcho-viewer~ 的读写使用同一路径，不保留旧目录回退。
-- 合法角色固定为九个：~architect~、~planner~、~executor~、~reviewer~、~explorer~、~tester~、~writer~、~researcher~、~worker~。界面只允许这九个标识，未知角色在边界拒绝。
+- 合法角色固定为八个：~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~。界面只允许这八个标识，未知角色在边界拒绝。
 - 保存前按 ~torcho-core~ 的角色 profile 语法校验 frontmatter 的 ~permission~ 与 ~skills~、技能条目形状与角色正文；非法内容拒绝保存并显示具体错误，不覆盖原文件。
 - 写入仅限固定角色目录中的目标文件，使用临时文件加原子重命名；不写项目 ~.torcho/roles/~、核心状态、审计记录或权限授予，也不接受任意路径输入。
 - 图视图全部只读；只有 Roles 管理界面在用户显式保存动作下产生文件写入。

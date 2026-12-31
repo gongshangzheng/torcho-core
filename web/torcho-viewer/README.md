@@ -93,11 +93,11 @@ The deterministic command result may sit under `command` or use the same flat fi
 
 ## Roles
 
-The legal user roles are `architect`, `planner`, `executor`, `reviewer`, `explorer`, `tester`, `writer`, `researcher` and `worker`. The profile root is `$XDG_CONFIG_HOME/torcho-core/roles/`, falling back to `$HOME/.config/torcho-core/roles/`. Each profile is `<role>.md`.
+The legal user roles are `architect`, `planner`, `executor`, `reviewer`, `explorer`, `verifier`, `writer` and `researcher`. The profile root is `$XDG_CONFIG_HOME/torcho-core/roles/`, falling back to `$HOME/.config/torcho-core/roles/`. Each profile is `<role>.md`.
 
 `GET /roles/<role>` returns 422 for an unreadable or malformed existing profile. `PUT /roles/<role>` accepts `{ permission?, skills, body }`, where `skills` is an array or comma-separated string. Before writing, the host checks:
 
-- the role name is one of the nine legal roles;
+- the role name is one of the eight legal roles;
 - `permission` is `planner`, `reviewer` or `worker` and does not exceed the role ceiling;
 - every skill entry has a legal shape and contains no control character or `..` traversal segment;
 - the resulting markdown reparses under the core frontmatter syntax.

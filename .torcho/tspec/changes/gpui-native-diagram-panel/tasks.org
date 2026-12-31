@@ -44,7 +44,7 @@ Accepted by verifier-9bae9b61 after independent verification.
 :END:
 在 ~torcho-core~ 的 ~web/torcho-viewer~ 扩展只读多视图数据端点：Change 列表与切换上下文、全局基线 Spec/FSM、单 Change delta Spec/FSM/Task、运行时实体叠加层（Node 含确定性 ~--cmd~ 的 ~success~ / ~failure~ / ~timeout~ / ~cancelled~ 与可空 ~exit_code~、Agent、Worktree、Group、DecisionTree 引用、Terminal/Machine）以及 SSE 刷新；新增 Roles 读写端点，限定写入 ~/.config/torcho-core/roles/<role>.md 并按核心 profile 语法校验与原子替换，同时把核心用户角色解析路径与之一致化且不保留旧路径回退。
 ** Criteria
-宿主测试覆盖全局与 Change 快照隔离、叠加层修订不匹配显式报错、九个合法角色 profile 的读取与校验保存、非法内容不覆盖原文件、路径穿越拒绝，以及写操作仅落在 ~/.config/torcho-core/roles/；不存在 ~BatchRecord~ 或 ~PermissionGrant~ 图端点与模型。
+宿主测试覆盖全局与 Change 快照隔离、叠加层修订不匹配显式报错、八个 ~WorkRole~ 合法角色 profile 的读取与校验保存、非法内容不覆盖原文件、路径穿越拒绝，以及写操作仅落在 ~/.config/torcho-core/roles/；不存在 ~BatchRecord~ 或 ~PermissionGrant~ 图端点与模型。
 ** Evidences
 *** [PARTIAL] 2026-12-30T18:31:03.462Z TODO kept open on 9bae9b61: multi-view snapshot and Roles endpoints are not implemented
 :PROPERTIES:

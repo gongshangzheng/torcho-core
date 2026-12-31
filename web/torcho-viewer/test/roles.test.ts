@@ -37,16 +37,18 @@ async function putRole(host: Host, role: string, body: unknown): Promise<Respons
   });
 }
 
-test('roles list exposes all nine legal user roles and is empty before first save', { timeout: 60_000 }, async () => {
+test('roles list exposes the eight canonical legal user roles and is empty before first save', { timeout: 60_000 }, async () => {
   await withRoleHost(async ({ host }) => {
     const listed = (await (await fetch(`${host.url}${API_PREFIX}/roles`)).json()) as { legalRoles: string[]; roles: RoleSummary[] };
-    assert.deepEqual(listed.legalRoles, [...LEGAL_ROLES]);
-    assert.equal(listed.roles.length, 9);
-    assert.deepEqual(listed.roles.map((role) => role.role), [...LEGAL_ROLES]);
+    const canonicalRoles = ['architect', 'planner', 'executor', 'reviewer', 'explorer', 'verifier', 'writer', 'researcher'];
+    assert.deepEqual(listed.legalRoles, canonicalRoles);
+    assert.equal(listed.roles.length, 8);
+    assert.deepEqual(listed.roles.map((role) => role.role), canonicalRoles);
     for (const role of listed.roles) {
       assert.equal(role.exists, false);
       assert.equal(role.permission, defaultPermission(role.role));
     }
+    assert.equal(defaultPermission('verifier'), 'worker');
   });
 });
 
@@ -96,6 +98,11 @@ test('invalid role saves and unknown roles are refused without overwriting the o
     const unknown = await putRole(host, 'hacker', { permission: 'worker', skills: [], body: 'no' });
     assert.equal(unknown.status, 422);
     assert.match(((await unknown.json()) as { error: { message: string } }).error.message, /unknown role hacker/);
+    for (const stale of ['tester', 'worker']) {
+      const response = await putRole(host, stale, { permission: 'worker', skills: [], body: 'stale' });
+      assert.equal(response.status, 422, stale);
+      assert.match(((await response.json()) as { error: { message: string } }).error.message, new RegExp(`unknown role ${stale}`));
+    }
     const traversal = await fetch(`${host.url}${API_PREFIX}/roles/..%2Fescape`, { method: 'PUT', body: '{}' });
     assert.equal([404, 405, 422].includes(traversal.status), true);
     await assert.rejects(stat(path.join(configHome, 'torcho-core', 'escape.md')), { code: 'ENOENT' });
