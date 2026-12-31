@@ -620,6 +620,10 @@ pub(crate) async fn promote_batch_node(
     orchestration::batch_dispatch::promote_queued_node(core, scope, agent_uuid).await;
 }
 
+pub(crate) async fn recover_compacting_handoff(core: std::sync::Arc<crate::runtime::Core>, handoff_id: String) {
+    orchestration::recover_compacting_handoff(core, handoff_id).await;
+}
+
 async fn local_stream<T>(_: Ctx<'_>, _: T) -> Result<StreamReady, RpcError> {
     Err(RpcError::new("denied", "streams require a fresh local unframed connection", ""))
 }

@@ -603,3 +603,301 @@ async fn workspace_preflight_reads_authoritative_agents_leases_and_retention_int
     drop(core);
     remove_root(&root);
 }
+
+fn seed_compacting_handoff(
+    core: &Arc<Core>,
+    agent_kind: &str,
+    source_pid: Option<u32>,
+    source_exited: bool,
+    run_text: Option<&str>,
+) -> u32 {
+    use crate::orchestration::authority::{
+        AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::core_sm::{
+        AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState, QueueEntry, QueueReservation,
+    };
+    use crate::orchestration::core_store::{HandoffTargetInit, HandoffTargetSpec};
+    use crate::orchestration::handoff::{HandoffAuditRecord, HandoffMode, HandoffPhase, HandoffRequest};
+    use crate::orchestration::role_adapters::SessionRef;
+    use crate::orchestration::sandbox::EnforcementState;
+
+    let mut authority = AuthorityStore::new();
+    let grant = |id: &str, agent: &str, parent: Option<&str>| PermissionGrant {
+        grant_id: id.into(),
+        parent_grant_id: parent.map(str::to_owned),
+        issuer: if parent.is_some() { Principal::Agent("source".into()) } else { Principal::Human("owner".into()) },
+        grantee: Principal::Agent(agent.into()),
+        domain: AuthorityDomain::ScopedGrant,
+        rules: vec![PermissionRule::new("code:write", "wt", PermissionTier::Allow)],
+        expires_at_ms: Some(if parent.is_some() { 250 } else { 500 }),
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status: GrantStatus::Active,
+        bound_params_digest: None,
+        preset: None,
+        source: None,
+        content_digest: None,
+    };
+    authority.insert_root_grant(grant("source-grant", "source", None)).unwrap();
+    authority.issue_derived_grant(grant("target-grant", "target", Some("source-grant")), 1).unwrap();
+    let session = SessionRef {
+        agent: agent_kind.into(),
+        native_session_id: "sess-compact".into(),
+        provider: "anthropic".into(),
+        model: "claude-opus-4-1".into(),
+        account_home: "/home/pi".into(),
+    };
+    let mut st = core.lock();
+    let term_id = st
+        .reg
+        .create(crate::terminals::NewTerminal { argv: vec!["true".into()], ..Default::default() }, now_ms())
+        .unwrap();
+    st.reg.terminals.get_mut(&term_id).unwrap().pid = source_pid;
+    let address = st.reg.terminals[&term_id].address.clone();
+    if source_exited {
+        st.reg.finish(term_id, Some(0), None, "exited", now_ms());
+    }
+    st.orchestration
+        .core
+        .insert_node(NodeRow {
+            node_uuid: "n".into(),
+            handle: "node-1".into(),
+            node_kind: crate::orchestration::core_sm::NodeKind::Task,
+            title: "compact node".into(),
+            summary: "compact node summary".into(),
+            revision: 0,
+            state: NodeState::Active,
+            attempt: 3,
+            queue_reservation: Some(QueueReservation { agent_uuid: "source".into(), admission_id: "old".into() }),
+            wait: None,
+            park_cause: None,
+            code_writers: Default::default(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        })
+        .unwrap();
+    st.orchestration
+        .core
+        .insert_agent(AgentRow {
+            agent_uuid: "source".into(),
+            handle: "source-1".into(),
+            display_name: "source".into(),
+            revision: 0,
+            state: AgentState::Active,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("wt".into()),
+            node_queue: vec![QueueEntry { node_uuid: "n".into(), admission_id: "old".into(), expected_attempt: 3 }],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: Some(address.clone()),
+            session: Some(session.clone()),
+        })
+        .unwrap();
+    st.orchestration.core.state_mut().worktree_bindings.insert("wt".into(), "source".into());
+    if let Some(text) = run_text {
+        let mut run = crate::orchestration::run::sample_record(NodeState::Active);
+        run.run_id = "run-source".into();
+        run.node_uuid = "n".into();
+        run.agent_uuid = "source".into();
+        run.attempt = 3;
+        run.terminal = Some(address);
+        run.rounds = vec![crate::orchestration::run::Round {
+            round: 1,
+            state: "done".into(),
+            ended_ms: 1000,
+            final_text: text.into(),
+            delivered_ms: None,
+        }];
+        st.orchestration.core.state_mut().runs.insert(run.run_id.clone(), run);
+    }
+    st.orchestration
+        .core
+        .tx_handoff_request_with_target(
+            HandoffAuditRecord {
+                request: HandoffRequest {
+                    handoff_id: "h".into(),
+                    source_agent_uuid: Some("source".into()),
+                    target_agent_uuid: "target".into(),
+                    node_uuid: Some("n".into()),
+                    worktree_uuid: Some("wt".into()),
+                    expected_revision: Some(0),
+                    summary: String::new(),
+                    next_steps: "continue".into(),
+                    reason: "compact".into(),
+                    mode: HandoffMode::Compact,
+                    source_kind: crate::orchestration::handoff_portable::PortableSourceKind::Managed,
+                    target_cwd: None,
+                    source_session: session.clone(),
+                },
+                mode: HandoffMode::Compact,
+                source_session: session,
+                group_uuid: None,
+                references: vec![],
+                source_grant_id: Some("source-grant".into()),
+                target_grant_id: Some("target-grant".into()),
+                phase: HandoffPhase::Requested,
+                actual_revision: None,
+                result: None,
+            },
+            Some(HandoffTargetSpec {
+                agent: agent_kind.into(),
+                model: Some("claude-opus-4-1".into()),
+                provider: Some("anthropic".into()),
+                account_home: Some("/home/pi".into()),
+                args: vec![],
+            }),
+            Some(HandoffTargetInit {
+                role_token: "worker".into(),
+                display_name: None,
+                parent_agent_uuid: None,
+                state: AgentState::Ready,
+                window_mode: AgentWindowMode::Visible,
+            }),
+            &authority,
+            1,
+        )
+        .unwrap();
+    st.orchestration.save_core_state().unwrap();
+    term_id
+}
+
+#[test]
+fn startup_recovers_compacting_handoff_with_fallback_when_source_exited() {
+    use crate::orchestration::core_sm::{AgentState, NodeState};
+    use crate::orchestration::handoff::HandoffPhase;
+    use crate::orchestration::session_ops::DECLARATION;
+    let (core, root) = test_core();
+    let mut jobs_rx = core.jobs_rx.lock().unwrap().take().unwrap();
+    seed_compacting_handoff(
+        &core,
+        "claude",
+        Some(41),
+        true,
+        Some("<thinking>hidden reasoning</thinking>\nvisible summary"),
+    );
+
+    core.reconcile_handoffs_at_startup();
+
+    assert!(jobs_rx.try_recv().is_err(), "exited source needs no async compact job");
+    let st = core.lock();
+    let tx = &st.orchestration.core.state().handoffs["h"];
+    assert_eq!(tx.record.phase, HandoffPhase::Released);
+    assert_eq!(tx.compact_outcome.as_deref(), Some("fallback_summary"));
+    assert!(tx.record.request.summary.starts_with(DECLARATION));
+    assert!(tx.record.request.summary.contains("visible summary"));
+    assert!(!tx.record.request.summary.contains("hidden reasoning"));
+    assert!(!tx.record.request.summary.contains("<thinking>"));
+    assert_eq!(st.orchestration.core.state().agents["source"].state, AgentState::Retired);
+    assert_eq!(st.orchestration.core.state().agents["target"].state, AgentState::Ready);
+    assert!(st.orchestration.core.state().agents["target"].terminal_address.is_none());
+    assert_eq!(st.orchestration.core.state().nodes["n"].state, NodeState::Ready);
+    assert!(!st.orchestration.core.state().worktree_bindings.contains_key("wt"));
+    drop(st);
+    drop(core);
+    remove_root(&root);
+}
+
+#[test]
+fn startup_fails_compacting_handoff_when_source_exited_without_material() {
+    use crate::orchestration::core_sm::AgentState;
+    use crate::orchestration::handoff::HandoffPhase;
+    let (core, root) = test_core();
+    let mut jobs_rx = core.jobs_rx.lock().unwrap().take().unwrap();
+    seed_compacting_handoff(&core, "claude", Some(41), true, None);
+
+    core.reconcile_handoffs_at_startup();
+
+    assert!(jobs_rx.try_recv().is_err());
+    let st = core.lock();
+    let tx = &st.orchestration.core.state().handoffs["h"];
+    assert_eq!(tx.record.phase, HandoffPhase::Failed);
+    assert_eq!(tx.compact_outcome.as_deref(), Some("unavailable"));
+    assert_eq!(tx.record.result.as_deref(), Some("handoff_compact_unavailable"));
+    assert_eq!(st.orchestration.core.state().agents["source"].state, AgentState::Active);
+    assert_eq!(st.orchestration.core.state().worktree_bindings.get("wt").map(String::as_str), Some("source"));
+    assert!(st.orchestration.core.state().agents["target"].terminal_address.is_none());
+    drop(st);
+    drop(core);
+    remove_root(&root);
+}
+
+#[test]
+fn startup_keeps_compacting_handoff_barrier_when_source_unknown() {
+    use crate::orchestration::core_sm::AgentState;
+    use crate::orchestration::handoff::HandoffPhase;
+    let (core, root) = test_core();
+    let mut jobs_rx = core.jobs_rx.lock().unwrap().take().unwrap();
+    seed_compacting_handoff(&core, "claude", None, false, Some("kept summary"));
+
+    core.reconcile_handoffs_at_startup();
+
+    assert!(jobs_rx.try_recv().is_err(), "unknown liveness must not queue recovery");
+    let st = core.lock();
+    let tx = &st.orchestration.core.state().handoffs["h"];
+    assert_eq!(tx.record.phase, HandoffPhase::Compacting);
+    assert!(tx.compact_outcome.is_none());
+    assert_eq!(st.orchestration.core.state().agents["source"].state, AgentState::Active);
+    assert_eq!(st.orchestration.core.state().worktree_bindings.get("wt").map(String::as_str), Some("source"));
+    assert!(st.orchestration.core.state().agents["target"].terminal_address.is_none());
+    drop(st);
+    drop(core);
+    remove_root(&root);
+}
+
+#[test]
+fn startup_queues_compacting_handoff_recovery_when_source_live_without_starting_writer() {
+    use crate::orchestration::core_sm::AgentState;
+    use crate::orchestration::handoff::HandoffPhase;
+    let (core, root) = test_core();
+    let mut jobs_rx = core.jobs_rx.lock().unwrap().take().unwrap();
+    seed_compacting_handoff(&core, "claude", Some(41), false, Some("live summary"));
+
+    core.reconcile_handoffs_at_startup();
+
+    assert!(
+        matches!(jobs_rx.try_recv(), Ok(crate::notes::Job::RecoverCompactingHandoff { handoff_id }) if handoff_id == "h"),
+        "live source queues compact_control recovery"
+    );
+    let st = core.lock();
+    let tx = &st.orchestration.core.state().handoffs["h"];
+    assert_eq!(tx.record.phase, HandoffPhase::Compacting);
+    assert_eq!(st.orchestration.core.state().agents["source"].state, AgentState::Active);
+    assert_eq!(st.orchestration.core.state().agents["target"].state, AgentState::Ready);
+    assert!(st.orchestration.core.state().agents["target"].terminal_address.is_none());
+    assert_eq!(st.orchestration.core.state().worktree_bindings.get("wt").map(String::as_str), Some("source"));
+    drop(st);
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn recover_compacting_handoff_runs_fallback_and_advances_without_second_writer() {
+    use crate::orchestration::core_sm::AgentState;
+    use crate::orchestration::handoff::HandoffPhase;
+    use crate::orchestration::session_ops::DECLARATION;
+    let (core, root) = test_core();
+    seed_compacting_handoff(&core, "agy", Some(41), false, Some("```thinking\nsecret\n```\nrecovered fallback"));
+
+    crate::api::recover_compacting_handoff(core.clone(), "h".into()).await;
+
+    let st = core.lock();
+    let tx = &st.orchestration.core.state().handoffs["h"];
+    assert_eq!(tx.record.phase, HandoffPhase::Released);
+    assert_eq!(tx.compact_outcome.as_deref(), Some("fallback_summary"));
+    assert!(tx.record.request.summary.starts_with(DECLARATION));
+    assert!(tx.record.request.summary.contains("recovered fallback"));
+    assert!(!tx.record.request.summary.contains("secret"));
+    assert_eq!(st.orchestration.core.state().agents["source"].state, AgentState::Retired);
+    assert_eq!(st.orchestration.core.state().agents["target"].state, AgentState::Ready);
+    assert!(st.orchestration.core.state().agents["target"].terminal_address.is_none());
+    assert!(!st.orchestration.core.state().worktree_bindings.contains_key("wt"));
+    drop(st);
+    drop(core);
+    remove_root(&root);
+}

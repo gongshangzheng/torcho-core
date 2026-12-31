@@ -24,6 +24,8 @@ pub enum Job {
     VerifyBatchNode { scope: crate::orchestration::batch::BatchScopeKey, node_uuid: String, workspace_path: String },
     /// Launch the next queued Node on an Agent after its predecessor settled.
     PromoteQueuedBatchNode { scope: crate::orchestration::batch::BatchScopeKey, agent_uuid: String },
+    /// Re-run compact_control for a Mode B handoff that restarted in Compacting with its source live.
+    RecoverCompactingHandoff { handoff_id: String },
 }
 
 fn parent_id(t: &Terminal) -> Option<u32> {
@@ -521,6 +523,12 @@ impl Core {
                     let core = self.clone();
                     tokio::spawn(async move {
                         crate::api::promote_batch_node(core, scope, agent_uuid).await;
+                    });
+                }
+                Job::RecoverCompactingHandoff { handoff_id } => {
+                    let core = self.clone();
+                    tokio::spawn(async move {
+                        crate::api::recover_compacting_handoff(core, handoff_id).await;
                     });
                 }
             }
