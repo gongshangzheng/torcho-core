@@ -3,6 +3,7 @@ use crate::api::Ctx;
 use crate::orchestration::authority::{PermissionGrant, Principal};
 use crate::orchestration::batch::BatchItem;
 use crate::orchestration::core_sm::{AgentRow, NodeRow};
+use crate::orchestration::batch_finish::bounded_redacted_cmd_tail;
 use crate::orchestration::git::run_git_with_timeout;
 use crate::orchestration::identity;
 use crate::orchestration::persistence::load_authority;
@@ -24,6 +25,10 @@ const OBSERVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug, Default)]
 pub struct AgentListParams {
+    /// Return only the managed direct child with this persisted handle.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<String>,
     /// List only direct children of the resolved caller (the default scope).
     #[arg(long)]
     #[serde(default)]
@@ -32,7 +37,7 @@ pub struct AgentListParams {
     #[arg(long)]
     #[serde(default)]
     pub all: bool,
-    /// Append the bound workspace name column and JSON field.
+    /// Append the bound Worktree handle column and JSON field.
     #[arg(long)]
     #[serde(default)]
     pub workspace: bool,
@@ -44,6 +49,10 @@ pub struct AgentListParams {
     #[arg(long)]
     #[serde(default)]
     pub run: bool,
+    /// Include managed CMD children in the projection.
+    #[arg(skip)]
+    #[serde(default)]
+    pub commands: bool,
     #[arg(skip)]
     #[serde(default)]
     pub caller: Option<String>,
@@ -61,6 +70,8 @@ pub struct AgentListParams {
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct AgentRowView {
     pub handle: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub role: Option<String>,
     pub state: String,
     pub commit: Option<String>,
@@ -95,9 +106,11 @@ struct ProjectionSources<'a> {
     agents: &'a BTreeMap<String, AgentRow>,
     nodes: &'a BTreeMap<String, NodeRow>,
     workspaces: &'a BTreeMap<String, WorkspaceRecord>,
+    worktree_handles: &'a BTreeMap<String, String>,
     terminals: &'a BTreeMap<u32, Terminal>,
     runs: Vec<&'a Run>,
     batch_items: Vec<(&'a BatchItem, u64)>,
+    deterministic_results: &'a BTreeMap<String, crate::orchestration::run::DeterministicResult>,
     authority: &'a AuthorityFile,
     now_ms: u64,
 }
@@ -295,6 +308,58 @@ fn agent_run_handle(sources: &ProjectionSources<'_>, agent: &AgentRow, batch: Op
     None
 }
 
+fn projected_agent_handle(sources: &ProjectionSources<'_>, agent: &AgentRow) -> String {
+    agent
+        .terminal_address
+        .as_deref()
+        .and_then(crate::terminals::parse_id)
+        .and_then(|id| sources.terminals.get(&id))
+        .and_then(|terminal| terminal.terminal_label.as_ref())
+        .filter(|label| label.space == crate::terminals::CHILD_LABEL_SPACE)
+        .map(|label| label.label.clone())
+        .unwrap_or_else(|| agent.handle.clone())
+}
+
+fn command_parent(
+    sources: &ProjectionSources<'_>,
+    item: &BatchItem,
+) -> Option<&AgentRow> {
+    let parent_address = item
+        .reserved_terminal_id
+        .as_deref()
+        .and_then(crate::terminals::parse_id)
+        .and_then(|id| sources.terminals.get(&id))
+        .and_then(|terminal| terminal.parent.as_deref())?;
+    sources.agents.values().find(|agent| agent.terminal_address.as_deref() == Some(parent_address))
+}
+
+fn command_tail(result: Option<&crate::orchestration::run::DeterministicResult>) -> String {
+    let Some(result) = result else { return "running".to_string() };
+    let text = result
+        .output_summary
+        .as_deref()
+        .or(result.stdout_summary.as_deref())
+        .or(result.stderr_summary.as_deref())
+        .unwrap_or("");
+    if text.is_empty() {
+        return match result.exit_code {
+            Some(code) => format!("exited {code}"),
+            None => "ended".to_string(),
+        };
+    }
+    let redacted = text
+        .split_whitespace()
+        .map(|word| {
+            if word.contains(['/', '\\']) || crate::orchestration::handles::is_canonical_id(word) {
+                "[redacted]"
+            } else {
+                word
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn select_rows(
     sources: &ProjectionSources<'_>,
     scope: &CallerScope,
@@ -310,7 +375,7 @@ fn select_rows(
         .collect();
     in_scope
         .sort_by(|a, b| (a.handle.as_str(), a.agent_uuid.as_str()).cmp(&(b.handle.as_str(), b.agent_uuid.as_str())));
-    let hidden_count = if p.all { 0 } else { in_scope.iter().filter(|agent| agent.state.is_terminal()).count() as u64 };
+    let mut hidden_count = if p.all { 0 } else { in_scope.iter().filter(|agent| agent.state.is_terminal()).count() as u64 };
     let mut prepared = Vec::new();
     for agent in in_scope {
         if !p.all && agent.state.is_terminal() {
@@ -319,12 +384,19 @@ fn select_rows(
         let batch = latest_batch_item(sources, &agent.agent_uuid);
         let workspace = agent.worktree_uuid.as_deref().and_then(|id| sources.workspaces.get(id));
         let view = AgentRowView {
-            handle: agent.handle.clone(),
+            handle: projected_agent_handle(sources, agent),
+            kind: Some("agent".to_string()),
             role: agent_role(sources, agent, batch),
             state: agent.state.name().to_string(),
             commit: None,
             title: None,
-            workspace: p.workspace.then(|| workspace.map(|ws| ws.name.clone())),
+            workspace: p.workspace.then(|| {
+                agent
+                    .worktree_uuid
+                    .as_deref()
+                    .and_then(|id| sources.worktree_handles.get(id))
+                    .map(String::as_str)
+            }),
             parent: p.parent.then(|| {
                 agent
                     .parent_agent_uuid
@@ -335,6 +407,64 @@ fn select_rows(
             run: p.run.then(|| agent_run_handle(sources, agent, batch)),
         };
         prepared.push(PreparedRow { view, workspace_path: workspace.map(|ws| ws.path.clone()) });
+    }
+    if p.commands {
+        for (item, _) in &sources.batch_items {
+            if !matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. }) {
+                continue;
+            }
+            let Some(node_uuid) = item.node_uuid.as_deref() else { continue };
+            let Some(node) = sources.nodes.get(node_uuid) else { continue };
+            let Some(terminal) = item
+                .reserved_terminal_id
+                .as_deref()
+                .and_then(crate::terminals::parse_id)
+                .and_then(|id| sources.terminals.get(&id))
+            else {
+                continue;
+            };
+            let Some(label) = terminal
+                .terminal_label
+                .as_ref()
+                .filter(|label| label.space == crate::terminals::CHILD_LABEL_SPACE)
+            else {
+                continue;
+            };
+            let parent = command_parent(sources, item);
+            if let CallerScope::Agent(caller) = scope
+                && parent.is_none_or(|parent| parent.agent_uuid != *caller)
+            {
+                continue;
+            }
+            let result = sources.deterministic_results.get(node_uuid);
+            if !p.all && result.is_some_and(|result| result.ended) {
+                hidden_count = hidden_count.saturating_add(1);
+                continue;
+            }
+            let workspace = item.worktree_uuid.as_deref().and_then(|id| sources.workspaces.get(id));
+            prepared.push(PreparedRow {
+                view: AgentRowView {
+                    handle: label.label.clone(),
+                    kind: Some("cmd".to_string()),
+                    role: Some("cmd".to_string()),
+                    state: result.filter(|result| result.ended).map_or_else(|| node.state.name().to_string(), |_| "ended".to_string()),
+                    commit: None,
+                    title: Some(command_tail(result)),
+                    workspace: p.workspace.then(|| {
+                        item.worktree_uuid
+                            .as_deref()
+                            .and_then(|id| sources.worktree_handles.get(id))
+                            .map(String::as_str)
+                    }),
+                    parent: p.parent.then(|| parent.map(|parent| projected_agent_handle(sources, parent))),
+                    run: None,
+                },
+                workspace_path: workspace.map(|workspace| workspace.path.clone()),
+            });
+        }
+    }
+    if let Some(child) = p.child.as_deref() {
+        prepared.retain(|row| row.view.handle == child);
     }
     let hidden = (hidden_count > 0).then_some(hidden_count);
     (prepared, hidden)
@@ -364,6 +494,7 @@ pub(in crate::api) async fn agent_list(core: Ctx<'_>, p: AgentListParams) -> Res
             agents: &core_state.agents,
             nodes: &core_state.nodes,
             workspaces: &st.orchestration.workspaces.workspaces,
+            worktree_handles: &core_state.worktree_handles,
             terminals: &st.reg.terminals,
             runs: st.orchestration.core.runs().values().collect(),
             batch_items: core_state
@@ -372,12 +503,20 @@ pub(in crate::api) async fn agent_list(core: Ctx<'_>, p: AgentListParams) -> Res
                 .values()
                 .flat_map(|record| record.items.iter().map(move |item| (item, record.created_ms)))
                 .collect(),
+            deterministic_results: &core_state.deterministic_results,
             authority: &authority,
             now_ms: now,
         };
         let scope = resolve_scope(&sources, &p, coordinator_ok)?;
         select_rows(&sources, &scope, &p)
     };
+    if p.child.is_some() && prepared.is_empty() {
+        return Err(RpcError::new(
+            "not_found",
+            format!("child {} not found", p.child.as_deref().unwrap_or_default()),
+            "run `torcho child list --all`",
+        ));
+    }
 
     let mut cache: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
     for row in &mut prepared {
@@ -444,9 +583,11 @@ mod tests {
             agents,
             nodes: &EMPTY_NODES,
             workspaces: &EMPTY_WORKSPACES,
+            worktree_handles: &EMPTY_WORKTREE_HANDLES,
             terminals: &EMPTY_TERMINALS,
             runs,
             batch_items,
+            deterministic_results: &EMPTY_RESULTS,
             authority: &EMPTY_AUTHORITY,
             now_ms: 1_000,
         }
@@ -455,8 +596,13 @@ mod tests {
     static EMPTY_NODES: std::sync::LazyLock<BTreeMap<String, NodeRow>> = std::sync::LazyLock::new(BTreeMap::new);
     static EMPTY_WORKSPACES: std::sync::LazyLock<BTreeMap<String, WorkspaceRecord>> =
         std::sync::LazyLock::new(BTreeMap::new);
+    static EMPTY_WORKTREE_HANDLES: std::sync::LazyLock<BTreeMap<String, String>> =
+        std::sync::LazyLock::new(BTreeMap::new);
     static EMPTY_TERMINALS: std::sync::LazyLock<BTreeMap<u32, Terminal>> = std::sync::LazyLock::new(BTreeMap::new);
     static EMPTY_AUTHORITY: std::sync::LazyLock<AuthorityFile> = std::sync::LazyLock::new(AuthorityFile::default);
+    static EMPTY_RESULTS: std::sync::LazyLock<
+        BTreeMap<String, crate::orchestration::run::DeterministicResult>,
+    > = std::sync::LazyLock::new(BTreeMap::new);
 
     #[test]
     fn role_skips_permission_tier_and_run_handle_uses_node_handle_only() {
@@ -484,9 +630,11 @@ mod tests {
             agents: &agents,
             nodes: &nodes,
             workspaces: &BTreeMap::new(),
+            worktree_handles: &BTreeMap::new(),
             terminals: &BTreeMap::new(),
             runs: vec![&r1, &r2],
             batch_items: Vec::new(),
+            deterministic_results: &EMPTY_RESULTS,
             authority: &authority,
             now_ms: 1_000,
         };
@@ -498,9 +646,11 @@ mod tests {
             agents: &agents,
             nodes: &BTreeMap::new(),
             workspaces: &BTreeMap::new(),
+            worktree_handles: &BTreeMap::new(),
             terminals: &BTreeMap::new(),
             runs: Vec::new(),
             batch_items: Vec::new(),
+            deterministic_results: &EMPTY_RESULTS,
             authority: &authority,
             now_ms: 1_000,
         };
@@ -607,9 +757,11 @@ mod tests {
             agents: &agents,
             nodes: &BTreeMap::new(),
             workspaces: &BTreeMap::new(),
+            worktree_handles: &BTreeMap::new(),
             terminals: &terminals,
             runs: vec![&stale_run],
             batch_items: vec![(&item, 1)],
+            deterministic_results: &EMPTY_RESULTS,
             authority: &auth,
             now_ms: 1_000,
         };

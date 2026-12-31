@@ -406,6 +406,15 @@ pub struct TerminalParams {
     /// Who is calling; a parent looking at its child has seen its news.
     #[arg(skip)]
     pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
@@ -725,9 +734,25 @@ pub struct InterruptParams {
     /// The terminal: `t7`, a name, or `machine/t7`.
     #[arg(default_value = "", hide_default_value = true)]
     pub terminal: String,
+    /// Managed child handle resolved and authorized by Core.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<String>,
     /// Seconds to watch for an effect (default 10).
     #[arg(long, value_parser = cli_seconds)]
     pub timeout: Option<f64>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -1061,6 +1086,10 @@ pub struct TerminalForceParams {
     /// The terminal: `t7`, a name, or `machine/t7`.
     #[arg(default_value = "", hide_default_value = true)]
     pub terminal: String,
+    /// Managed child handles to retire in one request, in output order.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<String>,
     /// Run-bound guard override: proceed even though an active run is
     /// bound to this terminal.
     #[arg(long)]
@@ -1069,6 +1098,36 @@ pub struct TerminalForceParams {
     /// Who is calling; a parent looking at its child has seen its news.
     #[arg(skip)]
     pub caller: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+pub struct ChildKillError {
+    pub kind: String,
+    pub message: String,
+    pub hint: String,
+}
+
+impl From<RpcError> for ChildKillError {
+    fn from(error: RpcError) -> Self {
+        Self { kind: error.kind, message: error.message, hint: error.hint }
+    }
+}
+
+#[derive(Serialize, JsonSchema, Clone, Debug)]
+pub struct ChildKillItem {
+    pub child: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Public>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ChildKillError>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum TerminalKillResult {
+    Terminal(Public),
+    Batch { results: Vec<ChildKillItem> },
 }
 
 mod orchestration;

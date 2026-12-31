@@ -1,7 +1,7 @@
 use super::*;
 use crate::api::types::{
     ConversationItemView, ConversationSearchParams, ConversationSearchResult, ConversationShowItem,
-    ConversationShowParams, ConversationShowResult,
+    ConversationShowParams, ConversationShowResult, GroupGetParams, GroupListParams, GroupListResult, GroupSummaryView,
 };
 use crate::orchestration::conversation::codex::{self, CodexMessage, VerifiedSession};
 use crate::orchestration::conversation::{
@@ -45,7 +45,7 @@ fn resolve_caller(
     }
     Err(RpcError::new(
         "role_denied",
-        "conversation reads require a bound run capability or coordinator credentials",
+        "group and conversation reads require a bound run capability or coordinator credentials",
         "run from a bound agent session or pass coordinator credentials",
     ))
 }
@@ -123,34 +123,39 @@ fn resolve_group(
 ) -> Result<(GroupRow, Board), RpcError> {
     let groups = &st.orchestration.core.state().groups;
     let swarm = &st.orchestration.swarm;
-    let group = if let Some(group) = groups.get(target) {
-        group.clone()
-    } else {
-        let matches: Vec<&GroupRow> =
-            groups.values().filter(|group| group.board_id.as_ref().is_some_and(|id| id.as_str() == target)).collect();
-        if matches.is_empty() {
-            if let Ok(board_id) = BoardId::parse(target)
-                && swarm.boards.contains_key(&board_id)
-            {
+    let group = match st.orchestration.core.resolve_group_handle(target, |uuid| {
+        groups.get(uuid).is_some_and(|group| caller_can_read_group(caller, group))
+    }) {
+        Ok(uuid) => groups.get(&uuid).cloned().ok_or_else(|| target_not_found(target))?,
+        Err(error) if error.kind != "not_found" => return Err(error),
+        Err(_) if let Some(group) = groups.get(target) => group.clone(),
+        Err(_) => {
+            let matches: Vec<&GroupRow> =
+                groups.values().filter(|group| group.board_id.as_ref().is_some_and(|id| id.as_str() == target)).collect();
+            if matches.is_empty() {
+                if let Ok(board_id) = BoardId::parse(target)
+                    && swarm.boards.contains_key(&board_id)
+                {
+                    return Err(RpcError::new(
+                        crate::orchestration::swarm::KIND_UNRESOLVED,
+                        format!("board {target:?} has no unique owning Group"),
+                        "orphan boards are not readable; create groups through group.create",
+                    ));
+                }
+                return Err(target_not_found(target));
+            }
+            if matches.iter().all(|group| !caller_can_read_group(caller, group)) {
+                return Err(target_not_found(target));
+            }
+            if matches.len() > 1 {
                 return Err(RpcError::new(
-                    crate::orchestration::swarm::KIND_UNRESOLVED,
-                    format!("board {target:?} has no unique owning Group"),
-                    "orphan boards are not readable; create groups through group.create",
+                    crate::orchestration::swarm::KIND_INVALID_BINDING,
+                    format!("board {target:?} is claimed by more than one Group"),
+                    "each Board belongs to exactly one Group",
                 ));
             }
-            return Err(target_not_found(target));
+            (*matches[0]).clone()
         }
-        if matches.iter().all(|group| !caller_can_read_group(caller, group)) {
-            return Err(target_not_found(target));
-        }
-        if matches.len() > 1 {
-            return Err(RpcError::new(
-                crate::orchestration::swarm::KIND_INVALID_BINDING,
-                format!("board {target:?} is claimed by more than one Group"),
-                "each Board belongs to exactly one Group",
-            ));
-        }
-        (*matches[0]).clone()
     };
     if !caller_can_read_group(caller, &group) {
         return Err(target_not_found(target));
@@ -166,6 +171,81 @@ fn resolve_group(
             )
         })?;
     Ok((group, board))
+}
+
+fn group_summary(
+    st: &crate::runtime::State,
+    group: &GroupRow,
+    board: &Board,
+) -> Result<GroupSummaryView, RpcError> {
+    let state = st.orchestration.core.state();
+    let agent_handle = |agent_uuid: &str| {
+        state
+            .agents
+            .get(agent_uuid)
+            .and_then(|agent| (!agent.handle.trim().is_empty()).then_some(agent.handle.as_str()))
+            .map(str::to_string)
+            .ok_or_else(|| {
+                RpcError::internal(format!(
+                    "group {} references agent without a readable handle",
+                    group.group_uuid
+                ))
+            })
+    };
+    let handle = st
+        .orchestration
+        .core
+        .group_handle(&group.group_uuid)
+        .ok_or_else(|| target_not_found(&group.group_uuid))?;
+    let mut members = group
+        .member_agent_uuids
+        .iter()
+        .map(|agent_uuid| agent_handle(agent_uuid))
+        .collect::<Result<Vec<_>, _>>()?;
+    members.sort();
+    members.dedup();
+    Ok(GroupSummaryView {
+        handle: handle.to_string(),
+        mode: group.mode,
+        state: group.state,
+        revision: group.revision,
+        owner: Some(agent_handle(&group.owner_agent_uuid)?),
+        members,
+        board: Some(board.board_id.as_str().to_string()),
+        acceptance_gate: group.acceptance_gate.clone(),
+        history_ref: group.history_ref.clone(),
+    })
+}
+
+pub(in crate::api) async fn group_list(core: Ctx<'_>, p: GroupListParams) -> Result<GroupListResult, RpcError> {
+    let caller = resolve_caller(
+        core,
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        p.coordinator_token.as_deref(),
+    )?;
+    let st = core.lock();
+    let mut groups = Vec::new();
+    for group in st.orchestration.core.state().groups.values().filter(|group| caller_can_read_group(&caller, group)) {
+        let (_, board) = resolve_group(&st, &group.group_uuid, &caller)?;
+        groups.push(group_summary(&st, group, &board)?);
+    }
+    groups.sort_by(|left, right| left.handle.cmp(&right.handle));
+    Ok(GroupListResult { groups })
+}
+
+pub(in crate::api) async fn group_get(core: Ctx<'_>, p: GroupGetParams) -> Result<GroupSummaryView, RpcError> {
+    let caller = resolve_caller(
+        core,
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.caller.as_deref(),
+        p.coordinator_token.as_deref(),
+    )?;
+    let st = core.lock();
+    let (group, board) = resolve_group(&st, &p.group, &caller)?;
+    group_summary(&st, &group, &board)
 }
 
 struct GroupAccess {

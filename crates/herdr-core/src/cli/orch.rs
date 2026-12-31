@@ -1077,7 +1077,7 @@ pub(super) fn batch_exit_code(result: &Value) -> i32 {
     }
 }
 
-fn add_auth_keys(mut params: Value) -> Value {
+pub(super) fn add_auth_keys(mut params: Value) -> Value {
     if let Some(map) = params.as_object_mut() {
         for key in ["caller", "coordinator_token", "run_capability", "run_generation"] {
             map.entry(key.to_string()).or_insert(Value::Null);

@@ -5,9 +5,10 @@ use super::orch::one;
 use super::{Out, call, to};
 use crate::api::{
     DecisionAnswerParams, DecisionEscalateParams, DecisionStartParams, DecisionStatusParams, DecisionTickParams,
-    DecisionTreePutParams, GroupClaimParams, GroupCreateParams, NodeBlockParams, NodeConfirmScopeParams,
-    NodePauseParams, NodeRecordReleaseParams, NodeRequirementsChangedParams, NodeResumeParams, SwarmJoinParams,
-    SwarmMonitorParams, SwarmPostParams, SwarmRosterParams, SwarmStateParams, SwarmWaitParams,
+    DecisionTreePutParams, GroupClaimParams, GroupCreateParams, GroupGetParams, GroupListParams, NodeBlockParams,
+    NodeConfirmScopeParams, NodeGetParams, NodePauseParams, NodeRecordReleaseParams, NodeRequirementsChangedParams,
+    NodeResumeParams, SwarmJoinParams, SwarmMonitorParams, SwarmPostParams, SwarmRosterParams, SwarmStateParams,
+    SwarmWaitParams,
 };
 use crate::orchestration::core_sm::GroupMode;
 use crate::orchestration::types::{WaitReason, WakeDraft};
@@ -114,8 +115,12 @@ pub(super) struct DecisionStatusArgs {
 
 #[derive(Subcommand)]
 pub(super) enum GroupCmd {
+    /// List caller-visible Groups and their bound board summaries.
+    List,
     /// Create a mode-bound Group; claim_board and best_of_n require --acceptance-gate.
     Create(GroupCreateArgs),
+    /// Show one caller-visible Group by persisted handle.
+    Show(GroupShowArgs),
     /// Search one group's board messages.
     Search(super::orch::conversation::GroupSearchArgs),
     /// Claim a Ready claim_board leaf after affinity and permission checks.
@@ -136,6 +141,8 @@ pub(super) enum GroupCmd {
 
 #[derive(Subcommand)]
 pub(super) enum NodeCmd {
+    /// Show one authorized Node by persisted handle.
+    Show(NodeShowArgs),
     /// Pause a non-terminal node through HumanPause with a typed human owner.
     Pause(NodePauseArgs),
     /// Record a human requirements-change pause on a node.
@@ -148,6 +155,20 @@ pub(super) enum NodeCmd {
     RecordRelease(NodeRecordReleaseArgs),
     /// Resume a paused node after revalidating its release evidence.
     Resume(NodeResumeArgs),
+}
+
+#[derive(Args)]
+pub(super) struct GroupShowArgs {
+    /// Group handle.
+    #[arg(value_name = "GROUP_HANDLE")]
+    pub group: String,
+}
+
+#[derive(Args)]
+pub(super) struct NodeShowArgs {
+    /// Node handle.
+    #[arg(value_name = "NODE_HANDLE")]
+    pub node: String,
 }
 
 #[derive(Args)]
@@ -424,6 +445,15 @@ pub(super) fn run_decision(paths: &Paths, action: DecisionCmd) -> Result<Out, Rp
 
 pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError> {
     match action {
+        GroupCmd::List => {
+            let out = one(
+                paths,
+                "group.list",
+                super::orch::add_auth_keys(to(&GroupListParams::default())),
+            )?;
+            let human = describe_group_list(&out.json);
+            Ok(Out { human, json: out.json })
+        }
         GroupCmd::Create(args) => semantic_one(
             paths,
             "group.create",
@@ -438,6 +468,21 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
             }),
             args.verbose,
         ),
+        GroupCmd::Show(args) => {
+            let out = one(
+                paths,
+                "group.get",
+                super::orch::add_auth_keys(to(&GroupGetParams {
+                    group: args.group,
+                    caller: None,
+                    coordinator_token: None,
+                    run_capability: None,
+                    run_generation: None,
+                })),
+            )?;
+            let human = describe_group_show(&out.json);
+            Ok(Out { human, json: out.json })
+        }
         GroupCmd::Search(args) => super::orch::conversation::run_group_search(paths, args),
         GroupCmd::Claim(args) => semantic_one(
             paths,
@@ -468,6 +513,21 @@ pub(super) fn run_group(paths: &Paths, action: GroupCmd) -> Result<Out, RpcError
 
 pub(super) fn run_node(paths: &Paths, action: NodeCmd) -> Result<Out, RpcError> {
     match action {
+        NodeCmd::Show(args) => {
+            let out = one(
+                paths,
+                "node.get",
+                super::orch::add_auth_keys(to(&NodeGetParams {
+                    node: args.node,
+                    caller: None,
+                    coordinator_token: None,
+                    run_capability: None,
+                    run_generation: None,
+                })),
+            )?;
+            let human = describe_node_show(&out.json);
+            Ok(Out { human, json: out.json })
+        }
         NodeCmd::Pause(args) => semantic_one(
             paths,
             "node.pause",
@@ -558,6 +618,120 @@ pub(super) fn run_node(paths: &Paths, action: NodeCmd) -> Result<Out, RpcError> 
             args.verbose,
         ),
     }
+}
+
+fn describe_group_list(result: &Value) -> String {
+    let groups = result["groups"].as_array().into_iter().flatten().collect::<Vec<_>>();
+    let mut widths = [6, 11, 7, 8, 7];
+    for group in &groups {
+        let values = [
+            group["handle"].as_str().unwrap_or("-").to_string(),
+            serde_json::to_string(&group["mode"]).unwrap_or_default().trim_matches('"').to_string(),
+            serde_json::to_string(&group["state"]).unwrap_or_default().trim_matches('"').to_string(),
+            group["revision"].to_string(),
+            group["members"].as_array().map_or(0, Vec::len).to_string(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            widths[index] = widths[index].max(value.chars().count());
+        }
+    }
+    let render = |cells: [String; 5]| {
+        cells
+            .into_iter()
+            .zip(widths)
+            .map(|(value, width)| format!("{value:<width$}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut lines = vec![render(
+        ["GROUP".into(), "MODE".into(), "STATE".into(), "REVISION".into(), "MEMBERS".into()],
+    )];
+    lines.extend(groups.iter().map(|group| {
+        render([
+            group["handle"].as_str().unwrap_or("-").to_string(),
+            serde_json::to_string(&group["mode"]).unwrap_or_default().trim_matches('"').to_string(),
+            serde_json::to_string(&group["state"]).unwrap_or_default().trim_matches('"').to_string(),
+            group["revision"].to_string(),
+            group["members"].as_array().map_or(0, Vec::len).to_string(),
+        ])
+    }));
+    lines.join("\n")
+}
+
+fn describe_group_show(group: &Value) -> String {
+    [
+        ("GROUP", group["handle"].as_str().unwrap_or("-").to_string()),
+        (
+            "MODE",
+            serde_json::to_string(&group["mode"]).unwrap_or_default().trim_matches('"').to_string(),
+        ),
+        (
+            "STATE",
+            serde_json::to_string(&group["state"]).unwrap_or_default().trim_matches('"').to_string(),
+        ),
+        ("REVISION", group["revision"].to_string()),
+        ("OWNER", group["owner"].as_str().unwrap_or("-").to_string()),
+        (
+            "MEMBERS",
+            group["members"]
+                .as_array()
+                .map(|members| members.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                .unwrap_or_default(),
+        ),
+        ("BOARD", group["board"].as_str().unwrap_or("-").to_string()),
+    ]
+    .into_iter()
+    .map(|(label, value)| format!("{label:<10} {value}"))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+fn describe_node_show(node: &Value) -> String {
+    [
+        ("NODE", node["handle"].as_str().unwrap_or("-").to_string()),
+        (
+            "KIND",
+            serde_json::to_string(&node["node_kind"]).unwrap_or_default().trim_matches('"').to_string(),
+        ),
+        (
+            "STATE",
+            serde_json::to_string(&node["state"]).unwrap_or_default().trim_matches('"').to_string(),
+        ),
+        ("ATTEMPT", node["attempt"].to_string()),
+        ("REVISION", node["revision"].to_string()),
+        ("TITLE", node["title"].as_str().unwrap_or("-").to_string()),
+        ("SUMMARY", node["summary"].as_str().unwrap_or("-").to_string()),
+        ("WORKTREE", node["worktree"].as_str().unwrap_or("-").to_string()),
+        ("RUN", node["run"].as_str().unwrap_or("-").to_string()),
+        (
+            "CHILDREN",
+            node["children"]
+                .as_array()
+                .map(|children| {
+                    children
+                        .iter()
+                        .map(|child| {
+                            format!(
+                                "{}:{}",
+                                child["handle"].as_str().unwrap_or("-"),
+                                serde_json::to_string(&child["state"])
+                                    .unwrap_or_default()
+                                    .trim_matches('"')
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default(),
+        ),
+        ("WAIT", node["wait_reason"].as_str().unwrap_or("-").to_string()),
+    ]
+    .into_iter()
+    .map(|(label, value)| format!("{label:<10} {value}"))
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 fn parse_wait_reason(raw: &str) -> Result<WaitReason, RpcError> {

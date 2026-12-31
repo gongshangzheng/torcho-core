@@ -89,8 +89,11 @@ pub(in crate::api) async fn run_read(core: Ctx<'_>, p: RunReadParams) -> Result<
     terminal::read(core, id, p.lines, p.caller.as_deref(), Some(check)).await
 }
 
-pub(in crate::api) async fn run_send(core: Ctx<'_>, p: RunSendParams) -> Result<SendResult, RpcError> {
+pub(in crate::api) async fn run_send(core: Ctx<'_>, mut p: RunSendParams) -> Result<SendResult, RpcError> {
     local(core)?;
+    if p.child.is_some() && (p.run_id.is_some() || p.parent.is_some()) {
+        return Err(RpcError::invalid_params("child cannot be combined with run_id or --parent"));
+    }
     if let Some(text) = &p.parent {
         let caller = p.caller.clone();
         let (id, check) = parent_target(core, &p)?;
@@ -133,6 +136,85 @@ pub(in crate::api) async fn run_send(core: Ctx<'_>, p: RunSendParams) -> Result<
             child.told_parent = true;
         }
         return result;
+    }
+    if let Some(child) = p.child.clone() {
+        gate(
+            core,
+            p.coordinator_token.as_deref(),
+            p.run_capability.as_deref(),
+            p.run_generation,
+            p.caller.as_deref(),
+            Operation::RunSend,
+        )?;
+        match super::child::child_io_target(
+            core,
+            &child,
+            p.run_capability.as_deref(),
+            p.run_generation,
+        )? {
+            super::child::ChildIoTarget::Run { run_id, attempt, .. } => {
+                p.run_id = Some(run_id);
+                p.attempt = attempt;
+                p.child = None;
+            }
+            super::child::ChildIoTarget::Terminal { terminal_id, address } => {
+                let expected_address = address.clone();
+                let check: Arc<TerminalCheck> = Arc::new(move |st: &State| {
+                    let current = st
+                        .reg
+                        .resolve_by_label(crate::terminals::CHILD_LABEL_SPACE, &child)
+                        .map_err(|_| {
+                            RpcError::new(
+                                "binding_lost",
+                                format!("child command {child} is no longer bound to its terminal"),
+                                "run `torcho child list` and retry with a current child handle",
+                            )
+                        })?;
+                    let unchanged = current == terminal_id
+                        && st.reg.terminals.get(&terminal_id).is_some_and(|terminal| {
+                            terminal.address == expected_address
+                                && terminal.terminal_label.as_ref().is_some_and(|label| {
+                                    label.space == crate::terminals::CHILD_LABEL_SPACE && label.owner.is_none()
+                                })
+                        })
+                        && st.orchestration.core.state().batches.records.values().any(|record| {
+                            record.items.iter().any(|item| {
+                                item.reserved_terminal_id.as_deref() == Some(expected_address.as_str())
+                                    && matches!(
+                                        item.target,
+                                        crate::orchestration::batch::BatchExecutionTarget::Cmd { .. }
+                                    )
+                            })
+                        });
+                    if unchanged {
+                        Ok(())
+                    } else {
+                        Err(RpcError::new(
+                            "binding_lost",
+                            format!("child command {child} binding changed"),
+                            "run `torcho child list` and retry with a current child handle",
+                        ))
+                    }
+                });
+                let timeout = wait_timeout(core, p.timeout)?;
+                return terminal::send(
+                    core,
+                    terminal_id,
+                    SendParams {
+                        terminal: address,
+                        text: p.text.ok_or_else(|| RpcError::invalid_params("give the text to send"))?,
+                        force: p.force,
+                        only_if: p.only_if,
+                        wait: p.wait,
+                        timeout: p.timeout,
+                        caller: p.caller,
+                    },
+                    timeout,
+                    Some(check.as_ref()),
+                )
+                .await;
+            }
+        }
     }
     let Some(run_id) = p.run_id else {
         return Err(RpcError::new(
@@ -442,6 +524,7 @@ mod tests {
 
         let make_params = |caller: Option<&str>, cap: Option<&str>| RunSendParams {
             run_id: None,
+            child: None,
             attempt: 1,
             text: None,
             parent: Some("final answer".into()),

@@ -4,7 +4,9 @@
 
 use super::Ctx;
 use super::handles::resolve_node;
-use crate::api::types::{NodeGraphCommandView, NodeGraphNodeView, NodeGraphParams, NodeGraphResult};
+use crate::api::types::{
+    NodeChildView, NodeGetParams, NodeGetResult, NodeGraphCommandView, NodeGraphNodeView, NodeGraphParams, NodeGraphResult,
+};
 use crate::orchestration::core_sm::{AgentRow, RuntimeEdgeKind};
 use crate::orchestration::core_store::{CoreStateFile, build_node_graph_slice};
 use crate::orchestration::{identity, roles};
@@ -204,5 +206,73 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
         nodes,
         edges: slice.edges,
         omitted_edge_count: slice.omitted_edge_count,
+    })
+}
+
+pub(in crate::api) async fn node_get(core: Ctx<'_>, p: NodeGetParams) -> Result<NodeGetResult, RpcError> {
+    let graph = match node_graph(
+        core,
+        NodeGraphParams {
+            node_id: Some(p.node.clone()),
+            session_uuid: None,
+            worktree_uuid: None,
+            caller: p.caller,
+            run_capability: p.run_capability,
+            run_generation: p.run_generation,
+            coordinator_token: p.coordinator_token,
+        },
+    )
+    .await
+    {
+        Ok(graph) => graph,
+        Err(error) if error.kind == "role_denied" && error.message.contains("outside the authorized graph scope") => {
+            return Err(RpcError::new(
+                "not_found",
+                format!("node {} not found", p.node),
+                "run `torcho get --graph` to inspect visible nodes",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    let node_uuid = graph.selected_node_uuid.ok_or_else(|| {
+        RpcError::new(
+            "not_found",
+            format!("node {} not found", p.node),
+            "run `torcho get --graph` to inspect visible nodes",
+        )
+    })?;
+    let st = core.lock();
+    let state = st.orchestration.core.state();
+    let node = state.nodes.get(&node_uuid).ok_or_else(|| {
+        RpcError::new(
+            "not_found",
+            format!("node {} not found", p.node),
+            "run `torcho get --graph` to inspect visible nodes",
+        )
+    })?;
+    let agent = agent_for_node(state, &node_uuid);
+    let current_run = state
+        .runs
+        .values()
+        .filter(|run| run.node_uuid == node_uuid)
+        .max_by_key(|run| run.attempt);
+    let children = agent
+        .into_iter()
+        .map(|agent| NodeChildView { handle: agent.handle.clone(), state: agent.state })
+        .collect();
+    Ok(NodeGetResult {
+        handle: node.handle.clone(),
+        node_kind: node.node_kind,
+        state: node.state,
+        attempt: node.attempt,
+        revision: node.revision,
+        title: node.title.clone(),
+        summary: node.summary.clone(),
+        worktree: worktree_for_node(state, &node_uuid)
+            .and_then(|worktree_uuid| st.orchestration.core.worktree_handle(&worktree_uuid))
+            .map(str::to_string),
+        run: current_run.and_then(|run| st.orchestration.core.run_handle(&run.run_id)).map(str::to_string),
+        children,
+        wait_reason: node.wait.as_ref().map(|wait| wait.reason_label()),
     })
 }

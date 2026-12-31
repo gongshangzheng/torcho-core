@@ -129,7 +129,10 @@ pub(super) fn guard_force_authority(
     Ok(())
 }
 
-pub(super) async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Result<Public, RpcError> {
+pub(super) async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Result<TerminalKillResult, RpcError> {
+    if !p.children.is_empty() {
+        return kill_children(core, p).await;
+    }
     let id = resolve(core, &p.terminal)?;
     guard_run_bound(core, id, p.force, "kill")?;
     guard_force_authority(core, id, p.caller.as_deref(), from_afar(core), p.force, "kill")?;
@@ -138,9 +141,56 @@ pub(super) async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Resu
         core.kill(&[id]).await;
     }
     core.saw(p.caller.as_deref(), id); // covers the exit it caused
-    let result = record(core, id).map(Public);
+    let result = record(core, id).map(TerminalKillResult::Terminal);
     core.flush_saved().await?;
     result
+}
+
+async fn kill_children(core: Ctx<'_>, p: TerminalForceParams) -> Result<TerminalKillResult, RpcError> {
+    use crate::api::orchestration::child::{ChildKillTarget, child_kill_plans, retire_agent, validate_command_idle};
+    let plans = child_kill_plans(core.core, &p)?;
+    let mut results = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let outcome = match plan.target {
+            Err(error) => Err(error),
+            Ok(target) => retire_child(core, &p, target).await,
+        };
+        results.push(match outcome {
+            Ok(result) => ChildKillItem { child: plan.child, ok: true, result: Some(result), error: None },
+            Err(error) => ChildKillItem {
+                child: plan.child,
+                ok: false,
+                result: None,
+                error: Some(ChildKillError::from(error)),
+            },
+        });
+    }
+    core.flush_saved().await?;
+    Ok(TerminalKillResult::Batch { results })
+}
+
+async fn retire_child(
+    core: Ctx<'_>,
+    p: &TerminalForceParams,
+    target: ChildKillTarget,
+) -> Result<Public, RpcError> {
+    let terminal_id = match target {
+        ChildKillTarget::Agent { agent_uuid, revision, terminal_id, .. } => {
+            retire_agent(core.core, &agent_uuid, revision)?;
+            terminal_id
+        }
+        ChildKillTarget::Command { node_uuid, terminal_id, .. } => {
+            let st = core.lock();
+            validate_command_idle(&st, &node_uuid, terminal_id)?;
+            terminal_id
+        }
+    };
+    if core.lock().reg.terminals.get(&terminal_id).is_some_and(|terminal| terminal.is_live()) {
+        core.lock().killing.insert(terminal_id);
+        core.kill(&[terminal_id]).await;
+    }
+    core.saw(p.caller.as_deref(), terminal_id);
+    record(core, terminal_id).map(Public)
 }
 
 pub(super) async fn terminal_rm(core: Ctx<'_>, p: TerminalForceParams) -> Result<RemoveResult, RpcError> {
@@ -322,7 +372,21 @@ pub(super) async fn terminal_keys(core: Ctx<'_>, p: KeysParams) -> Result<KeysRe
 pub(super) async fn terminal_interrupt(core: Ctx<'_>, p: InterruptParams) -> Result<InterruptResult, RpcError> {
     use crate::input::Interrupted;
     let timeout = seconds(p.timeout)?.unwrap_or(Duration::from_secs(10));
-    let id = resolve(core, &p.terminal)?;
+    if p.child.is_some() && !p.terminal.is_empty() {
+        return Err(RpcError::invalid_params("child and terminal are mutually exclusive"));
+    }
+    let id = match p.child.as_deref() {
+        Some(child) => match crate::api::orchestration::child::child_io_target(
+            core,
+            child,
+            p.run_capability.as_deref(),
+            p.run_generation,
+        )? {
+            crate::api::orchestration::child::ChildIoTarget::Run { terminal_id, .. }
+            | crate::api::orchestration::child::ChildIoTarget::Terminal { terminal_id, .. } => terminal_id,
+        },
+        None => resolve(core, &p.terminal)?,
+    };
     let (outcome, key) = core.interrupt(id, timeout).await?;
     let outcome = match outcome {
         Interrupted::Stopped => "stopped",

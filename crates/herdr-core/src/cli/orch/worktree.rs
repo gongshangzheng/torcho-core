@@ -5,9 +5,9 @@ use std::path::Path;
 
 #[derive(Subcommand)]
 pub(super) enum WorktreeCmd {
-    /// List registered repositories and worktrees.
+    /// List caller-visible registered worktrees.
     List,
-    /// Show one worktree by handle.
+    /// Show one worktree by persisted handle.
     Show(WorktreeShowArgs),
     /// Evaluate worktree preflight snapshots in bulk without mutating anything.
     Preflight(WorktreePreflightArgs),
@@ -56,123 +56,173 @@ pub(super) struct WorktreeRemoveArgs {
 
 pub(super) fn run(paths: &Paths, action: WorktreeCmd) -> Result<Out, RpcError> {
     match action {
-        WorktreeCmd::List => one(paths, "workspace.list", json!({})),
+        WorktreeCmd::List => {
+            let result = call(paths, "workspace.list", with_caller(paths, add_auth_keys(json!({}))))?;
+            let payload = compact_worktree_list(&result);
+            let human = describe_worktree_list(&payload);
+            Ok(Out { human, json: payload })
+        }
         WorktreeCmd::Show(args) => {
-            let views = views(paths)?;
-            let row = resolve(&views, &args.worktree)?;
-            Ok(json_out(row.clone()))
+            let result = call(
+                paths,
+                "workspace.list",
+                with_caller(paths, add_auth_keys(json!({"worktree": args.worktree}))),
+            )?;
+            let row = result["workspaces"]
+                .as_array()
+                .and_then(|rows| rows.first())
+                .ok_or_else(|| RpcError::new("not_found", "worktree not found", "run `torcho worktree list`"))?;
+            let payload = compact_worktree(row);
+            Ok(Out { human: pretty_json(&payload), json: payload })
         }
         WorktreeCmd::Preflight(args) => {
-            let views = views(paths)?;
-            let ids = resolve_many(&views, &args.worktrees)?;
-            let single = ids.len() == 1;
-            let params = add_auth_keys(json!({"worktree_uuids": ids}));
+            let single = args.worktrees.len() == 1;
+            let params = add_auth_keys(json!({"worktree_uuids": args.worktrees}));
             let result = call(paths, "workspace.preflight_batch", with_caller(paths, params))?;
-            let payload = cli_items_payload(&result, single);
+            let payload = compact_preflight_items(&cli_items_payload(&result, single));
             let human = describe_workspace_preflight_batch(&payload, single);
             Ok(Out { human, json: payload })
         }
         WorktreeCmd::Merge(args) => {
-            let views = views(paths)?;
-            let view = resolve(&views, &args.worktree)?;
-            let workspace_id = worktree_id(view, &args.worktree)?;
             let main_checkout = match args.main_checkout {
                 Some(main_checkout) => main_checkout,
                 None => {
-                    let common_dir = view["common_dir"].as_str().ok_or_else(|| {
+                    let result = call(
+                        paths,
+                        "workspace.list",
+                        with_caller(paths, add_auth_keys(json!({"worktree": args.worktree}))),
+                    )?;
+                    let row = result["workspaces"]
+                        .as_array()
+                        .and_then(|rows| rows.first())
+                        .ok_or_else(|| RpcError::new("not_found", "worktree not found", "run `torcho worktree list`"))?;
+                    let common_dir = row["common_dir"].as_str().ok_or_else(|| {
                         RpcError::new(
                             "internal",
-                            format!("workspace.list returned a worktree without common_dir for {:?}", args.worktree),
+                            "workspace.list returned a worktree without common_dir",
                             "upgrade the core and retry",
                         )
                     })?;
                     Path::new(common_dir).parent().map(|path| path.display().to_string()).ok_or_else(|| {
-                        RpcError::new(
-                            "invalid_params",
-                            format!("cannot derive a main checkout from common_dir {common_dir:?}"),
-                            "pass MAIN_CHECKOUT explicitly",
-                        )
+                        RpcError::invalid_params(format!(
+                            "cannot derive a main checkout from common_dir {common_dir:?}"
+                        ))
                     })?
                 }
             };
-            one(
+            let result = call(
                 paths,
                 "workspace.merge",
-                to(&WorkspaceMergeParams {
-                    workspace_id,
-                    main_checkout,
-                    target_branch: args.target_branch,
-                    caller: None,
-                    coordinator_token: None,
-                    run_capability: None,
-                    run_generation: None,
-                }),
-            )
+                with_caller(
+                    paths,
+                    add_auth_keys(to(&WorkspaceMergeParams {
+                        workspace_id: args.worktree,
+                        main_checkout,
+                        target_branch: args.target_branch,
+                        caller: None,
+                        coordinator_token: None,
+                        run_capability: None,
+                        run_generation: None,
+                    })),
+                ),
+            )?;
+            let payload = compact_worktree_result(&result);
+            Ok(Out { human: pretty_json(&payload), json: payload })
         }
         WorktreeCmd::Remove(args) => {
-            let views = views(paths)?;
-            let view = resolve(&views, &args.worktree)?;
-            let workspace_id = worktree_id(view, &args.worktree)?;
-            one(
+            let result = call(
                 paths,
                 "workspace.remove",
-                to(&WorkspaceRemoveParams {
-                    workspace_id,
-                    target: args.target,
-                    caller: None,
-                    coordinator_token: None,
-                    run_capability: None,
-                    run_generation: None,
-                }),
-            )
+                with_caller(
+                    paths,
+                    add_auth_keys(to(&WorkspaceRemoveParams {
+                        workspace_id: args.worktree,
+                        target: args.target,
+                        caller: None,
+                        coordinator_token: None,
+                        run_capability: None,
+                        run_generation: None,
+                    })),
+                ),
+            )?;
+            let payload = compact_worktree_result(&result);
+            Ok(Out { human: pretty_json(&payload), json: payload })
         }
     }
 }
 
-fn views(paths: &Paths) -> Result<Vec<Value>, RpcError> {
-    let result = call(paths, "workspace.list", with_caller(paths, json!({})))?;
-    Ok(result["workspaces"].as_array().cloned().unwrap_or_default())
-}
-
-fn resolve<'a>(views: &'a [Value], handle: &str) -> Result<&'a Value, RpcError> {
-    let matches: Vec<&Value> = views
-        .iter()
-        .filter(|view| view["workspace_id"].as_str() == Some(handle) || view["name"].as_str() == Some(handle))
-        .collect();
-    match matches.as_slice() {
-        [view] => Ok(*view),
-        [] => Err(RpcError::new("not_found", format!("worktree {handle:?} not found"), "run `torcho worktree list`")),
-        _ => Err(RpcError::invalid_params(format!("worktree handle {handle:?} is ambiguous; use the worktree id"))),
-    }
-}
-
-fn resolve_many(views: &[Value], handles: &[String]) -> Result<Vec<String>, RpcError> {
-    let mut ids = Vec::with_capacity(handles.len());
-    let mut missing = Vec::new();
-    for handle in handles {
-        match resolve(views, handle) {
-            Ok(view) => ids.push(worktree_id(view, handle)?),
-            Err(error) if error.kind == "not_found" => missing.push(handle.clone()),
-            Err(error) => return Err(error),
-        }
-    }
-    if !missing.is_empty() {
-        let quoted = missing.iter().map(|handle| format!("{handle:?}")).collect::<Vec<_>>().join(", ");
-        return Err(RpcError::new(
-            "not_found",
-            format!("worktree(s) {quoted} not found"),
-            "run `torcho worktree list`",
-        ));
-    }
-    Ok(ids)
-}
-
-fn worktree_id(view: &Value, handle: &str) -> Result<String, RpcError> {
-    view["workspace_id"].as_str().map(str::to_string).ok_or_else(|| {
-        RpcError::new(
-            "internal",
-            format!("workspace.list returned a worktree without workspace_id for {handle:?}"),
-            "upgrade the core and retry",
-        )
+fn compact_worktree(row: &Value) -> Value {
+    json!({
+        "handle": row["handle"],
+        "name": row["name"],
+        "path": row["path"],
+        "branch": row["branch"],
+        "created_ms": row["created_ms"],
+        "common_dir": row["common_dir"],
     })
+}
+
+fn compact_worktree_list(result: &Value) -> Value {
+    json!({
+        "worktrees": result["workspaces"].as_array().into_iter().flatten().map(compact_worktree).collect::<Vec<_>>(),
+        "repos": result["repos"].as_array().into_iter().flatten().map(|repo| json!({
+            "name": repo["name"],
+            "common_dir": repo["common_dir"],
+            "registered_ms": repo["registered_ms"],
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn compact_worktree_result(result: &Value) -> Value {
+    let mut payload = result.clone();
+    if let Some(object) = payload.as_object_mut() {
+        object.remove("workspace_id");
+        object.remove("repo_id");
+    }
+    payload
+}
+
+fn compact_preflight_item(item: &Value) -> Value {
+    let mut payload = item.clone();
+    if let Some(object) = payload.as_object_mut() {
+        object.remove("worktree_uuid");
+        object.insert("retention_intents".into(), item["retention_intent_handles"].clone());
+        object.insert("active_agents".into(), item["active_agent_handles"].clone());
+        object.remove("retention_intent_handles");
+        object.remove("active_agent_handles");
+    }
+    payload
+}
+
+fn compact_preflight_items(payload: &Value) -> Value {
+    match payload {
+        Value::Array(items) => Value::Array(items.iter().map(compact_preflight_item).collect()),
+        item => compact_preflight_item(item),
+    }
+}
+
+fn describe_worktree_list(payload: &Value) -> String {
+    let rows = payload["worktrees"].as_array().into_iter().flatten().collect::<Vec<_>>();
+    let mut widths = [7, 4, 6];
+    for row in &rows {
+        for (index, key) in ["handle", "name", "branch"].into_iter().enumerate() {
+            widths[index] = widths[index].max(row[key].as_str().unwrap_or("-").chars().count());
+        }
+    }
+    let render = |cells: [String; 3]| {
+        format!("{} {} {}", pad(&cells[0], widths[0]), pad(&cells[1], widths[1]), cells[2])
+    };
+    let mut lines = vec![render(["HANDLE".into(), "NAME".into(), "BRANCH".into()])];
+    lines.extend(rows.iter().map(|row| {
+        render([
+            row["handle"].as_str().unwrap_or("-").to_string(),
+            row["name"].as_str().unwrap_or("-").to_string(),
+            row["branch"].as_str().unwrap_or("-").to_string(),
+        ])
+    }));
+    lines.join("\n")
+}
+
+fn pad(value: &str, width: usize) -> String {
+    format!("{value:<width$}")
 }

@@ -136,6 +136,8 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("worktree preflight".into(), "workspace.preflight_batch"),
         ("worktree merge".into(), "workspace.merge"),
         ("worktree remove".into(), "workspace.remove"),
+        ("group list".into(), "group.list"),
+        ("group show".into(), "group.get"),
         ("group search".into(), "orchestration.conversation.search"),
         ("group send".into(), "swarm.post"),
         ("group join".into(), "swarm.join"),
@@ -150,6 +152,7 @@ fn verb_methods() -> Vec<(String, &'static str)> {
         ("decision tick".into(), "decision.tick"),
         ("decision status".into(), "decision.status"),
         ("node pause".into(), "node.pause"),
+        ("node show".into(), "node.get"),
         ("node requirements-changed".into(), "node.requirements_changed"),
         ("node block".into(), "node.block"),
         ("node confirm-scope".into(), "node.confirm_scope"),
@@ -389,6 +392,14 @@ fn batch_read_graph_and_dispatch_commands_parse() {
     assert!(Cli::try_parse_from(["torcho", "child", "list"]).is_ok());
     assert!(Cli::try_parse_from(["torcho", "child", "list", "--full"]).is_err());
     assert!(Cli::try_parse_from(["torcho", "child", "list", "--children"]).is_err());
+    let child_kill =
+        Cli::try_parse_from(["torcho", "child", "kill", "amber-fox", "blue-heron"]).expect("child kill parses");
+    match child_kill.cmd {
+        Cmd::Child { action: ChildCmd::Kill(args) } => {
+            assert_eq!(args.children, ["amber-fox", "blue-heron"]);
+        }
+        _ => panic!("expected child kill"),
+    }
     assert!(Cli::try_parse_from(["torcho", "agent", "ls"]).is_err());
     assert!(Cli::try_parse_from(["torcho", "agent", "list"]).is_err());
     let read = Cli::try_parse_from(["torcho", "read", "n1", "n2", "--tail", "128"]).expect("read parses");
@@ -650,6 +661,29 @@ fn worktree_and_run_log_flags_and_subcommands_parse() {
     assert!(matches!(send.cmd, Cmd::Group { action: super::super::core_sm::GroupCmd::Send(_) }));
     let roster = Cli::try_parse_from(["torcho", "group", "roster", "team"]).expect("group roster parses");
     assert!(matches!(roster.cmd, Cmd::Group { action: super::super::core_sm::GroupCmd::Roster(_) }));
+    let groups = Cli::try_parse_from(["torcho", "group", "list"]).expect("group list parses");
+    assert!(matches!(groups.cmd, Cmd::Group { action: super::super::core_sm::GroupCmd::List }));
+    let group = Cli::try_parse_from(["torcho", "group", "show", "amber-fox"]).expect("group show parses");
+    match group.cmd {
+        Cmd::Group { action: super::super::core_sm::GroupCmd::Show(args) } => {
+            assert_eq!(args.group, "amber-fox");
+        }
+        _ => panic!("expected group show"),
+    }
+    let node = Cli::try_parse_from(["torcho", "node", "show", "node-1"]).expect("node show parses");
+    match node.cmd {
+        Cmd::Node { action: super::super::core_sm::NodeCmd::Show(args) } => {
+            assert_eq!(args.node, "node-1");
+        }
+        _ => panic!("expected node show"),
+    }
+    for retired in [
+        ["torcho", "group", "ls"].as_slice(),
+        ["torcho", "node", "ls"].as_slice(),
+        ["torcho", "worktree", "ls"].as_slice(),
+    ] {
+        assert!(Cli::try_parse_from(retired).is_err(), "retired command {retired:?} is not accepted");
+    }
 }
 
 #[test]

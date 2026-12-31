@@ -81,9 +81,10 @@ fn wire<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-fn workspace_view(record: &crate::orchestration::types::WorkspaceRecord) -> WorkspaceView {
+fn workspace_view(record: &crate::orchestration::types::WorkspaceRecord, handle: &str) -> WorkspaceView {
     WorkspaceView {
         workspace_id: record.workspace_id.clone(),
+        handle: handle.to_string(),
         generation: record.generation,
         repo_id: record.repo_id.clone(),
         path: record.path.clone(),
@@ -92,6 +93,19 @@ fn workspace_view(record: &crate::orchestration::types::WorkspaceRecord) -> Work
         common_dir: record.common_dir.clone(),
         name: record.name.clone(),
     }
+}
+
+fn workspace_view_in_state(
+    st: &crate::runtime::State,
+    record: &crate::orchestration::types::WorkspaceRecord,
+) -> WorkspaceView {
+    workspace_view(
+        record,
+        st.orchestration
+            .core
+            .worktree_handle(&record.workspace_id)
+            .expect("worktree semantic handles are ensured at CoreStore load"),
+    )
 }
 
 fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<HandoverView> {
@@ -261,6 +275,7 @@ pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run
     let pause_records = st.map(|s| s.orchestration.core.pause_records_for(&record.node_uuid)).unwrap_or_default();
     RunView {
         run_id: record.run_id.clone(),
+        handle: st.and_then(|s| s.orchestration.core.run_handle(&record.run_id)).map(str::to_string),
         run_uuid: Some(record.run_id.clone()),
         node_uuid: Some(record.node_uuid.clone()),
         node_kind: node.map(|n| n.node_kind),
@@ -477,6 +492,7 @@ fn not_found(what: &str, id: &str) -> RpcError {
 }
 
 mod admission_grant;
+pub(in crate::api) mod child;
 pub mod agent_list;
 mod authority_role;
 mod conversation;
