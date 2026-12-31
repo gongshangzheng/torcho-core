@@ -194,7 +194,7 @@ pub fn evaluate_deterministic_command_evidence(
 pub fn decide_batch_verification(
     is_command: bool,
     has_acceptance_commands: bool,
-    outcomes_result: Result<&[crate::orchestration::run::AcceptanceOutcome], &str>,
+    outcomes_result: Result<&[crate::orchestration::run::verdict::AcceptanceOutcome], &str>,
     deterministic_evidence: Result<(), &'static str>,
     core_id: &str,
 ) -> BatchVerifyDecision {
@@ -992,7 +992,7 @@ mod tests {
 
     #[test]
     fn verify_decision_enforces_non_empty_evidence_and_deterministic_contract() {
-        use crate::orchestration::run::AcceptanceOutcome;
+        use crate::orchestration::run::verdict::AcceptanceOutcome;
 
         assert_eq!(
             decide_batch_verification(false, false, Ok(&[]), Ok(()), "m1"),
@@ -1138,7 +1138,11 @@ mod tests {
                     defaults: BatchDefaults::default(),
                     items: vec![BatchCommitItem {
                         task: None,
-                        overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+                        overrides: BatchItemOverride {
+                            prompt: Some("verify task".into()),
+                            worktree_uuid: Some("w1".into()),
+                            ..Default::default()
+                        },
                         claim: None,
                         target: BatchExecutionTarget::New,
                         node_uuid: Some(node_id.into()),

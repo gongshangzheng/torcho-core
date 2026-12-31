@@ -48,7 +48,11 @@ fn repo_with_leaf_title(s: &Session, name: &str, n: u32, title: &str) -> (PathBu
     .expect("yaml");
     std::fs::write(change.join("proposal.org"), "#+TITLE: Proposal\n\n* Why\n\nBecause tests need it.\n")
         .expect("proposal");
-    std::fs::write(change.join("design.org"), "#+TITLE: Design\n\nIt works.\n").expect("design");
+    std::fs::write(
+        change.join("design.org"),
+        "#+TITLE: Design\n\n* Context\nTests need a valid design artifact.\n\n* Architecture & Module Breakdown\nA single test change owns the repository fixture.\n\n* Approach\nCreate the change files and commit them in the scratch repository.\n\n* Risks & Boundaries\nOnly test fixtures are affected; no production behavior changes.\n",
+    )
+    .expect("design");
     std::fs::write(
         change.join("specs/demo/spec.org"),
         "#+TITLE: Spec Delta\n\n* Purpose\n\nDemo capability for tests.\n\n* ADDED Requirements\n\n** Requirement: Demo works\nThe system SHALL work.\n\n*** Scenario: It works\n- *WHEN* asked\n- *THEN* it works\n",
@@ -396,16 +400,18 @@ fn template_order_and_pi_adaptation_are_real() {
     assert_eq!(observed.env["TORCHO_ROLE_FILE"].as_str(), file_arg.as_str());
     let captured = std::fs::read_to_string(&capture).expect("capture");
     let normalized = captured.replace("\r\n", "\n").replace('\r', "\n");
-    let expected = format!(
-        "Template body line.\n\n{}\n\n## Profile supplement\n\nReviewer role body.\n\ntask text",
+    let pointer = format!("Read {file_arg} for the role contract and expanded guidance.");
+    let trimmed = normalized.trim_end();
+    assert!(trimmed.starts_with("Template body line.\n\n"), "{trimmed}");
+    assert!(trimmed.contains(&pointer), "{trimmed}");
+    assert!(trimmed.ends_with("\n\ntask text"), "{trimmed}");
+    let role_text = std::fs::read_to_string(&file_arg).expect("mounted role file");
+    let expected_role = format!(
+        "{}\n\n## Profile supplement\n\nReviewer role body.",
         herdr_core::orchestration::role_defaults::built_in_body(herdr_core::orchestration::roles::WorkRole::Reviewer)
     );
-    assert_eq!(
-        normalized.trim_end(),
-        expected,
-        "first message order is template body, built-in role contract, profile supplement, task"
-    );
-    assert_eq!(normalized.matches("Conclusion:").count(), 1, "one shared report contract: {normalized}");
+    assert!(role_text.trim_end().ends_with(&expected_role), "mounted role file keeps contract + supplement: {role_text}");
+    assert_eq!(role_text.matches("Conclusion:").count(), 1, "one shared report contract: {role_text}");
     kill_and_settle(&mut conn, &run_id);
 }
 

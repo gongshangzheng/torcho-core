@@ -661,10 +661,10 @@ impl Core {
         }
         let finished_address = st.reg.terminals.get(&id).map(|terminal| terminal.address.clone());
         st.reg.finish(id, exit.code, exit.signal, reason, now_ms());
-        self.observe_run_finish(st, id);
         if let Some(address) = finished_address.as_deref() {
             self.observe_handoff_exit(st, address);
         }
+        self.observe_run_finish(st, id);
         let finished_ms = st.reg.terminals.get(&id).and_then(|t| t.finished_ms);
         let end = serde_json::json!({"reason": reason, "exit_code": exit.code, "signal": exit.signal, "finished_ms": finished_ms});
         let pending = st.reg.terminals[&id].is_live();

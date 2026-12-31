@@ -16765,6 +16765,26 @@
       "paramStructure": "by-name",
       "params": [
         {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Expand each item with the full run view.",
           "name": "full",
           "required": false,
@@ -16784,6 +16804,28 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         }
       ],
@@ -18760,6 +18802,26 @@
       "paramStructure": "by-name",
       "params": [
         {
+          "name": "caller",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Persisted request ids to read, in output order.",
           "name": "ids",
           "required": true,
@@ -18769,6 +18831,28 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -24940,12 +25024,25 @@
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "Calling agent handle or UUID.",
+          "description": "Optional calling agent handle or UUID (must match the authenticated session).",
           "name": "caller",
-          "required": true,
+          "required": false,
           "schema": {
-            "description": "Calling agent handle or UUID.",
-            "type": "string"
+            "description": "Optional calling agent handle or UUID (must match the authenticated session).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -24993,6 +25090,28 @@
           "schema": {
             "description": "Relative path inside the worktree.",
             "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {
@@ -25083,12 +25202,25 @@
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "Calling agent handle or UUID.",
+          "description": "Optional calling agent handle or UUID (must match the authenticated session).",
           "name": "caller",
-          "required": true,
+          "required": false,
           "schema": {
-            "description": "Calling agent handle or UUID.",
-            "type": "string"
+            "description": "Optional calling agent handle or UUID (must match the authenticated session).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -25118,6 +25250,28 @@
           "schema": {
             "description": "Relative path inside the worktree.",
             "type": "string"
+          }
+        },
+        {
+          "name": "run_capability",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "run_generation",
+          "required": false,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         {

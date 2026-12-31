@@ -938,7 +938,7 @@ pub struct FileReadParams {
     pub limit: Option<usize>,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct FileReadResult {
     /// The lines as they are in the file, line ends kept.
     pub text: String,

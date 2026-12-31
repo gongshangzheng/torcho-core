@@ -120,7 +120,7 @@ Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Comm
 Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit dee2c046 wired publish_long_result (RESULT_PUBLISH_MIN_BYTES=64 KiB, PARENT_RESULT_QUOTA_BYTES=64 MiB) in report.rs, revoke_result_files_for_scopes in api/orchestration/mod.rs::authority_revoke, sweep_expired_result_files at startup in runtime.rs:390, and mark_result_delivered plus remote run.log forwarding (crate::remote::forward) in api/orchestration/run_log.rs. Coordinator-reported Cargo pass (289/289) includes report 33, run_log 3, and runtime::tests_orchestration 17. Kept TODO because: (1) route_remote_result (report/result_log.rs:536) remains uncalled outside report.rs re-exports and unit tests; (2) numerical thresholds (directory quota, remote segment size, concurrent read limit, cross-machine temp lifecycle) remain open for owner ratification in proposal.org/design.org; (3) paid real-agent smoke with installed binary version/SHA evidence has not run; (4) post-sync 235 CLI composition and orchestration_cli_convergence --test-threads=1 are absent from the coordinator-reported 289/289 run. Not accepted.
 *** [PARTIAL] 2026-12-31T13:38:21.000Z Wired route_remote_result, machine-scoped run.log auth, truncated incomplete marker, and unit tests on f5cd2324 (no Cargo)
 :PROPERTIES:
-:ID: crr00002-rec6-4000-8000-000000000006
+:ID: cc6d08cc-7673-4a75-9ab2-24f053ae3a29
 :SLUG: record-6
 :RESULT: partial
 :CRITERIA_SHA256: 3b0390658bf0b21c82e199eba2d9bb977082c5b7e0654d2df7b038ff0ea3b412

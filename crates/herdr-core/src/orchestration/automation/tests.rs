@@ -385,7 +385,7 @@ fn build_batch_dispatch_params_matches_wire_contract() {
         "automation-nightly-review-req1",
         &token,
     );
-    let parsed: crate::api::types::BatchDispatchParams =
+    let parsed: crate::api::BatchDispatchParams =
         serde_json::from_value(raw.clone()).expect("must satisfy BatchDispatchParams deny_unknown_fields");
     assert_eq!(parsed.checkout, "/repo");
     assert_eq!(parsed.request_id, "automation-nightly-review-req1");

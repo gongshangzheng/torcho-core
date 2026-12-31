@@ -226,6 +226,7 @@ fn seed_source_state(
             "role": "worker",
             "work_role": "executor",
             "task": {"change": "", "leaf": "compact-leaf", "source": "direct"},
+            "claim": {"scope": "proven", "files": ["f.txt"], "resources": []},
             "acceptance": [],
             "terminal": "t1",
             "workspace_id": workspace_id,
@@ -241,6 +242,15 @@ fn seed_source_state(
         }
     });
     std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+}
+
+fn stop_core_keep_holder(s: &Session) {
+    let pid = s.json(&["server", "status"])["pid"].as_i64().expect("core pid");
+    let rc = unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    assert_eq!(rc, 0, "SIGKILL core pid {pid}");
+    common::wait_until_for("core exits while holder keeps terminals", Duration::from_secs(10), || {
+        (unsafe { libc::kill(pid as i32, 0) != 0 }) && !s.connect_ok()
+    });
 }
 
 fn prepare_workspace(s: &Session) -> SeededSource {
@@ -340,7 +350,7 @@ fn delegation_matrix_denies_planner_to_planner_without_suspension_and_allows_arc
     assert_eq!(err.kind, "permission_denied");
     assert!(err.message.contains(ACTION_CAN_GRANT_DELEGATION), "{}", err.message);
     assert_eq!(
-        delegation_verdict(Role::Architect, Some(WorkRole::Architect), WorkRole::Planner),
+        delegation_verdict(Role::Planner, Some(WorkRole::Architect), WorkRole::Planner),
         DelegationVerdict::Allowed
     );
     assert_eq!(
@@ -368,9 +378,9 @@ fn mode_b_native_compact_uses_scripted_pty_and_omits_session_from_target_env() {
         serde_json::from_slice(&std::fs::read(s.root.join("state/herdr-core/test/terminals.json")).unwrap()).unwrap();
     let t1 = &terminals_doc["terminals"]["1"];
     let bound_pid = t1["pid"].as_u64().expect("t1 pid") as u32;
-    let bound_started_ms = t1["program_started_ms"].as_u64().expect("t1 program_started_ms");
+    let bound_started_ms = t1["created_ms"].as_u64().expect("t1 created_ms");
 
-    s.json(&["server", "stop"]);
+    stop_core_keep_holder(&s);
     seed_source_state(&s, &source.workspace_id, "claude", Some(bound_pid), Some(bound_started_ms), Vec::new());
     start(&s);
     common::wait_until_for("reattached source reports idle", Duration::from_secs(10), || {
@@ -430,7 +440,7 @@ fn mode_b_offline_fallback_bounds_summary_strips_reasoning_and_fails_when_empty(
         "<thinking>private thought signature=abc</thinking>\n```thinking\nfenced secret\n```\n{}",
         "visible-entry ".repeat(6_000)
     );
-    s.json(&["server", "stop"]);
+    stop_core_keep_holder(&s);
     seed_source_state(
         &s,
         &source.workspace_id,
@@ -485,7 +495,7 @@ fn mode_b_offline_fallback_bounds_summary_strips_reasoning_and_fails_when_empty(
         "trap 'exit 0' TERM INT; sleep 120",
     ]);
     assert_eq!(empty_started["address"], "t1", "empty source terminal: {empty_started}");
-    empty.json(&["server", "stop"]);
+    stop_core_keep_holder(&empty);
     seed_source_state(&empty, &empty_source.workspace_id, "agy", None, None, Vec::new());
     start(&empty);
     issue_grants(&empty, "source-agent", "target-empty", &empty_source.workspace_id);
@@ -518,7 +528,7 @@ fn mode_b_compacting_restart_with_live_source_recovers_without_second_writer() {
         "trap 'exit 0' TERM INT; sleep 120",
     ]);
     assert_eq!(started["address"], "t1", "restart source terminal: {started}");
-    s.json(&["server", "stop"]);
+    stop_core_keep_holder(&s);
     seed_source_state(
         &s,
         &source.workspace_id,

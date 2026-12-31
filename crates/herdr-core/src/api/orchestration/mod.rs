@@ -487,7 +487,7 @@ pub(in crate::api) mod batch_read;
 mod core_sm_api;
 mod delegate;
 pub(in crate::api) mod handles;
-mod handoff;
+pub(in crate::api) mod handoff;
 pub(in crate::api) mod launch;
 pub(in crate::api) mod node_graph;
 pub(in crate::api) mod role_mount;

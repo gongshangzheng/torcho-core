@@ -34,10 +34,7 @@ mod common;
 
 struct Scratch {
     root: PathBuf,
-    session: String,
-    state_home: PathBuf,
     config_home: PathBuf,
-    runtime_dir: PathBuf,
     home: PathBuf,
     orch_dir: PathBuf,
 }
@@ -57,31 +54,7 @@ impl Scratch {
         for dir in [&state_home, &config_home, &runtime_dir, &home, &orch_dir] {
             fs::create_dir_all(dir).expect("create scratch dir");
         }
-        Scratch { root, session, state_home, config_home, runtime_dir, home, orch_dir }
-    }
-
-    fn torcho(&self, args: &[&str]) -> Output {
-        Command::new(common::binary::torcho_test_bin())
-            .args(args)
-            .env("HC_SESSION", &self.session)
-            .env("XDG_STATE_HOME", &self.state_home)
-            .env("XDG_CONFIG_HOME", &self.config_home)
-            .env("XDG_RUNTIME_DIR", &self.runtime_dir)
-            .env("HOME", &self.home)
-            .env("NO_COLOR", "1")
-            .output()
-            .expect("run torcho")
-    }
-
-    fn torcho_json(&self, args: &[&str]) -> Value {
-        let out = self.torcho(args);
-        assert!(
-            out.status.success(),
-            "torcho {args:?} failed: stdout={} stderr={}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        serde_json::from_slice(&out.stdout).expect("parse torcho JSON")
+        Scratch { root, config_home, home, orch_dir }
     }
 }
 
@@ -418,46 +391,46 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
         GateActionOutcome::WaitingAuthority(w) => w,
         other => panic!("expected WaitingAuthority, got {other:?}"),
     };
-    write_store(&scratch.orch_dir, &store, &["g-arch", "g-plan"], &["req-cli"]);
+    let mut s = common::orchestration::session_stopped();
+    let scratch_orch_dir = s.root.join("state/herdr-core/test/orchestration");
+    fs::create_dir_all(&scratch_orch_dir).unwrap();
+    write_store(&scratch_orch_dir, &store, &["g-arch", "g-plan"], &["req-cli"]);
+    common::orchestration::start(&s);
+    let torcho_cmd = |args: &[&str]| -> Output {
+        Command::new(common::binary::torcho_test_bin())
+            .args(args)
+            .env("HC_SESSION", "test")
+            .env("XDG_STATE_HOME", s.root.join("state"))
+            .env("XDG_CONFIG_HOME", s.root.join("config"))
+            .env("XDG_RUNTIME_DIR", s.root.join("run"))
+            .env("HOME", &s.root)
+            .env("TORCHO_COORDINATOR_TOKEN", common::orchestration::COORDINATOR)
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("run torcho")
+    };
+    let torcho_json = |args: &[&str]| -> Value {
+        let out = torcho_cmd(args);
+        assert!(
+            out.status.success(),
+            "torcho {args:?} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("parse torcho JSON")
+    };
 
-    let adhoc = scratch.torcho_json(&[
-        "authority",
-        "roles",
-        "--role-json",
-        r#"{"name":"AdHoc","permissions":{"rules":{"repo:read":"allow","code:write":"allow"}}}"#,
-        "--json",
-    ]);
-    assert_eq!(adhoc["source"], "dispatch_inline_json");
-    assert_eq!(adhoc["preset"], "none");
-    assert!(!adhoc["content_digest"].as_str().unwrap_or_default().is_empty());
+    let retired_roles = torcho_cmd(&["authority", "roles", "--json"]);
+    assert_eq!(retired_roles.status.code(), Some(2), "authority roles is retired");
+    assert!(String::from_utf8_lossy(&retired_roles.stderr).contains("unrecognized subcommand"));
 
-    let bad_field = scratch.torcho(&[
-        "authority",
-        "roles",
-        "--role-json",
-        r#"{"name":"Bad","permissions":{"rules":{}},"unknown":1}"#,
-        "--json",
-    ]);
-    assert!(!bad_field.status.success());
-    assert!(String::from_utf8_lossy(&bad_field.stderr).contains("invalid_role_profile"));
-
-    let bad_redline = scratch.torcho(&[
-        "authority",
-        "roles",
-        "--role-json",
-        r#"{"name":"Bad","permissions":{"rules":{"secrets:read coordinator.token":"allow"}}}"#,
-        "--json",
-    ]);
-    assert!(!bad_redline.status.success());
-    assert!(String::from_utf8_lossy(&bad_redline.stderr).contains(KIND_PERMISSION_DENIED));
-
-    let list = scratch.torcho_json(&["authority", "list", "--full", "--json"]);
+    let list = torcho_json(&["authority", "list", "--full", "--json"]);
     assert_eq!(list["grants"].as_array().unwrap().len(), 2);
 
-    let snap = scratch.torcho_json(&["authority", "snapshot", "agent:plan-1", "--full", "--json"]);
+    let snap = torcho_json(&["authority", "snapshot", "agent:plan-1", "--full", "--json"]);
     assert_eq!(snap["snapshot"]["active_grant_ids"], serde_json::json!(["g-plan"]));
 
-    let self_approve = scratch.torcho(&[
+    let self_approve = torcho_cmd(&[
         "authority",
         "approve",
         "--request-id",
@@ -475,7 +448,7 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     assert!(!self_approve.status.success());
     assert!(String::from_utf8_lossy(&self_approve.stderr).contains(KIND_PERMISSION_DENIED));
 
-    let approved = scratch.torcho_json(&[
+    let approved = torcho_json(&[
         "authority",
         "approve",
         "--request-id",
@@ -493,14 +466,14 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     ]);
     assert_eq!(approved["grant"]["one_time"], true);
 
-    let role_file = scratch.root.join("switch-role.json");
+    let role_file = s.root.join("switch-role.json");
     fs::write(
         &role_file,
         r#"{"name":"CliVerifier","permissions":{"base":"Verifier"},"identity_prompt":"cli verifier"}"#,
     )
     .unwrap();
     let expires = (u64::MAX / 3).to_string();
-    let switched = scratch.torcho_json(&[
+    let switched = torcho_json(&[
         "authority",
         "role-switch",
         "--actor",
@@ -532,19 +505,21 @@ fn torcho_cli_authority_and_role_json_end_to_end() {
     assert_eq!(switched["worktree_uuid_preserved"], "wt-cli");
     assert_eq!(switched["node_attempt_preserved"], 2);
     assert_eq!(switched["notification_delivered"], false);
-    assert!(switched["notification_error"].as_str().is_some_and(|e| e.contains("no running core daemon")));
     assert!(switched["message"].as_str().is_some_and(|m| m.contains("not delivered")));
 
-    let revoked = scratch.torcho_json(&["authority", "revoke", "g-arch", "--active-effect", "fx-cli-1", "--full", "--json"]);
+    let revoked = torcho_json(&["authority", "revoke", "g-arch", "--active-effect", "fx-cli-1", "--full", "--json"]);
     assert_eq!(revoked["uncertain_in_flight"][0]["status"], "unknown_pending_reconciliation");
     assert!(
         revoked["revocation"]["revoked_one_time_grants"].as_array().unwrap().contains(&serde_json::json!("g-tmp-cli"))
     );
 
-    let audit_events = AuthorityAudit::new(&scratch.orch_dir).read().unwrap();
+    let audit_events = AuthorityAudit::new(&scratch_orch_dir).read().unwrap();
     assert!(audit_events.iter().any(|e| matches!(e, AuthorityAuditEvent::OneTimeGrantIssued { .. })));
     assert!(audit_events.iter().any(|e| matches!(e, AuthorityAuditEvent::RoleSwitched { .. })));
     assert!(audit_events.iter().any(|e| matches!(e, AuthorityAuditEvent::CascadeRevoked { .. })));
+    s.env.clear();
+    let _ = s.hc(&["server", "stop"]);
+    drop(scratch);
 }
 
 #[test]
@@ -864,7 +839,6 @@ fn policy_rules_command_and_combined_config_end_to_end() {
     };
     for (id, grantee) in [
         ("g-owner", Principal::Human("owner".into())),
-        ("g-coord", Principal::Human("coordinator".into())),
         ("g-agent-other", Principal::Agent("other-agent".into())),
     ] {
         let issued = call_rpc(
@@ -875,6 +849,19 @@ fn policy_rules_command_and_combined_config_end_to_end() {
         );
         assert!(issued.get("result").is_some(), "issue {id} failed: {issued}");
     }
+    let mut coord_grant = make_grant("g-coord", Principal::Human("coordinator".into()));
+    coord_grant.rules.extend([
+        PermissionRule::new("operation:authority_issue", "*", PermissionTier::Allow),
+        PermissionRule::new("operation:authority_approve", "*", PermissionTier::Allow),
+        PermissionRule::new("operation:delegate", "*", PermissionTier::Allow),
+    ]);
+    let issued = call_rpc(
+        &mut conn,
+        &mut next_id,
+        "authority.issue",
+        json!({"child": coord_grant, "coordinator_token": COORDINATOR}),
+    );
+    assert!(issued.get("result").is_some(), "issue g-coord failed: {issued}");
 
     let dispatch_cmd = |conn: &mut common::Conn, next_id: &mut u64, request_id: &str, shell: &str| -> Value {
         call_rpc(

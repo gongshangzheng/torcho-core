@@ -247,7 +247,7 @@ fn every_verb_maps_to_exactly_one_registered_method() {
         crate::api::METHOD_NAMES.contains(&"run.report"),
         "run.report stays a registered RPC method for internal/protocol callers"
     );
-    assert!(verbs.iter().any(|v| v == "authority roles"), "offline verb authority roles missing: {verbs:?}");
+    assert!(!verbs.iter().any(|v| v == "authority roles"), "retired authority roles must stay absent: {verbs:?}");
     for offline in ["config skill install", "config skill check"] {
         assert!(verbs.iter().any(|v| v == offline), "offline verb {offline} missing: {verbs:?}");
         assert!(
@@ -811,6 +811,25 @@ fn build_write_scope_request_params_derives_binding_and_normalizes_paths() {
             machine_id: "m1".into(),
             protected: false,
             remote_identity: None,
+        })
+        .unwrap();
+    store
+        .insert_agent(crate::orchestration::core_sm::AgentRow {
+            agent_uuid: "agent-parent".into(),
+            handle: "parent-a".into(),
+            display_name: "parent-a".into(),
+            revision: 0,
+            state: crate::orchestration::core_sm::AgentState::Active,
+            parent_agent_uuid: None,
+            worktree_uuid: None,
+            node_queue: Vec::new(),
+            inbox: Vec::new(),
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: crate::orchestration::sandbox::EnforcementState::Disabled,
+            window_mode: crate::orchestration::core_sm::AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
         })
         .unwrap();
     store

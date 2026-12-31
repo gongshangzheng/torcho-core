@@ -80,7 +80,10 @@ fn validate_reuse_followup(prompt: Option<&str>) -> Result<String, RpcError> {
 fn bind_started_agent_launch(
     core: Ctx<'_>,
     st: &mut crate::runtime::State,
-    item: &BatchLaunchItem,
+    scope: &BatchScopeKey,
+    node_uuid: &str,
+    attempt: u32,
+    now_ms: u64,
     terminal_id: u32,
     address: &str,
     expected_agent: &str,
@@ -96,7 +99,7 @@ fn bind_started_agent_launch(
         .state()
         .runs
         .values()
-        .find(|run| run.node_uuid == item.node_uuid && run.attempt == item.attempt)
+        .find(|run| run.node_uuid == node_uuid && run.attempt == attempt)
     {
         Some(r) => (
             Some(r.run_id.clone()),
@@ -109,7 +112,7 @@ fn bind_started_agent_launch(
     let capability_digest_matched = capability_digest_well_formed(digest.as_deref());
     let facts = crate::orchestration::batch::ObservedBindingFacts {
         run_uuid,
-        node_uuid: Some(item.node_uuid.clone()),
+        node_uuid: Some(node_uuid.to_string()),
         agent_uuid: Some(expected_agent.to_string()),
         run_node_uuid,
         run_agent_uuid,
@@ -142,12 +145,12 @@ fn bind_started_agent_launch(
                     core.save(st);
                 }
                 st.orchestration.core.tx_batch_launch_started(
-                    &item.scope,
-                    &item.node_uuid,
-                    item.attempt,
+                    scope,
+                    node_uuid,
+                    attempt,
                     address,
                     parent_terminal.as_deref(),
-                    item.now_ms,
+                    now_ms,
                 )?;
                 Ok((BatchItemState::Started, None))
             }
@@ -209,7 +212,17 @@ async fn launch_reused_batch_item(
     let (outcome, reason) = match sent {
         Ok(_) => match item.agent_uuid.as_deref() {
             Some(expected_agent) => {
-                bind_started_agent_launch(core, &mut st, &item, terminal_id, &existing_address, expected_agent)?
+                bind_started_agent_launch(
+                    core,
+                    &mut st,
+                    &item.scope,
+                    &item.node_uuid,
+                    item.attempt,
+                    item.now_ms,
+                    terminal_id,
+                    &existing_address,
+                    expected_agent,
+                )?
             }
             None => (BatchItemState::Failed, Some("reused batch item has no agent binding".into())),
         },
@@ -255,8 +268,10 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, mut item: BatchLaun
     }
     let sandbox_plan = item.role.sandbox_plan.clone();
     let has_sandbox_plan = sandbox_plan.is_some();
-    let spawned =
-        terminal_run_preallocated(core, item.run_params, item.role, reserved_id, item.ephemeral_env).await;
+    let run_params = item.run_params;
+    let role = item.role;
+    let ephemeral_env = item.ephemeral_env;
+    let spawned = terminal_run_preallocated(core, run_params, role, reserved_id, ephemeral_env).await;
     let mut st = core.lock();
     let spawn_failed = spawned.is_err();
     if !st.reg.terminals.contains_key(&reserved_id) {
@@ -273,7 +288,17 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, mut item: BatchLaun
             if outcome == BatchItemState::Started
                 && let Some(expected_agent) = item.agent_uuid.as_deref()
             {
-                bind_started_agent_launch(core, &mut st, &item, reserved_id, &address, expected_agent)?
+                bind_started_agent_launch(
+                    core,
+                    &mut st,
+                    &item.scope,
+                    &item.node_uuid,
+                    item.attempt,
+                    item.now_ms,
+                    reserved_id,
+                    &address,
+                    expected_agent,
+                )?
             } else if outcome == BatchItemState::Started {
                 let terminal = st.reg.terminals.get(&reserved_id);
                 let initial_snapshot_observed = terminal.is_some_and(|t| t.address == address);

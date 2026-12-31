@@ -1281,6 +1281,7 @@ fn run_table_references_acceptance_immutability_and_retry_identity() {
 
 #[test]
 fn to_reuse_allows_started_same_agent_terminal_and_preserves_address_on_failure() {
+    use crate::orchestration::batch::{BatchCommitInput, BatchCommitItem, BatchDefaults, BatchItemOverride};
     let (mut store, scope, _task) = launch_store();
     store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t7", 1001).unwrap();
     store.tx_batch_launch_started(&scope, "n1", 1, "t7", None, 1002).unwrap();

@@ -312,7 +312,7 @@ fn swarm_reference_documents_native_board_semantics() {
 #[test]
 fn role_reference_skill_search_order_matches_the_code_order() {
     let reference = ROLES_AND_PROFILES;
-    for needle in ["torcho role list", "torcho role show", "role grant"] {
+    for needle in ["torcho role list", "torcho role show"] {
         assert!(reference.contains(needle), "role reference misses self-check text {needle:?}");
     }
     let ordered = [

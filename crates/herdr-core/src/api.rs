@@ -621,7 +621,7 @@ pub(crate) async fn promote_batch_node(
 }
 
 pub(crate) async fn recover_compacting_handoff(core: std::sync::Arc<crate::runtime::Core>, handoff_id: String) {
-    orchestration::recover_compacting_handoff(core, handoff_id).await;
+    orchestration::handoff::recover_compacting_handoff(core, handoff_id).await;
 }
 
 async fn local_stream<T>(_: Ctx<'_>, _: T) -> Result<StreamReady, RpcError> {

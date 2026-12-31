@@ -15,52 +15,40 @@ terminals.
 
 - A node moves through `pending`, `ready`, `active`, `waiting`, `verifying`,
   `completed`, `failed`, and `cancelled`.
-- Node, agent, and run carry independent UUIDs (`run_uuid` addresses get, wait,
-  and kill; responses include `node_uuid` and `agent_uuid`). An agent tracks
-  role, work role, terminal, workspace, parent, and state (`ready`, `idle`,
-  `active`, `failed`, `retired`); `parent_agent_uuid` is immutable.
-  Subagents are visible by default; `--window none` means headless.
-- Semantic handles use `<role>-<seq>` (`worker-1`) and `node-<seq>` (`node-1`).
-  Canonical UUID/32-hex IDs (`0123456789abcdef0123456789abcdef`) remain accepted;
-  handles are scoped to the current core (`format_version = 6`, no auto-migration).
-- Groups are `hierarchical`, `claim_board`, or `best_of_n` (state `active`
-  only). The latter two require `--acceptance-gate`; claims check affinity
-  and permission.
-- The former nine-state `Run::State`, `NeedsHuman`, public lease RPCs, and
-  the lease table are retired. Worktree/Agent exclusivity, `Node.attempt`,
-  and the Agent queue carry occupancy. Legacy `runs.json`, `leases.json`, and
-  `workspaces.json` fail closed.
-- Decision trees are acyclic, depth <= 3. Pending questions stay in
-  `Waiting(decision_pending)`; responses include:
+- Node, agent, and run carry independent UUIDs (`run_uuid` addresses get/wait/kill;
+  responses add `node_uuid` and `agent_uuid`). Agent state is `ready`, `idle`,
+  `active`, `failed`, or `retired`; `parent_agent_uuid` is immutable.
+  Subagents are visible by default; `--window none` is headless.
+- Handles use `<role>-<seq>` (`worker-1`) and `node-<seq>` (`node-1`); canonical
+  32-hex IDs (`0123456789abcdef0123456789abcdef`) remain accepted (`format_version = 6`,
+  no auto-migration).
+- Groups are `hierarchical`, `claim_board`, or `best_of_n` (`active` only); the
+  latter two require `--acceptance-gate`.
+- Nine-state `Run::State`, `NeedsHuman`, public lease RPCs, and the lease table
+  are retired; legacy `runs.json`, `leases.json`, and `workspaces.json` fail closed.
+  Decision trees are acyclic (depth <= 3). Pending questions stay in
+  `Waiting(decision_pending)`:
   `decision pending: <tree>/<question> (<depth>/<max>) | <prompt> | options: ... | expires_at=<ms>`.
 
 ## Task actions
 
 - `torcho dispatch <checkout> <request-id>` submits one `batch.dispatch`
-  request (retired `delegate` is gone). Exclusive input forms: single-task
-  flags (plus `--to`, `--fork`, `--cmd <shell>`, `--independent-acceptance`,
-  `--harness <codex|pi>`, `--model`, `--effort`, argv after `--`), `--input
-  '<json>'`, or `--input-file <path|->`. Optional `--scope <json>` or
-  `--scope-file <path|->` attaches a frozen dispatch scope. Invalid mixes/JSON/empty arrays or
-  multiple targets refuse pre-RPC (exit `12`). The retired `--items` and
-  `--items-file` spellings are rejected locally as unknown arguments
-  (exit `2`, no RPC). `--store-id`, `--batch-id`, `--change`,
-  `--default-role`, `--default-accept`, `--default-prompt`/`--prompt`, and
-  `--full` are not dispatch flags and fail locally (exit `2`). `--harness codex` emits
-  `-c model_reasoning_effort=<level>` (`none|minimal|low|medium|high|xhigh|max|ultra|persistent`);
-  `pi` emits `--thinking <level>` (`off|minimal|low|medium|high|xhigh|max`);
-  both pass `--model <id>` unchecked.
-- Item targets: omitted creates a new Agent and worktree; `to` (`--to <handle>`)
-  reuses an Agent/worktree via `queue_reservation`; `fork` (`--fork <handle>`)
-  derives a new Agent/worktree from an Active/Idle claude or pi session
-  (`fork_unsupported` otherwise) with an attenuated grant; `cmd`
-  (`--cmd <shell>`) runs a deterministic command terminal through the Node
-  lifecycle. Exit `0` moves `active` to `verifying` with a receipt; nonzero,
-  timeout, or loss fails without `deterministic_completed`. Durable results
-  (`ended`, `outcome`, `exit_code`, `duration_ms`, redacted `output_summary`,
-  `failure_reason`) stay on `torcho get`. Runtime items may omit `task` with
-  `prompt` or `cmd`. Exit codes: `0` started, `12` pre-commit refusal,
-  `13` post-commit partial or total failure, `14` in-progress duplicate.
+  request. Exclusive inputs: single-task flags (`--to`, `--fork`, `--cmd <shell>`,
+  `--independent-acceptance`, `--harness <codex|pi>`, `--model`, `--effort`, argv
+  after `--`), `--input '<json>'`, or `--input-file <path|->`. Optional
+  `--scope`/`--scope-file` attaches a frozen scope. Invalid mixes refuse pre-RPC
+  (exit `12`). Retired `--items`, `--items-file`, `--store-id`, `--batch-id`,
+  `--change`, `--default-role`, `--default-accept`, `--default-prompt`/`--prompt`,
+  and `--full` fail locally (exit `2`, no RPC). `--harness codex` emits
+  `-c model_reasoning_effort=<level>`; `pi` emits `--thinking <level>`.
+- Targets: omitted creates Agent/worktree; `to` (`--to <handle>`) reuses via
+  `queue_reservation`; `fork` (`--fork <handle>`) clones an Active/Idle claude
+  or pi session with an attenuated grant; `cmd` (`--cmd <shell>`) runs a
+  command terminal (exit `0` moves `active` to `verifying`; nonzero/timeout/loss
+  fails). Durable results (`ended`, `outcome`, `exit_code`, `duration_ms`,
+  `output_summary`, `failure_reason`) stay on `torcho get`. Exits: `0` started,
+  `12` pre-commit refusal, `13` post-commit partial or total failure,
+  `14` in-progress duplicate.
 - `torcho handoff request <handoff_id> <source> <target> <node> <worktree>
   --expected-revision <n> --summary <text> --next-steps <text> --reason <text>
   --source-grant <id> --target-grant <id> --mode full_session|compact|portable
@@ -86,16 +74,12 @@ terminals.
   one node id or handle.
 - `torcho run log <run-handle>` reads bounded settled result logs (default
   tail 20 lines, 64 KiB; no `--full`; `--tail`, `--head`, and `--lines`).
-- `torcho child list` lists direct child agents via `agent.list`:
-  `CHILD`, `TYPE`, `ROLE`, `STATE`, `LATEST`. Only a verified run capability
-  or coordinator token authorizes it (never caller address alone). `--all` adds
-  retired children (default hides only `Retired`; `Failed`/`Quarantined` stay
-  listed). `ROLE` prefers unambiguous builtin active role grants (`Architect`,
-  `Planner`, `Executor`, `Researcher`), shows `-` (`null`) on ambiguous/stale/
-  `Verifier`/custom grants, else uses `Run.work_role`, batch `effective.role`,
-  or `torcho.role`. Piped/`--json` returns compact `{agents, hidden?}`.
-  `--workspace`, `--parent`, and `--run` append only those fields using
-  handles/names. No `--full`, `--children`, `agent`, or `agent list` alias; use `torcho child list` (the `hc` transport has no `child` command).
+- `torcho child list` lists direct children via `agent.list` (`--all` adds
+  retired; `--workspace`, `--parent`, `--run` append fields; no `--full`,
+  `--children`, or `agent list`). Requires verified run capability or
+  coordinator token. `ROLE` prefers unambiguous active role grants
+  (`Architect`/`Planner`/`Executor`/`Researcher`), else `Run.work_role`,
+  `effective.role`, or `torcho.role`.
 - `torcho child show <child-handle>` reads one direct child from the same
   projection. `torcho child send <child-handle> <text>` steers its active Run;
   `torcho child interrupt <child-handle>` interrupts its current turn or
@@ -175,17 +159,14 @@ terminals.
 - Role gates authorize actions; `deny` returns `permission_denied`, `ask`
   suspends with `needs_authority`. Delegation checks `can_delegate` and
   `can_grant_delegation`; see `docs/authority-policy.md` (`policy.yaml`).
-- Declarative global (`<config_dir>/policy.yaml`) and project
-  (`<checkout>/.torcho/config/policy.yaml`) rules evaluate together with
-  `deny > ask_human > escalate_parent`; project rules cannot weaken global
-  rules, and rules never grant authority. `when.command_prefix` gates
-  deterministic batch `cmd` launches; joint `when.action: file.write` and
-  `when.path_glob` gate confined Worktree writes. `ask_human` and
-  `escalate_parent` move the bound Node to `waiting` (`needs_authority`) with
-  a `needs_you` item and notify the verified direct parent on
-  `escalate_parent`; satisfy once with `torcho authority approve`. `deny` or
-  an unavailable route or wait context returns non-requestable
-  `permission_denied` without parking or notifying.
+- Global (`<config_dir>/policy.yaml`) and project
+  (`<checkout>/.torcho/config/policy.yaml`) rules evaluate with
+  `deny > ask_human > escalate_parent` (never grant authority; project cannot
+  weaken global). `when.command_prefix` gates `cmd` launches;
+  `when.action: file.write` + `when.path_glob` gate worktree writes.
+  `ask_human`/`escalate_parent` park in `waiting` (`needs_authority`) with a
+  `needs_you` item (`torcho authority approve`); `deny` returns
+  `permission_denied` without parking.
 - Keep recorded role, write scope, and worktree ownership;
   never bypass the state machine with raw worktree changes.
 - Long-lived planner rounds keep one run, terminal, workspace, and role;
