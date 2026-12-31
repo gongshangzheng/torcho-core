@@ -95,19 +95,6 @@ fn workspace_view(record: &crate::orchestration::types::WorkspaceRecord, handle:
     }
 }
 
-fn workspace_view_in_state(
-    st: &crate::runtime::State,
-    record: &crate::orchestration::types::WorkspaceRecord,
-) -> WorkspaceView {
-    workspace_view(
-        record,
-        st.orchestration
-            .core
-            .worktree_handle(&record.workspace_id)
-            .expect("worktree semantic handles are ensured at CoreStore load"),
-    )
-}
-
 fn handover_view(st: Option<&crate::runtime::State>, record: &Run) -> Option<HandoverView> {
     let ws =
         st.and_then(|s| record.workspace_id.as_deref().and_then(|id| s.orchestration.workspaces.workspaces.get(id)));

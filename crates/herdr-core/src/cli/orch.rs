@@ -1000,7 +1000,7 @@ fn describe_recover(result: &Value) -> String {
     format!("recover: {} verdict(s), {} anomaly(ies), {} changed", list.len(), anomalies, changed_verdicts)
 }
 
-pub(super) fn get_request(p: RunGetArgs) -> Result<(&'static str, Value, bool), RpcError> {
+fn get_request(p: RunGetArgs) -> Result<(&'static str, Value, bool), RpcError> {
     if p.graph {
         if !p.batch.is_empty() {
             return Err(RpcError::invalid_params("torcho get --graph cannot combine with --batch"));

@@ -106,7 +106,7 @@ fn unlocked_task_hint_is_typed_outside_the_return_envelope_and_not_persisted() {
     let s = hint_session();
     let repo = scratch_repo_with_tspec(&s.root);
     let parent = spawn_parent(&s);
-    let delegated = delegate_openspec(&s, &repo, &parent, "release-hint", "echo CHILD-FINAL; exit 0");
+    delegate_openspec(&s, &repo, &parent, "release-hint", "echo CHILD-FINAL; exit 0");
     common::touch(&s, "release-hint");
 
     wait_until_for("unlocked hint reaches the parent", Duration::from_secs(30), || {
