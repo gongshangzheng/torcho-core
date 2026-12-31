@@ -310,6 +310,10 @@ pub fn observe_terminal_finish_with_secrets(
         let _ = st.orchestration.save_core_state();
         return actions;
     }
+    if node.node_kind == crate::orchestration::core_sm::NodeKind::Prompt {
+        let _ = st.orchestration.save_core_state();
+        return actions;
+    }
     let observed_exit = terminal.state == "finished" && terminal.exit_code == Some(0) && terminal.signal.is_none();
     if node.state == NodeState::Active && reason != "killed" {
         if observed_exit {
@@ -443,8 +447,16 @@ pub async fn verify_node(core: Arc<crate::runtime::Core>, job: VerifyBatchNode) 
     };
     let (success, failure_reason, outcomes) = match outcomes_result {
         Ok(outcomes) => {
-            let passed = outcomes.iter().all(|outcome| outcome.exit_code == 0);
-            (passed, (!passed).then(|| "acceptance_failed".to_string()), outcomes)
+            if run_uuid.is_some() && outcomes.is_empty() {
+                (
+                    false,
+                    Some("evidence_not_recorded: no acceptance commands were run for this attempt".to_string()),
+                    outcomes,
+                )
+            } else {
+                let passed = outcomes.iter().all(|outcome| outcome.exit_code == 0);
+                (passed, (!passed).then(|| "acceptance_failed".to_string()), outcomes)
+            }
         }
         Err(error) => (false, Some(format!("acceptance_failed: {}", error.message)), Vec::new()),
     };

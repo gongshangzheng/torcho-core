@@ -1336,6 +1336,7 @@ impl CoreStore {
         {
             wait.needs_you_id = Some(self.allocate_needs_you_id());
         }
+        effective.node_kind = Some(node.node_kind);
         let transition = transition_node(old_state, event, &effective)?;
         node.state = transition.next_state;
         if transition.increment_attempt {

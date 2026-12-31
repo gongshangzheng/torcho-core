@@ -589,3 +589,89 @@ fn agent_row_session_is_optional_round_trips_and_rejects_blank_agent() {
     blank.session.as_mut().unwrap().agent = "  ".into();
     assert_eq!(blank.validate_session().unwrap_err().kind, "invalid_params");
 }
+
+#[test]
+fn prompt_settlement_requires_bound_returned_turn_and_never_enters_verifying() {
+    let ready = PromptSettlement {
+        turn_key_matches: true,
+        normal_turn_end: true,
+        final_message_captured: true,
+        return_recorded: true,
+        delivery_key: Some("delivery:turn-1".into()),
+        pending_wait: false,
+    };
+    let make_prompt = |state| NodeRow {
+        node_uuid: "n-prompt".into(),
+        handle: "prompt-1".into(),
+        node_kind: NodeKind::Prompt,
+        title: "prompt node".into(),
+        summary: "prompt summary".into(),
+        revision: 1,
+        state,
+        attempt: 1,
+        queue_reservation: None,
+        wait: None,
+        park_cause: None,
+        code_writers: BTreeSet::new(),
+        deterministic_receipt: None,
+        decision_cursor: None,
+    };
+
+    let blocked_cases = [
+        None,
+        Some(PromptSettlement { pending_wait: true, ..ready.clone() }),
+        Some(PromptSettlement { turn_key_matches: false, ..ready.clone() }),
+        Some(PromptSettlement { normal_turn_end: false, ..ready.clone() }),
+        Some(PromptSettlement { final_message_captured: false, ..ready.clone() }),
+        Some(PromptSettlement { return_recorded: false, ..ready.clone() }),
+        Some(PromptSettlement { delivery_key: Some("   ".into()), ..ready.clone() }),
+        Some(PromptSettlement { delivery_key: None, ..ready.clone() }),
+    ];
+    for case in blocked_cases {
+        let mut row = make_prompt(NodeState::Active);
+        let ctx = NodeTransitionContext {
+            node_kind: Some(NodeKind::Task),
+            prompt_settlement: case.clone(),
+            ..Default::default()
+        };
+        assert_eq!(
+            apply_node_event(&mut row, NodeEvent::NormalTurnEnd, &ctx).unwrap_err().kind,
+            KIND_INVALID_TRANSITION,
+            "prompt settlement case must be rejected: {case:?}"
+        );
+        assert_eq!(row.state, NodeState::Active);
+        assert_eq!(row.revision, 1);
+    }
+
+    let mut waiting = make_prompt(NodeState::Waiting);
+    let ready_ctx = NodeTransitionContext { prompt_settlement: Some(ready), ..Default::default() };
+    assert_eq!(
+        apply_node_event(&mut waiting, NodeEvent::NormalTurnEnd, &ready_ctx).unwrap_err().kind,
+        KIND_INVALID_TRANSITION
+    );
+    assert_eq!(waiting.state, NodeState::Waiting);
+
+    let mut task = make_prompt(NodeState::Active);
+    task.node_kind = NodeKind::Task;
+    assert_eq!(
+        apply_node_event(&mut task, NodeEvent::NormalTurnEnd, &ready_ctx).unwrap_err().kind,
+        KIND_INVALID_TRANSITION,
+        "non-prompt nodes must not use the prompt settlement path"
+    );
+    assert_eq!(task.state, NodeState::Active);
+
+    let mut prompt = make_prompt(NodeState::Active);
+    let tr = apply_node_event(&mut prompt, NodeEvent::NormalTurnEnd, &ready_ctx).unwrap();
+    assert_eq!(tr.next_state, NodeState::Completed);
+    assert!(tr.emit_head_ended);
+    assert!(!tr.increment_attempt);
+    assert_eq!(prompt.state, NodeState::Completed);
+    assert_eq!(prompt.revision, 2);
+
+    assert_eq!(
+        apply_node_event(&mut prompt, NodeEvent::NormalTurnEnd, &ready_ctx).unwrap_err().kind,
+        KIND_INVALID_TRANSITION,
+        "replayed NormalTurnEnd must not settle a completed prompt twice"
+    );
+    assert_eq!(prompt.revision, 2);
+}

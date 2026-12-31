@@ -20,14 +20,79 @@ impl TerminalObservation {
     }
 }
 
+/// Typed orchestration fact separating a conversational turn end from an
+/// executor process exit. Neither variant records acceptance evidence or
+/// completes a Run by itself.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum RunFactEvent {
+    TurnEnded {
+        run_id: String,
+        attempt: u32,
+        turn_key: String,
+        report_status: ReportStatus,
+        waiting: bool,
+        observed_ms: u64,
+    },
+    ExecutorExited {
+        run_id: String,
+        attempt: u32,
+        code: Option<i32>,
+        signal: Option<i32>,
+        reason: Option<String>,
+        observed_ms: u64,
+    },
+}
+
+impl RunFactEvent {
+    pub fn turn_ended(record: &Run, turn_key: impl Into<String>, waiting: bool, observed_ms: u64) -> Self {
+        Self::TurnEnded {
+            run_id: record.run_id.clone(),
+            attempt: record.attempt,
+            turn_key: turn_key.into(),
+            report_status: record.report.status,
+            waiting,
+            observed_ms,
+        }
+    }
+
+    pub fn executor_exited(record: &Run, observed: &TerminalObservation, observed_ms: u64) -> Option<Self> {
+        observed.exit_proven.then(|| Self::ExecutorExited {
+            run_id: record.run_id.clone(),
+            attempt: record.attempt,
+            code: observed.exit_code,
+            signal: observed.signal,
+            reason: observed.reason.clone(),
+            observed_ms,
+        })
+    }
+}
+
+/// Apply a typed orchestration fact without conflating turn completion,
+/// executor exit, and acceptance evidence. Returns whether `last_exit` changed.
+pub fn apply_fact_event(record: &mut Run, event: &RunFactEvent) -> bool {
+    match event {
+        RunFactEvent::TurnEnded { .. } => false,
+        RunFactEvent::ExecutorExited { run_id, attempt, code, signal, reason, observed_ms } => {
+            if run_id != &record.run_id || *attempt != record.attempt {
+                return false;
+            }
+            record.last_exit = LastExit {
+                code: *code,
+                signal: *signal,
+                reason: reason.clone(),
+                observed_ms: Some(*observed_ms),
+            };
+            true
+        }
+    }
+}
+
 /// Record the terminal's proven exit on the run. Returns whether an exit was
 /// recorded; an unproven terminal changes nothing.
 pub fn record_exit_fact(record: &mut Run, observed: &TerminalObservation, now_ms: u64) -> bool {
-    match observed.proven_exit(now_ms) {
-        Some(exit) => {
-            record.last_exit = exit;
-            true
-        }
+    match RunFactEvent::executor_exited(record, observed, now_ms) {
+        Some(event) => apply_fact_event(record, &event),
         None => false,
     }
 }
@@ -293,5 +358,41 @@ mod tests {
         assert!(!report_disposed(&half));
         assert_eq!(half.report.status, ReportStatus::Unknown);
         assert_eq!(half.evidence, Evidence::default(), "nothing else moved");
+    }
+
+    #[test]
+    fn turn_ended_and_executor_exited_are_disjoint_typed_events() {
+        let mut record = sample_record(NodeState::Active);
+        let turn_event = RunFactEvent::turn_ended(&record, "turn-1", true, 1500);
+        let turn_json = serde_json::to_value(&turn_event).expect("serialize turn_ended");
+        assert_eq!(turn_json["event"], "turn_ended");
+        assert_eq!(serde_json::from_value::<RunFactEvent>(turn_json).expect("round-trip"), turn_event);
+        assert!(!apply_fact_event(&mut record, &turn_event));
+        assert_eq!(record.last_exit, LastExit::default(), "turn_ended must not write last_exit");
+        assert_eq!(record.evidence, Evidence::default(), "turn_ended must not write evidence");
+
+        let (mut reg, id) = terminal_with(Some(77), true, false);
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let observed = observe(&reg, id);
+        let exit_event = RunFactEvent::executor_exited(&record, &observed, 2500).expect("proven exit event");
+        let exit_json = serde_json::to_value(&exit_event).expect("serialize executor_exited");
+        assert_eq!(exit_json["event"], "executor_exited");
+        assert_eq!(serde_json::from_value::<RunFactEvent>(exit_json).expect("round-trip"), exit_event);
+
+        let mut stale_attempt = record.clone();
+        stale_attempt.attempt = 2;
+        assert!(!apply_fact_event(&mut stale_attempt, &exit_event));
+        assert_eq!(stale_attempt.last_exit, LastExit::default());
+
+        let mut other_run = record.clone();
+        other_run.run_id = "other-run".into();
+        assert!(!apply_fact_event(&mut other_run, &exit_event));
+        assert_eq!(other_run.last_exit, LastExit::default());
+
+        assert!(apply_fact_event(&mut record, &exit_event));
+        assert_eq!(record.last_exit.code, Some(0));
+        assert_eq!(record.last_exit.reason.as_deref(), Some("exited"));
+        assert_eq!(record.last_exit.observed_ms, Some(2500));
+        assert_eq!(record.evidence, Evidence::default(), "executor_exited must not write evidence");
     }
 }

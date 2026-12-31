@@ -350,8 +350,16 @@ fn startup_reconciles_loaded_runs_once() {
     );
     assert_eq!(
         core.lock().orchestration.core.run_state(&reconciled),
-        NodeState::Active,
-        "recovery marks and names; it never verifies"
+        NodeState::Waiting,
+        "recovery parks unobservable missing active runs in waiting; it never leaves active or verifies"
+    );
+    assert_eq!(
+        core.lock().orchestration.core.run_park_cause(&reconciled),
+        Some(crate::orchestration::run::ParkCause::NoTerminalToAdopt),
+    );
+    assert_eq!(
+        core.lock().orchestration.core.run_wait(&reconciled).map(|wait| wait.wait_cause),
+        Some(crate::orchestration::types::WaitReason::NeedsAuthority),
     );
     let waiting = {
         let st = core.lock();

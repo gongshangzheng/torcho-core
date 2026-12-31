@@ -170,6 +170,9 @@ fn enter_verifying(
     record: &Run,
     now_ms: u64,
 ) -> Result<Finish, RpcError> {
+    if runs.run_node(record).is_some_and(|node| node.node_kind == crate::orchestration::core_sm::NodeKind::Prompt) {
+        return Ok(Finish::Recorded);
+    }
     if let Some(entry) = verify_state::guard_entry(record, workspaces)? {
         let mut next = runs.get(&record.run_id, record.attempt).cloned().unwrap_or_else(|| record.clone());
         next.verify = Some(VerifyRecord {
@@ -349,5 +352,27 @@ mod tests {
         assert_eq!(wait.wait_owner, WaitOwner::RecoveryOwner(RecoveryOwner::Parent));
         assert_eq!(wait.return_point, "orphan_converge");
         assert_eq!(wait.resume_state, ResumeState::Active);
+    }
+
+    #[test]
+    fn prompt_exit_records_exit_fact_without_entering_verifying() {
+        let mut address = String::new();
+        let (mut reg, id) = registry_with(&mut address);
+        let mut record = sample_record(NodeState::Active);
+        record.terminal = Some(address);
+        let run_id = record.run_id.clone();
+        let node_uuid = record.node_uuid.clone();
+        let mut runs = CoreStore::empty();
+        crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
+        runs.state_mut().nodes.get_mut(&node_uuid).expect("node").node_kind =
+            crate::orchestration::core_sm::NodeKind::Prompt;
+        reg.finish(id, Some(0), None, "exited", 2000);
+        let terminal = reg.terminals[&id].clone();
+        assert_eq!(observe_finish(&mut runs, &terminal, 3000).unwrap(), Finish::Recorded);
+        let after = runs.get(&run_id, 1).expect("record");
+        assert_eq!(runs.run_state(after), NodeState::Active);
+        assert_eq!(after.last_exit.code, Some(0));
+        assert_eq!(after.last_exit.observed_ms, Some(3000));
+        assert!(!after.evidence.recorded);
     }
 }

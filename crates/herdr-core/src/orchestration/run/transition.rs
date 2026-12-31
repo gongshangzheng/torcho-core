@@ -82,7 +82,9 @@ pub fn step(record: &Run, node: &NodeRow, event: NodeEvent, observed: &Observed)
             crate::orchestration::verify_state::check_not_code_writer(actor, &observed.code_writers)?;
         }
     }
-    let tr = transition_node(node.state, event, &observed.ctx)?;
+    let mut ctx = observed.ctx.clone();
+    ctx.node_kind = Some(node.node_kind);
+    let tr = transition_node(node.state, event, &ctx)?;
     Ok(EdgeDraft {
         to: tr.next_state,
         skip: observed.skip,
