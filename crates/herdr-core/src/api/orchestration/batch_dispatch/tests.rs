@@ -1910,3 +1910,133 @@ fn fast_cmd_finish_before_launch_settlement_activates_node_and_classifies_signal
     drop(st);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn cancel_before_process_start_leaves_no_child_and_settles_failed_launch() {
+    use crate::api::run::{PreallocatedSpawnCheck, classify_preallocated_spawn};
+
+    let (core, root) = test_core();
+    let scope = BatchScopeKey::new("core", "store", "req-cmd-prestart-cancel");
+    let term_id = {
+        let mut st = core.lock();
+        let term_id = st
+            .reg
+            .create(
+                crate::terminals::NewTerminal {
+                    argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
+                    cwd: "/var/tmp".into(),
+                    identity: "test".into(),
+                    ..Default::default()
+                },
+                1000,
+            )
+            .unwrap();
+        let address = crate::terminals::address(term_id);
+        let terminal = st.reg.terminals.get_mut(&term_id).expect("created terminal");
+        terminal.holder = Some("holder-prestart".into());
+        terminal.reason = Some("spawn_pending".into());
+        assert_eq!(
+            classify_preallocated_spawn(st.reg.terminals.get(&term_id), true, false, false, false),
+            PreallocatedSpawnCheck::ReadyToSpawn
+        );
+        st.orchestration
+            .core
+            .insert_node(NodeRow {
+                node_uuid: "n-cmd-pre".into(),
+                handle: "node-cmd-pre".into(),
+                node_kind: crate::orchestration::core_sm::NodeKind::Command,
+                title: "sleep 30".into(),
+                summary: "sleep 30".into(),
+                revision: 0,
+                state: NodeState::Ready,
+                attempt: 0,
+                queue_reservation: None,
+                wait: None,
+                park_cause: None,
+                code_writers: BTreeSet::new(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })
+            .unwrap();
+        st.orchestration
+            .core
+            .state_mut()
+            .batches
+            .commit(&BatchCommitInput {
+                batch_id: "batch-cmd-pre".into(),
+                scope: scope.clone(),
+                repo_id: "repo".into(),
+                changes: Vec::new(),
+                defaults: BatchDefaults::default(),
+                items: vec![BatchCommitItem {
+                    task: None,
+                    overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+                    claim: None,
+                    target: batch::BatchExecutionTarget::Cmd { shell: "sleep 30".into() },
+                    node_uuid: Some("n-cmd-pre".into()),
+                    agent_uuid: None,
+                    worktree_uuid: Some("w1".into()),
+                    attempt: Some(0),
+                }],
+                source_sha256: BTreeMap::new(),
+                scope_digest: None,
+                now_ms: 1000,
+            })
+            .unwrap();
+        st.orchestration.core.tx_batch_launch_intent(&scope, "n-cmd-pre", None, 0, &address, 1001).unwrap();
+        st.killing.insert(term_id);
+        term_id
+    };
+
+    core.kill(&[term_id]).await;
+
+    let mut st = core.lock();
+    let terminal = st.reg.terminals[&term_id].clone();
+    assert!(!terminal.is_live(), "terminal must be finished after pre-start cancel");
+    assert_eq!(terminal.reason.as_deref(), Some("killed"));
+    assert!(terminal.pid.is_none(), "pre-start cancel must not leave a spawned child pid");
+    assert!(terminal.exit_code.is_none());
+    assert_eq!(
+        classify_preallocated_spawn(Some(&terminal), true, false, false, false),
+        PreallocatedSpawnCheck::ConfirmedAbsent,
+        "preallocated spawn guard must refuse to send SPAWN after cancel"
+    );
+    assert!(st.orchestration.core.state().agents.is_empty());
+    assert!(st.orchestration.core.runs().is_empty());
+
+    let node = st.orchestration.core.state().nodes["n-cmd-pre"].clone();
+    assert_eq!(node.state, NodeState::Cancelled);
+    assert_eq!(node.attempt, 0);
+    let result = st.orchestration.core.deterministic_result("n-cmd-pre").cloned().expect("cancel result");
+    assert!(result.ended);
+    assert_eq!(result.outcome, "cancelled");
+    assert_eq!(result.termination_reason.as_deref(), Some("canceled"));
+    assert_eq!(result.failure_reason.as_deref(), Some("cancelled"));
+    assert!(result.exit_code.is_none());
+
+    let settled = st
+        .orchestration
+        .core
+        .tx_batch_launch_finish(
+            &scope,
+            "n-cmd-pre",
+            BatchItemState::Failed,
+            Some(0),
+            Some("spawn_ambiguous".into()),
+            1050,
+        )
+        .expect("late failed launch settlement preserves pre-start cancel");
+    assert_eq!(settled.items[0].state, BatchItemState::Failed);
+    assert_eq!(settled.items[0].attempt, Some(0));
+    assert_eq!(st.orchestration.core.state().nodes["n-cmd-pre"].state, NodeState::Cancelled);
+    assert_eq!(st.orchestration.core.state().nodes["n-cmd-pre"].revision, node.revision);
+    assert_eq!(st.orchestration.core.deterministic_result("n-cmd-pre"), Some(&result));
+
+    crate::orchestration::batch_finish::observe_terminal_finish_with_secrets(&mut st, &terminal, None, 1060, &[]);
+    assert_eq!(st.orchestration.core.state().nodes["n-cmd-pre"].state, NodeState::Cancelled);
+    assert_eq!(st.orchestration.core.state().nodes["n-cmd-pre"].revision, node.revision);
+    assert_eq!(st.orchestration.core.deterministic_result("n-cmd-pre"), Some(&result));
+
+    drop(st);
+    let _ = std::fs::remove_dir_all(&root);
+}

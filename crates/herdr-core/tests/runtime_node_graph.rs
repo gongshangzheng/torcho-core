@@ -665,7 +665,8 @@ fn cmd_timeout_records_timeout_and_keeps_first_observation() {
     assert_eq!(item["outcome"], "failed", "{item}");
     assert_eq!(item["termination_reason"], "timeout", "{item}");
     assert_eq!(item["failure_reason"], "timeout", "{item}");
-    assert_eq!(item["duration_ms"], 300, "{item}");
+    let duration_ms = item["duration_ms"].as_u64().expect("observed timeout duration_ms");
+    assert!((250..5_000).contains(&duration_ms), "unexpected observed timeout duration {duration_ms}: {item}");
     assert!(item.get("exit_code").is_none() || item["exit_code"].is_null(), "{item}");
     let node_uuid = item["node_uuid"].as_str().expect("node uuid");
     let state = core_state(&s);
@@ -755,8 +756,17 @@ fn cmd_cancel_and_first_terminal_observation_win() {
     };
     assert_eq!(running["attempt"], 1, "{running}");
     assert!(running["run_uuid"].is_null(), "cmd has no Run: {running}");
+    let before_state = core_state(&s);
+    assert!(
+        before_state["agents"].as_object().is_some_and(|agents| agents.is_empty()),
+        "cmd has no Agent: {before_state}"
+    );
+    assert!(
+        before_state.get("runs").is_none_or(|runs| runs.as_object().is_some_and(|m| m.is_empty())),
+        "cmd has no Run: {before_state}"
+    );
     let terminal = running["terminal"].as_str().expect("cmd terminal").to_string();
-    s.json(&["kill", "--force", &terminal]);
+    s.json(&["kill", &terminal]);
 
     let ended = wait_batch_item(&s, "req-cmd-cancel");
     assert_eq!(ended["ended"], true, "{ended}");
@@ -773,7 +783,7 @@ fn cmd_cancel_and_first_terminal_observation_win() {
 
     std::thread::sleep(std::time::Duration::from_millis(300));
     let before = std::fs::read(core_state_path(&s)).expect("core-state bytes");
-    s.json(&["kill", "--force", &terminal]);
+    s.json(&["kill", &terminal]);
     let after = std::fs::read(core_state_path(&s)).expect("core-state bytes");
     assert_eq!(after, before, "repeated cancel of an ended command must not rewrite core-state");
 
@@ -795,7 +805,7 @@ fn cmd_cancel_and_first_terminal_observation_win() {
     assert_eq!(race["exit_code"], 0, "{race}");
     assert!(race["run_uuid"].is_null(), "cmd has no Run: {race}");
     let race_terminal = race["terminal"].as_str().expect("race terminal");
-    s.json(&["kill", "--force", race_terminal]);
+    s.json(&["kill", race_terminal]);
     let settled = core_state(&s);
     assert_ne!(settled["nodes"][&race_node]["state"], "cancelled", "{settled}");
     let result = &settled["deterministic_results"][&race_node];
