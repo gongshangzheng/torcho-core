@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: code/docs edits run code-only without Cargo across leaves; share one batched serial Cargo pass per wave/milestone once upstream exact task-level dependencies clear (handles, worktree, CLI convergence, design boundary, verifier runtime, and run logs).
 
 以下 Criterion 目标模板统一声明 ~:VERIFIER: intelligence~；~script:<path>~ 保留给未来确定性检查，本轮不创建脚本。
 
@@ -11,6 +12,7 @@
 :HANDLE: implement-word-pair-handles-read-scopes-and-one-effective-authority-source
 :RESOURCES: shared-cargo
 :DRIVER: orca
+:DEPENDS_ON: torcho-semantic-handles/52939722-58a7-4807-be31-9393ec9a9cd9
 :END:
 按 C-01 与 ~torcho-semantic-handles~ 接入终端标签和非终端实体句柄，删除 CLI 状态文件直读和 ID 前缀回退。终端支持的 Agent 复用 ~terminal.label_assign/label_resolve~ 与当前 Agent 绑定；CoreStateFile 只处理非终端实体句柄。实现 C-02、C-03 的读侧门禁与 C-06 的有效授权来源，使用隔离 Core 验证两类句柄的唯一性和可见性。
 ** Criteria
@@ -317,7 +319,7 @@ Settlement: verifier；覆盖共享、无专属引用与运行关联 Evidence �
 :PROPERTIES:
 :ID: bc23a9a8-4922-441a-a147-6c6bff5082f6
 :HANDLE: expose-run-log-and-unified-worktree-file-read-write-through-core
-:DEPENDS_ON: 7c97593b-2755-4459-8173-84dc6a0f1b04
+:DEPENDS_ON: 7c97593b-2755-4459-8173-84dc6a0f1b04, session-worktree-execution-root/swe00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
@@ -509,7 +511,7 @@ Settlement: verifier；确认交付/处置后任务仍由 tspec Criterion 结算
 :PROPERTIES:
 :ID: c34392b4-5dcc-4690-a474-8ca7bcc615bd
 :HANDLE: migrate-the-torcho-cli-to-one-scope-per-entity-and-one-entry-per-action
-:DEPENDS_ON: b852f27b-978b-4716-9639-00dcfbcac647
+:DEPENDS_ON: b852f27b-978b-4716-9639-00dcfbcac647, torcho-cli-convergence/9e2ef9fe-7ba2-415c-9b33-9f78a3363e48
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
@@ -647,7 +649,7 @@ help 行数与字节上限、scope 一句话摘要和叶子例子均成为测试
 :PROPERTIES:
 :ID: fe252b1a-7e3e-477b-b695-ff08f285f338
 :HANDLE: add-offline-instructions-and-single-source-skill-templates
-:DEPENDS_ON: deef04ea-2ac5-4e73-a7ec-204743d4f4ce
+:DEPENDS_ON: deef04ea-2ac5-4e73-a7ec-204743d4f4ce, design-principles-runtime-boundary/dpr00001-0000-4000-8000-000000000001
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:
@@ -839,7 +841,7 @@ Settlement: verifier；先过最小权限负例，再扩大到本地/远端 Chil
 :PROPERTIES:
 :ID: 12b27b7a-3e97-44a4-8bc0-ac369a6ff219
 :HANDLE: reconcile-the-revision-list-independently-review-and-archive-in-order
-:DEPENDS_ON: abd240ad-7d8e-46cc-9318-073e3837c970
+:DEPENDS_ON: abd240ad-7d8e-46cc-9318-073e3837c970, task-submit-verifier-runtime/c0f8ab03-0ef3-4b73-b1f7-3e32e0bcb7bf, child-result-and-run-log/crr00002-0000-4000-8000-000000000002
 :RESOURCES: shared-cargo
 :DRIVER: orca
 :END:

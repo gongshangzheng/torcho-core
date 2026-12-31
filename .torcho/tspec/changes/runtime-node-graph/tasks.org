@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: code/docs/test edits for 4e19e209, 2583492e, and 27bfb3bb run code-only without Cargo; share one batched serial Cargo pass with --test runtime_node_graph --test m0 --test cli_docs --test skill --test brand_surface --test orchestration_unified_state and --lib batch::tests batch_finish batch_read.
 
 * DONE Add Node metadata fields, closed node_kind and deterministic description fallbacks
 :PROPERTIES:
@@ -313,7 +314,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :PROPERTIES:
 :ID: 27bfb3bb-c792-4038-bbf9-657249efc418
 :HANDLE: verify-runtime-graph-metadata-and-cmd-end-to-end-in-isolated-sessions
-:DEPENDS_ON: 2583492e-58c3-4f23-a3ae-756cf791ce54
+:DEPENDS_ON: 2583492e-58c3-4f23-a3ae-756cf791ce54, task-submit-verifier-runtime/501dbca2-bbd2-42e5-b883-94d65e715ab7
 :DRIVER: orca
 :END:
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 使用真实 Core、PTY 与已批准 CLI 验证链路并清理 scratch。覆盖六种 Node、合法主父链、关联边、伪造边拒绝、按需 Worktree 视图回收及命令可观察结果。运行中、结束后和重启后核查授权切片；私有结果路径不出现在图中，旧状态格式由恢复门禁拒绝。

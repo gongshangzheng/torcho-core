@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: code/test edits (501dbca2, c0f8ab03) run code-only without Cargo; share one batched serial Cargo pass with --lib orchestration::verifier_assignment orchestration::verify_state orchestration::core_store and --test orchestration_role_admission --test m0.
 
 * TODO Connect submit to guarded dispatch and queue
 :PROPERTIES:
@@ -45,7 +46,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :PROPERTIES:
 :ID: c0f8ab03-0ef3-4b73-b1f7-3e32e0bcb7bf
 :HANDLE: verify-signoff-and-runtime-isolation
-:DEPENDS_ON: 501dbca2-bbd2-42e5-b883-94d65e715ab7
+:DEPENDS_ON: 501dbca2-bbd2-42e5-b883-94d65e715ab7, session-worktree-execution-root/swe00001-0000-4000-8000-000000000001
 :DRIVER: orca
 :END:
 对相同交付分别使用真实独立身份、写入者、失效 Run 和上游授权主体，在目标安装版验收。针对每个现有 attempt 消费方运行重放与迟到负例。

@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: code/docs/test edits (9e2ef9fe, 61209092, 53b93803) run code-only without Cargo; share one batched serial Cargo pass with --lib api::orchestration::batch_dispatch orchestration::batch_finish and --test orchestration_cli_convergence --test orchestration_cli_convergence_dispatch --test cli_docs --test skill --test m0.
 
 * DONE Converge torcho CLI verbs, input forms and batch query surface
 :PROPERTIES:

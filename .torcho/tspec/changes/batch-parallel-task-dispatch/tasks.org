@@ -2,7 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
-#+DESCRIPTION: item 126 实施任务清单。Wave 0 可直接执行；Wave 1 至 Wave 5 的代码实施明确排在 item 168 的 core-engine 与 core-wiring 合入主线并完成验收之后。
+#+DESCRIPTION: item 126 实施任务清单。Wave 0 可直接执行；Wave 1 至 Wave 5 的代码实施明确排在 item 168 的 core-engine 与 core-wiring 合入主线并完成验收之后。Execution batching: Waves 1-4 code/docs updates run code-only in parallel; defer compilation to one shared serial Cargo pass with --lib orchestration::graph orchestration::batch orchestration::admission api::orchestration::batch_read api::orchestration::batch_dispatch cli::tests and --test m0 --test cli_docs --test skill --test batch_dispatch.
 
 * DOING Wave 0：契约核验与前置依赖门禁
 :PROPERTIES:

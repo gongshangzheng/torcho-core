@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: code/test edits (swe00001) run code-only without Cargo; share one batched serial Cargo pass with --lib orchestration::session_root orchestration::write_scope orchestration::core_store api::orchestration::shared_scope api::orchestration::worktree_file api::orchestration::delegate::placement and --test m0 --test orchestration_cli_convergence -- --test-threads=1.
 
 * DOING Implement session and worktree ownership
 :PROPERTIES:

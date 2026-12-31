@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING VERIFY WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: code/docs/test edits (74f80aa0, ca9c4949, d160c5d6) run code-only without Cargo; share one batched serial Cargo pass with --lib core_store::tests::handoff orchestration::handoff::tests api::orchestration::delegate::tests orchestration::session_ops::tests and --test orchestration_handoff --test orchestration_delegate --test orchestration_delegation_and_reuse --test m0 --test cli_docs --test skill.
 
 * DONE Split delegation authority into can_delegate and can_grant_delegation
 :PROPERTIES:

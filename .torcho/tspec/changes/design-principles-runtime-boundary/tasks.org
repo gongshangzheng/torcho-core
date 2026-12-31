@@ -2,6 +2,7 @@
 #+STARTUP: num
 #+TSPEC_TASK_MODEL: workflow-v1
 #+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+#+DESCRIPTION: Execution batching: boundary/six-class/doc edits run without Cargo; batch verification into one shared serial Cargo pass with --test cli_docs --test skill -- --test-threads=1.
 
 * DOING Integrate boundary decisions into successor changes
 :PROPERTIES:
