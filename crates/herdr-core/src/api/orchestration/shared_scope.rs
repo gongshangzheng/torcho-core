@@ -1,6 +1,6 @@
 //! RPC handlers for shared-checkout task write-domain admission,
 //! `WriteScopeRequest` queuing/approval/confirm/refuse, and per-Change personal
-//! work directories backed directly by `CoreStore` v5.
+//! work directories backed directly by `CoreStore` v6.
 
 use super::Ctx;
 use super::handles::{resolve_agent, resolve_node};

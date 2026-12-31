@@ -1,6 +1,6 @@
 //! Durable downward Worktree file grants, strict permission-subset and
 //! sandbox-confirmation guards, direct-parent derived access, and write-domain
-//! conflict checks for Worktree file read/write operations in `CoreStore` v5.
+//! conflict checks for Worktree file read/write operations in `CoreStore` v6.
 
 use super::{CoreStore, KIND_RECOVERY_REQUIRED, not_found};
 use crate::orchestration::core_sm::{AgentState, KIND_INVALID_TRANSITION};
@@ -431,10 +431,14 @@ impl CoreStore {
                             && ((rec.pair.left_task == caller_node && rec.pair.right_task == claim.node_uuid)
                                 || (rec.pair.right_task == caller_node && rec.pair.left_task == claim.node_uuid))
                             && !rec.pair.uncertain
-                            && scope_intersection(
-                                &ScopeEntry::from_raw(&rec.pair.intersection, false).unwrap_or(ScopeEntry::WholeTree),
-                                &target_entry,
-                            ) != ScopeIntersection::None
+                            && matches!(
+                                ScopeEntry::from_raw(&rec.pair.intersection, true),
+                                Ok(entry @ (ScopeEntry::WholeTree | ScopeEntry::Dir(_)))
+                                    if matches!(
+                                        scope_intersection(&entry, &target_entry),
+                                        ScopeIntersection::Exact(_) | ScopeIntersection::WholeTree
+                                    )
+                            )
                     })
                 });
                 if !overlap_ok {

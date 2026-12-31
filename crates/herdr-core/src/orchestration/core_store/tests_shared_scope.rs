@@ -448,3 +448,84 @@ fn write_scope_request_queues_once_handles_conflict_then_force_approve_confirm_a
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn worktree_file_write_overlap_matching_handles_dirs_and_fails_closed() {
+    let mut store = CoreStore::empty();
+    store.insert_worktree(wt("wt-1", 1)).unwrap();
+    store.insert_agent(agent("a1", AgentState::Active, None, Some("wt-1"))).unwrap();
+    store.insert_agent(agent("a2", AgentState::Active, Some("a1"), Some("wt-1"))).unwrap();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_node(node("n2", NodeState::Active)).unwrap();
+    store.state_mut().task_write_claims.insert(
+        "n1".into(),
+        TaskWriteClaim {
+            node_uuid: "n1".into(),
+            agent_uuid: "a1".into(),
+            visible_handle: "amber-owl".into(),
+            worktree_uuid: "wt-1".into(),
+            worktree_generation: 1,
+            scope_version: 1,
+            scopes: vec![ScopeEntry::WholeTree],
+            upstream_can_manage: true,
+            scope_state_unknown: false,
+        },
+    );
+
+    let set_overlap = |store: &mut CoreStore, intersection: &str| {
+        store.state_mut().approved_overlaps = vec![ApprovedOverlapRecord {
+            pair: crate::orchestration::write_scope::ConflictPair {
+                left_task: "n1".into(),
+                left_handle: "amber-owl".into(),
+                right_task: "n2".into(),
+                right_handle: "cobalt-fox".into(),
+                worktree_uuid: "wt-1".into(),
+                generation: 1,
+                intersection: intersection.into(),
+                uncertain: false,
+            },
+            approver: "coord".into(),
+            request_id: None,
+        }];
+    };
+
+    set_overlap(&mut store, "src/audio.rs");
+    assert!(
+        store.authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1").is_ok()
+    );
+    assert_eq!(
+        store
+            .authorize_worktree_file_access("a2", "wt-1", "src/other.rs", FileAccessOp::Write, Some("n2"), "m1")
+            .unwrap_err()
+            .kind,
+        KIND_WRITE_CONFLICT
+    );
+
+    set_overlap(&mut store, "src");
+    assert!(
+        store.authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1").is_ok()
+    );
+    assert_eq!(
+        store
+            .authorize_worktree_file_access("a2", "wt-1", "src2/audio.rs", FileAccessOp::Write, Some("n2"), "m1")
+            .unwrap_err()
+            .kind,
+        KIND_WRITE_CONFLICT
+    );
+
+    set_overlap(&mut store, "*");
+    assert!(
+        store.authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1").is_ok()
+    );
+
+    for bad in ["src/*.rs", "../escape"] {
+        set_overlap(&mut store, bad);
+        assert_eq!(
+            store
+                .authorize_worktree_file_access("a2", "wt-1", "src/audio.rs", FileAccessOp::Write, Some("n2"), "m1")
+                .unwrap_err()
+                .kind,
+            KIND_WRITE_CONFLICT
+        );
+    }
+}
