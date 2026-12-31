@@ -18,6 +18,10 @@ use std::sync::Arc;
 /// terminal's own scrollback still holds the rest for a person.
 pub const REPORT_BODY_MAX_BYTES: usize = 256 * 1024;
 pub const RESULT_RETENTION_MS: u64 = 24 * 60 * 60 * 1000;
+/// A result larger than one default run-log window is published for native
+/// Read beside the parent agent.
+pub const RESULT_PUBLISH_MIN_BYTES: usize = 64 * 1024;
+pub const PARENT_RESULT_QUOTA_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -239,6 +243,27 @@ fn terminal_id_of(terminal: &Terminal) -> Option<u32> {
     })
 }
 
+fn local_terminal_id(address: &str) -> Option<u32> {
+    crate::terminals::parse_id(address).filter(|id| crate::terminals::address(*id) == address)
+}
+
+fn publish_long_result(
+    state_dir: &Path,
+    parent_dir: &Path,
+    run_id: &str,
+    attempt: u32,
+    now_ms: u64,
+) -> Result<Option<PathBuf>, RpcError> {
+    let Some(mut record) = result_log::load_result_file_record(state_dir, run_id, attempt)? else {
+        return Ok(None);
+    };
+    if !matches!(record.state, ResultFileState::Complete | ResultFileState::Incomplete) {
+        return Ok(None);
+    }
+    result_log::publish_result_file(state_dir, parent_dir, &mut record, true, Some(PARENT_RESULT_QUOTA_BYTES), now_ms)
+        .map(Some)
+}
+
 /// Write a capped report body to `reports/<run_id>-<attempt>.txt` via atomic
 /// file write. Safe to call on a blocking thread outside `Core.state`.
 pub fn write_report_body_blocking(
@@ -389,34 +414,43 @@ pub async fn persist_captured(
     attempt: u32,
     captured: &Captured,
 ) -> CaptureOutcome {
-    {
+    let parent_result_dir = {
         let st = core.lock();
-        match st.orchestration.core.get(run_id, attempt) {
-            None => return CaptureOutcome::NoRun,
-            Some(record)
-                if record.report.status == ReportStatus::Preserved
-                    || record.report.status == ReportStatus::AbsentConfirmed =>
-            {
-                return CaptureOutcome::Already(attempt);
-            }
-            Some(_) => {}
+        let Some(record) = st.orchestration.core.get(run_id, attempt) else {
+            return CaptureOutcome::NoRun;
+        };
+        if record.report.status == ReportStatus::Preserved || record.report.status == ReportStatus::AbsentConfirmed {
+            return CaptureOutcome::Already(attempt);
         }
-    }
+        record
+            .parent_terminal
+            .as_deref()
+            .and_then(local_terminal_id)
+            .filter(|id| st.reg.terminals.contains_key(id))
+            .map(|id| crate::put::dir(&core.paths.state, id))
+    };
     match captured {
         Captured::Body(body) => {
             let state_dir = core.paths.state.clone();
             let run_id_fs = run_id.to_string();
             let body_fs = body.clone();
+            let publish_parent_dir =
+                (body.len() >= RESULT_PUBLISH_MIN_BYTES).then(|| parent_result_dir.clone()).flatten();
             let written = tokio::task::spawn_blocking(move || {
                 let written = write_report_body_blocking(&state_dir, &run_id_fs, attempt, &body_fs)?;
                 if let Some((ref name, _)) = written {
-                    let record = result_log::complete_record_for(
-                        &run_id_fs,
-                        attempt,
-                        name.clone(),
-                        crate::runtime::now_ms(),
-                    );
+                    let record =
+                        result_log::complete_record_for(&run_id_fs, attempt, name.clone(), crate::runtime::now_ms());
                     save_result_file_record(&state_dir, &record)?;
+                    if let Some(parent_dir) = publish_parent_dir.as_deref()
+                        && let Err(error) =
+                            publish_long_result(&state_dir, parent_dir, &run_id_fs, attempt, crate::runtime::now_ms())
+                    {
+                        eprintln!(
+                            "core: cannot publish long result for {run_id_fs} attempt {attempt}: {}",
+                            error.message
+                        );
+                    }
                 }
                 Ok::<_, RpcError>(written)
             })
@@ -1219,10 +1253,10 @@ pub async fn verify_loop(core: Arc<crate::runtime::Core>) {
 
 mod result_log;
 pub use result_log::{
-    RemoteResultDelivery, RunLogQuery, RunLogSegment, RunLogSegmentRef, RunLogTruncation,
-    list_result_file_records, load_result_file_record, mark_result_delivered, publish_result_file,
+    REMOTE_RESULT_INLINE_MAX_BYTES, RemoteResultDelivery, RunLogQuery, RunLogSegment, RunLogSegmentRef,
+    RunLogTruncation, list_result_file_records, load_result_file_record, mark_result_delivered, publish_result_file,
     read_authorized_run_log, read_run_log_segment, result_meta_path, revoke_result_file_access,
-    route_remote_result, save_result_file_record, sweep_expired_result_files,
+    revoke_result_files_for_scopes, route_remote_result, save_result_file_record, sweep_expired_result_files,
 };
 
 #[cfg(test)]

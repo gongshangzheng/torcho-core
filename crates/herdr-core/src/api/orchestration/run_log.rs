@@ -1,5 +1,7 @@
 use super::*;
-use crate::orchestration::report::{RunLogQuery, RunLogTruncation, load_result_file_record, read_authorized_run_log};
+use crate::orchestration::report::{
+    RunLogQuery, RunLogTruncation, load_result_file_record, mark_result_delivered, read_authorized_run_log,
+};
 
 const DEFAULT_TAIL_LINES: usize = 20;
 const DEFAULT_MAX_BYTES: usize = 64 * 1024;
@@ -101,13 +103,26 @@ pub(in crate::api) async fn run_log(core: Ctx<'_>, p: RunLogParams) -> Result<Ru
     };
     if let Some(machine) = machine.as_deref() {
         super::batch_read::authorize_run_log(core, &auth, &run_id, Some(machine))?;
-        return Err(RpcError::new(
-            "unavailable",
-            format!("run {run_id} is on machine {machine}; remote run log transport is not available"),
-            "read the owning core's local log from that machine",
-        ));
+        let machine =
+            core.lock().machines.iter().find(|candidate| candidate.id == machine).cloned().ok_or_else(|| {
+                RpcError::new(
+                    "machine_unknown",
+                    format!("run {run_id} references unknown machine {machine:?}"),
+                    "check added machines with `hc machine ls`",
+                )
+            })?;
+        let params = serde_json::to_value(&p)
+            .map_err(|error| RpcError::internal(format!("cannot encode remote run.log request: {error}")))?;
+        let reply = crate::remote::forward(core.core, &machine, "run.log", params).await?;
+        return serde_json::from_value::<RunLogResult>(reply).map_err(|error| {
+            RpcError::new(
+                "internal",
+                format!("invalid remote run.log response: {error}"),
+                "upgrade the remote herdr-core",
+            )
+        });
     }
-    let record = load_result_file_record(&core.paths.state, &run_id, attempt)?.ok_or_else(|| {
+    let mut record = load_result_file_record(&core.paths.state, &run_id, attempt)?.ok_or_else(|| {
         RpcError::new(
             "not_found",
             format!("run {run_id} attempt {attempt} has no captured log"),
@@ -115,6 +130,7 @@ pub(in crate::api) async fn run_log(core: Ctx<'_>, p: RunLogParams) -> Result<Ru
         )
     })?;
     let segment = read_authorized_run_log(&core.paths.state, &record, None, true, query, max_bytes)?;
+    mark_result_delivered(&core.paths.state, &mut record, crate::runtime::now_ms())?;
     let lines_returned = if segment.first == 0 && segment.last == 0 {
         0
     } else {

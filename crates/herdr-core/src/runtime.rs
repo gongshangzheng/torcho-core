@@ -387,6 +387,9 @@ impl Core {
             verification: Mutex::new(crate::orchestration::report::VerificationTracker::default()),
         });
         core.attach_all()?;
+        if let Err(error) = crate::orchestration::report::sweep_expired_result_files(&core.paths.state, now_ms()) {
+            let _ = writeln!(std::io::stderr(), "core: cannot expire retained result files: {}", error.message);
+        }
         core.reconcile_handoffs_at_startup();
         core.reconcile_batch_launches_at_startup();
         core.run_startup_reconcile_gate();

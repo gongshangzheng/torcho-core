@@ -1087,7 +1087,26 @@ pub(in crate::api) async fn authority_revoke(
         p.caller.as_deref(),
         Operation::AuthorityRevoke,
     )?;
-    authority_revoke_at(&orch_dir(core), p)
+    let result = authority_revoke_at(&orch_dir(core), p)?;
+    let file = crate::orchestration::persistence::load_authority(&orch_dir(core.core))?;
+    let scopes: Vec<String> = result
+        .report
+        .revocation
+        .revoked_grants
+        .iter()
+        .filter_map(|id| file.grants.get(id))
+        .flat_map(|grant| grant.rules.iter())
+        .filter(|rule| rule.action == Operation::RunRead.grant_action())
+        .map(|rule| rule.scope.clone())
+        .collect();
+    if !scopes.is_empty() {
+        crate::orchestration::report::revoke_result_files_for_scopes(
+            &core.core.paths.state,
+            &scopes,
+            crate::runtime::now_ms(),
+        )?;
+    }
+    Ok(result)
 }
 
 pub(in crate::api) async fn authority_evaluate(

@@ -1,6 +1,52 @@
 use super::tests::{remove_root, test_core};
 use super::*;
 
+#[test]
+fn startup_expires_retained_result_files() {
+    use crate::orchestration::report::{
+        ResultFileRecord, ResultFileState, body_file_name, load_result_file_record, save_result_file_record,
+    };
+    let root = crate::test_tmp().join(format!("hc-start-expire-{}", crate::platform::random_hex()));
+    let paths = crate::paths::Paths {
+        coordinator_token_path: root.join("torcho/coordinator.token"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+        state: root.join("state"),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().expect("dirs");
+    let state_dir = paths.state.clone();
+    let run_id = "run-expired";
+    let rel = body_file_name(run_id, 1);
+    let private = state_dir.join(crate::orchestration::DIR).join(&rel);
+    std::fs::create_dir_all(private.parent().unwrap()).unwrap();
+    std::fs::write(&private, b"old result").unwrap();
+    save_result_file_record(
+        &state_dir,
+        &ResultFileRecord {
+            run_id: run_id.into(),
+            attempt: 1,
+            state: ResultFileState::Complete,
+            path: rel,
+            incomplete: false,
+            parent_link: None,
+            delivered_before_withdraw: false,
+            created_ms: 0,
+            updated_ms: 0,
+            expires_ms: 0,
+        },
+    )
+    .unwrap();
+
+    let core =
+        Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).expect("core starts");
+    let expired = load_result_file_record(&state_dir, run_id, 1).unwrap().expect("expired record");
+    assert_eq!(expired.state, ResultFileState::Expired);
+    assert!(!private.exists(), "startup removed the expired private result");
+    drop(core);
+    remove_root(&root);
+}
+
 /// The wiring, not the handler: a terminal that exits reaches its run only
 /// because `Core::record_finish` hands the observed record to the run side.
 #[test]

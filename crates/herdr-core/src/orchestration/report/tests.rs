@@ -243,6 +243,40 @@ mod acceptance_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[tokio::test]
+    async fn persist_captured_publishes_a_long_result_to_the_parent_files_dir() {
+        let (core, root) = core_for("publish-long");
+        let (run_id, parent_dir) = {
+            let mut st = core.lock();
+            let parent_id = st
+                .reg
+                .create(NewTerminal { argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }, 1000)
+                .expect("parent terminal");
+            let parent_address = st.reg.terminals[&parent_id].address.clone();
+            let parent_dir = crate::put::dir(&core.paths.state, parent_id);
+            let mut record = sample_record(NodeState::Verifying);
+            record.parent_terminal = Some(parent_address);
+            let run_id = record.run_id.clone();
+            crate::orchestration::run::test_add_run(&mut st.orchestration.core, record, NodeState::Verifying);
+            (run_id, parent_dir)
+        };
+        let body = format!("{}\n", "x".repeat(RESULT_PUBLISH_MIN_BYTES));
+        let outcome = persist_captured(&core, &run_id, 1, &Captured::Body(body)).await;
+        assert!(matches!(outcome, CaptureOutcome::Stored { attempt: 1, .. }), "{outcome:?}");
+
+        let record = load_result_file_record(&core.paths.state, &run_id, 1)
+            .expect("meta loads")
+            .expect("published result metadata");
+        assert_eq!(record.state, ResultFileState::Published);
+        let link = record.parent_link.as_deref().expect("parent-visible link");
+        assert_eq!(link, parent_dir.join(format!("{run_id}-1.txt")).to_str().unwrap());
+        assert!(std::fs::metadata(link).unwrap().permissions().readonly());
+        assert!(std::fs::read(link).unwrap().len() >= RESULT_PUBLISH_MIN_BYTES);
+
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn the_body_is_capped_and_stored_beside_the_record() {
         let (core, _root) = core_for("cap");
