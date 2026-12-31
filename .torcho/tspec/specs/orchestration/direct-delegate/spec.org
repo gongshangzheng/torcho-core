@@ -8,7 +8,7 @@
 * Requirements
 
 ** Requirement: Direct delegation has an explicit request mode
-~torcho dispatch~ SHALL 通过 direct 任务选择器或显式 direct 项接受直传任务，取代已删除的 ~torcho delegate~ 命令；~run.delegate~ RPC 保持等义 direct 字段。直传项 SHALL 要求非空程序 argv（仅 ~prompt~ 或 ~cmd~ 的运行期项除外），允许可选 ~--title~、重复 ~--resource~ 与既有 ~--role~、~--accept~ 和生命周期选项；直传 SHALL 拒绝 ~change~ 或 ~leaf_id~ 的图模式字段，图模式 SHALL 拒绝直传专用字段，直传 SHALL NOT 调用规格 CLI。~checkout~ SHALL 解析到已登记仓库的非裸 Git 工作区，该工作区可不含 ~.torcho/tspec/~。
+~torcho dispatch~ SHALL 通过 direct 任务选择器或显式 direct 项接受直传任务，取代已删除的 ~torcho delegate~ 命令；直传项 SHALL 要求显式任务标识或仅凭 ~prompt~ / ~cmd~ 创建运行期节点，非命令目标需要非空程序 argv，并允许可选标题、写域声明与既有角色、验收和生命周期选项。直传项 SHALL 拒绝 ~change~ 或 ~leaf_id~ 的图模式字段，图模式项 SHALL 拒绝直传专用字段，直传 SHALL NOT 调用规格 CLI。~checkout~ SHALL 解析到已登记仓库的非裸 Git 工作区，该工作区可不含 ~.torcho/tspec/~；旧 ~torcho delegate~ 不提供兼容别名或静默回退。
 
 *** Scenario: Registered checkout works without OpenSpec
 - *WHEN* 调用方对已登记且不含 ~.torcho/tspec/~ 的 Git 工作区通过 ~torcho dispatch~ 提交直传项，core 的 ~PATH=~ 中也无 ~tspec~，且准入条件满足
@@ -68,3 +68,14 @@ SHALL 被拒绝。=worktree/<name>= 仅参与互斥，工作区由现有运行�
 *** Scenario: cmd-only runtime node needs no direct task identity
 - *WHEN* 调用方提交只有 ~cmd~ 的项且省略任务标识
 - *THEN* 请求按确定性命令目标处理，不要求任务 id，不生成直传任务身份或图叶绑定
+
+** Requirement: Runtime Nodes without a Task identity stay outside direct task namespace
+省略 ~task~ 且仅携带 ~prompt~ 或 ~cmd~ 的派发项 SHALL 创建运行期 ~Node~，MUST NOT 构造假的直传任务键，也不得占用 direct 任务标识命名空间。包含 ~Direct(task_key)~ 的项 SHALL 继续使用 direct 命名空间、写域声明与重复活跃标识拒绝规则。运行期节点只通过 ~node_uuid~ 与批次项结果标识，旧直传任务记录不受影响。
+
+*** Scenario: Prompt-only runtime Node consumes no direct task key
+- *WHEN* 调用方提交只有 ~prompt~ 且无 ~task~ 的项，同时另一项使用相同的假想文本作为 direct 任务键
+- *THEN* 二者不冲突，运行期节点不出现在 direct 任务键索引中，direct 项仍按其自身命名空间校验重复
+
+*** Scenario: cmd-only runtime Node needs no direct task identity
+- *WHEN* 调用方提交只有 ~cmd~ 的项且省略 ~task~
+- *THEN* 请求按确定性命令目标处理，不要求 ~task_id~，不生成 direct 任务身份或 OpenSpec 叶子绑定

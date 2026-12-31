@@ -2,24 +2,24 @@
 
 * MODIFIED Requirements
 
-** Requirement: The flat and grouped verb surface
-~torcho~ SHALL provide current flat verbs and command groups plus offline ~skill install|check~ with optional ~--global~. ~delegate~ and top-level ~batch~ SHALL NOT be commands or aliases. ~dispatch~ SHALL be the only way to create a run; ~lease acquire~ SHALL NOT be a command; sole ~--skill~ SHALL print the manual offline and exit zero.
+** Requirement: The converged entity-scoped command surface without lease or delegate
+~torcho~ SHALL 提供顶层 ~dispatch~、~get~、~read~、~wait~、~instructions~、~doctor~ 与 ~recover~，以及实体命令组 ~run~、~child~、~node~、~group~、~worktree~、~file~、~role~、~authority~、~decision~、~handoff~、~config~ 与 ~automation~。屏障清理唯一归 ~torcho recover barrier clear~。顶层 ~ls~、~kill~、~send~、~accept~、~settle~、~barrier~、~conversation~、~report~、~agent~、~workspace~ 及 ~lease~、~delegate~、~swarm~、~graph~、~batch~ SHALL NOT 是命令或别名；~dispatch~ 是唯一准入命令；单独 ~torcho --skill~ 离线打印手册并零退出。
 
-*** Scenario: Lease group has no acquire
-- *WHEN* a user runs ~torcho lease acquire~
-- *THEN* the CLI reports that the subcommand does not exist and lists the lease commands that do
+*** Scenario: Retired top-level commands are absent
+- *WHEN* a user runs ~torcho ls~, ~torcho kill~, ~torcho send~, ~torcho accept~, ~torcho settle~, ~torcho barrier~, ~torcho conversation~, ~torcho report~, ~torcho graph~, ~torcho delegate~, ~torcho batch~, or top-level ~torcho skill~
+- *THEN* the CLI rejects locally with exit code 2, makes no RPC, and does not list a retired command as available
 
-*** Scenario: Skill group carries install and check with an optional global flag
-- *WHEN* a user reads ~torcho skill install --help~ or ~torcho skill check --help~
+*** Scenario: Group carries board, search, and lifecycle actions
+- *WHEN* a user reads ~torcho group --help~
+- *THEN* the help exposes ~list~, ~show~, ~create~, ~claim~, ~send~, ~search~, and ~wait~, with management actions including ~join~, ~roster~, ~state~, and ~monitor~, and no top-level ~swarm~ or ~conversation~ verb
+
+*** Scenario: Skill group lives under config with an optional global flag
+- *WHEN* a user reads ~torcho config skill install --help~ or ~torcho config skill check --help~
 - *THEN* the help presents the verb and its optional ~--global~ flag, and neither verb is an RPC method
 
 *** Scenario: Sole --skill prints the supervised manual offline
 - *WHEN* a user runs ~torcho --skill~ with no core running
 - *THEN* the supervised-run manual prints as pure text, the exit code is zero, and no core connection is attempted
-
-*** Scenario: Legacy delegate and batch verbs are absent
-- *WHEN* a user runs ~torcho delegate~ or ~torcho batch~
-- *THEN* the CLI reports an unknown subcommand, lists the current verbs without the removed names, and makes no RPC call
 
 ** Requirement: The single delegate verb and existing read surfaces expose direct runs
 旧 ~torcho delegate~ 命令 SHALL 被彻底删除并由 ~torcho dispatch~ 取代：单任务直传与多任务派发都通过一次 ~batch.dispatch~ 暴露直接运行与开放任务；RPC 已发布方法表、参数与结果字段保持原样且不新增重复方法。~torcho run list~ 与 ~torcho get~ SHALL 继续在既有字段之外呈现直传来源、任务 id、可选标题和固化声明；批次审计记录改由 ~torcho get --batch <batch_id>~ 读取。顶层 ~torcho graph~ SHALL 保持退役；OpenSpec 任务图继续由 ~graph.list~ RPC 提供，运行时节点图由 ~torcho get --graph~ 读取。监督手册 SHALL 提供 ~dispatch~、~get --batch~、直传与交接的可校验示例。

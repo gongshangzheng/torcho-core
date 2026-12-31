@@ -112,6 +112,10 @@ SHALL 由方法表重新生成。=torcho ls= 与 =torcho get= SHALL 在既有字
 - *WHEN* 用户用 =torcho ls= 和 =torcho get= 读取直传运行及既有图运行
 - *THEN* 直传运行返回 =source=、=task_id=、所给标题与 =claim=，并保留字符串 =change/leaf=；图运行保留原 =change/leaf=，不呈现直传来源字段
 
+*** Scenario: Batch audit reads move under get --batch
+- *WHEN* 用户读取持久化批次审计记录
+- *THEN* 唯一 CLI 入口是 ~torcho get --batch <batch_id>~，调用一次 ~batch.get~，顶层 ~torcho batch~ 不存在
+
 * ADDED Requirements
 
 ** Requirement: Delegate exposes window and omits legacy panel fields
