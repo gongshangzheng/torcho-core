@@ -131,13 +131,15 @@ SHALL count as unknown at the gate.
 - *THEN* the disposition is treated as unknown and blocks reclamation
 
 ** Requirement: Reporting changes no state
-Recording a report disposition SHALL change no run state, SHALL NOT move a run
-to ~Verified~, and SHALL satisfy the gate for the named attempt only. The
-~torcho report~ command SHALL record a disposition without being a verification
-path, and capture SHALL happen without any reporting command.
+Core SHALL determine report disposition automatically for the named attempt's
+report gate. Recording or observing a disposition SHALL change no run state and
+SHALL NOT move a run to ~Verified~. The released ~run.report~ RPC SHALL retain
+coordinator and own-attempt authorization and attempt checks, and the CLI SHALL
+NOT expose a ~torcho report~ command. Capture SHALL happen without any reporting
+command.
 
 *** Scenario: Reporting cannot verify a settled run
-- *WHEN* a caller records a preserved report for a settled run whose acceptance commands have not passed
+- *WHEN* a caller records a preserved report through ~run.report~ for a settled run whose acceptance commands have not passed
 - *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
 
 ** Requirement: A report is bound to a run and attempt

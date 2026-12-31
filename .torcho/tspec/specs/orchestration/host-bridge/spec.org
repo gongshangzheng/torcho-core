@@ -62,9 +62,9 @@ command; the shared clap tree SHALL live in ~cli/orch.rs~ and only the
 - *WHEN* ~torcho get <run>~ runs
 - *THEN* it makes exactly one ~run.get~ call and prints the result
 
-*** Scenario: Run is not a verb
-- *WHEN* a user runs ~torcho run~
-- *THEN* the CLI reports that no such subcommand exists and lists the flat verbs
+*** Scenario: Run is an entity-scoped command group
+- *WHEN* a user runs ~torcho run --help~
+- *THEN* the help exposes ~list~, ~log~, ~cancel~, ~accept~, and ~settle~ under ~run~ and exposes no top-level ~ls~, ~kill~, ~accept~, or ~settle~ command
 
 ** Requirement: Delegate runs the shipped steps in order
 ~run.delegate~ SHALL 保持为派发 RPC 方法，接受 tspec 与直传两种输入，由 ~torcho dispatch~ 单次调用。服务端 SHALL 强制工作区根目录设置，在状态锁外采样并按来源取得候选，以行级 revision CAS 原子准入并把 ~Admitted~ 记录落盘到 ~core-state.json~，随后创建或复用工作区、绑定 Worktree 与终端、启动不含协调者凭证的终端，并按观察到的事实推进运行。派发入口 SHALL 在准入前解析两级角色配置并 fail-closed 拒绝非法配置，终端启动 SHALL 写入 ~torcho.*~ 标签、角色环境变量与状态目录角色说明文件。
@@ -379,16 +379,16 @@ macOS bundle 安装 SHALL 只维护 ~active/Torcho Core.app~、~versions/~ 与 ~
 - *WHEN* 隔离安装运行在当前 bundle 布局下
 - *THEN* ~current/Contents/Info.plist~ 存在，安装根下没有旧应用名别名或迁移提示文件
 
-** Requirement: The converged flat and grouped verb surface without lease or delegate
-~torcho~ SHALL 提供当前扁平动词（~ls~、~get~、~read~、~dispatch~、~send~、~wait~、~kill~、~recover~、~doctor~）与命令组 ~workspace~、~barrier~、~authority~、~role~（~catalog~、~self~）、~decision~、~group~、~agent~、~handoff~、~config~（含 ~config skill install|check~ 可选 ~--global~）与 ~automation~。~lease~ 组、~delegate~、~swarm~、~report~、~graph~、顶层 ~skill~ 与顶层 ~batch~ 不是命令或别名；~dispatch~ 是唯一创建运行方式；单独 ~torcho --skill~ 离线打印手册并零退出。
+** Requirement: The converged entity-scoped command surface without lease or delegate
+~torcho~ SHALL 提供顶层 ~dispatch~、~get~、~read~、~wait~、~instructions~、~doctor~ 与 ~recover~，以及实体命令组 ~run~、~child~、~node~、~group~、~worktree~、~file~、~role~、~authority~、~decision~、~handoff~、~config~ 与 ~automation~。屏障清理唯一归 ~torcho recover barrier clear~。顶层 ~ls~、~kill~、~send~、~accept~、~settle~、~barrier~、~conversation~、~report~、~agent~、~workspace~ 及 ~lease~、~delegate~、~swarm~、~graph~、~batch~ SHALL NOT 是命令或别名；~dispatch~ 是唯一准入命令；单独 ~torcho --skill~ 离线打印手册并零退出。
 
-*** Scenario: Lease group and delegate are absent
-- *WHEN* a user runs ~torcho lease~, ~torcho delegate~, ~torcho report~, ~torcho graph~, or top-level ~torcho skill~
-- *THEN* the CLI reports that the subcommand does not exist and lists the current verbs without the removed names
+*** Scenario: Retired top-level commands are absent
+- *WHEN* a user runs ~torcho ls~, ~torcho kill~, ~torcho send~, ~torcho accept~, ~torcho settle~, ~torcho barrier~, ~torcho conversation~, ~torcho report~, ~torcho graph~, ~torcho delegate~, ~torcho batch~, or top-level ~torcho skill~
+- *THEN* the CLI rejects locally with exit code 2, makes no RPC, and does not list a retired command as available
 
-*** Scenario: Group carries board and lifecycle actions
+*** Scenario: Group carries board, search, and lifecycle actions
 - *WHEN* a user reads ~torcho group --help~
-- *THEN* the help lists the eight subcommands ~create~, ~claim~, ~send~, ~join~, ~roster~, ~state~, ~wait~, and ~monitor~, with no separate top-level ~swarm~ verb
+- *THEN* the help exposes ~list~, ~show~, ~create~, ~claim~, ~send~, ~search~, and ~wait~, with management actions including ~join~, ~roster~, ~state~, and ~monitor~, and no top-level ~swarm~ or ~conversation~ verb
 
 *** Scenario: Skill group lives under config with an optional global flag
 - *WHEN* a user reads ~torcho config skill install --help~ or ~torcho config skill check --help~
@@ -405,16 +405,16 @@ macOS bundle 安装 SHALL 只维护 ~active/Torcho Core.app~、~versions/~ 与 ~
 - *WHEN* 用户在带运行环境变量的终端中运行 ~torcho~ 命令
 - *THEN* 请求携带运行能力与其代次而不携带协调者令牌，权限按运行记录的权限档位判定
 
-** Requirement: Successor delegation reuses an existing workspace without lease tables
-当 ~run.delegate~ / ~torcho dispatch~ 接收 ~--workspace <workspace_id>~ 时，它 SHALL 校验工作区身份、拒绝仍由活跃运行占用的工作区（~workspace_busy~），复用工作树并记录前序交接运行的 ~superseded_by_run_id~。
+** Requirement: Successor delegation reuses an existing worktree without lease tables
+当 ~run.delegate~ / ~torcho dispatch~ 接收显式复用 Worktree 的目标时，它 SHALL 校验 Worktree 身份、拒绝仍由活跃运行占用的 Worktree（沿用 ~workspace_busy~ 错误码），复用该 Worktree 并记录前序交接运行的 ~superseded_by_run_id~。
 
-*** Scenario: Successor delegation reuses an existing workspace
-- *WHEN* 协调者通过 ~torcho dispatch --workspace <workspace_id>~ 接管已保留且无活跃占用的工作区
-- *THEN* 既有工作树与分支被原样复用，新运行获得新的能力凭证，被替代的挂起交接运行记录 ~superseded_by_run_id~
+*** Scenario: Successor delegation reuses an existing worktree
+- *WHEN* 协调者通过 ~torcho dispatch~ 或 ~run.delegate~ 显式复用已保留且无活跃占用的 Worktree
+- *THEN* 既有 Worktree 与分支被原样复用，新运行获得新的能力凭证，被替代的挂起交接运行记录 ~superseded_by_run_id~
 
-*** Scenario: Successor delegation refuses a busy workspace
-- *WHEN* ~run.delegate~ with ~--workspace <workspace_id>~ targets a workspace with a live occupying run
-- *THEN* delegation refuses fail-closed with ~workspace_busy~ without starting a terminal or resetting the workspace
+*** Scenario: Successor delegation refuses a busy worktree
+- *WHEN* a reuse request targets a Worktree with a live occupying run
+- *THEN* delegation refuses fail-closed with ~workspace_busy~ without starting a terminal or resetting the Worktree
 
 ** Requirement: Local packaging, installation, and one-command rollback for Torcho Core.app
 ~scripts/install-local.sh~ SHALL 解析目标目录，安装 ~torcho~、~herdr-core~ 与 ~hc~，打包并签名 ~Torcho Core.app~，归档旧 bundle 供一键回滚，并运行 ~torcho config skill install --global~ 与 ~check --global~；~HC_INSTALL_NO_SKILL=1~ 跳过技能步骤。
