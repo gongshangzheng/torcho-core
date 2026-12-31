@@ -791,9 +791,53 @@ fn codex_remote_wrapper_associates_the_terminal_with_the_verified_thread() {
     );
     assert!(script.contains("export CODEX_HOME='/home/tester/.codex'"), "{script}");
     assert!(script.contains("cd '/repo/checkout'"), "{script}");
+    assert!(script.contains("kill -0 $srv 2>/dev/null"), "{script}");
     assert!(script.contains("app-server --listen unix://'/run/torcho/codex/abc.sock'"), "{script}");
     assert!(script.contains(&format!("resume '{CODEX_THREAD_ID}' '--model' 'gpt-5' --remote unix://'/run/torcho/codex/abc.sock'")), "{script}");
     assert!(script.contains("trap 'kill $srv 2>/dev/null' EXIT INT TERM"), "{script}");
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_initialize_rejects_disabled_experimental_api_and_malformed_capabilities() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-caps-{}", crate::platform::random_hex()));
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let work_text = work.display().to_string();
+    let start_response = json!({
+        "thread": {
+            "id": CODEX_THREAD_ID,
+            "historyMode": "paginated",
+            "model": "gpt-5",
+            "modelProvider": "openai",
+            "cwd": work_text,
+        }
+    });
+    let script = fake_codex(
+        &root,
+        json!({"start_response": start_response.clone(), "capabilities": {"experimentalApi": false}}),
+    );
+    let home = script.parent().unwrap().join("home");
+    let disabled = bind_thread_with_program(script.to_str().unwrap(), &home, &work, None, None, None).unwrap_err();
+    assert_eq!(disabled.kind, KIND_UNSUPPORTED, "{disabled:?}");
+
+    write_codex_config(&script, &json!({"start_response": start_response, "capabilities": "malformed"}));
+    let malformed = bind_thread_with_program(script.to_str().unwrap(), &home, &work, None, None, None).unwrap_err();
+    assert_eq!(malformed.kind, KIND_UNSUPPORTED, "{malformed:?}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_malformed_json_output_fails_unavailable() {
+    let root = std::env::temp_dir().join(format!("hc-conversation-badjson-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&root).unwrap();
+    let script = fake_codex(&root, json!({"raw_stdout": "{truncated"}));
+    let home = script.parent().unwrap().join("home");
+    let mut server = CodexServer::start_program(script.to_str().unwrap(), &home).unwrap();
+    let error = server.initialize().unwrap_err();
+    assert_eq!(error.kind, KIND_UNAVAILABLE, "{error:?}");
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(unix)]

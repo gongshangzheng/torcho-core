@@ -747,6 +747,7 @@ async fn dispatch_prepared_with_sample(
                     role: RoleCarrier::default(),
                     now_ms: now,
                     ephemeral_env: command_env,
+                    codex_session: None,
                 },
             )
             .await?;
@@ -802,14 +803,25 @@ async fn dispatch_prepared_with_sample(
             expected_agent_revision: agent_revision,
             admission_id: admission.admission_id.clone(),
         };
-        let (run_params, role, mut guard) = match launch_for_item(core, prepared, item, request).await {
+        let (run_params, role, codex_session, mut guard) = match launch_for_item(core, prepared, item, request).await {
             Ok(launched) => launched,
             Err(error) => {
                 close_verifier_assignments_for_node(core, &node_uuid, "verifier_launch_failed");
                 return Err(error);
             }
         };
-        let latest = match start_item(core, &prepared.input.scope, &node_uuid, tx, run_params, role, now).await {
+        let latest = match start_item(
+            core,
+            &prepared.input.scope,
+            &node_uuid,
+            tx,
+            run_params,
+            role,
+            codex_session,
+            now,
+        )
+        .await
+        {
             Ok(latest) => latest,
             Err(error) => {
                 close_verifier_assignments_for_node(core, &node_uuid, "verifier_start_failed");
@@ -1007,8 +1019,37 @@ async fn promote_queued_node_in(
         None,
         crate::runtime::now_ms(),
     )?;
-    let (argv, line, prompt) =
+    let (mut argv, mut line, prompt) =
         result_launch(item.effective.program.as_deref(), item.effective.prompt.as_deref(), false);
+    let codex_session = if !active_verifier {
+        let program_argv: Vec<String> = item
+            .effective
+            .program
+            .as_deref()
+            .map(|program| program.split_whitespace().map(str::to_string).collect())
+            .unwrap_or_default();
+        let runtime_dir = call
+            .paths
+            .socket
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| call.paths.state.clone());
+        match crate::orchestration::conversation::codex::bind_dispatch_argv(
+            &program_argv,
+            Path::new(&workspace_path),
+            &runtime_dir,
+        )? {
+            Some((wrapped, session)) => {
+                argv = wrapped;
+                line = None;
+                Some(session)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
     let mut run_params = RunParams {
         argv,
         line,
@@ -1079,7 +1120,17 @@ async fn promote_queued_node_in(
         expected_agent_revision: agent_revision,
         admission_id,
     };
-    let latest = start_item(call, scope, &node_uuid, tx, run_params, role, crate::runtime::now_ms()).await?;
+    let latest = start_item(
+        call,
+        scope,
+        &node_uuid,
+        tx,
+        run_params,
+        role,
+        codex_session,
+        crate::runtime::now_ms(),
+    )
+    .await?;
     let state =
         latest.items.iter().find(|row| row.node_uuid.as_deref() == Some(node_uuid.as_str())).map(|row| row.state);
     if state == Some(BatchItemState::Failed) {
