@@ -1058,6 +1058,107 @@ fn started_cmd_launch_settles_after_observed_finish_without_invalid_transition()
 }
 
 #[test]
+fn failed_cmd_launch_preserves_observed_cancel_and_verifying_results() {
+    use crate::orchestration::batch::{
+        BatchCommitInput, BatchCommitItem, BatchDefaults, BatchExecutionTarget, BatchItemOverride, BatchScopeKey,
+    };
+    let make_store = |req_id: &str, state: NodeState, attempt: u32| {
+        let mut store = CoreStore::empty();
+        let mut row = node("n1", state);
+        row.node_kind = crate::orchestration::core_sm::NodeKind::Command;
+        row.attempt = attempt;
+        store.insert_node(row).unwrap();
+        let scope = BatchScopeKey::new("core", "store", req_id);
+        store
+            .state_mut()
+            .batches
+            .commit(&BatchCommitInput {
+                batch_id: format!("batch-{req_id}"),
+                scope: scope.clone(),
+                repo_id: "repo-1".into(),
+                changes: vec![],
+                defaults: BatchDefaults::default(),
+                items: vec![BatchCommitItem {
+                    task: None,
+                    overrides: BatchItemOverride { worktree_uuid: Some("wt-1".into()), ..Default::default() },
+                    claim: None,
+                    target: BatchExecutionTarget::Cmd { shell: "sleep 5".into() },
+                    node_uuid: Some("n1".into()),
+                    agent_uuid: None,
+                    worktree_uuid: Some("wt-1".into()),
+                    attempt: Some(0),
+                }],
+                source_sha256: Default::default(),
+                scope_digest: None,
+                now_ms: 1000,
+            })
+            .unwrap();
+        store.tx_batch_launch_intent(&scope, "n1", None, 0, "t4", 1001).unwrap();
+        (store, scope)
+    };
+
+    let (mut store, scope) = make_store("req-cmd-pre-cancel", NodeState::Cancelled, 0);
+    let cancel_result = crate::orchestration::run::DeterministicResult {
+        ended: true,
+        outcome: "cancelled".into(),
+        termination_reason: Some("canceled".into()),
+        exit_code: None,
+        duration_ms: Some(0),
+        output_summary: None,
+        failure_reason: Some("cancelled".into()),
+        stdout_path: None,
+        stderr_path: None,
+        stdout_summary: None,
+        stderr_summary: None,
+        stdout_truncated: None,
+        stderr_truncated: None,
+        cwd: None,
+        env_keys: Vec::new(),
+    };
+    store.state_mut().deterministic_results.insert("n1".into(), cancel_result.clone());
+    let rev_before = store.state().nodes["n1"].revision;
+    let settled = store
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Failed, Some(0), Some("spawn_ambiguous".into()), 1002)
+        .expect("pre-spawn cancel owns the command Node");
+    assert_eq!(settled.items[0].state, BatchItemState::Failed);
+    assert_eq!(settled.items[0].attempt, Some(0));
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Cancelled);
+    assert_eq!(store.state().nodes["n1"].attempt, 0);
+    assert_eq!(store.state().nodes["n1"].revision, rev_before);
+    assert_eq!(store.state().deterministic_results["n1"], cancel_result);
+
+    let (mut store, scope) = make_store("req-cmd-fast-verify", NodeState::Verifying, 1);
+    let ok_result = crate::orchestration::run::DeterministicResult {
+        ended: true,
+        outcome: "succeeded".into(),
+        termination_reason: Some("succeeded".into()),
+        exit_code: Some(0),
+        duration_ms: Some(1),
+        output_summary: None,
+        failure_reason: None,
+        stdout_path: None,
+        stderr_path: None,
+        stdout_summary: None,
+        stderr_summary: None,
+        stdout_truncated: None,
+        stderr_truncated: None,
+        cwd: None,
+        env_keys: Vec::new(),
+    };
+    store.state_mut().deterministic_results.insert("n1".into(), ok_result.clone());
+    let rev_before = store.state().nodes["n1"].revision;
+    let settled = store
+        .tx_batch_launch_finish(&scope, "n1", BatchItemState::Failed, Some(0), Some("spawn_ambiguous".into()), 1002)
+        .expect("observed exit owns the command Node");
+    assert_eq!(settled.items[0].state, BatchItemState::Failed);
+    assert_eq!(settled.items[0].attempt, Some(1));
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Verifying);
+    assert_eq!(store.state().nodes["n1"].attempt, 1);
+    assert_eq!(store.state().nodes["n1"].revision, rev_before);
+    assert_eq!(store.state().deterministic_results["n1"], ok_result);
+}
+
+#[test]
 fn tx_batch_launch_finish_rejects_identity_collision_or_terminal_mismatch() {
     // Mismatched agent reference on Run fails closed.
     let (mut store, scope, _task) = launch_store();

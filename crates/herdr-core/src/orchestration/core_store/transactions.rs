@@ -459,6 +459,18 @@ impl CoreStore {
                     ));
                 }
                 match self.state.nodes.get(&node_uuid).expect("node checked above").state {
+                    // An observed command terminal result owns the Node; a late failed launch
+                    // settlement (for example after a pre-spawn cancel) only closes the item.
+                    state
+                        if is_command
+                            && (state.is_terminal() || state == NodeState::Verifying)
+                            && self.state.deterministic_results.get(&node_uuid).is_some_and(|result| result.ended) =>
+                    {
+                        let node_attempt = self.state.nodes[&node_uuid].attempt;
+                        if node_attempt > 0 && attempt == Some(0) {
+                            recorded_attempt = Some(node_attempt);
+                        }
+                    }
                     NodeState::Active | NodeState::Ready => {
                         let node = self.state.nodes.get_mut(&node_uuid).expect("node checked above");
                         let mut changed = false;
