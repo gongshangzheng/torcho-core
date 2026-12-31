@@ -282,6 +282,14 @@ fn lease_error(agent_uuid: &str, error: impl std::fmt::Display) -> RpcError {
     )
 }
 
+fn lease_read_error(agent_uuid: &str, error: impl std::fmt::Display) -> RpcError {
+    RpcError::new(
+        KIND_PRECONDITION,
+        format!("cannot read the previous lease credential for {agent_uuid}: {error}"),
+        "retarget fails closed before writing a new generation when the prior lease credential cannot be read",
+    )
+}
+
 /// Writes a private file atomically: same-directory 0600 temp file, fsync, rename
 /// over the target, then directory fsync. Never truncates the target in place.
 fn atomic_write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -359,8 +367,16 @@ pub fn read_lease_credential_for(state: &std::path::Path, agent_uuid: &str) -> O
     (credential.agent_uuid == agent_uuid).then_some(credential)
 }
 
-pub fn lease_path_for(state: &std::path::Path, agent_uuid: &str) -> Option<std::path::PathBuf> {
-    lease_path(state, agent_uuid)
+/// Missing and unreadable prior credentials must stay distinct: callers may
+/// compensate a failed delivery by removing the file only when it was absent.
+pub fn read_lease_credential_bytes(state: &std::path::Path, agent_uuid: &str) -> Result<Option<Vec<u8>>, RpcError> {
+    let path = lease_path(state, agent_uuid)
+        .ok_or_else(|| lease_read_error(agent_uuid, "agent id is not a single safe path segment"))?;
+    match crate::platform::read_private_file(&path, LEASE_CREDENTIAL_MAX_BYTES) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(lease_read_error(agent_uuid, error)),
+    }
 }
 
 pub async fn observe_worktree(path: &str) -> ObservedWorktree {
@@ -527,8 +543,16 @@ mod tests {
             token: "ab".repeat(32),
             capability_digest: "cd".repeat(32),
         };
+        assert_eq!(
+            read_lease_credential_bytes(&dir, "agent-1").expect("a missing prior lease is not a read error"),
+            None
+        );
         let path = write_lease_credential(&dir, &credential).expect("lease credential written");
         assert_eq!(read_lease_credential_for(&dir, "agent-1"), Some(credential.clone()));
+        assert_eq!(
+            read_lease_credential_bytes(&dir, "agent-1").expect("prior lease bytes"),
+            Some(std::fs::read(&path).expect("stored lease bytes"))
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -558,9 +582,14 @@ mod tests {
         restore_lease_credential(&dir, "agent-1", None).expect("removed");
         assert_eq!(read_lease_credential_for(&dir, "agent-1"), None);
         assert!(!path.exists(), "no credentials were dropped silently");
+        std::fs::create_dir(&path).expect("directory at lease path");
+        let unreadable = read_lease_credential_bytes(&dir, "agent-1").expect_err("unreadable prior lease");
+        assert_eq!(unreadable.kind, KIND_PRECONDITION);
+        assert!(unreadable.message.contains("cannot read"), "{}", unreadable.message);
+        std::fs::remove_dir(&path).expect("remove directory at lease path");
 
         // A credential copied under a different agent name is refused.
-        let mismatched = lease_path_for(&dir, "agent-2").expect("path");
+        let mismatched = lease_path(&dir, "agent-2").expect("path");
         std::fs::create_dir_all(mismatched.parent().expect("lease dir")).expect("lease dir");
         let mut other = crate::platform::private_file(&mismatched).expect("private file");
         std::io::Write::write_all(&mut other, &serde_json::to_vec_pretty(&credential).expect("encode")).expect("copy");
@@ -574,8 +603,9 @@ mod tests {
         // Path traversal and unsafe ids are refused before touching the filesystem.
         for bad in ["../escape", "a/b", "..", "", "agent x", "a.b"] {
             assert!(!valid_agent_segment(bad), "{bad:?} must be refused");
-            assert!(lease_path_for(&dir, bad).is_none(), "{bad:?} must not build a path");
+            assert!(lease_path(&dir, bad).is_none(), "{bad:?} must not build a path");
             assert!(read_lease_credential_for(&dir, bad).is_none());
+            assert!(read_lease_credential_bytes(&dir, bad).is_err());
         }
         assert!(
             write_lease_credential(&dir, &LeaseCredential { agent_uuid: "../escape".into(), ..credential.clone() })
