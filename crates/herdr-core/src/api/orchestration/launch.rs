@@ -189,16 +189,16 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
                 } else if !parent_resolved {
                     (BatchItemState::Failed, Some("declared parent could not be resolved".into()))
                 } else {
-                    if terminal.is_some_and(|terminal| terminal.is_live())
-                        && let Err(error) = st.reg.assign_semantic_terminal_label(
+                    let terminal_live = terminal.is_some_and(|terminal| terminal.is_live());
+                    if terminal_live {
+                        st.reg.assign_semantic_terminal_label(
                             reserved_id,
                             crate::terminals::CHILD_LABEL_SPACE,
                             &item.node_uuid,
                             crate::terminals::LabelSource::Dispatch,
                             None,
-                        )
-                    {
-                        return Err(error);
+                        )?;
+                        core.save(&st);
                     }
                     st.orchestration.core.tx_batch_launch_started(
                         &item.scope,

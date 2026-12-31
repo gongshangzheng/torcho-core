@@ -527,6 +527,7 @@ async fn dispatch_prepared_with_sample(
         let mut snapshot = DispatchSnapshot { core: st.orchestration.core.clone() };
         let (items, transactions) = stage_entities(
             &mut snapshot,
+            &st.reg,
             prepared,
             &request.claims,
             &request.forks,

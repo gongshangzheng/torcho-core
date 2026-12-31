@@ -1228,6 +1228,30 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         park_step(core, &run_id, attempt, "capability binding", &err).await;
         return Err(err);
     }
+    let label_result = {
+        let mut st = core.lock();
+        if let Some(terminal_id) = crate::terminals::parse_id(&address)
+            && st.reg.terminals.get(&terminal_id).is_some_and(|terminal| terminal.is_live())
+        {
+            let assigned = st.reg.assign_semantic_terminal_label(
+                terminal_id,
+                crate::terminals::CHILD_LABEL_SPACE,
+                &agent_uuid,
+                crate::terminals::LabelSource::Dispatch,
+                Some(&agent_uuid),
+            );
+            if assigned.is_ok() {
+                core.save(&st);
+            }
+            assigned.map(|_| ())
+        } else {
+            Ok(())
+        }
+    };
+    if let Err(err) = label_result {
+        park_step(core, &run_id, attempt, "terminal label assignment", &err).await;
+        return Err(err);
+    }
     // Step: Provisioned.
     {
         let mut st = core.lock();

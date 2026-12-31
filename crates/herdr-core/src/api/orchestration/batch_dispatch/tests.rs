@@ -229,9 +229,16 @@ fn cmd_item_stages_only_a_node_without_agent_run_or_admission_transaction() {
     };
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: CoreStore::empty() };
-    let (items, transactions) =
-        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), Some("t1"), &BTreeMap::new())
-            .unwrap();
+    let (items, transactions) = stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some("t1"),
+        &BTreeMap::new(),
+    )
+    .unwrap();
     assert!(items.is_empty());
     assert!(transactions.is_empty());
     assert_eq!(snapshot.core.state().nodes.len(), 1);
@@ -325,9 +332,16 @@ fn idle_to_target_uses_idle_agent_write_scope_when_no_run_scope_exists() {
     };
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: base_store };
-    let (items, transactions) =
-        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), Some("t1"), &BTreeMap::new())
-            .unwrap();
+    let (items, transactions) = stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some("t1"),
+        &BTreeMap::new(),
+    )
+    .unwrap();
     assert!(items.is_empty());
     let before = snapshot.core.state().clone();
     let sample = Ok(Sample {
@@ -727,9 +741,16 @@ fn to_target_reuses_agent_serializes_queue_and_rejects_mismatched_worktree() {
     };
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: store };
-    let (items, transactions) =
-        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), None, &BTreeMap::new())
-            .unwrap();
+    let (items, transactions) = stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+        &BTreeMap::new(),
+    )
+    .unwrap();
     assert!(items.is_empty());
     assert_eq!(transactions.len(), 2);
     assert_eq!(snapshot.core.state().agents.len(), 1, "to must not create new agents");
@@ -823,9 +844,16 @@ fn to_target_without_bound_worktree_refuses_without_creating_a_node() {
     };
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: store };
-    let err =
-        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), None, &BTreeMap::new())
-            .unwrap_err();
+    let err = stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+        &BTreeMap::new(),
+    )
+    .unwrap_err();
     assert_eq!(err.kind, "precondition_unmet");
     assert!(err.message.contains("no bound worktree"), "{}", err.message);
     assert!(snapshot.core.state().nodes.is_empty());
@@ -878,9 +906,16 @@ fn to_launch_failure_keeps_reused_worktree_lease_and_releases_queue_head() {
     };
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: store };
-    let (items, transactions) =
-        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), None, &BTreeMap::new())
-            .unwrap();
+    let (items, transactions) = stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+        &BTreeMap::new(),
+    )
+    .unwrap();
     let facts = Facts { now_ms: 1000, startup_reconciled: true, ..Default::default() };
     let sample = Ok(Sample {
         host: None,
@@ -1231,9 +1266,16 @@ fn to_item_write_scope_out_of_scope_refuses_and_in_scope_commits() {
         }),
         BTreeMap::new(),
     );
-    let (items, transactions) =
-        stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), Some("t1"), &BTreeMap::new())
-            .unwrap();
+    let (items, transactions) = stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some("t1"),
+        &BTreeMap::new(),
+    )
+    .unwrap();
     assert!(items.is_empty());
     let before = snapshot.core.state().clone();
     let context = AdmissionContext {
@@ -1278,6 +1320,7 @@ fn to_item_write_scope_out_of_scope_refuses_and_in_scope_commits() {
     );
     let (items_os, transactions_os) = stage_entities(
         &mut snapshot_os,
+        &crate::terminals::Registry::default(),
         &mut prepared_os,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -1319,6 +1362,7 @@ fn to_item_write_scope_out_of_scope_refuses_and_in_scope_commits() {
     );
     let (items_ok, transactions_ok) = stage_entities(
         &mut snapshot_ok,
+        &crate::terminals::Registry::default(),
         &mut prepared_ok,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -1392,8 +1436,16 @@ fn queued_parent_terminal_reads_latest_non_blank_parent_from_staged_runs() {
 
     let mut snapshot = DispatchSnapshot { core: base_store.clone() };
     let mut prepared = make_prepared("batch-parent", "req-parent");
-    stage_entities(&mut snapshot, &mut prepared, &BTreeMap::new(), &BTreeMap::new(), Some("t1"), &BTreeMap::new())
-        .unwrap();
+    stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some("t1"),
+        &BTreeMap::new(),
+    )
+    .unwrap();
     let node_uuid = prepared.input.items[0].node_uuid.as_deref().unwrap().to_string();
     assert_eq!(queued_parent_terminal(snapshot.core.runs(), &node_uuid).as_deref(), Some("t1"));
 
@@ -1410,7 +1462,15 @@ fn queued_parent_terminal_reads_latest_non_blank_parent_from_staged_runs() {
 
     let mut snapshot_none = DispatchSnapshot { core: base_store };
     let mut prepared_none = make_prepared("batch-parent-none", "req-parent-none");
-    stage_entities(&mut snapshot_none, &mut prepared_none, &BTreeMap::new(), &BTreeMap::new(), None, &BTreeMap::new())
+    stage_entities(
+        &mut snapshot_none,
+        &crate::terminals::Registry::default(),
+        &mut prepared_none,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+        &BTreeMap::new(),
+    )
         .unwrap();
     let node_none = prepared_none.input.items[0].node_uuid.as_deref().unwrap();
     assert_eq!(queued_parent_terminal(snapshot_none.core.runs(), node_none), None);

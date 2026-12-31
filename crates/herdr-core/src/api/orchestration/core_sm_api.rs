@@ -257,7 +257,7 @@ pub(in crate::api) async fn decision_claim_group(
     let mut st = core.lock();
     check_core_ready(&st)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
-    let claimant = resolve_agent(&st.orchestration.core, &p.claimant_agent_uuid)?;
+    let claimant = resolve_agent(&st.reg, &st.orchestration.core, &p.claimant_agent_uuid)?;
     let receipt = st.orchestration.core.claim_group_decision(&node_uuid, &claimant, p.expected_node_revision)?;
     st.orchestration.save_core_state()?;
     Ok(DecisionClaimGroupResult {
@@ -340,9 +340,12 @@ pub(in crate::api) async fn group_create(core: Ctx<'_>, p: GroupCreateParams) ->
         let mut st = core.lock();
         check_core_ready(&st)?;
         st.orchestration.sync_group_boards();
-        let owner = resolve_agent(&st.orchestration.core, &p.owner_agent_uuid)?;
-        let initial_members: BTreeSet<String> =
-            p.initial_members.iter().map(|id| resolve_agent(&st.orchestration.core, id)).collect::<Result<_, _>>()?;
+        let owner = resolve_agent(&st.reg, &st.orchestration.core, &p.owner_agent_uuid)?;
+        let initial_members: BTreeSet<String> = p
+            .initial_members
+            .iter()
+            .map(|id| resolve_agent(&st.reg, &st.orchestration.core, id))
+            .collect::<Result<_, _>>()?;
         if let Some(existing) = st.orchestration.core.state().groups.get(&p.group_uuid).cloned() {
             let board_id = existing.board_id.clone().ok_or_else(|| {
                 RpcError::new(
@@ -517,7 +520,7 @@ pub(in crate::api) async fn group_claim(core: Ctx<'_>, p: GroupClaimParams) -> R
     let mut st = core.lock();
     check_core_ready(&st)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
-    let claimant = resolve_agent(&st.orchestration.core, &p.claimant_agent_uuid)?;
+    let claimant = resolve_agent(&st.reg, &st.orchestration.core, &p.claimant_agent_uuid)?;
     let group =
         st.orchestration.core.state().groups.get(&p.group_uuid).ok_or_else(|| {
             RpcError::new("not_found", format!("group {} not found", p.group_uuid), "check group_uuid")
