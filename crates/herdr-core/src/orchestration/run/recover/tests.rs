@@ -123,7 +123,15 @@ fn recover_is_idempotent_and_classified() {
     assert_eq!(unknown_wait.wait_owner, WaitOwner::Human("owner".into()));
     assert_eq!(unknown_wait.return_point, "recover");
     assert_eq!(unknown_wait.resume_state, ResumeState::Active);
-    assert_eq!(runs.get("0123456789abcdef01234563", 1).unwrap().outcome, Some(Outcome::Missing));
+    let missing_after = runs.get("0123456789abcdef01234563", 1).unwrap();
+    assert_eq!(missing_after.outcome, Some(Outcome::Missing));
+    assert_eq!(runs.run_state(missing_after), NodeState::Waiting);
+    assert_eq!(runs.run_park_cause(missing_after), Some(ParkCause::NoTerminalToAdopt));
+    let missing_wait = runs.run_wait(missing_after).expect("missing wait");
+    assert_eq!(missing_wait.wait_cause, WaitReason::NeedsAuthority);
+    assert_eq!(missing_wait.return_point, "recover");
+    assert_eq!(missing_wait.resume_state, ResumeState::Active);
+    assert!(missing_wait.wait_detail.contains("recovery_required"), "{missing_wait:?}");
 
     let second = reconcile(&mut runs, &facts, &barrier).expect("second reconcile");
     assert!(!second.changed);
@@ -190,5 +198,34 @@ fn restart_waits_unfinished_chain_without_advancing() {
     assert_eq!(chain_wait.return_point, "chain");
     assert_eq!(chain_wait.resume_state, ResumeState::Active);
     assert_eq!(after.chain_verified_count(), 1);
+    std::fs::remove_dir_all(dir).expect("clean up");
+}
+
+#[test]
+fn missing_active_with_prior_outcome_is_parked_idempotently() {
+    let dir = scratch();
+    let barrier = Barrier::new(&dir);
+    let workspaces = workspace::Table::default();
+    let mut record = sample_record(NodeState::Active);
+    record.terminal = Some("t98".into());
+    record.workspace_id = None;
+    record.outcome = Some(Outcome::Missing);
+    let run_id = record.run_id.clone();
+    let mut runs = CoreStore::empty();
+    crate::orchestration::run::test_add_run(&mut runs, record, NodeState::Active);
+    let terminals = BTreeMap::new();
+    let lines = BTreeMap::new();
+    let facts = Facts { terminals: &terminals, workspaces: &workspaces, lines: &lines, now_ms: 5000 };
+
+    let first = reconcile(&mut runs, &facts, &barrier).expect("first reconcile");
+    assert!(first.changed);
+    let parked = runs.get(&run_id, 1).expect("record");
+    assert_eq!(parked.outcome, Some(Outcome::Missing));
+    assert_eq!(runs.run_state(parked), NodeState::Waiting);
+    assert_eq!(runs.run_park_cause(parked), Some(ParkCause::NoTerminalToAdopt));
+
+    let second = reconcile(&mut runs, &facts, &barrier).expect("second reconcile");
+    assert!(!second.changed);
+    assert_eq!(count(&second, Class::Intact), 1);
     std::fs::remove_dir_all(dir).expect("clean up");
 }

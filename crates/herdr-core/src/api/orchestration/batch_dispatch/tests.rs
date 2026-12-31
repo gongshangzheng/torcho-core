@@ -1848,3 +1848,95 @@ fn fast_cmd_finish_before_launch_settlement_activates_node_and_classifies_signal
     drop(st);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn prompt_terminal_finish_skips_normal_turn_end_and_verify() {
+    let (core, root) = test_core();
+    let mut st = core.lock();
+    st.orchestration.workspaces.workspaces.insert(
+        "w1".into(),
+        WorkspaceRecord {
+            workspace_id: "w1".into(),
+            generation: 1,
+            repo_id: "repo".into(),
+            path: root.to_string_lossy().into_owned(),
+            branch: "main".into(),
+            created_ms: 1000,
+            common_dir: root.join(".git").to_string_lossy().into_owned(),
+            name: "w1".into(),
+        },
+    );
+    let scope = BatchScopeKey::new("core", "store", "req-prompt-exit");
+    let term_id = st
+        .reg
+        .create(
+            crate::terminals::NewTerminal {
+                argv: vec!["true".into()],
+                cwd: "/var/tmp".into(),
+                identity: "test".into(),
+                ..Default::default()
+            },
+            1000,
+        )
+        .unwrap();
+    let addr = crate::terminals::address(term_id);
+    st.orchestration
+        .core
+        .insert_node(NodeRow {
+            node_uuid: "n-prompt-exit".into(),
+            handle: "handle-n-prompt-exit".into(),
+            node_kind: crate::orchestration::core_sm::NodeKind::Prompt,
+            title: "prompt".into(),
+            summary: "prompt".into(),
+            revision: 0,
+            state: NodeState::Active,
+            attempt: 1,
+            queue_reservation: None,
+            wait: None,
+            park_cause: None,
+            code_writers: BTreeSet::new(),
+            deterministic_receipt: None,
+            decision_cursor: None,
+        })
+        .unwrap();
+    st.orchestration
+        .core
+        .state_mut()
+        .batches
+        .commit(&BatchCommitInput {
+            batch_id: "batch-req-prompt-exit".into(),
+            scope: scope.clone(),
+            repo_id: "repo".into(),
+            changes: Vec::new(),
+            defaults: BatchDefaults::default(),
+            items: vec![BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+                claim: None,
+                target: batch::BatchExecutionTarget::New,
+                node_uuid: Some("n-prompt-exit".into()),
+                agent_uuid: None,
+                worktree_uuid: Some("w1".into()),
+                attempt: Some(1),
+            }],
+            source_sha256: BTreeMap::new(),
+            scope_digest: None,
+            now_ms: 1000,
+        })
+        .unwrap();
+    st.orchestration.core.tx_batch_launch_intent(&scope, "n-prompt-exit", None, 1, &addr, 1001).unwrap();
+    st.reg.finish(term_id, Some(0), None, "exited", 1010);
+    let terminal = st.reg.terminals[&term_id].clone();
+    let actions = crate::orchestration::batch_finish::observe_terminal_finish_with_secrets(
+        &mut st,
+        &terminal,
+        None,
+        1010,
+        &[],
+    );
+    assert!(actions.verify.is_empty(), "prompt terminal exit must not enqueue verify");
+    assert!(actions.promote.is_empty(), "prompt terminal exit must not promote queue head");
+    assert_eq!(st.orchestration.core.state().nodes["n-prompt-exit"].state, NodeState::Active);
+    drop(st);
+    let _ = std::fs::remove_dir_all(&root);
+}

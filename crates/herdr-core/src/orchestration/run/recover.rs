@@ -113,7 +113,7 @@ fn parent_finished(record: &Run, terminal: &Terminal, facts: &Facts<'_>) -> bool
 
 pub fn classify(store: &CoreStore, record: &Run, facts: &Facts<'_>) -> (Class, String) {
     let state = store.run_state(record);
-    if state.is_terminal() || record.outcome == Some(Outcome::Missing) {
+    if state.is_terminal() || (record.outcome == Some(Outcome::Missing) && state != NodeState::Active) {
         return (Class::Intact, format!("execution {} is already {}", record.run_id, state.name()));
     }
     let Some(address) = record.terminal.as_deref() else {
@@ -196,23 +196,26 @@ fn wait_orphaned(runs: &mut CoreStore, record: &Run, detail: &str, now_ms: u64) 
     crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)
 }
 
-fn wait_unknown(runs: &mut CoreStore, record: &Run, facts: &Facts<'_>, detail: &str) -> Result<bool, RpcError> {
+fn wait_for_recovery(
+    runs: &mut CoreStore,
+    record: &Run,
+    detail: &str,
+    cause: ParkCause,
+    now_ms: u64,
+) -> Result<bool, RpcError> {
     if runs.run_state(record) != NodeState::Active {
         return Ok(false);
     }
-    let terminal = terminal_for(facts, record.terminal.as_deref());
-    let cause =
-        terminal.and_then(|t| park_cause(record, Some(t), line_connected(facts, record))).unwrap_or(ParkCause::Other);
     let wait_info = NodeWaitInfo {
         wait_cause: WaitReason::NeedsAuthority,
-        wait_detail: format!("recovery classified unknown: {detail}"),
+        wait_detail: detail.to_string(),
         wait_owner: runs.wait_owner_for_parent(record),
         release_event: "signal_ready".into(),
         return_point: "recover".into(),
         resume_state: ResumeState::Active,
         needs_you_id: None,
     };
-    let observed = Observed::with_wait(facts.now_ms, wait_info, cause);
+    let observed = Observed::with_wait(now_ms, wait_info, cause);
     crate::orchestration::run::transition::apply(runs, &record.run_id, record.attempt, NodeEvent::Block, &observed)?;
     Ok(true)
 }
@@ -329,7 +332,17 @@ pub fn plan_reconcile(
                 if state == NodeState::Waiting {
                     ("already waiting for authority".to_string(), false)
                 } else {
-                    let moved = wait_unknown(runs, &record, facts, &detail)?;
+                    let terminal = terminal_for(facts, record.terminal.as_deref());
+                    let cause = terminal
+                        .and_then(|t| park_cause(record, Some(t), line_connected(facts, record)))
+                        .unwrap_or(ParkCause::Other);
+                    let moved = wait_for_recovery(
+                        runs,
+                        &record,
+                        &format!("recovery classified unknown: {detail}"),
+                        cause,
+                        facts.now_ms,
+                    )?;
                     let msg = if moved {
                         "moved to waiting (needs_authority)".to_string()
                     } else {
@@ -342,7 +355,19 @@ pub fn plan_reconcile(
                 let mut next = record.clone();
                 next.outcome = Some(Outcome::Missing);
                 runs.put(next)?;
-                ("marked missing; nothing deleted".to_string(), true)
+                let moved = wait_for_recovery(
+                    runs,
+                    &record,
+                    &format!("recovery_required: {detail}"),
+                    ParkCause::NoTerminalToAdopt,
+                    facts.now_ms,
+                )?;
+                let msg = if moved {
+                    "marked missing and moved to waiting (needs_authority); nothing deleted".to_string()
+                } else {
+                    format!("marked missing while in {}; nothing deleted", state.name())
+                };
+                (msg, true)
             }
         };
         report.changed |= changed;

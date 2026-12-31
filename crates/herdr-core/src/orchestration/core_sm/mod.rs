@@ -443,7 +443,29 @@ pub struct NodeRow {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PromptSettlement {
+    pub turn_key_matches: bool,
+    pub normal_turn_end: bool,
+    pub final_message_captured: bool,
+    pub return_recorded: bool,
+    pub delivery_key: Option<String>,
+    pub pending_wait: bool,
+}
+
+impl PromptSettlement {
+    pub fn ready(&self) -> bool {
+        self.turn_key_matches
+            && self.normal_turn_end
+            && self.final_message_captured
+            && self.return_recorded
+            && self.delivery_key.as_deref().is_some_and(|key| !key.trim().is_empty())
+            && !self.pending_wait
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodeTransitionContext {
+    pub node_kind: Option<NodeKind>,
     pub actor_agent_uuid: Option<String>,
     pub queue_head_matches: bool,
     pub queue_entry_token_matches: bool,
@@ -457,6 +479,7 @@ pub struct NodeTransitionContext {
     pub wake: Option<WakeDraft>,
     pub deterministic_receipt: Option<String>,
     pub settle_live_allowed: bool,
+    pub prompt_settlement: Option<PromptSettlement>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -522,7 +545,22 @@ pub fn transition_node(
                 ..stay(NodeState::Cancelled)
             })
         }
-        (NodeState::Active, NodeEvent::NormalTurnEnd) => Ok(stay(NodeState::Verifying)),
+        (NodeState::Active, NodeEvent::NormalTurnEnd) => {
+            if ctx.node_kind == Some(NodeKind::Prompt) {
+                if !ctx.prompt_settlement.as_ref().is_some_and(PromptSettlement::ready) {
+                    return Err(invalid_transition("node", state.name(), event.name()));
+                }
+                Ok(NodeTransition {
+                    next_state: NodeState::Completed,
+                    emit_head_ended: true,
+                    ..stay(NodeState::Completed)
+                })
+            } else if ctx.prompt_settlement.is_some() {
+                Err(invalid_transition("node", state.name(), event.name()))
+            } else {
+                Ok(stay(NodeState::Verifying))
+            }
+        }
         (NodeState::Active, NodeEvent::DeterministicCompleted) => {
             if ctx.deterministic_receipt.as_deref().is_none_or(|s| s.trim().is_empty()) {
                 return Err(invalid_transition("node", state.name(), event.name()));
@@ -657,15 +695,12 @@ pub fn apply_node_event(
         ));
     }
     reject_unresolved_decision_cursor(row, event)?;
-    let effective_ctx = if row.state == NodeState::Waiting && event == NodeEvent::SignalReady && ctx.wait_info.is_none()
-    {
-        let mut owned = ctx.clone();
-        owned.wait_info = row.wait.clone();
-        Some(owned)
-    } else {
-        None
-    };
-    let tr = transition_node(row.state, event, effective_ctx.as_ref().unwrap_or(ctx))?;
+    let mut effective_ctx = ctx.clone();
+    if row.state == NodeState::Waiting && event == NodeEvent::SignalReady && effective_ctx.wait_info.is_none() {
+        effective_ctx.wait_info = row.wait.clone();
+    }
+    effective_ctx.node_kind = Some(row.node_kind);
+    let tr = transition_node(row.state, event, &effective_ctx)?;
     row.state = tr.next_state;
     if tr.increment_attempt {
         row.attempt = row.attempt.saturating_add(1);
