@@ -45,7 +45,7 @@ pub struct MergeOutcome {
 /// record names, then merge. A conflict aborts the merge, leaving the main
 /// checkout exactly as before, and refuses naming the conflicted paths. Only
 /// after a successful merge does `bump` run (under the caller's state lock)
-/// to raise the record's generation and queue its write. `hook` observes
+/// to raise the record's generation in `CoreStore`. `hook` observes
 /// the critical section: called with `"enter"` after the repository lock is
 /// taken and `"leave"` before it is released, with the workspace id.
 pub async fn merge_workspace<F>(

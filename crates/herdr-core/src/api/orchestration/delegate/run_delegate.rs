@@ -225,7 +225,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         }
         let (admitted_repo_id, admitted_claim, _) = match &mode {
             DelegateMode::OpenSpec { change, leaf_id } => {
-                let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
+                let repo = st.orchestration.register_repository_with_common_dir(&common, now_ms())?;
                 let now = now_ms();
                 let mut facts =
                     crate::orchestration::admission::Facts::gather(&st, true, now, BTreeMap::new(), &authority);
@@ -336,7 +336,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                         },
                     )?
                 } else {
-                    st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?.repo_id
+                    st.orchestration.register_repository_with_common_dir(&common, now_ms())?.repo_id
                 };
                 let now = now_ms();
                 let mut facts =
@@ -820,7 +820,6 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
                 return Err(error);
             }
         }
-        st.orchestration.sync_workspaces_to_core();
         st.orchestration.save_dirty();
         crate::orchestration::docs::publish(core, &mut st);
         (reused_ws, guard)
@@ -843,7 +842,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         let ws_branch = format!("torcho/{short}");
         let workspace_result: Result<crate::orchestration::types::WorkspaceRecord, RpcError> = async {
             use crate::orchestration::workspace::{
-                CreatePlan, commit_create, create_worktree_git, prepare_create, rollback_worktree_git,
+                CreatePlan, create_worktree_git, prepare_create, rollback_worktree_git,
             };
             let (base, worktree_checkout) = match &fork {
                 Some(fork) => (fork.head.as_str(), fork.checkout.as_path()),
@@ -851,7 +850,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             };
             let (repo, target_path, target_text, guard) = {
                 let mut st = core.lock();
-                let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now_ms())?;
+                let repo = st.orchestration.register_repository_with_common_dir(&common, now_ms())?;
                 match prepare_create(&st.orchestration.workspaces, &root, &repo, &ws_name, &ws_branch, base)? {
                     CreatePlan::Reused(record) => return Ok(record),
                     CreatePlan::Create { target, target_text } => {
@@ -868,8 +867,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             let created_common = create_worktree_git(worktree_checkout, &target_path, &ws_branch, base).await?;
             let committed = {
                 let mut st = core.lock();
-                let res = commit_create(
-                    &mut st.orchestration.workspaces,
+                let res = st.orchestration.commit_workspace_create(
                     &repo,
                     target_text,
                     &ws_name,

@@ -159,11 +159,13 @@ async fn create_provisions_worktree_persists_backend_receipt_and_leaves_zero_roo
     let exclude_before = std::fs::read(&exclude_path).expect("read info/exclude");
 
     let mut table = workspace_table(&state_dir);
-    table.register_repository(&main, 1000).await.expect("register repo");
+    let mut core = CoreStore::empty();
+    table.register_repository(&mut core, &main, 1000).await.expect("register repo");
 
     let roots = host_roots(&shared);
     let outcome = create_workspace_provisioned(
         &mut table,
+        &mut core,
         CreateWithProvisioningRequest {
             root: &wt_root,
             checkout: &main,
@@ -248,7 +250,8 @@ lockfiles = ["package.json", "pnpm-lock.yaml"]
     std::fs::create_dir_all(main.join("node_modules")).expect("node_modules dir");
 
     let mut table = workspace_table(&state_dir);
-    table.register_repository(&main, 1000).await.expect("register repo");
+    let mut core = CoreStore::empty();
+    table.register_repository(&mut core, &main, 1000).await.expect("register repo");
 
     // First create succeeds on a fresh repo with matching lockfiles.
     // Now introduce uncommitted lockfile drift in main checkout before creating worktree.
@@ -257,6 +260,7 @@ lockfiles = ["package.json", "pnpm-lock.yaml"]
     let roots = host_roots(&shared);
     let err = create_workspace_provisioned(
         &mut table,
+        &mut core,
         CreateWithProvisioningRequest {
             root: &wt_root,
             checkout: &main,
@@ -298,11 +302,13 @@ async fn leased_worktree_enforces_bidirectional_one_to_one_exclusivity() {
     let s = scratch("exclusivity");
     let (main, wt_root, shared, state_dir) = seed_repo_with_config(&s.0, standard_config_toml());
     let mut table = workspace_table(&state_dir);
-    table.register_repository(&main, 1000).await.expect("register repo");
+    let mut core = CoreStore::empty();
+    table.register_repository(&mut core, &main, 1000).await.expect("register repo");
 
     let roots = host_roots(&shared);
     let record = create_workspace_provisioned(
         &mut table,
+        &mut core,
         CreateWithProvisioningRequest {
             root: &wt_root,
             checkout: &main,
@@ -343,6 +349,7 @@ async fn leased_worktree_enforces_bidirectional_one_to_one_exclusivity() {
     let barrier = state_dir.join(".recovery-barrier.json");
     let remove_err = remove_workspace_with_facts(
         &mut table,
+        &mut core,
         &AuthoritativeFacts::default(),
         &barrier,
         &record.workspace_id,
@@ -369,11 +376,13 @@ async fn remove_worktree_preserves_shared_and_per_task_outputs_and_blocks_reclai
     let s = scratch("remove-preserve");
     let (main, wt_root, shared, state_dir) = seed_repo_with_config(&s.0, standard_config_toml());
     let mut table = workspace_table(&state_dir);
-    table.register_repository(&main, 1000).await.expect("register repo");
+    let mut core = CoreStore::empty();
+    table.register_repository(&mut core, &main, 1000).await.expect("register repo");
 
     let roots = host_roots(&shared);
     let record = create_workspace_provisioned(
         &mut table,
+        &mut core,
         CreateWithProvisioningRequest {
             root: &wt_root,
             checkout: &main,
@@ -423,6 +432,7 @@ async fn remove_worktree_preserves_shared_and_per_task_outputs_and_blocks_reclai
     // Removing the worktree deletes worktree dir & links while keeping shared root & per-task output intact.
     let removed = remove_workspace_with_facts(
         &mut table,
+        &mut core,
         &AuthoritativeFacts::default(),
         &barrier,
         &record.workspace_id,
@@ -447,6 +457,7 @@ async fn remove_worktree_preserves_shared_and_per_task_outputs_and_blocks_reclai
     assert!(table.retained_outputs.contains_key(&canonical_output));
     let conflict_err = create_workspace_provisioned(
         &mut table,
+        &mut core,
         CreateWithProvisioningRequest {
             root: &wt_root,
             checkout: &main,
@@ -473,11 +484,13 @@ async fn cleanup_per_task_output_enforces_cas_refs_policy_signature_and_audits_s
     let s = scratch("cleanup-auth");
     let (main, wt_root, shared, state_dir) = seed_repo_with_config(&s.0, standard_config_toml());
     let mut table = workspace_table(&state_dir);
-    table.register_repository(&main, 1000).await.expect("register repo");
+    let mut core = CoreStore::empty();
+    table.register_repository(&mut core, &main, 1000).await.expect("register repo");
 
     let roots = host_roots(&shared);
     let record_a = create_workspace_provisioned(
         &mut table,
+        &mut core,
         CreateWithProvisioningRequest {
             root: &wt_root,
             checkout: &main,
@@ -498,6 +511,7 @@ async fn cleanup_per_task_output_enforces_cas_refs_policy_signature_and_audits_s
 
     let record_b = create_workspace_provisioned(
         &mut table,
+        &mut core,
         CreateWithProvisioningRequest {
             root: &wt_root,
             checkout: &main,
@@ -561,6 +575,7 @@ async fn cleanup_per_task_output_enforces_cas_refs_policy_signature_and_audits_s
         .expect("release a");
     remove_workspace_with_facts(
         &mut table,
+        &mut core,
         &AuthoritativeFacts::default(),
         &state_dir.join(".recovery-barrier.json"),
         &record_a.workspace_id,

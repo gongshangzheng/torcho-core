@@ -32,13 +32,10 @@ pub(super) async fn cleanup_fork_worktrees(core: Ctx<'_>, created: Vec<ForkCreat
     for fork in created.into_iter().rev() {
         crate::orchestration::workspace::rollback_worktree_git(&fork.checkout, &fork.target).await;
         let mut st = core.lock();
-        if st.orchestration.workspaces.workspaces.remove(&fork.worktree_uuid).is_some() {
-            st.orchestration.workspaces.mark_dirty();
-        }
+        let _ = st.orchestration.remove_workspace(&fork.worktree_uuid);
     }
     {
         let mut st = core.lock();
-        st.orchestration.sync_workspaces_to_core();
         st.orchestration.save_dirty();
     }
     let _ = core.flush_saved().await;
@@ -113,7 +110,7 @@ pub(super) async fn prepare_fork_targets(
             let ws_branch = format!("torcho/fork-{short}");
             let (repo, target, target_text) = {
                 let mut st = core.lock();
-                let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now)?;
+                let repo = st.orchestration.register_repository_with_common_dir(&common, now)?;
                 match crate::orchestration::workspace::prepare_create(
                     &st.orchestration.workspaces,
                     &root,
@@ -138,18 +135,9 @@ pub(super) async fn prepare_fork_targets(
             created.push((fork.checkout.clone(), target.clone(), ws_name.clone(), String::new()));
             let workspace = {
                 let mut st = core.lock();
-                let res = crate::orchestration::workspace::commit_create(
-                    &mut st.orchestration.workspaces,
-                    &repo,
-                    target_text,
-                    &ws_name,
-                    &ws_branch,
-                    &created_common,
-                    now,
-                );
-                let outcome = res?;
-                st.orchestration.workspaces.mark_dirty();
-                outcome.record
+                st.orchestration
+                    .commit_workspace_create(&repo, target_text, &ws_name, &ws_branch, &created_common, now)?
+                    .record
             };
             let grant = super::super::delegate::derive_fork_grant(
                 authority.as_ref().expect("fork authority loaded"),
@@ -182,7 +170,7 @@ pub(super) async fn prepare_fork_targets(
             let ws_branch = format!("torcho/new-{short}");
             let (repo, target, target_text) = {
                 let mut st = core.lock();
-                let repo = st.orchestration.workspaces.register_repository_with_common_dir(&common, now)?;
+                let repo = st.orchestration.register_repository_with_common_dir(&common, now)?;
                 match crate::orchestration::workspace::prepare_create(
                     &st.orchestration.workspaces,
                     &root,
@@ -207,18 +195,9 @@ pub(super) async fn prepare_fork_targets(
             created.push((request.checkout.clone(), target.clone(), ws_name.clone(), String::new()));
             let workspace = {
                 let mut st = core.lock();
-                let res = crate::orchestration::workspace::commit_create(
-                    &mut st.orchestration.workspaces,
-                    &repo,
-                    target_text,
-                    &ws_name,
-                    &ws_branch,
-                    &created_common,
-                    now,
-                );
-                let outcome = res?;
-                st.orchestration.workspaces.mark_dirty();
-                outcome.record
+                st.orchestration
+                    .commit_workspace_create(&repo, target_text, &ws_name, &ws_branch, &created_common, now)?
+                    .record
             };
             if let Some(last) = created.last_mut() {
                 last.3 = workspace.workspace_id.clone();
@@ -237,15 +216,12 @@ pub(super) async fn prepare_fork_targets(
             } else {
                 Some(worktree_uuid)
             };
-            if let Some(id) = id
-                && st.orchestration.workspaces.workspaces.remove(&id).is_some()
-            {
-                st.orchestration.workspaces.mark_dirty();
+            if let Some(id) = id {
+                let _ = st.orchestration.remove_workspace(&id);
             }
         }
         {
             let mut st = core.lock();
-            st.orchestration.sync_workspaces_to_core();
             st.orchestration.save_dirty();
         }
         let _ = core.flush_saved().await;

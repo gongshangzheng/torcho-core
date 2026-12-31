@@ -1,3 +1,4 @@
+use herdr_core::orchestration::core_store::CoreStore;
 use herdr_core::orchestration::git::{
     self, KIND_GIT, checkout_head, sparse_checkout_init_non_cone, sparse_checkout_set, worktree_add_no_checkout,
 };
@@ -71,8 +72,9 @@ fn seed_repo(base: &Path) -> (PathBuf, PathBuf) {
 async fn setup_workspace(s: &Scratch) -> (PathBuf, WorkspaceRecord) {
     let (main, root) = seed_repo(&s.0);
     let mut table = WorkspaceTable::default();
-    table.register_repository(&main, 1000).await.expect("register repo");
-    let record = create_workspace(&mut table, &root, &main, "alpha", "topic/alpha", "main", 2000)
+    let mut core = CoreStore::empty();
+    table.register_repository(&mut core, &main, 1000).await.expect("register repo");
+    let record = create_workspace(&mut table, &mut core, &root, &main, "alpha", "topic/alpha", "main", 2000)
         .await
         .expect("create workspace")
         .record;

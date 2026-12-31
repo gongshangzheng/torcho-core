@@ -1700,6 +1700,82 @@ fn worktree_records_round_trip_without_run_field_guard_protection_and_swapped_ch
 }
 
 #[test]
+fn repo_and_worktree_direct_mutations_round_trip_and_retire_handles() {
+    use crate::orchestration::core_store::worktree::KIND_WORKSPACE_MISMATCH;
+    use crate::orchestration::types::RepoRecord;
+
+    let dir = scratch("direct-worktree-mutations");
+    let mut store = CoreStore::empty();
+    let repo = RepoRecord {
+        repo_id: "repo-1".into(),
+        name: "repo".into(),
+        common_dir: "/repo/.git".into(),
+        registered_ms: 100,
+    };
+    store.insert_repo(repo.clone()).unwrap();
+    assert_eq!(store.repo("repo-1"), Some(&repo));
+    assert_eq!(store.insert_repo(repo).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    let blank_repo = RepoRecord {
+        repo_id: "repo-blank".into(),
+        name: " ".into(),
+        common_dir: "/blank/.git".into(),
+        registered_ms: 100,
+    };
+    assert_eq!(store.insert_repo(blank_repo).unwrap_err().kind, "invalid_params");
+
+    let first = WorktreeRecord {
+        worktree_uuid: "wt-first".into(),
+        generation: 1,
+        repo_id: "repo-1".into(),
+        path: "/worktrees/first".into(),
+        branch: "topic/first".into(),
+        created_ms: 200,
+        common_dir: "/repo/.git".into(),
+        name: "first".into(),
+        machine_id: "m1".into(),
+        protected: false,
+        remote_identity: None,
+    };
+    let second = WorktreeRecord {
+        worktree_uuid: "wt-second".into(),
+        generation: 1,
+        repo_id: "repo-1".into(),
+        path: "/worktrees/second".into(),
+        branch: "topic/second".into(),
+        created_ms: 300,
+        common_dir: "/repo/.git".into(),
+        name: "second".into(),
+        machine_id: "m1".into(),
+        protected: false,
+        remote_identity: None,
+    };
+    store.insert_worktree(first).unwrap();
+    store.insert_worktree(second.clone()).unwrap();
+    let retired_handle = store.worktree_handle("wt-second").expect("insert binds a handle").to_string();
+
+    assert_eq!(store.tx_worktree_bump_generation("wt-second", 9).unwrap_err().kind, KIND_WORKSPACE_MISMATCH);
+    let bumped = store.tx_worktree_bump_generation("wt-second", 1).unwrap();
+    assert_eq!(bumped.generation, 2);
+    assert_eq!(store.worktree("wt-second").expect("bumped record").generation, 2);
+
+    let removed = store.remove_worktree("wt-second").expect("removed record");
+    assert_eq!(removed.worktree_uuid, "wt-second");
+    assert!(store.worktree("wt-second").is_none());
+    assert!(store.worktree_handle("wt-second").is_none());
+    assert!(store.state().retired_worktree_handles.contains(&retired_handle));
+    assert!(store.remove_worktree("wt-missing").is_none());
+
+    store.save(&dir).unwrap();
+    let reloaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(reloaded.repo("repo-1"), Some(&repo));
+    assert_eq!(reloaded.worktree("wt-first").map(|wt| wt.generation), Some(1));
+    assert!(reloaded.worktree("wt-second").is_none());
+    assert_eq!(reloaded.worktree_handle("wt-first"), store.worktree_handle("wt-first"));
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn handoff_mode_b_records_compacting_audit_sequence_and_handles_outcomes() {
     use crate::orchestration::authority::{
         AuthorityDomain, AuthorityStore, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,

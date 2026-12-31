@@ -242,8 +242,8 @@ source = "checkpoints/pretrained"
 
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
-    workspaces.register_repository(&main, 1000).await.expect("register repo");
     let mut runs = CoreStore::empty();
+    workspaces.register_repository(&mut runs, &main, 1000).await.expect("register repo");
     admitted_run(&mut runs, "run-alpha");
     admitted_run(&mut runs, "run-beta");
 
@@ -360,8 +360,8 @@ read_only_paths = ["Cargo.toml"]
     let (main, root, state) = seed_repo(&s.0, Some(cfg));
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
-    workspaces.register_repository(&main, 1000).await.expect("register repo");
     let mut runs = CoreStore::empty();
+    workspaces.register_repository(&mut runs, &main, 1000).await.expect("register repo");
     admitted_run(&mut runs, "run-sparse-bad");
     admitted_run(&mut runs, "run-sparse-ok");
 
@@ -453,8 +453,8 @@ base = "results"
     let (main, root, state) = seed_repo(&s.0, Some(cfg));
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
-    workspaces.register_repository(&main, 1000).await.expect("register repo");
     let mut runs = CoreStore::empty();
+    workspaces.register_repository(&mut runs, &main, 1000).await.expect("register repo");
     admitted_run(&mut runs, "run-first");
     admitted_run(&mut runs, "run-second-agent");
     admitted_run(&mut runs, "run-second-wt");
@@ -590,8 +590,8 @@ mode = "forbidden"
     let (main, root, state) = seed_repo(&s.0, Some(cfg));
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
-    workspaces.register_repository(&main, 1000).await.expect("register repo");
     let mut runs = CoreStore::empty();
+    workspaces.register_repository(&mut runs, &main, 1000).await.expect("register repo");
     admitted_run_in(&mut runs, "run-escape", NodeState::Active);
 
     let mut reg = Registry::default();
@@ -601,9 +601,10 @@ mode = "forbidden"
     // Pre-create worktree and plant an escaping symlink ancestor at checkpoints/
     let ws_params =
         ProvisionParams { root: &root, checkout: &main, name: "escape-wt", branch: "topic/escape-wt", base: "main" };
-    let ws = herdr_core::orchestration::run::provision::provision_workspace(&mut workspaces, &ws_params, 1000)
-        .await
-        .expect("create ws");
+    let ws =
+        herdr_core::orchestration::run::provision::provision_workspace(&mut workspaces, &mut runs, &ws_params, 1000)
+            .await
+            .expect("create ws");
     fs_link::create_dir_link(&outside, &Path::new(&ws.path).join("checkpoints")).expect("escape ancestor");
 
     let escape_params = RunProvisionParams {
@@ -681,8 +682,8 @@ async fn non_live_terminal_legacy_config_and_unknown_run_fail_closed() {
     let (main, root, state) = seed_repo(&s.0, None);
     let _ = &state;
     let mut workspaces = WorkspaceTable::default();
-    workspaces.register_repository(&main, 1000).await.expect("register repo");
     let mut runs = CoreStore::empty();
+    workspaces.register_repository(&mut runs, &main, 1000).await.expect("register repo");
     admitted_run(&mut runs, "run-dead-term");
     admitted_run(&mut runs, "run-legacy");
 

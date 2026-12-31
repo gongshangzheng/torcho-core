@@ -1256,7 +1256,7 @@ pub(in crate::api) async fn dispatch_batch(
             let repo = {
                 let mut st = core.lock();
                 st.orchestration.workspaces.ensure_readable()?;
-                st.orchestration.workspaces.register_repository_with_common_dir(&common, crate::runtime::now_ms())?
+                st.orchestration.register_repository_with_common_dir(&common, crate::runtime::now_ms())?
             };
             request.input.repo_id = repo.repo_id.clone();
             {
