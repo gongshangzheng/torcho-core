@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn resolves_live_child_terminal_labels_and_rejects_cmd_stale_and_retired() {
-        use crate::terminals::{LabelSource, NewTerminal};
+        use crate::terminals::{KIND_LABEL_TAKEN, LabelSource, NewTerminal};
 
         let mut reg = Registry::default();
         let mut store = CoreStore::empty();
@@ -179,6 +179,61 @@ mod tests {
             .assign_semantic_terminal_label(t1, CHILD_LABEL_SPACE, "agent-1", LabelSource::Dispatch, Some("agent-1"))
             .unwrap();
         assert_eq!(resolve_agent(&reg, &store, &label.label).unwrap(), "agent-1");
+
+        let dup = reg
+            .assign_terminal_label(t_cmd, CHILD_LABEL_SPACE, Some(&label.label), LabelSource::Dispatch, None)
+            .unwrap_err();
+        assert_eq!(dup.kind, KIND_LABEL_TAKEN);
+        assert_eq!(resolve_agent(&reg, &store, &label.label).unwrap(), "agent-1");
+
+        store.state_mut().agents.get_mut("agent-1").unwrap().display_name = "renamed-role-switched".into();
+        reg.label(
+            t1,
+            &std::collections::BTreeMap::from([("role".into(), "reviewer".into()), ("name".into(), "renamed".into())]),
+        )
+        .unwrap();
+        assert_eq!(resolve_agent(&reg, &store, &label.label).unwrap(), "agent-1");
+
+        let t_other_space = mk_terminal(&mut reg).0;
+        reg.assign_terminal_label(
+            t_other_space,
+            "ws-1",
+            Some("other-space-fox"),
+            LabelSource::Dispatch,
+            Some("agent-1"),
+        )
+        .unwrap();
+        assert_eq!(resolve_agent(&reg, &store, "other-space-fox").unwrap_err().kind, "not_found");
+
+        let t_keep = reg
+            .create(NewTerminal { argv: vec!["sh".into()], cwd: "/tmp".into(), keep: true, ..Default::default() }, 12)
+            .unwrap();
+        let addr_keep = reg.terminals.get(&t_keep).unwrap().address.clone();
+        store.state_mut().agents.insert("agent-keep".into(), mk_agent("agent-keep", "executor-keep", &addr_keep));
+        let keep_label = reg
+            .assign_semantic_terminal_label(
+                t_keep,
+                CHILD_LABEL_SPACE,
+                "agent-keep",
+                LabelSource::Dispatch,
+                Some("agent-keep"),
+            )
+            .unwrap();
+        reg.finish(t_keep, None, None, "stopped_by_restart", 15);
+        assert_eq!(resolve_agent(&reg, &store, &keep_label.label).unwrap(), "agent-keep");
+
+        for canonical in ["0123456789abcdef0123456789abcdef", "01234567-89ab-cdef-0123-456789abcdef"] {
+            let t_canonical = mk_terminal(&mut reg).0;
+            reg.assign_terminal_label(
+                t_canonical,
+                CHILD_LABEL_SPACE,
+                Some(canonical),
+                LabelSource::Dispatch,
+                Some("agent-1"),
+            )
+            .unwrap();
+            assert_eq!(resolve_agent(&reg, &store, canonical).unwrap_err().kind, "not_found");
+        }
 
         reg.assign_terminal_label(t_cmd, CHILD_LABEL_SPACE, Some("amber-fox"), LabelSource::Dispatch, None).unwrap();
         assert_eq!(resolve_agent(&reg, &store, "amber-fox").unwrap_err().kind, "not_found");

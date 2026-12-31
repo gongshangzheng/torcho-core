@@ -646,8 +646,11 @@ impl Registry {
             .terminals
             .get(&id)
             .filter(|terminal| terminal.is_live())
-            .and_then(|terminal| terminal.terminal_label.as_ref())
-            .filter(|label| label.space == space && (owner.is_none() || label.owner.as_deref() == owner))
+            .and_then(|terminal| {
+                terminal.terminal_label.as_ref().filter(|label| {
+                    label.space == space && label.terminal_id == terminal.address && label.owner.as_deref() == owner
+                })
+            })
             .cloned();
         if let Some(existing) = existing {
             return Ok(existing);
@@ -1276,6 +1279,21 @@ mod tests {
             .unwrap();
         assert_eq!(again, generated_child, "semantic assignment is idempotent for the same terminal and owner");
 
+        let unowned_err = reg
+            .assign_semantic_terminal_label(t4, CHILD_LABEL_SPACE, "node-1", LabelSource::Dispatch, None)
+            .unwrap_err();
+        assert_eq!(unowned_err.kind, KIND_LABEL_FORBIDDEN);
+        let wrong_owner_err = reg
+            .assign_semantic_terminal_label(t4, CHILD_LABEL_SPACE, "agent-2", LabelSource::Dispatch, Some("agent-2"))
+            .unwrap_err();
+        assert_eq!(wrong_owner_err.kind, KIND_LABEL_FORBIDDEN);
+        assert_eq!(reg.resolve_terminal_label(t4).unwrap(), generated_child);
+
+        reg.label(t4, &BTreeMap::from([("role".into(), "reviewer".into()), ("name".into(), "renamed".into())]))
+            .unwrap();
+        assert_eq!(reg.resolve_terminal_label(t4).unwrap(), generated_child);
+        assert_eq!(reg.resolve_by_label(CHILD_LABEL_SPACE, &generated_child.label).unwrap(), t4);
+
         reg.retire_terminal_label(t4);
         reg.terminals.remove(&t4);
         assert_eq!(reg.resolve_by_label(CHILD_LABEL_SPACE, &generated_child.label).unwrap_err().kind, "not_found");
@@ -1290,6 +1308,31 @@ mod tests {
             )
             .unwrap();
         assert_ne!(replacement.label, generated_child.label);
+
+        let t_mismatch = reg.create(new(None), 1005).unwrap();
+        let initial_mismatch = reg
+            .assign_semantic_terminal_label(
+                t_mismatch,
+                CHILD_LABEL_SPACE,
+                "agent-mismatch",
+                LabelSource::Dispatch,
+                Some("agent-mismatch"),
+            )
+            .unwrap();
+        reg.terminals.get_mut(&t_mismatch).unwrap().terminal_label.as_mut().unwrap().terminal_id = address(t1);
+        let repaired = reg
+            .assign_semantic_terminal_label(
+                t_mismatch,
+                CHILD_LABEL_SPACE,
+                "agent-mismatch",
+                LabelSource::Dispatch,
+                Some("agent-mismatch"),
+            )
+            .unwrap();
+        assert_eq!(repaired.terminal_id, address(t_mismatch));
+        assert_ne!(repaired.label, initial_mismatch.label);
+        assert!(reg.is_label_retired(CHILD_LABEL_SPACE, &initial_mismatch.label));
+        assert_eq!(reg.resolve_by_label(CHILD_LABEL_SPACE, &repaired.label).unwrap(), t_mismatch);
 
         reg.terminals.remove(&t3);
         assert_eq!(reg.resolve_by_label("ws-1", "planner-1").unwrap_err().kind, "not_found");
