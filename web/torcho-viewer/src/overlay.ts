@@ -62,6 +62,7 @@ export type WorktreeRuntime = RuntimeEntity & { worktree_uuid: string };
 export type GroupRuntime = RuntimeEntity & { group_uuid: string };
 export type TerminalRuntime = RuntimeEntity & { terminal_id: string };
 export type MachineRuntime = RuntimeEntity & { machine_name: string };
+export type HandoffRuntime = RuntimeEntity;
 
 /** A separate document keyed by node id. It never rewrites the base snapshot. */
 export type Overlay = {
@@ -76,6 +77,7 @@ export type Overlay = {
   decisionTrees?: DecisionTreeReference[];
   terminals?: TerminalRuntime[];
   machines?: MachineRuntime[];
+  handoffs?: HandoffRuntime[];
 };
 
 function invalid(message: string): never {
@@ -90,6 +92,19 @@ function checkEntityList(value: unknown, name: string, key: string): void {
     if (typeof (entity as Record<string, unknown>)[key] !== 'string' || !((entity as Record<string, unknown>)[key] as string).trim()) {
       invalid(`overlay ${name}[${index}].${key} must be a non-empty string`);
     }
+  }
+}
+
+function checkHandoffList(value: unknown): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) invalid('overlay handoffs must be an array');
+  for (const [index, entity] of value.entries()) {
+    if (typeof entity !== 'object' || entity === null || Array.isArray(entity)) invalid(`overlay handoffs[${index}] must be an object`);
+    const entry = entity as Record<string, unknown>;
+    const record = typeof entry.record === 'object' && entry.record !== null && !Array.isArray(entry.record) ? entry.record as Record<string, unknown> : {};
+    const request = typeof record.request === 'object' && record.request !== null && !Array.isArray(record.request) ? record.request as Record<string, unknown> : {};
+    const handoffId = request.handoff_id ?? record.handoff_id ?? entry.handoff_id ?? entry.id;
+    if (typeof handoffId !== 'string' || !handoffId.trim()) invalid(`overlay handoffs[${index}] must carry a handoff_id`);
   }
 }
 
@@ -163,5 +178,6 @@ export function checkOverlay(input: unknown, snapshot: Snapshot): Overlay {
   checkEntityList(overlay.decisionTrees, 'decisionTrees', 'tree_id');
   checkEntityList(overlay.terminals, 'terminals', 'terminal_id');
   checkEntityList(overlay.machines, 'machines', 'machine_name');
+  checkHandoffList(overlay.handoffs);
   return overlay as Overlay;
 }
