@@ -192,13 +192,32 @@ fn claim_board_and_best_of_n_mode_guards_reject_conflicts_and_invalid_candidates
 #[test]
 fn compact_projections_and_selection_hints_stay_single_line_and_bounded() {
     let long = format!("line1\n{}", "x".repeat(200));
-    let child = project_compact_child(&sample_agent("a1", AgentState::Active), "worker", &long);
+    let mut agent = sample_agent("a1", AgentState::Active);
+    agent.terminal_address = Some("t1".into());
+    let bound_label = crate::terminals::TerminalLabel {
+        label: "amber-fox".into(),
+        space: crate::terminals::CHILD_LABEL_SPACE.into(),
+        source: crate::terminals::LabelSource::Dispatch,
+        owner: Some("a1".into()),
+        terminal_id: "t1".into(),
+    };
+    let child = project_compact_child(&agent, Some(&bound_label), "worker", &long);
     assert!(!child.summary.contains('\n'));
     assert!(child.summary.chars().count() <= MAX_COMPACT_SUMMARY_CHARS);
     assert_eq!(child.id, "a1");
-    assert_eq!(child.handle, "worker-1");
+    assert_eq!(child.handle.as_deref(), Some("amber-fox"));
     assert_eq!(child.role, "worker");
     assert_eq!(child.state, AgentState::Active);
+    assert_eq!(project_compact_child(&agent, None, "worker", &long).handle, None);
+    let mut wrong_space = bound_label.clone();
+    wrong_space.space = "ws-1".into();
+    assert_eq!(project_compact_child(&agent, Some(&wrong_space), "worker", &long).handle, None);
+    let mut wrong_terminal = bound_label.clone();
+    wrong_terminal.terminal_id = "t2".into();
+    assert_eq!(project_compact_child(&agent, Some(&wrong_terminal), "worker", &long).handle, None);
+    let mut cmd_label = bound_label;
+    cmd_label.owner = None;
+    assert_eq!(project_compact_child(&agent, Some(&cmd_label), "worker", &long).handle, None);
 
     let report = project_compact_report("n1", NodeState::Verifying, &long, Some("log://w1"));
     assert!(!report.summary.contains('\n'));

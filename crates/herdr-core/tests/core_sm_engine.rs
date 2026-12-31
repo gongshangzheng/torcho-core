@@ -20,6 +20,7 @@ use herdr_core::orchestration::core_store::{
 use herdr_core::orchestration::sandbox::EnforcementState;
 use herdr_core::orchestration::swarm::BoardId;
 use herdr_core::orchestration::types::{WaitOwner, WaitReason};
+use herdr_core::terminals::{CHILD_LABEL_SPACE, LabelSource, TerminalLabel};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -678,7 +679,16 @@ fn crash_restart_recovery_replay_and_collab_contract() {
         );
     }
 
-    let child_summary = project_compact_child(&store.state().agents["worker"], "worker", "line1\nline2");
+    let label = TerminalLabel {
+        label: "amber-fox".into(),
+        space: CHILD_LABEL_SPACE.into(),
+        source: LabelSource::Dispatch,
+        owner: Some("worker".into()),
+        terminal_id: "term-42".into(),
+    };
+    let child_summary = project_compact_child(&store.state().agents["worker"], Some(&label), "worker", "line1\nline2");
+    assert_eq!(child_summary.handle.as_deref(), Some("amber-fox"));
+    assert_eq!(project_compact_child(&store.state().agents["worker"], None, "worker", "line1\nline2").handle, None);
     assert!(!child_summary.summary.contains('\n'));
     assert!(child_summary.summary.chars().count() <= MAX_COMPACT_SUMMARY_CHARS);
     let node_report = project_compact_report("n1", NodeState::Active, "ok\nptr", Some("log://w1"));

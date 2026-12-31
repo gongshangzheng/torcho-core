@@ -314,8 +314,11 @@ fn projected_agent_handle(sources: &ProjectionSources<'_>, agent: &AgentRow) -> 
         .as_deref()
         .and_then(crate::terminals::parse_id)
         .and_then(|id| sources.terminals.get(&id))
-        .and_then(|terminal| terminal.terminal_label.as_ref())
-        .filter(|label| label.space == crate::terminals::CHILD_LABEL_SPACE)
+        .and_then(|terminal| {
+            terminal.terminal_label.as_ref().filter(|label| {
+                label.space == crate::terminals::CHILD_LABEL_SPACE && label.terminal_id == terminal.address
+            })
+        })
         .map(|label| label.label.clone())
         .unwrap_or_else(|| agent.handle.clone())
 }
@@ -386,7 +389,7 @@ fn select_rows(
                     .parent_agent_uuid
                     .as_deref()
                     .and_then(|id| sources.agents.get(id))
-                    .map(|parent| parent.handle.clone())
+                    .map(|parent| projected_agent_handle(sources, parent))
             }),
             run: p.run.then(|| agent_run_handle(sources, agent, batch)),
         };
@@ -1154,5 +1157,58 @@ mod tests {
         let all = AgentListParams { commands: true, all: true, ..Default::default() };
         let all_rows = select_rows(&sources, &CallerScope::Agent("parent-a".into()), &all).0;
         assert_eq!(all_rows.iter().filter(|row| row.view.kind.as_deref() == Some("cmd")).count(), 2);
+    }
+
+    #[test]
+    fn agent_rows_project_bound_child_labels_and_reject_mismatched_bindings() {
+        let mut registry = crate::terminals::Registry::default();
+        let parent_term = child_terminal(&mut registry, "t-host", Some("amber-fox"));
+        let child_term = child_terminal(&mut registry, &parent_term.address, Some("blue-otter"));
+        let mut stale_term = child_terminal(&mut registry, &parent_term.address, Some("stale-fox"));
+        stale_term.terminal_label.as_mut().unwrap().terminal_id = "t999".into();
+        let mut other_space_term = child_terminal(&mut registry, &parent_term.address, Some("other-fox"));
+        other_space_term.terminal_label.as_mut().unwrap().space = "ws-1".into();
+
+        let mut parent = agent("parent-a", "planner-1", "active", None);
+        parent.terminal_address = Some(parent_term.address.clone());
+        let mut child = agent("child-bound", "executor-1", "idle", Some("parent-a"));
+        child.terminal_address = Some(child_term.address.clone());
+        let mut stale_child = agent("child-stale", "executor-2", "idle", Some("parent-a"));
+        stale_child.terminal_address = Some(stale_term.address.clone());
+        let mut other_child = agent("child-other", "executor-3", "idle", Some("parent-a"));
+        other_child.terminal_address = Some(other_space_term.address.clone());
+
+        let agents = BTreeMap::from([
+            (parent.agent_uuid.clone(), parent),
+            (child.agent_uuid.clone(), child),
+            (stale_child.agent_uuid.clone(), stale_child),
+            (other_child.agent_uuid.clone(), other_child),
+        ]);
+        let terminals = BTreeMap::from([
+            (parent_term.id(), parent_term),
+            (child_term.id(), child_term),
+            (stale_term.id(), stale_term),
+            (other_space_term.id(), other_space_term),
+        ]);
+        let sources = ProjectionSources {
+            agents: &agents,
+            nodes: &EMPTY_NODES,
+            workspaces: &EMPTY_WORKSPACES,
+            worktree_handles: &EMPTY_WORKTREE_HANDLES,
+            terminals: &terminals,
+            runs: Vec::new(),
+            batch_items: Vec::new(),
+            deterministic_results: &EMPTY_RESULTS,
+            authority: &EMPTY_AUTHORITY,
+            now_ms: 1_000,
+        };
+        let params = AgentListParams { parent: true, ..Default::default() };
+        let (rows, hidden) = select_rows(&sources, &CallerScope::Agent("parent-a".into()), &params);
+        assert_eq!(hidden, None);
+        let handles: Vec<&str> = rows.iter().map(|row| row.view.handle.as_str()).collect();
+        assert_eq!(handles, vec!["blue-otter", "executor-2", "executor-3"]);
+        for row in &rows {
+            assert_eq!(row.view.parent, Some(Some("amber-fox".to_string())));
+        }
     }
 }

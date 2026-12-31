@@ -769,6 +769,22 @@ mod tests {
         let fallback = json!({"group": {"owner_agent_uuid": id}});
         assert!(render(fallback.clone(), false).human.contains(id));
         assert_eq!(render(fallback.clone(), false).json, fallback);
+
+        let node_id = "fedcba9876543210fedcba9876543210";
+        let keyed = json!({"handle": "node-1", "node_uuid": node_id, "agent_uuid": id});
+        let compact_keyed = render(keyed.clone(), false);
+        assert!(compact_keyed.human.contains("node-1"));
+        assert!(!compact_keyed.human.contains(node_id));
+        assert!(!compact_keyed.human.contains(id));
+        assert_eq!(compact_keyed.json, keyed);
+        let verbose_keyed = render(keyed.clone(), true);
+        assert!(verbose_keyed.human.contains(node_id));
+        assert!(verbose_keyed.human.contains(id));
+        assert_eq!(verbose_keyed.json, keyed);
+
+        let empty_handle = json!({"handle": "", "agent_uuid": id});
+        assert!(render(empty_handle.clone(), false).human.contains(id));
+        assert_eq!(render(empty_handle.clone(), false).json, empty_handle);
     }
 
     #[test]

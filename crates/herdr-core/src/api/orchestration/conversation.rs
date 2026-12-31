@@ -183,7 +183,21 @@ fn group_summary(
         state
             .agents
             .get(agent_uuid)
-            .and_then(|agent| (!agent.handle.trim().is_empty()).then_some(agent.handle.as_str()))
+            .and_then(|agent| {
+                agent
+                    .terminal_address
+                    .as_deref()
+                    .and_then(crate::terminals::parse_id)
+                    .and_then(|id| st.reg.terminals.get(&id))
+                    .and_then(|terminal| {
+                        terminal.terminal_label.as_ref().filter(|label| {
+                            label.space == crate::terminals::CHILD_LABEL_SPACE
+                                && label.terminal_id == terminal.address
+                        })
+                    })
+                    .map(|label| label.label.as_str())
+                    .or_else(|| (!agent.handle.trim().is_empty()).then_some(agent.handle.as_str()))
+            })
             .map(str::to_string)
             .ok_or_else(|| {
                 RpcError::internal(format!(

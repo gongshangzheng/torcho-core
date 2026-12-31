@@ -1304,4 +1304,62 @@ mod tests {
         assert_eq!(reg.resolve_terminal_label(t2).unwrap_err().kind, "not_found");
         assert_eq!(reg.resolve_by_label("ws-2", "planner-1").unwrap_err().kind, "not_found");
     }
+
+    #[test]
+    fn retired_child_labels_survive_serde_and_keep_pending_restart_labels() {
+        let mut reg = Registry::default();
+        let kept = reg.create(NewTerminal { keep: true, ..new(None) }, 1000).unwrap();
+        let kept_label = reg
+            .assign_semantic_terminal_label(
+                kept,
+                CHILD_LABEL_SPACE,
+                "agent-keep",
+                LabelSource::Dispatch,
+                Some("agent-keep"),
+            )
+            .unwrap();
+        reg.finish(kept, None, None, "stopped_by_restart", 1010);
+        assert_eq!(reg.resolve_by_label(CHILD_LABEL_SPACE, &kept_label.label).unwrap(), kept);
+        assert_eq!(
+            reg.assign_semantic_terminal_label(
+                kept,
+                CHILD_LABEL_SPACE,
+                "agent-keep",
+                LabelSource::Dispatch,
+                Some("agent-keep")
+            )
+            .unwrap(),
+            kept_label
+        );
+
+        reg.finish(kept, Some(0), None, "exited", 1020);
+        assert_eq!(reg.resolve_by_label(CHILD_LABEL_SPACE, &kept_label.label).unwrap_err().kind, "not_found");
+
+        let saved = serde_json::to_value(&reg).unwrap();
+        let mut restored: Registry = serde_json::from_value(saved).unwrap();
+        let fresh = restored.create(new(None), 1030).unwrap();
+        let err = restored
+            .assign_terminal_label(
+                fresh,
+                CHILD_LABEL_SPACE,
+                Some(&kept_label.label),
+                LabelSource::Dispatch,
+                Some("agent-new"),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind, KIND_LABEL_TAKEN);
+        let rebound = restored
+            .assign_semantic_terminal_label(
+                fresh,
+                CHILD_LABEL_SPACE,
+                "agent-keep",
+                LabelSource::Dispatch,
+                Some("agent-keep"),
+            )
+            .unwrap();
+        assert_ne!(rebound.label, kept_label.label);
+        assert_eq!(restored.resolve_by_label("", &rebound.label).unwrap_err().kind, "not_found");
+        assert_eq!(restored.resolve_by_label(CHILD_LABEL_SPACE, "").unwrap_err().kind, "not_found");
+        assert_eq!(restored.resolve_by_label("ws-other", &rebound.label).unwrap_err().kind, "not_found");
+    }
 }
