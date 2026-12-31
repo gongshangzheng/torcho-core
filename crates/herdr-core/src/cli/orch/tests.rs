@@ -1285,6 +1285,47 @@ fn get_full_human_projection_renders_acceptance_summary_without_copying_spec() {
 }
 
 #[test]
+fn get_full_human_projection_renders_live_spec_scenarios_from_cwd() {
+    let root = std::env::temp_dir().join(format!("hc-cli-acceptance-scenarios-{}", crate::platform::random_hex()));
+    let change_dir = root.join(".torcho/tspec/changes/torcho-human-attention");
+    let spec_dir = change_dir.join("specs/orchestration/human-attention");
+    std::fs::create_dir_all(&spec_dir).unwrap();
+    std::fs::write(
+        change_dir.join("tasks.org"),
+        "* TODO Project summary\n:PROPERTIES:\n:HANDLE: leaf-1\n:END:\n** Criteria\n对应 Verification method is referenced from the spec。\n",
+    )
+    .unwrap();
+    std::fs::write(
+        spec_dir.join("spec.org"),
+        "* Requirement: Acceptance\n*** Scenario: Verification method is referenced from the spec\n- *WHEN* CLI_WHEN_SENTINEL\n- *THEN* CLI_THEN_SENTINEL\n",
+    )
+    .unwrap();
+    let payload = json!({
+        "run_uuid": "run-live",
+        "full": {
+            "run_uuid": "run-live",
+            "state": "completed",
+            "change": "torcho-human-attention",
+            "leaf": "leaf-1",
+            "cwd": root.to_string_lossy(),
+            "acceptance": ["cargo test --lib"],
+            "acceptance_recorded": true
+        }
+    });
+    let text = super::project_run_acceptance_lines(&payload).expect("summary projected");
+    assert!(text.contains("acceptance: run=run-live state=completed outcome=passed"), "{text}");
+    assert!(
+        text.contains(
+            "spec_scenarios: .torcho/tspec/changes/torcho-human-attention/specs/orchestration/human-attention/spec.org#Verification method is referenced from the spec"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("CLI_WHEN_SENTINEL"), "{text}");
+    assert!(!text.contains("CLI_THEN_SENTINEL"), "{text}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn on_flag_parses_on_remote_forwarding_subcommands_only() {
     let ls = Cli::try_parse_from(["torcho", "--json", "run", "list", "--on", "worker-1", "--all"]).unwrap();
     assert!(

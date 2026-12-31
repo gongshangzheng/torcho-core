@@ -1575,4 +1575,83 @@ mod coordinator_authority_tests {
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn cascade_revoked_coordinator_grant_fails_closed() {
+        let dir = scratch("cascade");
+        let root = grant(
+            "g-root",
+            Principal::Human("owner".into()),
+            GrantStatus::Revoked,
+            vec![PermissionRule::new("operation:node_pause", "*", PermissionTier::Allow)],
+        );
+        let mut child = grant(
+            "g-child",
+            Principal::Human("coordinator".into()),
+            GrantStatus::Active,
+            vec![PermissionRule::new("operation:node_pause", "*", PermissionTier::Allow)],
+        );
+        child.parent_grant_id = Some("g-root".into());
+        save(
+            &dir,
+            AuthorityFile {
+                grants: BTreeMap::from([(root.grant_id.clone(), root), (child.grant_id.clone(), child)]),
+                ..AuthorityFile::default()
+            },
+        );
+
+        assert_eq!(
+            require_coordinator_at(&dir, true, "operation:node_pause", 1_000).unwrap_err().kind,
+            "permission_denied"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn expired_coordinator_grant_fails_closed() {
+        let dir = scratch("expired");
+        let mut expired = grant(
+            "g-coordinator",
+            Principal::Human("coordinator".into()),
+            GrantStatus::Active,
+            vec![PermissionRule::new("operation:node_pause", "*", PermissionTier::Allow)],
+        );
+        expired.expires_at_ms = Some(500);
+        save(
+            &dir,
+            AuthorityFile { grants: BTreeMap::from([(expired.grant_id.clone(), expired)]), ..AuthorityFile::default() },
+        );
+
+        assert_eq!(
+            require_coordinator_at(&dir, true, "operation:node_pause", 1_000).unwrap_err().kind,
+            "permission_denied"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn one_time_only_coordinator_grant_fails_closed() {
+        let dir = scratch("one-time");
+        let mut one_time = grant(
+            "g-coordinator",
+            Principal::Human("coordinator".into()),
+            GrantStatus::Active,
+            vec![PermissionRule::new("operation:node_pause", "*", PermissionTier::Allow)],
+        );
+        one_time.one_time = true;
+        one_time.bound_params_digest = Some("digest".into());
+        save(
+            &dir,
+            AuthorityFile {
+                grants: BTreeMap::from([(one_time.grant_id.clone(), one_time)]),
+                ..AuthorityFile::default()
+            },
+        );
+
+        assert_eq!(
+            require_coordinator_at(&dir, true, "operation:node_pause", 1_000).unwrap_err().kind,
+            "permission_denied"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

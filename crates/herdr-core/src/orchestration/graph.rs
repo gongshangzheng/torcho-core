@@ -256,9 +256,13 @@ fn apply_planning_dir_env(checkout: &Path, override_dir: Option<&std::ffi::OsStr
     }
 }
 
-pub fn has_tspec_project(checkout: &Path) -> bool {
+pub(crate) fn resolve_planning_dir(checkout: &Path) -> Option<PathBuf> {
     let override_dir = std::env::var_os(TSPEC_DIR_ENV);
-    resolve_planning_dir_with_override(checkout, override_dir.as_deref()).is_some()
+    resolve_planning_dir_with_override(checkout, override_dir.as_deref())
+}
+
+pub fn has_tspec_project(checkout: &Path) -> bool {
+    resolve_planning_dir(checkout).is_some()
 }
 
 #[derive(Deserialize)]

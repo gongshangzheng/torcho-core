@@ -730,6 +730,7 @@ pub(crate) struct HumanAcceptanceFacts {
     pub state: String,
     pub change: Option<String>,
     pub leaf: Option<String>,
+    pub spec_root: Option<std::path::PathBuf>,
     pub criteria_commands: Vec<String>,
     pub outcome: Option<String>,
     pub exit_code: Option<i32>,
@@ -749,6 +750,8 @@ pub struct HumanAcceptanceSummary {
     pub leaf: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spec_scenarios: Vec<String>,
     pub criteria_commands: Vec<String>,
     pub outcome: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -774,6 +777,7 @@ pub(crate) fn human_acceptance_facts_from_run(record: &Run, node_state: &str) ->
         state: node_state.to_string(),
         change,
         leaf,
+        spec_root: None,
         criteria_commands: record.acceptance.clone(),
         outcome: record.outcome.as_ref().map(|outcome| super::wire(outcome)),
         exit_code: record.last_exit.code,
@@ -793,6 +797,7 @@ pub(crate) fn human_acceptance_facts_from_view(full: &serde_json::Value) -> Huma
         state: full["state"].as_str().unwrap_or("unknown").to_string(),
         change: if source == Some("direct") { None } else { full["change"].as_str().map(str::to_string) },
         leaf: full["leaf"].as_str().map(str::to_string),
+        spec_root: full["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(std::path::PathBuf::from),
         criteria_commands: full["acceptance"]
             .as_array()
             .map(|items| items.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
@@ -806,13 +811,143 @@ pub(crate) fn human_acceptance_facts_from_view(full: &serde_json::Value) -> Huma
     }
 }
 
+fn is_safe_change_slug(change: &str) -> bool {
+    !change.is_empty()
+        && change != "."
+        && change != ".."
+        && !change.contains('/')
+        && !change.contains('\\')
+        && !change.contains('\0')
+}
+
+fn collect_spec_scenario_titles(dir: &Path, change_root: &Path, out: &mut Vec<(String, String)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut paths: Vec<std::path::PathBuf> = entries.filter_map(|entry| entry.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            collect_spec_scenario_titles(&path, change_root, out);
+            continue;
+        }
+        if path.file_name().and_then(|name| name.to_str()) != Some("spec.org") {
+            continue;
+        }
+        let Ok(rel) = path.strip_prefix(change_root) else { continue };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let stars = trimmed.bytes().take_while(|b| *b == b'*').count();
+            if stars >= 2
+                && let Some(title) = trimmed[stars..].strip_prefix(" Scenario:")
+            {
+                let title = title.trim();
+                if !title.is_empty() {
+                    out.push((rel_str.clone(), title.to_string()));
+                }
+            }
+        }
+    }
+}
+
+/// Resolves live `spec.org` scenario titles referenced by the matching leaf's
+/// `Criteria` section in `tasks.org`. Only heading titles are returned; body
+/// prose is never copied and no files are written.
+fn resolve_spec_scenarios(root: &Path, change: &str, leaf: &str) -> Option<(String, Vec<String>)> {
+    if !is_safe_change_slug(change) {
+        return None;
+    }
+    let planning_rel = graph::resolve_planning_dir(root)?;
+    let planning_str = planning_rel.to_string_lossy().replace('\\', "/");
+    let change_root = root.join(&planning_rel).join("changes").join(change);
+    let tasks_path = change_root.join("tasks.org");
+    if !tasks_path.is_file() {
+        return None;
+    }
+    let spec_ref = format!("{planning_str}/changes/{change}/tasks.org#{leaf}");
+    let Ok(tasks_text) = std::fs::read_to_string(&tasks_path) else {
+        return Some((spec_ref, Vec::new()));
+    };
+    let mut candidate_level: usize = 0;
+    let mut in_properties = false;
+    let mut task_level: Option<usize> = None;
+    let mut criteria_level: Option<usize> = None;
+    let mut criteria_lines: Vec<&str> = Vec::new();
+    for line in tasks_text.lines() {
+        let trimmed = line.trim();
+        let stars = trimmed.bytes().take_while(|b| *b == b'*').count();
+        if stars > 0 && trimmed.as_bytes().get(stars) == Some(&b' ') {
+            let heading = trimmed[stars + 1..].trim();
+            if let Some(level) = criteria_level
+                && stars <= level
+            {
+                criteria_level = None;
+            }
+            if let Some(level) = task_level {
+                if stars <= level {
+                    break;
+                }
+                if stars == level + 1 && heading == "Criteria" {
+                    criteria_level = Some(stars);
+                    continue;
+                }
+            } else {
+                candidate_level = stars;
+                in_properties = false;
+                continue;
+            }
+        }
+        if criteria_level.is_some() {
+            criteria_lines.push(line);
+            continue;
+        }
+        if task_level.is_none() && candidate_level > 0 {
+            if trimmed == ":PROPERTIES:" {
+                in_properties = true;
+            } else if trimmed == ":END:" {
+                in_properties = false;
+            } else if in_properties
+                && (trimmed.strip_prefix(":ID:").map(str::trim) == Some(leaf)
+                    || trimmed.strip_prefix(":HANDLE:").map(str::trim) == Some(leaf))
+            {
+                task_level = Some(candidate_level);
+                in_properties = false;
+            }
+        }
+    }
+    if criteria_lines.is_empty() {
+        return Some((spec_ref, Vec::new()));
+    }
+    let criteria_text = criteria_lines.join("\n");
+    let mut live_scenarios = Vec::new();
+    collect_spec_scenario_titles(&change_root.join("specs"), &change_root, &mut live_scenarios);
+    let mut matched = Vec::new();
+    for (rel_path, title) in live_scenarios {
+        if criteria_text.contains(&title) {
+            let reference = format!("{planning_str}/changes/{change}/{rel_path}#{title}");
+            if !matched.contains(&reference) {
+                matched.push(reference);
+            }
+        }
+    }
+    Some((spec_ref, matched))
+}
+
 pub(crate) fn project_human_acceptance_summary(facts: &HumanAcceptanceFacts) -> HumanAcceptanceSummary {
     let change = facts.change.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
     let leaf = facts.leaf.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
-    let spec_ref = change
-        .as_deref()
-        .zip(leaf.as_deref())
-        .map(|(change, leaf)| format!(".torcho/tspec/changes/{change}/tasks.org#{leaf}"));
+    let (spec_ref, spec_scenarios) = match (change.as_deref(), leaf.as_deref()) {
+        (Some(change), Some(leaf)) if is_safe_change_slug(change) => {
+            if let Some(root) = facts.spec_root.as_deref()
+                && let Some((spec_ref, scenarios)) = resolve_spec_scenarios(root, change, leaf)
+            {
+                (Some(spec_ref), scenarios)
+            } else {
+                (Some(format!(".torcho/tspec/changes/{change}/tasks.org#{leaf}")), Vec::new())
+            }
+        }
+        _ => (None, Vec::new()),
+    };
     let mut failed_items = Vec::new();
     if let Some(code) = facts.exit_code.filter(|code| *code != 0) {
         failed_items.push(format!("exit_code={code}"));
@@ -854,6 +989,7 @@ pub(crate) fn project_human_acceptance_summary(facts: &HumanAcceptanceFacts) -> 
         change,
         leaf,
         spec_ref,
+        spec_scenarios,
         criteria_commands: facts.criteria_commands.clone(),
         outcome,
         verification_commit: facts.verification_commit.clone(),
@@ -866,6 +1002,9 @@ pub(crate) fn format_human_acceptance_summary(summary: &HumanAcceptanceSummary) 
         vec![format!("acceptance: run={} state={} outcome={}", summary.run_uuid, summary.state, summary.outcome)];
     if let Some(spec_ref) = &summary.spec_ref {
         lines.push(format!("spec_ref: {spec_ref}"));
+    }
+    if !summary.spec_scenarios.is_empty() {
+        lines.push(format!("spec_scenarios: {}", summary.spec_scenarios.join("; ")));
     }
     if !summary.criteria_commands.is_empty() {
         lines.push(format!("criteria_commands: {}", summary.criteria_commands.join(" && ")));
@@ -1245,6 +1384,12 @@ fn authorize_scope(core: Ctx<'_>, auth: &ReadCallerAuth, scope: &str, operation:
         };
     }
     if auth.coordinator_authorized {
+        super::require_coordinator_at(
+            &super::orch_dir(core.core),
+            true,
+            Operation::RunRead.grant_action(),
+            crate::runtime::now_ms(),
+        )?;
         return Ok(());
     }
     Err(permission_denied_error(format!(

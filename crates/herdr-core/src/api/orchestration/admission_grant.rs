@@ -291,6 +291,8 @@ pub(in crate::api) fn check_effective_authority(
         return Ok(Some(recorded_role));
     }
     if coordinator_authorized {
+        // Re-check coordinator grants at every gated RPC so revocation takes effect immediately.
+        require_coordinator_at(&orch_dir(core), true, operation.grant_action(), now_ms())?;
         return Ok(None);
     }
     crate::orchestration::roles::decide_with_credential(false, Some(Role::Worker), operation)?;
