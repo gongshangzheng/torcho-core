@@ -2335,6 +2335,35 @@
         ],
         "type": "object"
       },
+      "DecisionClaimGroupResult": {
+        "properties": {
+          "group_uuid": {
+            "type": "string"
+          },
+          "needs_you_id": {
+            "type": "string"
+          },
+          "node_revision": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "node_uuid": {
+            "type": "string"
+          },
+          "winner_agent_uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_uuid",
+          "group_uuid",
+          "winner_agent_uuid",
+          "node_revision",
+          "needs_you_id"
+        ],
+        "type": "object"
+      },
       "DecisionCursor": {
         "additionalProperties": false,
         "properties": {
@@ -21226,12 +21255,12 @@
           }
         },
         {
-          "description": "Audit reason kept by the answer path; required when the slug lands on an escalate leaf.",
+          "description": "Audit reason kept by the answer path when non-blank; an escalate leaf defaults to `escalate`.",
           "name": "reason",
           "required": false,
           "schema": {
             "default": null,
-            "description": "Audit reason kept by the answer path; required when the slug lands on an escalate leaf.",
+            "description": "Audit reason kept by the answer path when non-blank; an escalate leaf defaults to `escalate`.",
             "type": [
               "string",
               "null"
@@ -21252,6 +21281,124 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/DecisionAnswerResult"
+        }
+      }
+    },
+    {
+      "description": "Claim a Group-posted decision by node-revision CAS; the first Active Group member to claim becomes the winner. Requires coordinator credentials.",
+      "errors": [
+        {
+          "code": -32000,
+          "data": {
+            "kind": "role_denied"
+          },
+          "message": "role_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "not_found"
+          },
+          "message": "not_found"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "decision_claim_conflict"
+          },
+          "message": "decision_claim_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "invalid_transition"
+          },
+          "message": "invalid_transition"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "self_verification_denied"
+          },
+          "message": "self_verification_denied"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "revision_conflict"
+          },
+          "message": "revision_conflict"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "recovery_required"
+          },
+          "message": "recovery_required"
+        },
+        {
+          "code": -32603,
+          "data": {
+            "kind": "internal"
+          },
+          "message": "internal"
+        }
+      ],
+      "name": "decision.claim_group",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "UUID or handle of the Active Group member claiming the decision.",
+          "name": "claimant_agent_uuid",
+          "required": true,
+          "schema": {
+            "description": "UUID or handle of the Active Group member claiming the decision.",
+            "type": "string"
+          }
+        },
+        {
+          "name": "coordinator_token",
+          "required": false,
+          "schema": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Node revision read before the claim; the claim succeeds only if it is unchanged.",
+          "name": "expected_node_revision",
+          "required": true,
+          "schema": {
+            "description": "Node revision read before the claim; the claim succeeds only if it is unchanged.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Node UUID or handle of the decision posted to a Group.",
+          "name": "node_uuid",
+          "required": true,
+          "schema": {
+            "description": "Node UUID or handle of the decision posted to a Group.",
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DecisionClaimGroupResult"
         }
       }
     },

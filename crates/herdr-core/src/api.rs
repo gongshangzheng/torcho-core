@@ -375,6 +375,9 @@ methods! { Ctx<'_>;
     "decision.answer" => orchestration::decision_answer, DecisionAnswerParams => DecisionAnswerResult,
         "Answer the current question with a declared slug: advance the cursor or execute the leaf exit (continue, replan, cancel, escalate). Requires coordinator credentials.",
         errors ["role_denied", "not_found", "unknown_decision_option", "decision_cursor_expired", "invalid_params", "invalid_transition", "recovery_required", "internal"];
+    "decision.claim_group" => orchestration::decision_claim_group, DecisionClaimGroupParams => DecisionClaimGroupResult,
+        "Claim a Group-posted decision by node-revision CAS; the first Active Group member to claim becomes the winner. Requires coordinator credentials.",
+        errors ["role_denied", "not_found", "invalid_params", "decision_claim_conflict", "invalid_transition", "self_verification_denied", "revision_conflict", "recovery_required", "internal"];
     "decision.escalate" => orchestration::decision_escalate, DecisionEscalateParams => DecisionStatusResult,
         "Hand the unresolved cursor to Waiting(needs_authority, Principal), keeping tree_id and chosen_path in return_point. Requires coordinator credentials.",
         errors ["role_denied", "not_found", "invalid_params", "recovery_required", "internal"];
