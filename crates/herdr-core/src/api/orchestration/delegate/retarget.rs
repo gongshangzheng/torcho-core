@@ -287,7 +287,7 @@ pub(super) async fn run_retarget(
     let checkout_common = crate::orchestration::git::common_dir(&checkout).await?;
     let (agent_uuid, workspace, caller_agent) = {
         let st = core.lock();
-        let agent_uuid = crate::api::orchestration::handles::resolve_agent(&st.orchestration.core, &to)?;
+        let agent_uuid = crate::api::orchestration::handles::resolve_agent(&st.reg, &st.orchestration.core, &to)?;
         let agent = &st.orchestration.core.state().agents[&agent_uuid];
         let workspace =
             agent.worktree_uuid.as_ref().and_then(|id| st.orchestration.workspaces.workspaces.get(id)).ok_or_else(

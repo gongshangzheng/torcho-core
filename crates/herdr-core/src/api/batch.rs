@@ -417,11 +417,11 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
             let worktree_uuid: Option<String> = match (&target, explicit_worktree) {
                 (_, Some(worktree)) => Some(worktree.to_string()),
                 (BatchExecutionTarget::To { handle }, None) => {
-                    let agent_uuid = orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
+                    let agent_uuid = orchestration::handles::resolve_agent(&st.reg, &st.orchestration.core, handle)?;
                     st.orchestration.core.state().agents.get(&agent_uuid).and_then(|agent| agent.worktree_uuid.clone())
                 }
                 (BatchExecutionTarget::Fork { handle }, None) => {
-                    let agent_uuid = orchestration::handles::resolve_agent(&st.orchestration.core, handle)?;
+                    let agent_uuid = orchestration::handles::resolve_agent(&st.reg, &st.orchestration.core, handle)?;
                     st.orchestration.core.state().agents.get(&agent_uuid).and_then(|agent| agent.worktree_uuid.clone())
                 }
                 (BatchExecutionTarget::Cmd { .. }, None) | (BatchExecutionTarget::New, None) => None,

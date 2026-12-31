@@ -30,7 +30,7 @@ pub(in crate::api) async fn resolve_fork(
     let Some(raw) = raw else { return Ok(None) };
     let (source_agent_uuid, session, worktree_uuid) = {
         let st = core.lock();
-        let source_agent_uuid = super::handles::resolve_agent(&st.orchestration.core, raw)?;
+        let source_agent_uuid = super::handles::resolve_agent(&st.reg, &st.orchestration.core, raw)?;
         let source = st.orchestration.core.state().agents.get(&source_agent_uuid).cloned().ok_or_else(|| {
             RpcError::new("not_found", format!("agent {raw} not found"), "check the agent handle or UUID")
         })?;

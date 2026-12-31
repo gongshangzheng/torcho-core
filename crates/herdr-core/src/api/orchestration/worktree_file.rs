@@ -74,8 +74,8 @@ pub(in crate::api) async fn worktree_file_grant(
     super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:worktree_file_grant")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
-    let grantor_agent_uuid = resolve_agent(&st.orchestration.core, &p.grantor_agent_uuid)?;
-    let grantee_agent_uuid = resolve_agent(&st.orchestration.core, &p.grantee_agent_uuid)?;
+    let grantor_agent_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.grantor_agent_uuid)?;
+    let grantee_agent_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.grantee_agent_uuid)?;
     let grant = st.orchestration.core.tx_grant_worktree_file(GrantWorktreeFileTx {
         grant_id: p.grant_id,
         grantor_agent_uuid,
@@ -148,7 +148,7 @@ pub(in crate::api) async fn worktree_file_read(
     let auth = {
         let st = core.lock();
         check_core_ready(&st)?;
-        let caller_uuid = resolve_agent(&st.orchestration.core, &p.caller)?;
+        let caller_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.caller)?;
         let node_uuid = p.node_uuid.as_deref().map(|n| resolve_node(&st.orchestration.core, n)).transpose()?;
         st.orchestration.core.authorize_worktree_file_access(
             &caller_uuid,
@@ -207,7 +207,7 @@ pub(in crate::api) async fn worktree_file_write(
     let (auth, requester, verified_parent) = {
         let st = core.lock();
         check_core_ready(&st)?;
-        let caller_uuid = resolve_agent(&st.orchestration.core, &p.caller)?;
+        let caller_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.caller)?;
         let node_uuid = p.node_uuid.as_deref().map(|n| resolve_node(&st.orchestration.core, n)).transpose()?;
         let auth = st.orchestration.core.authorize_worktree_file_access(
             &caller_uuid,

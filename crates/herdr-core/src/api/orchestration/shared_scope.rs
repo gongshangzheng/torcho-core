@@ -108,7 +108,7 @@ pub(in crate::api) async fn dispatch_shared_admit(
     let mut items = Vec::with_capacity(p.items.len());
     for item in p.items {
         let node_uuid = resolve_node(&st.orchestration.core, &item.node_uuid)?;
-        let agent_uuid = resolve_agent(&st.orchestration.core, &item.agent_uuid)?;
+        let agent_uuid = resolve_agent(&st.reg, &st.orchestration.core, &item.agent_uuid)?;
         items.push(SharedAdmissionItem {
             node_uuid,
             expected_node_revision: item.expected_node_revision,
@@ -158,10 +158,10 @@ pub(in crate::api) async fn authority_write_scope_request(
     super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:authority_write_scope_request")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
-    let requester_agent_uuid = resolve_agent(&st.orchestration.core, &p.requester_agent_uuid)?;
+    let requester_agent_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.requester_agent_uuid)?;
     let node_uuid = resolve_node(&st.orchestration.core, &p.node_uuid)?;
     let approver_agent_uuid =
-        p.approver_agent_uuid.as_deref().map(|id| resolve_agent(&st.orchestration.core, id)).transpose()?;
+        p.approver_agent_uuid.as_deref().map(|id| resolve_agent(&st.reg, &st.orchestration.core, id)).transpose()?;
     let approver_waiting_on_requester = p
         .approver_waiting_on_requester
         .as_deref()
@@ -244,7 +244,7 @@ pub(in crate::api) async fn session_personal_dir(
     let (agent_uuid, agent_handle, change, relative_dir, validated_path, worktree_path) = {
         let st = core.lock();
         check_core_ready(&st)?;
-        let agent_uuid = resolve_agent(&st.orchestration.core, &p.agent_uuid)?;
+        let agent_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.agent_uuid)?;
         let agent = &st.orchestration.core.state().agents[&agent_uuid];
         let agent_handle = agent.handle.clone();
         let relative_dir = personal_work_dir(p.change.as_deref(), &agent_handle)?;

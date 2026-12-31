@@ -1,8 +1,30 @@
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::handles::is_canonical_id;
 use crate::rpc::RpcError;
+use crate::terminals::{CHILD_LABEL_SPACE, Registry};
 
-pub(in crate::api) fn resolve_agent(store: &CoreStore, raw: &str) -> Result<String, RpcError> {
+pub(in crate::api) fn resolve_agent(reg: &Registry, store: &CoreStore, raw: &str) -> Result<String, RpcError> {
+    if !is_canonical_id(raw) {
+        match reg.resolve_by_label(CHILD_LABEL_SPACE, raw) {
+            Ok(terminal_id) => {
+                let label = reg.resolve_terminal_label(terminal_id)?;
+                if let Some(owner) = label.owner.as_deref()
+                    && store
+                        .state()
+                        .agents
+                        .get(owner)
+                        .is_some_and(|agent| agent.terminal_address.as_deref() == Some(label.terminal_id.as_str()))
+                {
+                    return Ok(owner.to_string());
+                }
+                return Err(RpcError::new("not_found", format!("agent {raw} not found"), "check the ID or handle"));
+            }
+            Err(_) if reg.is_label_retired(CHILD_LABEL_SPACE, raw) => {
+                return Err(RpcError::new("not_found", format!("agent {raw} not found"), "check the ID or handle"));
+            }
+            Err(_) => {}
+        }
+    }
     resolve(raw, "agent", store.state().agents.contains_key(raw), || store.agent_uuid_by_handle(raw))
 }
 
@@ -83,28 +105,109 @@ mod tests {
                 },
             );
         }
-        for (resolve, handle) in
-            [(resolve_agent as fn(&CoreStore, &str) -> Result<String, RpcError>, "worker-1"), (resolve_node, "node-1")]
-        {
-            let error = resolve(&store, handle).unwrap_err();
+        let reg = Registry::default();
+        for (error, handle) in [
+            (resolve_agent(&reg, &store, "worker-1").unwrap_err(), "worker-1"),
+            (resolve_node(&store, "node-1").unwrap_err(), "node-1"),
+        ] {
             assert_eq!(error.kind, "invalid_params");
             assert!(error.message.contains(&format!("{handle} (first)")));
             assert!(error.message.contains(&format!("{handle} (second)")));
-            assert_eq!(resolve(&store, "first").unwrap(), "first");
-            assert_eq!(resolve(&store, "missing").unwrap_err().kind, "not_found");
-            for id in ["0123456789abcdef0123456789abcdef", "01234567-89ab-cdef-0123-456789abcdef"] {
-                assert_eq!(resolve(&store, id).unwrap_err().kind, "not_found");
-            }
+        }
+        assert_eq!(resolve_agent(&reg, &store, "first").unwrap(), "first");
+        assert_eq!(resolve_node(&store, "first").unwrap(), "first");
+        assert_eq!(resolve_agent(&reg, &store, "missing").unwrap_err().kind, "not_found");
+        assert_eq!(resolve_node(&store, "missing").unwrap_err().kind, "not_found");
+        for id in ["0123456789abcdef0123456789abcdef", "01234567-89ab-cdef-0123-456789abcdef"] {
+            assert_eq!(resolve_agent(&reg, &store, id).unwrap_err().kind, "not_found");
+            assert_eq!(resolve_node(&store, id).unwrap_err().kind, "not_found");
         }
         store.state_mut().agents.remove("second");
         store.state_mut().nodes.remove("second");
-        assert_eq!(resolve_agent(&store, "worker-1").unwrap(), "first");
+        assert_eq!(resolve_agent(&reg, &store, "worker-1").unwrap(), "first");
         assert_eq!(resolve_node(&store, "node-1").unwrap(), "first");
         for canonical in ["0123456789abcdef0123456789abcdef", "01234567-89ab-cdef-0123-456789abcdef"] {
             store.state_mut().agents.get_mut("first").unwrap().handle = canonical.into();
             store.state_mut().nodes.get_mut("first").unwrap().handle = canonical.into();
-            assert_eq!(resolve_agent(&store, canonical).unwrap_err().kind, "not_found");
+            assert_eq!(resolve_agent(&reg, &store, canonical).unwrap_err().kind, "not_found");
             assert_eq!(resolve_node(&store, canonical).unwrap_err().kind, "not_found");
         }
+    }
+
+    #[test]
+    fn resolves_live_child_terminal_labels_and_rejects_cmd_stale_and_retired() {
+        use crate::terminals::{LabelSource, NewTerminal};
+
+        let mut reg = Registry::default();
+        let mut store = CoreStore::empty();
+        let mk_terminal = |reg: &mut Registry| {
+            let id = reg
+                .create(NewTerminal { argv: vec!["sh".into()], cwd: "/tmp".into(), ..Default::default() }, 10)
+                .unwrap();
+            let addr = reg.terminals.get(&id).unwrap().address.clone();
+            (id, addr)
+        };
+        let mk_agent = |id: &str, handle: &str, addr: &str| AgentRow {
+            agent_uuid: id.into(),
+            handle: handle.into(),
+            display_name: id.into(),
+            revision: 0,
+            state: AgentState::Ready,
+            parent_agent_uuid: None,
+            worktree_uuid: None,
+            node_queue: vec![],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Headless,
+            terminal_address: Some(addr.into()),
+            session: None,
+        };
+
+        let (t1, addr1) = mk_terminal(&mut reg);
+        let (t2, addr2) = mk_terminal(&mut reg);
+        let (t_cmd, _) = mk_terminal(&mut reg);
+        let (t_stale, _) = mk_terminal(&mut reg);
+
+        store.state_mut().agents.insert("agent-1".into(), mk_agent("agent-1", "executor-1", &addr1));
+        store.state_mut().agents.insert("agent-2".into(), mk_agent("agent-2", "executor-2", &addr2));
+        store.state_mut().agents.insert("decoy-cmd".into(), mk_agent("decoy-cmd", "amber-fox", "t999"));
+        store.state_mut().agents.insert("decoy-stale".into(), mk_agent("decoy-stale", "bright-heron", "t998"));
+
+        let label = reg
+            .assign_semantic_terminal_label(t1, CHILD_LABEL_SPACE, "agent-1", LabelSource::Dispatch, Some("agent-1"))
+            .unwrap();
+        assert_eq!(resolve_agent(&reg, &store, &label.label).unwrap(), "agent-1");
+
+        reg.assign_terminal_label(t_cmd, CHILD_LABEL_SPACE, Some("amber-fox"), LabelSource::Dispatch, None).unwrap();
+        assert_eq!(resolve_agent(&reg, &store, "amber-fox").unwrap_err().kind, "not_found");
+
+        reg.assign_terminal_label(
+            t_stale,
+            CHILD_LABEL_SPACE,
+            Some("bright-heron"),
+            LabelSource::Dispatch,
+            Some("agent-2"),
+        )
+        .unwrap();
+        assert_eq!(resolve_agent(&reg, &store, "bright-heron").unwrap_err().kind, "not_found");
+
+        store.state_mut().agents.insert("decoy-retired".into(), mk_agent("decoy-retired", &label.label, "t997"));
+        reg.finish(t1, Some(0), None, "exited", 20);
+        assert!(reg.is_label_retired(CHILD_LABEL_SPACE, &label.label));
+        assert_eq!(resolve_agent(&reg, &store, &label.label).unwrap_err().kind, "not_found");
+
+        let (t_next, _) = mk_terminal(&mut reg);
+        let next_label = reg
+            .assign_semantic_terminal_label(
+                t_next,
+                CHILD_LABEL_SPACE,
+                "agent-1",
+                LabelSource::Dispatch,
+                Some("agent-1"),
+            )
+            .unwrap();
+        assert_ne!(next_label.label, label.label);
     }
 }

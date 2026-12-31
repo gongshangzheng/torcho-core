@@ -727,6 +727,10 @@ impl Registry {
         parse_id(addr).filter(|&id| address(id) == addr).and_then(|id| self.terminal_label_view(id))
     }
 
+    pub fn is_label_retired(&self, space: &str, label: &str) -> bool {
+        self.retired_labels.get(space).is_some_and(|retired| retired.contains(label))
+    }
+
     pub fn finish(&mut self, id: u32, code: Option<i32>, signal: Option<i32>, reason: &str, now_ms: u64) {
         let retired = self.terminals.get(&id).filter(|t| t.is_live()).and_then(|t| {
             let pending = t.keep

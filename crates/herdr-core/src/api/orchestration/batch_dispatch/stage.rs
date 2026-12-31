@@ -28,7 +28,7 @@ pub(super) fn validate_batch_configs(st: &crate::runtime::State, prepared: &Prep
                 true,
             ),
             batch::BatchExecutionTarget::To { handle } => {
-                let agent_uuid = super::super::handles::resolve_agent(&st.orchestration.core, handle)?;
+                let agent_uuid = super::super::handles::resolve_agent(&st.reg, &st.orchestration.core, handle)?;
                 let agent = st.orchestration.core.state().agents.get(&agent_uuid).ok_or_else(|| {
                     RpcError::new("not_found", format!("agent {handle} not found"), "check the agent handle")
                 })?;
@@ -143,13 +143,13 @@ pub(super) fn validate_target_write_domains(
         let label = item.display_key(index);
         let serial = match &item.target {
             batch::BatchExecutionTarget::To { handle } => {
-                Some(format!("to:{}", super::super::handles::resolve_agent(&st.orchestration.core, handle)?))
+                Some(format!("to:{}", super::super::handles::resolve_agent(&st.reg, &st.orchestration.core, handle)?))
             }
             _ => None,
         };
         let worktree = match &item.target {
             batch::BatchExecutionTarget::To { handle } => {
-                let agent_uuid = super::super::handles::resolve_agent(&st.orchestration.core, handle)?;
+                let agent_uuid = super::super::handles::resolve_agent(&st.reg, &st.orchestration.core, handle)?;
                 st.orchestration
                     .core
                     .state()
@@ -339,6 +339,7 @@ pub(super) fn stage_dispatch_run(
 
 pub(super) fn stage_entities(
     snapshot: &mut DispatchSnapshot,
+    reg: &crate::terminals::Registry,
     prepared: &mut PreparedBatch,
     claims: &BTreeMap<TaskKey, ClaimSnapshot>,
     forks: &BTreeMap<usize, ForkPrepared>,
@@ -409,7 +410,7 @@ pub(super) fn stage_entities(
                 binding.attempt = Some(0);
             }
             batch::BatchExecutionTarget::To { handle } => {
-                let agent_uuid = super::super::handles::resolve_agent(&snapshot.core, handle)?;
+                let agent_uuid = super::super::handles::resolve_agent(reg, &snapshot.core, handle)?;
                 let agent = snapshot.core.state().agents.get(&agent_uuid).cloned().ok_or_else(|| {
                     RpcError::new("not_found", format!("agent {handle} not found"), "check the agent handle")
                 })?;
