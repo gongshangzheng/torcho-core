@@ -2477,3 +2477,87 @@ fn prompt_terminal_finish_skips_normal_turn_end_and_verify() {
     drop(st);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn to_target_omits_program_only_when_agent_has_live_bound_terminal() {
+    let input = BatchCommitInput {
+        batch_id: "batch-to-no-program".into(),
+        scope: BatchScopeKey::new("core", "store", "req-to-no-program"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some("executor".into()), ..Default::default() },
+        items: vec![BatchCommitItem {
+            task: None,
+            overrides: BatchItemOverride {
+                prompt: Some("follow up".into()),
+                worktree_uuid: Some("w1".into()),
+                ..Default::default()
+            },
+            claim: None,
+            target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let normalized = batch::compute_content_fingerprint(&input.fingerprint_input()).unwrap();
+    validate_static(Path::new("/var/tmp"), &normalized, Role::Planner, Some(WorkRole::Architect))
+        .expect("static validation allows --to without program");
+
+    let mut new_input = input.clone();
+    new_input.items[0].target = batch::BatchExecutionTarget::New;
+    let new_normalized = batch::compute_content_fingerprint(&new_input.fingerprint_input()).unwrap();
+    assert_eq!(
+        validate_static(Path::new("/var/tmp"), &new_normalized, Role::Planner, Some(WorkRole::Architect))
+            .unwrap_err()
+            .kind,
+        "invalid_params"
+    );
+
+    let mut st = crate::runtime::State::default();
+    st.orchestration.core = CoreStore::empty();
+    st.orchestration.workspaces.workspaces.insert("w1".into(), workspace("w1"));
+    st.orchestration
+        .core
+        .insert_agent(AgentRow {
+            agent_uuid: "a1".into(),
+            handle: "worker-1".into(),
+            display_name: "worker-1".into(),
+            revision: 0,
+            state: AgentState::Idle,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("w1".into()),
+            node_queue: vec![],
+            inbox: vec![],
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    let prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+    assert_eq!(validate_batch_configs(&st, &prepared).unwrap_err().kind, "invalid_params");
+
+    let term_id = st
+        .reg
+        .create(
+            crate::terminals::NewTerminal {
+                argv: vec!["true".into()],
+                cwd: "/var/tmp".into(),
+                identity: "test".into(),
+                ..Default::default()
+            },
+            1000,
+        )
+        .unwrap();
+    st.orchestration.core.state_mut().agents.get_mut("a1").unwrap().terminal_address =
+        Some(crate::terminals::address(term_id));
+    validate_batch_configs(&st, &prepared)
+        .expect("live bound terminal lets --to reuse without program");
+}

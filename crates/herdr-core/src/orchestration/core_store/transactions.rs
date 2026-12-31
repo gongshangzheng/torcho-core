@@ -161,13 +161,20 @@ impl CoreStore {
                 ));
             }
         }
+        let is_reuse = matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::To { .. });
         let duplicate_address = self
             .state
             .batches
             .records
             .values()
             .flat_map(|record| record.items.iter())
-            .any(|other| other.reserved_terminal_id.as_deref() == Some(reserved_terminal_id));
+            .any(|other| {
+                other.reserved_terminal_id.as_deref() == Some(reserved_terminal_id)
+                    && !(is_reuse
+                        && agent_uuid.is_some()
+                        && other.agent_uuid.as_deref() == agent_uuid
+                        && other.state != BatchItemState::Unknown)
+            });
         if duplicate_address {
             return Err(RpcError::new(
                 KIND_RESERVATION_CONFLICT,
@@ -535,7 +542,8 @@ impl CoreStore {
                         agent.state = AgentState::Idle;
                         changed = true;
                     }
-                    if let Some(reserved) = reserved.as_deref()
+                    if !reuses_worktree
+                        && let Some(reserved) = reserved.as_deref()
                         && agent.terminal_address.as_deref() == Some(reserved)
                     {
                         agent.terminal_address = None;

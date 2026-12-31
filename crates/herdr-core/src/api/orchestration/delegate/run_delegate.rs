@@ -940,7 +940,7 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     let mut env: BTreeMap<String, String> = BTreeMap::new();
     env.insert("TORCHO_LEASE_TOKEN".into(), token_hex);
     env.insert("TORCHO_LEASE_GENERATION".into(), next_generation.to_string());
-    role_mount.insert_env(&mut env, work_role, profile.permission, &run_id, &profile);
+    role_mount.insert_env(&mut env, work_role, profile.permission, &run_id, &agent_uuid, &profile);
     let verifier_handle = {
         let st = core.lock();
         st.orchestration.core.state().agents.get(&agent_uuid).map(|agent| agent.handle.clone())

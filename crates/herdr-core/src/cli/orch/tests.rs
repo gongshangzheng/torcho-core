@@ -1578,3 +1578,37 @@ fn exec_output_parts_and_format_exec_error_preserve_streams_codes_and_refusals()
     assert_eq!(unknown.kind, "machine_unknown");
     assert_eq!(unknown.hint, "see `hc machine ls`");
 }
+
+#[test]
+fn effective_lease_prefers_agent_uuid_when_run_and_agent_differ() {
+    let dir = crate::test_tmp().join(format!("hc-lease-lookup-{}", crate::platform::random_hex()));
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::orchestration::retarget::write_lease_credential(
+        &dir,
+        &crate::orchestration::retarget::LeaseCredential {
+            agent_uuid: "agent-uuid-1".into(),
+            attempt: 2,
+            generation: 5,
+            token: "new-token".into(),
+            capability_digest: "ab".repeat(32),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        effective_lease_from(&dir, Some("agent-uuid-1"), Some("run-uuid-1"), Some("old-token".into()), Some(2)),
+        (Some("new-token".into()), Some(5))
+    );
+    assert_eq!(
+        effective_lease_from(&dir, Some("agent-uuid-1"), Some("run-uuid-1"), Some("cur-token".into()), Some(5)),
+        (Some("cur-token".into()), Some(5))
+    );
+    assert_eq!(
+        effective_lease_from(&dir, None, Some("run-uuid-1"), Some("env-token".into()), Some(1)),
+        (Some("env-token".into()), Some(1))
+    );
+    assert_eq!(
+        effective_lease_from(&dir, None, Some("agent-uuid-1"), Some("old-token".into()), Some(2)),
+        (Some("new-token".into()), Some(5))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

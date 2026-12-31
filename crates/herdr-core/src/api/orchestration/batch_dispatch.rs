@@ -98,6 +98,12 @@ fn normalized_for_gate(input: &BatchCommitInput) -> Result<batch::NormalizedBatc
     batch::compute_content_fingerprint(&provisional)
 }
 
+fn live_bound_terminal(st: &crate::runtime::State, agent_uuid: &str) -> Option<String> {
+    let addr = st.orchestration.core.state().agents.get(agent_uuid)?.terminal_address.as_deref()?;
+    let id = crate::terminals::parse_id(addr)?;
+    st.reg.terminals.get(&id).is_some_and(|terminal| terminal.is_live()).then(|| addr.to_string())
+}
+
 fn validate_static(
     checkout: &Path,
     normalized: &batch::NormalizedBatch,
@@ -114,7 +120,9 @@ fn validate_static(
                 ))
                 .with_hint("pass overrides.cwd or --cwd for the command working directory"));
             }
-        } else if item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
+        } else if !matches!(item.target, batch::BatchExecutionTarget::To { .. })
+            && item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty())
+        {
             return Err(missing_program_error(&label));
         }
     }
@@ -748,6 +756,7 @@ async fn dispatch_prepared_with_sample(
                     now_ms: now,
                     ephemeral_env: command_env,
                     codex_session: None,
+                    reuse_terminal: None,
                 },
             )
             .await?;
@@ -989,6 +998,7 @@ async fn promote_queued_node_in(
         assigned_verifier,
         parent_terminal,
         agent_window_mode,
+        reuses_live_terminal,
     ) = {
         let st = call.lock();
         let agent = st
@@ -1063,6 +1073,8 @@ async fn promote_queued_node_in(
                 && head_run_id.as_deref() == Some(assignment.verify_run_id.as_str())
         });
         let parent_terminal = queued_parent_terminal(st.orchestration.core.runs(), &head.node_uuid);
+        let reuses_live_terminal = matches!(item.target, batch::BatchExecutionTarget::To { .. })
+            && live_bound_terminal(&st, agent_uuid).is_some();
         (
             head.node_uuid,
             item,
@@ -1078,6 +1090,7 @@ async fn promote_queued_node_in(
             assigned_verifier,
             parent_terminal,
             agent.window_mode,
+            reuses_live_terminal,
         )
     };
     let work_role = WorkRole::parse(&item.effective.role)?;
@@ -1117,7 +1130,8 @@ async fn promote_queued_node_in(
     let mount = super::role_mount::RoleMount::prepare(&call.paths.state, agent_uuid, &profile, &title, &leaf_id)?;
     let mut guard = super::role_mount::RoleFileGuard::new(mount.role_file.as_deref());
     let mut env = BTreeMap::new();
-    mount.insert_env(&mut env, work_role, profile.permission, agent_uuid, &profile);
+    let run_id = head_run_id.as_deref().unwrap_or(agent_uuid);
+    mount.insert_env(&mut env, work_role, profile.permission, run_id, agent_uuid, &profile);
     let mut labels = mount.labels(work_role, profile.permission, super::permission_role_name(work_role), agent_uuid);
     if agent_window_mode == AgentWindowMode::Visible
         && let Some(space) = super::window::caller_space(call.core, parent_terminal.as_deref())
@@ -1135,7 +1149,7 @@ async fn promote_queued_node_in(
     )?;
     let (mut argv, mut line, prompt) =
         result_launch(item.effective.program.as_deref(), item.effective.prompt.as_deref(), false);
-    let codex_session = if !active_verifier {
+    let codex_session = if !active_verifier && !reuses_live_terminal {
         let program_argv: Vec<String> = item
             .effective
             .program
@@ -1186,7 +1200,7 @@ async fn promote_queued_node_in(
         timeout: None,
         caller: parent_terminal,
     };
-    let role = if active_verifier {
+    let role = if active_verifier && !reuses_live_terminal {
         let change = match &item.task {
             Some(BatchTaskIdentity::OpenSpec { change, .. }) => Some(change.as_str()),
             _ => None,

@@ -260,6 +260,7 @@ pub struct LeaseCredential {
 }
 
 pub const LEASE_CREDENTIAL_MAX_BYTES: usize = 4096;
+pub const ENV_LEASE_AGENT_ID: &str = "TORCHO_AGENT_UUID";
 
 /// A lease file name must be one safe path segment: no separators, no dots, no
 /// empty or oversized ids, so a session-supplied agent id cannot traverse.

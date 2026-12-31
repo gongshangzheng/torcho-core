@@ -18,7 +18,7 @@ pub(super) fn validate_batch_configs(st: &crate::runtime::State, prepared: &Prep
     let mut used_worktrees: BTreeMap<String, (String, bool)> = BTreeMap::new();
     for (index, item) in normalized.items.iter().enumerate() {
         let label = item.display_key(index);
-        let (worktree, is_cmd) = match &item.target {
+        let (worktree, is_cmd, has_live_terminal) = match &item.target {
             batch::BatchExecutionTarget::Cmd { .. } => (
                 item.effective
                     .worktree_uuid
@@ -26,12 +26,14 @@ pub(super) fn validate_batch_configs(st: &crate::runtime::State, prepared: &Prep
                     .or_else(|| prepared.input.items.get(index).and_then(|binding| binding.worktree_uuid.as_deref()))
                     .unwrap_or(""),
                 true,
+                false,
             ),
             batch::BatchExecutionTarget::To { handle } => {
                 let agent_uuid = super::super::handles::resolve_agent(&st.reg, &st.orchestration.core, handle)?;
                 let agent = st.orchestration.core.state().agents.get(&agent_uuid).ok_or_else(|| {
                     RpcError::new("not_found", format!("agent {handle} not found"), "check the agent handle")
                 })?;
+                let has_live_terminal = live_bound_terminal(st, &agent_uuid).is_some();
                 (
                     item.effective.worktree_uuid.as_deref().or(agent.worktree_uuid.as_deref()).ok_or_else(|| {
                         RpcError::new(
@@ -41,10 +43,11 @@ pub(super) fn validate_batch_configs(st: &crate::runtime::State, prepared: &Prep
                         )
                     })?,
                     false,
+                    has_live_terminal,
                 )
             }
             batch::BatchExecutionTarget::Fork { .. } => {
-                (item.effective.worktree_uuid.as_deref().unwrap_or_default(), false)
+                (item.effective.worktree_uuid.as_deref().unwrap_or_default(), false, false)
             }
             batch::BatchExecutionTarget::New => (
                 item.effective
@@ -54,6 +57,7 @@ pub(super) fn validate_batch_configs(st: &crate::runtime::State, prepared: &Prep
                     .ok_or_else(|| {
                         RpcError::invalid_params(format!("batch item {label} requires an existing worktree_uuid"))
                     })?,
+                false,
                 false,
             ),
         };
@@ -107,7 +111,10 @@ pub(super) fn validate_batch_configs(st: &crate::runtime::State, prepared: &Prep
                 }
             }
         }
-        if !is_cmd && item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty()) {
+        if !is_cmd
+            && !has_live_terminal
+            && item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty())
+        {
             return Err(missing_program_error(&label));
         }
     }
@@ -978,7 +985,7 @@ pub(super) async fn launch_for_item(
     let effective = &item.effective;
     let work_role = WorkRole::parse(&effective.role)?;
     let agent_uuid = item.agent_uuid.clone().ok_or_else(|| RpcError::internal("batch item has no agent binding"))?;
-    let (workspace_path, worktree_uuid, common_dir) = {
+    let (workspace_path, worktree_uuid, common_dir, staged_run_id, reuses_live_terminal) = {
         let st = core.lock();
         let worktree_uuid = effective
             .worktree_uuid
@@ -1001,7 +1008,22 @@ pub(super) async fn launch_for_item(
             .get(&worktree_uuid)
             .map(|workspace| workspace.common_dir.clone())
             .unwrap_or_default();
-        (workspace_path, worktree_uuid, common_dir)
+        let staged_run_id = item
+            .node_uuid
+            .as_deref()
+            .and_then(|node_uuid| {
+                st.orchestration
+                    .core
+                    .runs()
+                    .values()
+                    .filter(|run| run.node_uuid == node_uuid && run.agent_uuid == agent_uuid)
+                    .max_by_key(|run| run.attempt)
+                    .map(|run| run.run_id.clone())
+            })
+            .unwrap_or_else(|| agent_uuid.clone());
+        let reuses_live_terminal = matches!(item.target, batch::BatchExecutionTarget::To { .. })
+            && live_bound_terminal(&st, &agent_uuid).is_some();
+        (workspace_path, worktree_uuid, common_dir, staged_run_id, reuses_live_terminal)
     };
     let _ = &worktree_uuid;
     let roots = Roots::from_env(&request.checkout);
@@ -1025,7 +1047,7 @@ pub(super) async fn launch_for_item(
         super::super::role_mount::RoleMount::prepare(&core.paths.state, &agent_uuid, &profile, &title, &leaf_id)?;
     let guard = super::super::role_mount::RoleFileGuard::new(mount.role_file.as_deref());
     let mut env = BTreeMap::new();
-    mount.insert_env(&mut env, work_role, profile.permission, &agent_uuid, &profile);
+    mount.insert_env(&mut env, work_role, profile.permission, &staged_run_id, &agent_uuid, &profile);
     let mut labels =
         mount.labels(work_role, profile.permission, super::super::permission_role_name(work_role), &agent_uuid);
     let window = super::super::window::Window::parse(request.window.as_deref())?;
@@ -1066,7 +1088,7 @@ pub(super) async fn launch_for_item(
             .is_some_and(|key| request.verifier_bindings.contains_key(&key));
     let (mut argv, mut line, prompt) =
         result_launch(effective.program.as_deref(), effective.prompt.as_deref(), fork_agent_program);
-    let codex_session = if fork.is_none() && !is_verifier {
+    let codex_session = if fork.is_none() && !is_verifier && !reuses_live_terminal {
         let program_argv: Vec<String> = effective
             .program
             .as_deref()
@@ -1116,7 +1138,7 @@ pub(super) async fn launch_for_item(
         timeout: None,
         caller: parent,
     };
-    if is_verifier {
+    if is_verifier && !reuses_live_terminal {
         let binding = item
             .task
             .as_ref()
@@ -1184,12 +1206,12 @@ pub(super) async fn start_item(
     scope: &BatchScopeKey,
     node_uuid: &str,
     tx: DispatchStartTx,
-    run_params: RunParams,
+    mut run_params: RunParams,
     role: RoleCarrier,
     codex_session: Option<crate::orchestration::role_adapters::SessionRef>,
     now_ms: u64,
 ) -> Result<BatchRecord, RpcError> {
-    let attempt = {
+    let (attempt, active_run_id, reuse_terminal) = {
         let mut st = core.lock();
         let record = st.orchestration.core.state().batches.get(scope)?.clone();
         let item = record
@@ -1213,8 +1235,35 @@ pub(super) async fn start_item(
         if !head {
             return Ok(record);
         }
+        let reuse_terminal = matches!(item.target, batch::BatchExecutionTarget::To { .. })
+            .then(|| live_bound_terminal(&st, &tx.agent_uuid))
+            .flatten();
+        if reuse_terminal.is_none()
+            && matches!(item.target, batch::BatchExecutionTarget::To { .. })
+            && item.effective.program.as_deref().is_none_or(|program| program.trim().is_empty())
+        {
+            let record = st.orchestration.core.tx_batch_launch_finish(
+                scope,
+                node_uuid,
+                BatchItemState::Failed,
+                None,
+                Some(format!("to target agent {} has no live bound terminal session and no program", tx.agent_uuid)),
+                now_ms,
+            )?;
+            st.orchestration.save_core_state()?;
+            return Ok(record);
+        }
         match st.orchestration.core.tx_dispatch_start(tx.clone()) {
-            Ok(receipt) => receipt.attempt,
+            Ok(receipt) => {
+                let run_id = st
+                    .orchestration
+                    .core
+                    .runs()
+                    .values()
+                    .find(|run| run.node_uuid == node_uuid && run.attempt == receipt.attempt)
+                    .map(|run| run.run_id.clone());
+                (receipt.attempt, run_id, reuse_terminal)
+            }
             Err(error) => {
                 let record = st.orchestration.core.tx_batch_launch_finish(
                     scope,
@@ -1229,6 +1278,10 @@ pub(super) async fn start_item(
             }
         }
     };
+    if let Some(run_id) = active_run_id {
+        run_params.env.insert("TORCHO_RUN_ID".into(), run_id);
+    }
+    run_params.env.insert(crate::orchestration::retarget::ENV_LEASE_AGENT_ID.into(), tx.agent_uuid.clone());
     match launch_batch_item(
         core,
         BatchLaunchItem {
@@ -1241,6 +1294,7 @@ pub(super) async fn start_item(
             now_ms,
             ephemeral_env: BTreeMap::new(),
             codex_session,
+            reuse_terminal,
         },
     )
     .await

@@ -566,6 +566,87 @@ fn direct_task_key(auto_id: &str, node_id: &str) -> String {
     if key.is_empty() { "automation-node".into() } else { key.chars().take(128).collect() }
 }
 
+fn build_batch_dispatch_params(
+    checkout: &Path,
+    auto: &LoadedAutomation,
+    node: &AutomationNode,
+    role: crate::orchestration::roles::WorkRole,
+    program: &str,
+    request_id: &str,
+    token: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "checkout": checkout_text(checkout),
+        "request_id": request_id,
+        "items": [{
+            "task": {
+                "source": "direct",
+                "task_key": direct_task_key(&auto.id, &node.id),
+            },
+            "claim": {
+                "scope": "whole_repository",
+                "files": [],
+                "resources": [],
+            },
+            "prompt": node.title,
+            "overrides": {
+                "title": node.title,
+                "role": role.name(),
+                "program": program,
+            },
+        }],
+        "coordinator_token": token,
+        "caller": serde_json::Value::Null,
+        "run_capability": serde_json::Value::Null,
+        "run_generation": serde_json::Value::Null,
+    })
+}
+
+fn parse_batch_dispatch_run(node_id: &str, result: &serde_json::Value) -> Result<(String, u32), RpcError> {
+    let item = result["items"].as_array().and_then(|items| items.first()).ok_or_else(|| {
+        err(
+            KIND_AGENT,
+            format!("agent node {node_id} dispatch response omitted items[0]"),
+            "inspect batch.dispatch output",
+        )
+    })?;
+    if item["state"].as_str() == Some("failed") {
+        let reason = item["reason"].as_str().unwrap_or("launch failed");
+        return Err(err(
+            KIND_AGENT,
+            format!("agent node {node_id} dispatch failed: {reason}"),
+            "inspect batch.dispatch output",
+        ));
+    }
+    let run_uuid = item["run_uuid"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| {
+            err(
+                KIND_AGENT,
+                format!("agent node {node_id} dispatch response omitted run_uuid"),
+                "inspect batch.dispatch output",
+            )
+        })?;
+    let attempt = item["attempt"].as_u64().ok_or_else(|| {
+        err(
+            KIND_AGENT,
+            format!("agent node {node_id} dispatch response omitted attempt"),
+            "inspect batch.dispatch output",
+        )
+    })?;
+    let attempt = u32::try_from(attempt).map_err(|_| {
+        err(
+            KIND_AGENT,
+            format!("agent node {node_id} dispatch returned invalid attempt {attempt}"),
+            "inspect batch.dispatch output",
+        )
+    })?;
+    Ok((run_uuid, attempt))
+}
+
 fn dispatch_agent(
     paths: &Paths,
     checkout: &Path,
@@ -582,22 +663,12 @@ fn dispatch_agent(
         .ok_or_else(|| err(KIND_AGENT, format!("agent node {} has no :ROLE:", node.id), "add a :ROLE: property"))?;
     let role = crate::orchestration::roles::WorkRole::parse(raw_role.trim())
         .map_err(|e| err(KIND_AGENT, format!("agent node {} has invalid :ROLE:: {}", node.id, e.message), e.hint))?;
-    let argv: Vec<String> = program.split_whitespace().map(str::to_string).collect();
-    let params = serde_json::json!({
-        "checkout": checkout_text(checkout),
-        "direct": true,
-        "task_id": direct_task_key(&auto.id, &node.id),
-        "title": node.title,
-        "prompt": node.title,
-        "role": role.name(),
-        "whole_repo": true,
-        "program": argv,
-        "coordinator_token": token,
-    });
+    let request_id = format!("automation-{}-{}", direct_task_key(&auto.id, &node.id), crate::platform::random_hex());
+    let params = build_batch_dispatch_params(checkout, auto, node, role, program.trim(), &request_id, token);
     let stream = client::connect_or_start(paths).map_err(|e| {
         err(KIND_AGENT, format!("cannot connect to core for agent node {}: {}", node.id, e.message), "start the core")
     })?;
-    let result = client::call(&stream, "run.delegate", params).map_err(|e| {
+    let result = client::call(&stream, "batch.dispatch", params).map_err(|e| {
         if is_auth_error(&e) {
             err(
                 KIND_PERMISSION_DENIED,
@@ -608,32 +679,7 @@ fn dispatch_agent(
             err(KIND_AGENT, format!("agent node {} dispatch failed: {}", node.id, e.message), "inspect the run")
         }
     })?;
-    let run_uuid = result["run"]["run_uuid"]
-        .as_str()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| {
-            err(
-                KIND_AGENT,
-                format!("agent node {} dispatch response omitted run_uuid", node.id),
-                "inspect run.delegate output",
-            )
-        })?;
-    let attempt = result["run"]["attempt"].as_u64().ok_or_else(|| {
-        err(
-            KIND_AGENT,
-            format!("agent node {} dispatch response omitted attempt", node.id),
-            "inspect run.delegate output",
-        )
-    })?;
-    let attempt = u32::try_from(attempt).map_err(|_| {
-        err(
-            KIND_AGENT,
-            format!("agent node {} dispatch returned invalid attempt {attempt}", node.id),
-            "inspect run.delegate output",
-        )
-    })?;
+    let (run_uuid, attempt) = parse_batch_dispatch_run(&node.id, &result)?;
     Ok(AutomationRun {
         automation_id: auto.id.clone(),
         node_id: node.id.clone(),

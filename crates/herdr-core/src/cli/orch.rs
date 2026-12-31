@@ -729,10 +729,22 @@ pub(super) fn with_caller(paths: &Paths, mut params: Value) -> Value {
 /// generation, superseded by the private per-agent lease file when a retarget
 /// delivered a newer generation to the same session.
 fn effective_lease(paths: &Paths) -> (Option<String>, Option<u64>) {
-    let (env_token, env_generation) = (env_token(), env_generation());
-    if let Ok(run_id) = std::env::var("TORCHO_RUN_ID")
-        && crate::orchestration::retarget::valid_agent_segment(&run_id)
-        && let Some(credential) = crate::orchestration::retarget::read_lease_credential_for(&paths.state, &run_id)
+    let agent_uuid = std::env::var(crate::orchestration::retarget::ENV_LEASE_AGENT_ID).ok();
+    let run_id = std::env::var("TORCHO_RUN_ID").ok();
+    effective_lease_from(&paths.state, agent_uuid.as_deref(), run_id.as_deref(), env_token(), env_generation())
+}
+
+fn effective_lease_from(
+    state: &std::path::Path,
+    agent_uuid: Option<&str>,
+    run_id: Option<&str>,
+    env_token: Option<String>,
+    env_generation: Option<u64>,
+) -> (Option<String>, Option<u64>) {
+    let key = agent_uuid.filter(|id| !id.is_empty()).or_else(|| run_id.filter(|id| !id.is_empty()));
+    if let Some(key) = key
+        && crate::orchestration::retarget::valid_agent_segment(key)
+        && let Some(credential) = crate::orchestration::retarget::read_lease_credential_for(state, key)
         && env_generation.is_none_or(|generation| credential.generation > generation)
     {
         return (Some(credential.token), Some(credential.generation));
@@ -741,7 +753,9 @@ fn effective_lease(paths: &Paths) -> (Option<String>, Option<u64>) {
 }
 
 fn in_run_context() -> bool {
-    ["TORCHO_RUN_ID", "TORCHO_LEASE_TOKEN"].into_iter().any(|key| std::env::var_os(key).is_some())
+    [crate::orchestration::retarget::ENV_LEASE_AGENT_ID, "TORCHO_RUN_ID", "TORCHO_LEASE_TOKEN"]
+        .into_iter()
+        .any(|key| std::env::var_os(key).is_some())
 }
 
 fn env_generation() -> Option<u64> {
