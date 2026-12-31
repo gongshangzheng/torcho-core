@@ -96,6 +96,10 @@ Managed worktrees SHALL prefer ~TORCHO_WORKTREE_ROOT~ to ~config.toml~ ~worktree
 - *WHEN* a declared managed link resolves canonically inside the worktree boundary instead of an external target
 - *THEN* the ignored-whitelist item blocks with ~managed_link_target_invalid~ and removal is refused
 
+*** Scenario: No checks does not launch
+- *WHEN* the mandatory result set is empty or lacks a required item
+- *THEN* return ~missing_preflight_checks~; the result cannot authorize launch, removal or another gated action
+
 *** Scenario: Each blocker names its fact
 - *WHEN* one item fails
 - *THEN* the report names that item and the fact behind it, and the other items still report
