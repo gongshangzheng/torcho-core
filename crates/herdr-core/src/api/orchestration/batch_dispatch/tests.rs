@@ -2040,3 +2040,344 @@ async fn cancel_before_process_start_leaves_no_child_and_settles_failed_launch()
     drop(st);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn verifier_binding_rejects_fork_target_before_staging() {
+    let mut store = CoreStore::empty();
+    store
+        .insert_agent(AgentRow {
+            agent_uuid: "source-1".into(),
+            handle: "worker-1".into(),
+            display_name: "worker-1".into(),
+            revision: 0,
+            state: AgentState::Idle,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("w1".into()),
+            node_queue: Vec::new(),
+            inbox: Vec::new(),
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+    let input = BatchCommitInput {
+        batch_id: "batch-verify-fork".into(),
+        scope: BatchScopeKey::new("core", "store", "req-verify-fork"),
+        repo_id: "repo".into(),
+        changes: vec!["chg".into()],
+        defaults: BatchDefaults {
+            role: Some("verifier".into()),
+            program: Some("true".into()),
+            ..Default::default()
+        },
+        items: vec![BatchCommitItem {
+            task: Some(BatchTaskIdentity::OpenSpec { change: "chg".into(), org_id: "1.1".into() }),
+            overrides: BatchItemOverride {
+                worktree_uuid: Some("w1".into()),
+                ..Default::default()
+            },
+            claim: None,
+            target: batch::BatchExecutionTarget::Fork { handle: "worker-1".into() },
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::from([("chg".into(), "abc".into())]),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let bindings = BTreeMap::from([(
+        "openspec:chg:id:1.1".into(),
+        crate::orchestration::verifier_assignment::VerifierDispatchBinding {
+            assignment_key: "snap:chg:1.1".into(),
+            snapshot_sha256: "a".repeat(64),
+            task_key: "openspec:chg:id:1.1".into(),
+            execution_run_id: "exec-run".into(),
+            criterion_ids: vec!["crit-1".into()],
+            replace_verify_run_id: None,
+        },
+    )]);
+    let err = reject_forked_verifier_bindings(&input, &bindings).unwrap_err();
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("must not fork"), "{}", err.message);
+
+    let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+    let mut snapshot = DispatchSnapshot { core: store };
+    let err = stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+        &bindings,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, "invalid_params");
+    assert!(snapshot.core.state().nodes.is_empty());
+    assert!(snapshot.core.runs().is_empty());
+    assert!(snapshot.core.verifier_assignments().is_empty());
+}
+
+#[tokio::test]
+async fn promote_queued_verifier_rejects_stale_reservations_and_advances_to_newer_work() {
+    use crate::orchestration::core_sm::{NodeKind, QueueEntry, QueueReservation};
+    use crate::orchestration::run::{TaskRef, sample_record, test_add_run};
+    use crate::orchestration::verifier_assignment::VerifierAssignment;
+
+    let (core, root) = test_core();
+    let scope = BatchScopeKey::new("core", "store", "req-stale-verifier-promote");
+    {
+        let mut st = core.lock();
+        st.orchestration.workspaces.workspaces.insert("w1".into(), workspace("w1"));
+
+        let mut exec_run = sample_record(NodeState::Completed);
+        exec_run.run_id = "exec-run".into();
+        exec_run.node_uuid = "exec-node".into();
+        exec_run.agent_uuid = "driver-1".into();
+        exec_run.attempt = 1;
+        exec_run.terminal = None;
+        exec_run.workspace_id = None;
+        exec_run.work_role = Some("executor".into());
+        exec_run.task = TaskRef::openspec("chg", "1.1");
+        test_add_run(&mut st.orchestration.core, exec_run, NodeState::Completed);
+
+        let mut stale_run = sample_record(NodeState::Ready);
+        stale_run.run_id = "stale-verify-run".into();
+        stale_run.node_uuid = "stale-verify-node".into();
+        stale_run.agent_uuid = "v1".into();
+        stale_run.attempt = 0;
+        stale_run.terminal = None;
+        stale_run.workspace_id = None;
+        stale_run.work_role = Some("verifier".into());
+        stale_run.task = TaskRef::openspec("chg", "1.1");
+        test_add_run(&mut st.orchestration.core, stale_run, NodeState::Ready);
+        st.orchestration.core.state_mut().nodes.get_mut("stale-verify-node").unwrap().node_kind = NodeKind::Verify;
+
+        let mut active_run = sample_record(NodeState::Ready);
+        active_run.run_id = "active-verify-run".into();
+        active_run.node_uuid = "active-verify-node".into();
+        active_run.agent_uuid = "v2".into();
+        active_run.attempt = 0;
+        active_run.terminal = None;
+        active_run.workspace_id = None;
+        active_run.work_role = Some("verifier".into());
+        active_run.task = TaskRef::openspec("chg", "1.1");
+        test_add_run(&mut st.orchestration.core, active_run, NodeState::Ready);
+        st.orchestration.core.state_mut().nodes.get_mut("active-verify-node").unwrap().node_kind = NodeKind::Verify;
+
+        let mut wrong_role_run = sample_record(NodeState::Ready);
+        wrong_role_run.run_id = "wrong-role-run".into();
+        wrong_role_run.node_uuid = "wrong-role-node".into();
+        wrong_role_run.agent_uuid = "v1".into();
+        wrong_role_run.attempt = 0;
+        wrong_role_run.terminal = None;
+        wrong_role_run.workspace_id = None;
+        wrong_role_run.work_role = Some("verifier".into());
+        wrong_role_run.task = TaskRef::openspec("chg", "1.2");
+        test_add_run(&mut st.orchestration.core, wrong_role_run, NodeState::Ready);
+        st.orchestration.core.state_mut().nodes.get_mut("wrong-role-node").unwrap().node_kind = NodeKind::Verify;
+
+        let mut exec_run_2 = sample_record(NodeState::Completed);
+        exec_run_2.run_id = "exec-run-2".into();
+        exec_run_2.node_uuid = "exec-node-2".into();
+        exec_run_2.agent_uuid = "driver-1".into();
+        exec_run_2.attempt = 1;
+        exec_run_2.terminal = None;
+        exec_run_2.workspace_id = None;
+        exec_run_2.work_role = Some("executor".into());
+        exec_run_2.task = TaskRef::openspec("chg", "1.2");
+        test_add_run(&mut st.orchestration.core, exec_run_2, NodeState::Completed);
+
+        st.orchestration
+            .core
+            .insert_node(NodeRow {
+                node_uuid: "newer-node".into(),
+                handle: "node-newer".into(),
+                node_kind: NodeKind::Prompt,
+                title: "newer work".into(),
+                summary: "newer work".into(),
+                revision: 0,
+                state: NodeState::Ready,
+                attempt: 0,
+                queue_reservation: Some(QueueReservation {
+                    agent_uuid: "v1".into(),
+                    admission_id: "adm-newer".into(),
+                }),
+                wait: None,
+                park_cause: None,
+                code_writers: BTreeSet::new(),
+                deterministic_receipt: None,
+                decision_cursor: None,
+            })
+            .unwrap();
+
+        let mut closed = VerifierAssignment::new(
+            "snap:chg:1.1:old",
+            &"a".repeat(64),
+            "openspec:chg:id:1.1",
+            "exec-run",
+            "stale-verify-run",
+            "v1",
+            "stale-verify-node",
+            vec!["crit-1".into()],
+            10,
+        )
+        .unwrap();
+        closed.closed_ms = Some(15);
+        closed.close_reason = Some("reassigned".into());
+        closed.replaced_by_verify_run_id = Some("active-verify-run".into());
+        st.orchestration.core.bind_verifier_assignment(closed).unwrap();
+
+        let active = VerifierAssignment::new(
+            "snap:chg:1.1:new",
+            &"a".repeat(64),
+            "openspec:chg:id:1.1",
+            "exec-run",
+            "active-verify-run",
+            "v2",
+            "active-verify-node",
+            vec!["crit-1".into()],
+            20,
+        )
+        .unwrap();
+        st.orchestration.core.bind_verifier_assignment(active).unwrap();
+
+        let wrong_role_assignment = VerifierAssignment::new(
+            "snap:chg:1.2",
+            &"b".repeat(64),
+            "openspec:chg:id:1.2",
+            "exec-run-2",
+            "wrong-role-run",
+            "v1",
+            "wrong-role-node",
+            vec!["crit-2".into()],
+            21,
+        )
+        .unwrap();
+        st.orchestration.core.bind_verifier_assignment(wrong_role_assignment).unwrap();
+
+        for (node_uuid, adm) in [
+            ("stale-verify-node", "adm-stale"),
+            ("wrong-role-node", "adm-wrong-role"),
+        ] {
+            st.orchestration.core.state_mut().nodes.get_mut(node_uuid).unwrap().queue_reservation =
+                Some(QueueReservation { agent_uuid: "v1".into(), admission_id: adm.into() });
+        }
+
+        let agent = st.orchestration.core.state_mut().agents.get_mut("v1").unwrap();
+        agent.state = AgentState::Idle;
+        agent.worktree_uuid = Some("w1".into());
+        agent.node_queue = vec![
+            QueueEntry {
+                node_uuid: "stale-verify-node".into(),
+                admission_id: "adm-stale".into(),
+                expected_attempt: 0,
+            },
+            QueueEntry {
+                node_uuid: "wrong-role-node".into(),
+                admission_id: "adm-wrong-role".into(),
+                expected_attempt: 0,
+            },
+            QueueEntry { node_uuid: "newer-node".into(), admission_id: "adm-newer".into(), expected_attempt: 0 },
+        ];
+        st.orchestration.core.state_mut().worktree_bindings.insert("w1".into(), "v1".into());
+        st.orchestration
+            .core
+            .state_mut()
+            .batches
+            .commit(&BatchCommitInput {
+                batch_id: "batch-stale-verifier".into(),
+                scope: scope.clone(),
+                repo_id: "repo".into(),
+                changes: Vec::new(),
+                defaults: BatchDefaults {
+                    role: Some("verifier".into()),
+                    program: Some("true".into()),
+                    ..Default::default()
+                },
+                items: vec![
+                    BatchCommitItem {
+                        task: Some(BatchTaskIdentity::OpenSpec { change: "chg".into(), org_id: "1.1".into() }),
+                        overrides: BatchItemOverride {
+                            worktree_uuid: Some("w1".into()),
+                            ..Default::default()
+                        },
+                        claim: None,
+                        target: batch::BatchExecutionTarget::To { handle: "v1".into() },
+                        node_uuid: Some("stale-verify-node".into()),
+                        agent_uuid: Some("v1".into()),
+                        worktree_uuid: Some("w1".into()),
+                        attempt: Some(0),
+                    },
+                    BatchCommitItem {
+                        task: Some(BatchTaskIdentity::OpenSpec { change: "chg".into(), org_id: "1.2".into() }),
+                        overrides: BatchItemOverride {
+                            role: Some("executor".into()),
+                            worktree_uuid: Some("w1".into()),
+                            ..Default::default()
+                        },
+                        claim: None,
+                        target: batch::BatchExecutionTarget::To { handle: "v1".into() },
+                        node_uuid: Some("wrong-role-node".into()),
+                        agent_uuid: Some("v1".into()),
+                        worktree_uuid: Some("w1".into()),
+                        attempt: Some(0),
+                    },
+                    BatchCommitItem {
+                        task: None,
+                        overrides: BatchItemOverride {
+                            role: Some("executor".into()),
+                            prompt: Some("newer".into()),
+                            worktree_uuid: Some("w1".into()),
+                            ..Default::default()
+                        },
+                        claim: None,
+                        target: batch::BatchExecutionTarget::To { handle: "v1".into() },
+                        node_uuid: Some("newer-node".into()),
+                        agent_uuid: Some("v1".into()),
+                        worktree_uuid: Some("w1".into()),
+                        attempt: Some(0),
+                    },
+                ],
+                source_sha256: BTreeMap::new(),
+                scope_digest: None,
+                now_ms: 1000,
+            })
+            .unwrap();
+        st.orchestration.save_core_state().unwrap();
+    }
+
+    promote_queued_node(core.clone(), scope.clone(), "v1".into()).await;
+
+    let st = core.lock();
+    assert!(st.orchestration.core.state().agents["v1"].node_queue.is_empty());
+    assert!(st.orchestration.core.state().nodes["stale-verify-node"].queue_reservation.is_none());
+    assert!(st.orchestration.core.state().nodes["wrong-role-node"].queue_reservation.is_none());
+    assert!(st.orchestration.core.verifier_assignment("snap:chg:1.1:new").unwrap().is_active());
+    assert!(st.orchestration.core.verifier_assignment("snap:chg:1.2").unwrap().is_active());
+    let record = st.orchestration.core.state().batches.get(&scope).unwrap();
+    assert_eq!(record.items[0].state, BatchItemState::Failed);
+    assert_eq!(record.items[0].stage.as_deref(), Some("dequeue_recheck"));
+    assert!(
+        record.items[0].reason.as_deref().is_some_and(|reason| reason.contains("no active assignment")),
+        "{:?}",
+        record.items[0].reason
+    );
+    assert_eq!(record.items[1].state, BatchItemState::Failed);
+    assert_eq!(record.items[1].stage.as_deref(), Some("dequeue_recheck"));
+    assert!(
+        record.items[1].reason.as_deref().is_some_and(|reason| reason.contains("non-verifier role")),
+        "{:?}",
+        record.items[1].reason
+    );
+    assert_eq!(record.items[2].state, BatchItemState::Failed);
+    assert_eq!(record.items[2].stage.as_deref(), Some("external_start"));
+    drop(st);
+    drop(core);
+    let _ = std::fs::remove_dir_all(&root);
+}

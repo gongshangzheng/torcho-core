@@ -111,6 +111,10 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     if p.verifier_binding.is_some() && work_role != crate::orchestration::roles::WorkRole::Verifier {
         return Err(RpcError::invalid_params("verifier_binding requires the verifier work role"));
     }
+    if p.verifier_binding.is_some() && (p.fork.is_some() || p.fork_through.is_some()) {
+        return Err(RpcError::invalid_params("verifier_binding must not fork an existing session")
+            .with_hint("dispatch a fresh verifier or reuse an eligible verifier with --to"));
+    }
     if p.verifier_binding.is_some() && !crate::platform::sandbox::is_supported() {
         return Err(crate::orchestration::sandbox::sandbox_unsupported_platform(format!(
             "{} does not support an enforced verifier sandbox",

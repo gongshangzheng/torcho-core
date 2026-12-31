@@ -337,6 +337,29 @@ pub(super) fn stage_dispatch_run(
     Ok(run_uuid)
 }
 
+pub(super) fn reject_forked_verifier_bindings(
+    input: &BatchCommitInput,
+    verifier_bindings: &BTreeMap<String, crate::orchestration::verifier_assignment::VerifierDispatchBinding>,
+) -> Result<(), RpcError> {
+    if verifier_bindings.is_empty() {
+        return Ok(());
+    }
+    for item in &input.items {
+        if !matches!(item.target, batch::BatchExecutionTarget::Fork { .. }) {
+            continue;
+        }
+        if let Some(task_key) = item.task.as_ref().map(BatchTaskIdentity::display_key)
+            && verifier_bindings.contains_key(&task_key)
+        {
+            return Err(RpcError::invalid_params(format!(
+                "verifier binding {task_key:?} must not fork an existing session"
+            ))
+            .with_hint("dispatch a fresh verifier or reuse an eligible verifier with a to target"));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn stage_entities(
     snapshot: &mut DispatchSnapshot,
     reg: &crate::terminals::Registry,
@@ -346,6 +369,7 @@ pub(super) fn stage_entities(
     caller_terminal: Option<&str>,
     verifier_bindings: &BTreeMap<String, crate::orchestration::verifier_assignment::VerifierDispatchBinding>,
 ) -> Result<(Vec<admission::BatchItem>, Vec<AdmissionTx>), RpcError> {
+    reject_forked_verifier_bindings(&prepared.input, verifier_bindings)?;
     if !verifier_bindings.is_empty() && !crate::platform::sandbox::is_supported() {
         return Err(crate::orchestration::sandbox::sandbox_unsupported_platform(format!(
             "{} does not support an enforced verifier sandbox",
@@ -1281,6 +1305,7 @@ pub(in crate::api) async fn dispatch_batch(
                 )?;
             }
         }
+        reject_forked_verifier_bindings(&request.input, &request.verifier_bindings)?;
         if crate::orchestration::git::is_bare(&request.checkout).await? {
             return Err(RpcError::new(
                 crate::orchestration::workspace::KIND_BARE,
