@@ -349,3 +349,95 @@ fn record_failed_marks_authorization_denials_as_unauthorized() {
     assert_eq!(run.skip_reason.as_deref(), Some("unauthorized"));
     assert_eq!(run.stderr_summary.as_deref(), Some("denied"));
 }
+
+#[test]
+fn build_batch_dispatch_params_matches_wire_contract() {
+    let auto = LoadedAutomation {
+        id: "nightly".into(),
+        dir: "/repo/tspec/automations/nightly".into(),
+        file_path: "/repo/tspec/automations/nightly/auto.org".into(),
+        relative_path: "tspec/automations/nightly/auto.org".into(),
+        definition: AutomationDefinition {
+            definition_id: "nightly".into(),
+            title: "Nightly".into(),
+            trigger: Some(AutomationTrigger::Event { event: "change.archived".into() }),
+            enabled: true,
+            properties: BTreeMap::new(),
+            nodes: Vec::new(),
+        },
+    };
+    let node = AutomationNode {
+        id: "review".into(),
+        title: "Review change".into(),
+        properties: BTreeMap::from([
+            ("KIND".into(), "agent".into()),
+            ("PROGRAM".into(), "pi --no-session".into()),
+            ("ROLE".into(), "executor".into()),
+        ]),
+    };
+    let token = "aa".repeat(32);
+    let raw = build_batch_dispatch_params(
+        Path::new("/repo"),
+        &auto,
+        &node,
+        crate::orchestration::roles::WorkRole::Executor,
+        "pi --no-session",
+        "automation-nightly-review-req1",
+        &token,
+    );
+    let parsed: crate::api::types::BatchDispatchParams =
+        serde_json::from_value(raw.clone()).expect("must satisfy BatchDispatchParams deny_unknown_fields");
+    assert_eq!(parsed.checkout, "/repo");
+    assert_eq!(parsed.request_id, "automation-nightly-review-req1");
+    assert_eq!(parsed.coordinator_token.as_deref(), Some(token.as_str()));
+    assert_eq!(parsed.items.len(), 1);
+    assert_eq!(parsed.items[0].prompt.as_deref(), Some("Review change"));
+    assert_eq!(parsed.items[0].overrides.role.as_deref(), Some("executor"));
+    assert_eq!(parsed.items[0].overrides.program.as_deref(), Some("pi --no-session"));
+    assert_eq!(parsed.items[0].overrides.title.as_deref(), Some("Review change"));
+    assert_eq!(
+        parsed.items[0].task,
+        Some(crate::orchestration::batch::BatchTaskIdentity::Direct {
+            task_key: "automation-nightly-review".into(),
+        })
+    );
+    assert_eq!(
+        parsed.items[0].claim.as_ref().map(|c| c.scope),
+        Some(crate::orchestration::run::ClaimScope::WholeRepository)
+    );
+}
+
+#[test]
+fn parse_batch_dispatch_run_extracts_run_uuid_and_attempt_and_rejects_failures() {
+    let ok = serde_json::json!({
+        "outcome": "committed",
+        "items": [{
+            "run_uuid": "run-abc",
+            "attempt": 1,
+            "state": "started",
+        }]
+    });
+    assert_eq!(parse_batch_dispatch_run("review", &ok).unwrap(), ("run-abc".into(), 1));
+
+    let failed = serde_json::json!({
+        "outcome": "committed",
+        "items": [{
+            "run_uuid": "run-abc",
+            "attempt": 1,
+            "state": "failed",
+            "reason": "spawn failed",
+        }]
+    });
+    let err = parse_batch_dispatch_run("review", &failed).unwrap_err();
+    assert_eq!(err.kind, KIND_AGENT);
+    assert!(err.message.contains("spawn failed"), "{}", err.message);
+
+    let missing_items = serde_json::json!({"outcome": "committed", "items": []});
+    assert_eq!(parse_batch_dispatch_run("review", &missing_items).unwrap_err().kind, KIND_AGENT);
+
+    let missing_run = serde_json::json!({"outcome": "committed", "items": [{"attempt": 1, "state": "started"}]});
+    assert_eq!(parse_batch_dispatch_run("review", &missing_run).unwrap_err().kind, KIND_AGENT);
+
+    let missing_attempt = serde_json::json!({"outcome": "committed", "items": [{"run_uuid": "run-abc", "state": "started"}]});
+    assert_eq!(parse_batch_dispatch_run("review", &missing_attempt).unwrap_err().kind, KIND_AGENT);
+}

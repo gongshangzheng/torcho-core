@@ -90,12 +90,14 @@ impl RoleMount {
         work_role: WorkRole,
         permission: Role,
         run_id: &str,
+        agent_uuid: &str,
         profile: &RoleProfile,
     ) {
         env.insert("TORCHO_ROLE".into(), work_role.name().into());
         env.insert("TORCHO_PERM".into(), permission.name().into());
         env.insert("TORCHO_TITLE".into(), self.title.clone());
         env.insert("TORCHO_RUN_ID".into(), run_id.into());
+        env.insert(crate::orchestration::retarget::ENV_LEASE_AGENT_ID.into(), agent_uuid.into());
         env.insert("TORCHO_SKILLS".into(), profile.skill_entries.join(","));
         env.insert(
             "TORCHO_ROLE_FILE".into(),
@@ -187,5 +189,32 @@ mod tests {
         assert!(!body.contains("detailed rules"));
         assert!(!body.contains("Historical scenario"));
         assert_eq!(first_message_role_body(profile_body, None), profile_body);
+    }
+
+    #[test]
+    fn insert_env_keeps_run_id_and_agent_uuid_distinct() {
+        let mount = RoleMount {
+            title: "Task title".into(),
+            role_file: Some(PathBuf::from("/state/orchestration/roles/run-uuid-1.md")),
+        };
+        let profile = RoleProfile {
+            work_role: WorkRole::Executor,
+            permission: Role::Worker,
+            skills: Vec::new(),
+            skill_entries: vec!["s1".into()],
+            body: "body".into(),
+            source: None,
+        };
+        let mut env = BTreeMap::new();
+        mount.insert_env(&mut env, WorkRole::Executor, Role::Worker, "run-uuid-1", "agent-uuid-1", &profile);
+        assert_eq!(env.get("TORCHO_RUN_ID").map(String::as_str), Some("run-uuid-1"));
+        assert_eq!(
+            env.get(crate::orchestration::retarget::ENV_LEASE_AGENT_ID).map(String::as_str),
+            Some("agent-uuid-1")
+        );
+        assert_eq!(env.get("TORCHO_ROLE").map(String::as_str), Some("executor"));
+        assert_eq!(env.get("TORCHO_PERM").map(String::as_str), Some("worker"));
+        assert_eq!(env.get("TORCHO_TITLE").map(String::as_str), Some("Task title"));
+        assert_eq!(env.get("TORCHO_SKILLS").map(String::as_str), Some("s1"));
     }
 }

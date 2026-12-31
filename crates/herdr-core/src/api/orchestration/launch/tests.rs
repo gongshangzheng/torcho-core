@@ -94,3 +94,10 @@ fn observe_launch_placement_requires_matching_facts_and_leaves_unproven_unsettle
     assert_eq!(unproven.outcome, None);
     assert_eq!(unproven.observations.len(), 1);
 }
+
+#[test]
+fn validate_reuse_followup_requires_non_blank_prompt() {
+    assert_eq!(validate_reuse_followup(Some("continue task")).unwrap(), "continue task");
+    assert_eq!(validate_reuse_followup(None).unwrap_err().kind, "invalid_params");
+    assert_eq!(validate_reuse_followup(Some("   ")).unwrap_err().kind, "invalid_params");
+}

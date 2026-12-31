@@ -18,6 +18,7 @@ pub(in crate::api) struct BatchLaunchItem {
     pub now_ms: u64,
     pub ephemeral_env: std::collections::BTreeMap<String, String>,
     pub codex_session: Option<crate::orchestration::role_adapters::SessionRef>,
+    pub reuse_terminal: Option<String>,
 }
 
 fn launch_outcome(check: PreallocatedSpawnCheck, error: &RpcError) -> (BatchItemState, Option<String>) {
@@ -69,8 +70,168 @@ pub(in crate::api) fn observe_launch_placement(
     record
 }
 
+fn validate_reuse_followup(prompt: Option<&str>) -> Result<String, RpcError> {
+    prompt
+        .map(str::to_string)
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| RpcError::invalid_params("reusing a live terminal session with --to requires a non-empty prompt"))
+}
+
+fn bind_started_agent_launch(
+    core: Ctx<'_>,
+    st: &mut crate::runtime::State,
+    item: &BatchLaunchItem,
+    terminal_id: u32,
+    address: &str,
+    expected_agent: &str,
+) -> Result<(BatchItemState, Option<String>), RpcError> {
+    let (initial_snapshot_observed, parent_terminal, terminal_live) = match st.reg.terminals.get(&terminal_id) {
+        Some(t) => (t.address == address, t.parent.clone(), t.is_live()),
+        None => (false, None, false),
+    };
+    let parent_resolved = parent_terminal.as_deref().is_none_or(|addr| parent_address_resolves(st, addr));
+    let (run_uuid, run_node_uuid, run_agent_uuid, digest) = match st
+        .orchestration
+        .core
+        .state()
+        .runs
+        .values()
+        .find(|run| run.node_uuid == item.node_uuid && run.attempt == item.attempt)
+    {
+        Some(r) => (
+            Some(r.run_id.clone()),
+            Some(r.node_uuid.clone()),
+            Some(r.agent_uuid.clone()),
+            r.capability_digest.clone(),
+        ),
+        None => (None, None, None, None),
+    };
+    let capability_digest_matched = capability_digest_well_formed(digest.as_deref());
+    let facts = crate::orchestration::batch::ObservedBindingFacts {
+        run_uuid,
+        node_uuid: Some(item.node_uuid.clone()),
+        agent_uuid: Some(expected_agent.to_string()),
+        run_node_uuid,
+        run_agent_uuid,
+        parent_declared: parent_terminal.is_some(),
+        parent_resolved,
+        capability_digest: digest,
+        capability_digest_matched,
+        launch: crate::orchestration::batch::ObservedLaunch::Confirmed {
+            terminal_address: address.to_string(),
+            initial_snapshot_observed,
+        },
+    };
+    match crate::orchestration::batch::decide_batch_binding(&facts) {
+        crate::orchestration::batch::BindingDecision::Bound { .. } => {
+            let label_result = terminal_live
+                .then(|| {
+                    st.reg.assign_semantic_terminal_label(
+                        terminal_id,
+                        crate::terminals::CHILD_LABEL_SPACE,
+                        expected_agent,
+                        crate::terminals::LabelSource::Dispatch,
+                        Some(expected_agent),
+                    )
+                })
+                .transpose();
+            if let Err(err) = label_result {
+                Ok((BatchItemState::Failed, Some(err.message)))
+            } else {
+                if terminal_live {
+                    core.save(st);
+                }
+                st.orchestration.core.tx_batch_launch_started(
+                    &item.scope,
+                    &item.node_uuid,
+                    item.attempt,
+                    address,
+                    parent_terminal.as_deref(),
+                    item.now_ms,
+                )?;
+                Ok((BatchItemState::Started, None))
+            }
+        }
+        crate::orchestration::batch::BindingDecision::Failed { reason } => Ok((BatchItemState::Failed, Some(reason))),
+        crate::orchestration::batch::BindingDecision::Unknown { reason } => Ok((BatchItemState::Unknown, Some(reason))),
+    }
+}
+
+async fn launch_reused_batch_item(
+    core: Ctx<'_>,
+    item: BatchLaunchItem,
+    existing_address: String,
+) -> Result<BatchRecord, RpcError> {
+    let terminal_id = crate::terminals::parse_id(&existing_address).ok_or_else(|| {
+        RpcError::new(
+            "precondition_unmet",
+            format!("bound terminal address {existing_address} is not a valid local terminal"),
+            "choose a target agent with a live local terminal session",
+        )
+    })?;
+    let follow_up = validate_reuse_followup(item.run_params.prompt.as_deref())?;
+    {
+        let mut st = core.lock();
+        if !st.reg.terminals.get(&terminal_id).is_some_and(|terminal| terminal.is_live()) {
+            return Err(RpcError::new(
+                "precondition_unmet",
+                format!("bound terminal {existing_address} is no longer live"),
+                "wait for the target to restart or dispatch with a program",
+            ));
+        }
+        st.orchestration.core.tx_batch_launch_intent(
+            &item.scope,
+            &item.node_uuid,
+            item.agent_uuid.as_deref(),
+            item.attempt,
+            &existing_address,
+            item.now_ms,
+        )?;
+        st.orchestration.save_core_state()?;
+    }
+    let sent = crate::api::terminal_io::send(
+        core,
+        terminal_id,
+        crate::api::types::SendParams {
+            terminal: existing_address.clone(),
+            text: follow_up,
+            force: false,
+            only_if: None,
+            wait: false,
+            timeout: None,
+            caller: item.run_params.caller.clone(),
+        },
+        std::time::Duration::from_secs(30),
+        None,
+    )
+    .await;
+    let mut st = core.lock();
+    let (outcome, reason) = match sent {
+        Ok(_) => match item.agent_uuid.as_deref() {
+            Some(expected_agent) => {
+                bind_started_agent_launch(core, &mut st, &item, terminal_id, &existing_address, expected_agent)?
+            }
+            None => (BatchItemState::Failed, Some("reused batch item has no agent binding".into())),
+        },
+        Err(error) => (BatchItemState::Failed, Some(error.message)),
+    };
+    let record = st.orchestration.core.tx_batch_launch_finish(
+        &item.scope,
+        &item.node_uuid,
+        outcome,
+        Some(item.attempt),
+        reason,
+        item.now_ms,
+    )?;
+    st.orchestration.save_core_state()?;
+    Ok(record)
+}
+
 #[allow(dead_code)]
-pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchItem) -> Result<BatchRecord, RpcError> {
+pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, mut item: BatchLaunchItem) -> Result<BatchRecord, RpcError> {
+    if let Some(existing_address) = item.reuse_terminal.take() {
+        return launch_reused_batch_item(core, item, existing_address).await;
+    }
     let reserved_id = reserve_terminal_id(core).await?;
     let address = crate::terminals::address(reserved_id);
     {
@@ -112,73 +273,7 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
             if outcome == BatchItemState::Started
                 && let Some(expected_agent) = item.agent_uuid.as_deref()
             {
-                let terminal = st.reg.terminals.get(&reserved_id);
-                let initial_snapshot_observed = terminal.is_some_and(|t| t.address == address);
-                let parent_terminal = terminal.and_then(|t| t.parent.clone());
-                let parent_resolved =
-                    parent_terminal.as_deref().is_none_or(|addr| parent_address_resolves(&st, addr));
-                let run = st
-                    .orchestration
-                    .core
-                    .state()
-                    .runs
-                    .values()
-                    .find(|run| run.node_uuid == item.node_uuid && run.attempt == item.attempt);
-                let digest = run.and_then(|r| r.capability_digest.clone());
-                let capability_digest_matched = capability_digest_well_formed(digest.as_deref());
-                let facts = crate::orchestration::batch::ObservedBindingFacts {
-                    run_uuid: run.map(|r| r.run_id.clone()),
-                    node_uuid: Some(item.node_uuid.clone()),
-                    agent_uuid: Some(expected_agent.to_string()),
-                    run_node_uuid: run.map(|r| r.node_uuid.clone()),
-                    run_agent_uuid: run.map(|r| r.agent_uuid.clone()),
-                    parent_declared: parent_terminal.is_some(),
-                    parent_resolved,
-                    capability_digest: digest,
-                    capability_digest_matched,
-                    launch: crate::orchestration::batch::ObservedLaunch::Confirmed {
-                        terminal_address: address.clone(),
-                        initial_snapshot_observed,
-                    },
-                };
-                match crate::orchestration::batch::decide_batch_binding(&facts) {
-                    crate::orchestration::batch::BindingDecision::Bound { .. } => {
-                        let terminal_live = terminal.is_some_and(|t| t.is_live());
-                        let label_result = terminal_live
-                            .then(|| {
-                                st.reg.assign_semantic_terminal_label(
-                                    reserved_id,
-                                    crate::terminals::CHILD_LABEL_SPACE,
-                                    expected_agent,
-                                    crate::terminals::LabelSource::Dispatch,
-                                    Some(expected_agent),
-                                )
-                            })
-                            .transpose();
-                        if let Err(err) = label_result {
-                            (BatchItemState::Failed, Some(err.message))
-                        } else {
-                            if terminal_live {
-                                core.save(&st);
-                            }
-                            st.orchestration.core.tx_batch_launch_started(
-                                &item.scope,
-                                &item.node_uuid,
-                                item.attempt,
-                                &address,
-                                parent_terminal.as_deref(),
-                                item.now_ms,
-                            )?;
-                            (BatchItemState::Started, None)
-                        }
-                    }
-                    crate::orchestration::batch::BindingDecision::Failed { reason } => {
-                        (BatchItemState::Failed, Some(reason))
-                    }
-                    crate::orchestration::batch::BindingDecision::Unknown { reason } => {
-                        (BatchItemState::Unknown, Some(reason))
-                    }
-                }
+                bind_started_agent_launch(core, &mut st, &item, reserved_id, &address, expected_agent)?
             } else if outcome == BatchItemState::Started {
                 let terminal = st.reg.terminals.get(&reserved_id);
                 let initial_snapshot_observed = terminal.is_some_and(|t| t.address == address);

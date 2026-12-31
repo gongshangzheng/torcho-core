@@ -1278,3 +1278,127 @@ fn run_table_references_acceptance_immutability_and_retry_identity() {
     assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn to_reuse_allows_started_same_agent_terminal_and_preserves_address_on_failure() {
+    let (mut store, scope, _task) = launch_store();
+    store.tx_batch_launch_intent(&scope, "n1", Some("a1"), 1, "t7", 1001).unwrap();
+    store.tx_batch_launch_started(&scope, "n1", 1, "t7", None, 1002).unwrap();
+    store.tx_batch_launch_finish(&scope, "n1", BatchItemState::Started, Some(1), None, 1003).unwrap();
+    assert_eq!(store.state().agents["a1"].terminal_address.as_deref(), Some("t7"));
+
+    store.insert_node(node("n2", NodeState::Ready)).unwrap();
+    store.insert_node(node("n3", NodeState::Ready)).unwrap();
+    store.insert_agent(agent("a2", AgentState::Idle, None, Some("wt-2"))).unwrap();
+
+    let scope2 = BatchScopeKey::new("core-1", "default", "req-to-reuse");
+    store
+        .state_mut()
+        .batches
+        .commit(&BatchCommitInput {
+            batch_id: "batch-2".into(),
+            scope: scope2.clone(),
+            repo_id: "repo-1".into(),
+            changes: vec![],
+            defaults: BatchDefaults::default(),
+            items: vec![BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride {
+                    prompt: Some("follow up".into()),
+                    worktree_uuid: Some("wt-1".into()),
+                    ..Default::default()
+                },
+                claim: None,
+                target: crate::orchestration::batch::BatchExecutionTarget::To { handle: "a1".into() },
+                node_uuid: Some("n2".into()),
+                agent_uuid: Some("a1".into()),
+                worktree_uuid: Some("wt-1".into()),
+                attempt: Some(0),
+            }],
+            source_sha256: Default::default(),
+            scope_digest: None,
+            now_ms: 2000,
+        })
+        .unwrap();
+    let reused = store.tx_batch_launch_intent(&scope2, "n2", Some("a1"), 0, "t7", 2001).unwrap();
+    assert_eq!(reused.items[0].state, BatchItemState::Unknown);
+    assert_eq!(reused.items[0].reserved_terminal_id.as_deref(), Some("t7"));
+
+    // While n2 holds an in-flight Unknown launch on t7, another To item cannot share t7.
+    let scope3 = BatchScopeKey::new("core-1", "default", "req-to-concurrent");
+    store
+        .state_mut()
+        .batches
+        .commit(&BatchCommitInput {
+            batch_id: "batch-3".into(),
+            scope: scope3.clone(),
+            repo_id: "repo-1".into(),
+            changes: vec![],
+            defaults: BatchDefaults::default(),
+            items: vec![BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride {
+                    prompt: Some("overlap".into()),
+                    worktree_uuid: Some("wt-1".into()),
+                    ..Default::default()
+                },
+                claim: None,
+                target: crate::orchestration::batch::BatchExecutionTarget::To { handle: "a1".into() },
+                node_uuid: Some("n3".into()),
+                agent_uuid: Some("a1".into()),
+                worktree_uuid: Some("wt-1".into()),
+                attempt: Some(0),
+            }],
+            source_sha256: Default::default(),
+            scope_digest: None,
+            now_ms: 2002,
+        })
+        .unwrap();
+    assert_eq!(
+        store.tx_batch_launch_intent(&scope3, "n3", Some("a1"), 0, "t7", 2003).unwrap_err().kind,
+        KIND_RESERVATION_CONFLICT
+    );
+
+    // Failed follow-up delivery on a To item keeps the agent's bound terminal and worktree.
+    store
+        .tx_batch_launch_finish(&scope2, "n2", BatchItemState::Failed, Some(0), Some("send failed".into()), 2004)
+        .unwrap();
+    assert_eq!(store.state().agents["a1"].terminal_address.as_deref(), Some("t7"));
+    assert_eq!(store.state().agents["a1"].worktree_uuid.as_deref(), Some("wt-1"));
+
+    // A different agent cannot reuse a1's terminal address.
+    store.insert_node(node("n4", NodeState::Ready)).unwrap();
+    let scope4 = BatchScopeKey::new("core-1", "default", "req-to-other-agent");
+    store
+        .state_mut()
+        .batches
+        .commit(&BatchCommitInput {
+            batch_id: "batch-4".into(),
+            scope: scope4.clone(),
+            repo_id: "repo-1".into(),
+            changes: vec![],
+            defaults: BatchDefaults::default(),
+            items: vec![BatchCommitItem {
+                task: None,
+                overrides: BatchItemOverride {
+                    prompt: Some("wrong agent".into()),
+                    worktree_uuid: Some("wt-2".into()),
+                    ..Default::default()
+                },
+                claim: None,
+                target: crate::orchestration::batch::BatchExecutionTarget::To { handle: "a2".into() },
+                node_uuid: Some("n4".into()),
+                agent_uuid: Some("a2".into()),
+                worktree_uuid: Some("wt-2".into()),
+                attempt: Some(0),
+            }],
+            source_sha256: Default::default(),
+            scope_digest: None,
+            now_ms: 2005,
+        })
+        .unwrap();
+    assert_eq!(
+        store.tx_batch_launch_intent(&scope4, "n4", Some("a2"), 0, "t7", 2006).unwrap_err().kind,
+        KIND_RESERVATION_CONFLICT
+    );
+}
