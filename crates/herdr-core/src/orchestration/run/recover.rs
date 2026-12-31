@@ -334,7 +334,7 @@ pub fn plan_reconcile(
                 } else {
                     let terminal = terminal_for(facts, record.terminal.as_deref());
                     let cause = terminal
-                        .and_then(|t| park_cause(record, Some(t), line_connected(facts, record)))
+                        .and_then(|t| park_cause(&record, Some(t), line_connected(facts, &record)))
                         .unwrap_or(ParkCause::Other);
                     let moved = wait_for_recovery(
                         runs,

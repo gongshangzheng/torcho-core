@@ -878,7 +878,6 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
             Out { human: describe_read_batch(&payload, single), json: payload }
         }
         Cmd::Dispatch(p) => {
-            let full = p.full;
             let params = match dispatch_request(p) {
                 Ok(params) => params,
                 Err(error) => {
@@ -897,7 +896,7 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
                 }
             };
             let code = batch_exit_code(&result);
-            let human = if full { pretty_json(&result) } else { describe_dispatch_result(&result) };
+            let human = describe_dispatch_result(&result);
             return Ok((Some(Out { human, json: result }), code));
         }
         Cmd::Wait(p) => one(&paths, "run.wait", to(&p))?,

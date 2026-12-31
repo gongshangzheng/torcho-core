@@ -35,7 +35,7 @@ pub(super) async fn cleanup_fork_worktrees(core: Ctx<'_>, created: Vec<ForkCreat
         let _ = st.orchestration.remove_workspace(&fork.worktree_uuid);
     }
     {
-        let mut st = core.lock();
+        let st = core.lock();
         st.orchestration.save_dirty();
     }
     let _ = core.flush_saved().await;
@@ -221,7 +221,7 @@ pub(super) async fn prepare_fork_targets(
             }
         }
         {
-            let mut st = core.lock();
+            let st = core.lock();
             st.orchestration.save_dirty();
         }
         let _ = core.flush_saved().await;

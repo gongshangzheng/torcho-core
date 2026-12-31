@@ -1812,7 +1812,7 @@ fn repo_and_worktree_direct_mutations_round_trip_and_retire_handles() {
     };
     store.insert_repo(repo.clone()).unwrap();
     assert_eq!(store.repo("repo-1"), Some(&repo));
-    assert_eq!(store.insert_repo(repo).unwrap_err().kind, KIND_INVALID_TRANSITION);
+    assert_eq!(store.insert_repo(repo.clone()).unwrap_err().kind, KIND_INVALID_TRANSITION);
     let blank_repo = RepoRecord {
         repo_id: "repo-blank".into(),
         name: " ".into(),

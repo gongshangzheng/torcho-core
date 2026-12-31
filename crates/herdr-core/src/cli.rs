@@ -255,6 +255,7 @@ fn usage_message(e: &clap::Error) -> String {
 }
 
 /// What a command printed: its JSON result and the line a person reads.
+#[derive(Debug)]
 struct Out {
     json: Value,
     human: String,

@@ -490,7 +490,7 @@ pub(in crate::api) mod handles;
 mod handoff;
 pub(in crate::api) mod launch;
 pub(in crate::api) mod node_graph;
-mod role_mount;
+pub(in crate::api) mod role_mount;
 mod run;
 mod run_log;
 mod sandbox_transition;
