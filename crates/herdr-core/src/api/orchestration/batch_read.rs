@@ -1612,8 +1612,11 @@ fn worktree_metadata(st: &State, worktree_uuid: &str) -> Option<WorktreeMetadata
                 .as_deref()
                 .and_then(crate::terminals::parse_id)
                 .and_then(|id| st.reg.terminals.get(&id))
-                .and_then(|terminal| terminal.terminal_label.as_ref())
-                .filter(|label| label.space == crate::terminals::CHILD_LABEL_SPACE)
+                .and_then(|terminal| {
+                    terminal.terminal_label.as_ref().filter(|label| {
+                        label.space == crate::terminals::CHILD_LABEL_SPACE && label.terminal_id == terminal.address
+                    })
+                })
                 .map(|label| label.label.clone())
                 .or_else(|| (!agent.handle.is_empty()).then(|| agent.handle.clone()))
         })
