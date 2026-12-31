@@ -87,6 +87,19 @@ Settlement: machine；证明模块复用路径仍进入同一服务端门禁。
 对应 Scenario: Role switch updates the single grant source without local file writes
 Settlement: verifier；验证 gate、Child 视图与 snapshot 同读 AuthorityStore，无本地直写。
 未来构建须在实际主分支、设置 ~CARGO_HOME=/Volumes/LEGION_PSSD/toolchain/cargo~、使用共享 target ~/Volumes/LEGION_PSSD/toolchain/target/shared~ 且持全机 Cargo 锁串行执行；测试与 smoke 只使用隔离 ~HC_SESSION~ 和 ~/var/tmp~ 临时 XDG 路径，结束清理 scratch，不生成工作树内 ~target~。
+** Evidences
+*** [PARTIAL] 2026-12-31T08:42:48.608Z Audit on 259d3ea2: Change deps still active (0/6); orchestration has no terminal.label_assign/label_resolve calls
+:PROPERTIES:
+:ID: 9c750f38-8b1b-4a28-9179-67ef816edfc2
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 42431c05e0e8fa91c14d461187f45361c91acbc36acfb39ec83e45e1f83ac223
+:RECORDED_AT: 2026-12-31T08:42:48.608Z
+:STAGE: independent
+:RECORDER: verifier-259d3ea2
+:VERIFICATION_MODE: manual
+:END:
+Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust edits, no Cargo). All 6 Change-level depends_on entries remain active (design-principles-runtime-boundary, torcho-cli-convergence, child-result-and-run-log, session-worktree-execution-root, task-submit-verifier-runtime, torcho-semantic-handles), leaving torcho-cli-entity-discovery 0/10 with startable=0. In code on 259d3ea2: semantic_word_pair exists in orchestration/handles.rs:74 and core_store/mod.rs:94, but crates/herdr-core/src/orchestration and api/orchestration contain zero calls to terminal.label_assign or label_resolve (only api.rs, api/terminal_machine.rs, and cli.rs reference them); crates/herdr-core/tests/handles.rs does not exist. Across remaining leaves: verb_methods() still exists at cli/orch/tests.rs:116 (deef04ea); torcho/hc instructions CLI and src/skill/templates/ do not exist (fe252b1a); bc23a9a8 explicitly remains WAITING/TODO for upstream host native-tool enforcement and fine-grained write-domain release. Kept TODO.
 
 * TODO Implement child lifecycle, run cancellation, group identity, and authority write paths
 :PROPERTIES:
