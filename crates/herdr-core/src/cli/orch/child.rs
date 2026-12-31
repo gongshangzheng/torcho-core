@@ -108,9 +108,7 @@ fn show(paths: &Paths, args: ChildShowArgs) -> Result<Out, RpcError> {
         .into_iter()
         .flatten()
         .next()
-        .ok_or_else(|| {
-            RpcError::new("not_found", "child not found", "run `torcho child list --all`")
-        })?
+        .ok_or_else(|| RpcError::new("not_found", "child not found", "run `torcho child list --all`"))?
         .clone();
     let human = describe_show(&row);
     Ok(Out { human, json: row })
@@ -206,7 +204,7 @@ fn describe_list(result: &Value, args: &ChildListArgs) -> String {
     let mut widths: Vec<usize> = columns.iter().map(|header| header.chars().count()).collect();
     for row in &rows {
         for (index, value) in row.iter().enumerate() {
-            widths[index] = widths[index].max(value.chars().count());
+            widths[index] = widths[index].max(value.lines().map(|line| line.chars().count()).max().unwrap_or(0));
         }
     }
     let mut lines = Vec::with_capacity(rows.len() + 2);
@@ -232,7 +230,12 @@ fn describe_show(row: &Value) -> String {
         ("RUN", cell(row.get("run"))),
     ]
     .into_iter()
-    .map(|(label, value)| format!("{label:<10} {value}"))
+    .map(|(label, value)| {
+        let mut lines = value.lines();
+        let first = lines.next().unwrap_or("-");
+        let rest: String = lines.map(|line| format!("\n           {line}")).collect();
+        format!("{label:<10} {first}{rest}")
+    })
     .collect::<Vec<_>>()
     .join("\n")
 }
@@ -260,12 +263,14 @@ fn describe_kill_results(payload: &Value) -> String {
 }
 
 fn latest(row: &Value) -> String {
-    let limit = if row.get("kind").and_then(Value::as_str) == Some("cmd") { 120 } else { LATEST_MAX_WIDTH };
-    row.get("title")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(|text| clip_chars(&one_line(text), limit))
-        .unwrap_or_else(|| "-".to_string())
+    let text = row.get("title").and_then(Value::as_str).filter(|text| !text.is_empty()).map(|text| {
+        if row.get("kind").and_then(Value::as_str) == Some("cmd") {
+            crate::orchestration::batch_finish::bounded_redacted_cmd_tail(text)
+        } else {
+            clip_chars(&one_line(text), LATEST_MAX_WIDTH)
+        }
+    });
+    text.filter(|text| !text.is_empty()).unwrap_or_else(|| "-".to_string())
 }
 
 fn cell(value: Option<&Value>) -> String {
@@ -273,9 +278,21 @@ fn cell(value: Option<&Value>) -> String {
 }
 
 fn render_line(values: &[String], widths: &[usize]) -> String {
-    let padded: Vec<String> =
-        values.iter().zip(widths).map(|(value, width)| format!("{value:<width$}", width = *width)).collect();
-    padded.join("  ").trim_end().to_string()
+    let height = values.iter().map(|value| value.lines().count().max(1)).max().unwrap_or(1);
+    (0..height)
+        .map(|line| {
+            let padded: Vec<String> = values
+                .iter()
+                .zip(widths)
+                .map(|(value, width)| {
+                    let cell = value.lines().nth(line).unwrap_or("");
+                    format!("{cell:<width$}", width = *width)
+                })
+                .collect();
+            padded.join("  ").trim_end().to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn seconds(raw: &str) -> Result<f64, String> {
@@ -302,5 +319,39 @@ mod tests {
         );
         let latest = text.lines().nth(1).unwrap().split_whitespace().last().unwrap();
         assert!(latest.chars().count() <= LATEST_MAX_WIDTH);
+    }
+
+    #[test]
+    fn cmd_tail_keeps_two_lines_and_at_most_120_columns() {
+        let args = ChildListArgs { all: false, workspace: false, parent: false, run: false };
+        let title = format!("first line api_key=sk-1234567890abcdefghijkl\nsecond {}", "z".repeat(130));
+        let row = json!({
+            "handle": "amber-fox",
+            "kind": "cmd",
+            "role": "cmd",
+            "state": "ended",
+            "title": title
+        });
+        let text = describe_list(&json!({"agents": [row.clone()]}), &args);
+        assert_eq!(text.lines().count(), 3, "{text}");
+        let tail = latest(&row);
+        assert!(tail.chars().count() <= 120, "{tail}");
+        assert!(tail.starts_with("first line"), "{tail}");
+        assert!(tail.lines().count() == 2, "{tail}");
+        assert!(!tail.contains("sk-1234567890abcdefghijkl"), "{tail}");
+    }
+
+    #[test]
+    fn kill_results_report_each_handle_in_input_order() {
+        let payload = json!({
+            "results": [
+                {"child": "amber-fox", "ok": true, "result": {}},
+                {"child": "blue-fox", "ok": false, "error": {"kind": "child_busy", "message": "still working"}}
+            ]
+        });
+        assert_eq!(
+            describe_kill_results(&payload).lines().collect::<Vec<_>>(),
+            vec!["killed amber-fox", "blue-fox: child_busy: still working"]
+        );
     }
 }

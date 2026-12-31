@@ -519,7 +519,7 @@ mod worktree_file;
 pub(in crate::api) use admission_grant::*;
 pub(in crate::api) use agent_list::agent_list;
 pub(in crate::api) use authority_role::*;
-pub(in crate::api) use conversation::{conversation_search, conversation_show};
+pub(in crate::api) use conversation::{conversation_search, conversation_show, group_get, group_list};
 pub(in crate::api) use core_sm_api::{
     decision_answer, decision_escalate, decision_start, decision_status, decision_tick, decision_tree_put, group_claim,
     group_create, node_block, node_confirm_scope, node_pause, node_record_release, node_requirements_changed,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::api::orchestration::child::{ChildKillTarget, child_kill_plans, retire_agent, validate_command_idle};
 
 pub(super) async fn templates_list(core: Ctx<'_>, _: Empty) -> Result<TemplatesResult, RpcError> {
     Ok(TemplatesResult { templates: crate::templates::list(&core.paths) })
@@ -82,15 +83,9 @@ pub(super) fn guard_run_bound(core: &Core, id: u32, force: bool, action: &str) -
     };
     let Some((run_id, attempt)) = bound else { return Ok(()) };
     let (command, why) = if action == "rm" {
-        (
-            format!("torcho run list --run-id {run_id}"),
-            "removing it would forget a run whose lifecycle is still open",
-        )
+        (format!("torcho run list --run-id {run_id}"), "removing it would forget a run whose lifecycle is still open")
     } else {
-        (
-            format!("torcho run cancel {run_id}"),
-            "killing it would leave the run with an unknown exit fact",
-        )
+        (format!("torcho run cancel {run_id}"), "killing it would leave the run with an unknown exit fact")
     };
     Err(RpcError::new(
         "run_bound",
@@ -112,7 +107,8 @@ pub(super) fn guard_force_authority(
     }
     let address = crate::terminals::address(id);
     let st = core.lock();
-    let Some((run_id, attempt)) = crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, &address)
+    let Some((run_id, attempt)) =
+        crate::orchestration::roles::active_run_for_terminal(&st.orchestration.core, &address)
     else {
         return Ok(());
     };
@@ -122,7 +118,9 @@ pub(super) fn guard_force_authority(
     if afar || caller_is_run {
         return Err(RpcError::new(
             "denied",
-            format!("--force does not expand authority to {action} {address} bound to active run {run_id} attempt {attempt}"),
+            format!(
+                "--force does not expand authority to {action} {address} bound to active run {run_id} attempt {attempt}"
+            ),
             "run this from an authorized local operator session outside active runs",
         ));
     }
@@ -141,13 +139,12 @@ pub(super) async fn terminal_kill(core: Ctx<'_>, p: TerminalForceParams) -> Resu
         core.kill(&[id]).await;
     }
     core.saw(p.caller.as_deref(), id); // covers the exit it caused
-    let result = record(core, id).map(TerminalKillResult::Terminal);
+    let result = record(core, id).map(|terminal| TerminalKillResult::Terminal(Public(terminal)));
     core.flush_saved().await?;
     result
 }
 
 async fn kill_children(core: Ctx<'_>, p: TerminalForceParams) -> Result<TerminalKillResult, RpcError> {
-    use crate::api::orchestration::child::{ChildKillTarget, child_kill_plans, retire_agent, validate_command_idle};
     let plans = child_kill_plans(core.core, &p)?;
     let mut results = Vec::with_capacity(plans.len());
     for plan in plans {
@@ -157,23 +154,16 @@ async fn kill_children(core: Ctx<'_>, p: TerminalForceParams) -> Result<Terminal
         };
         results.push(match outcome {
             Ok(result) => ChildKillItem { child: plan.child, ok: true, result: Some(result), error: None },
-            Err(error) => ChildKillItem {
-                child: plan.child,
-                ok: false,
-                result: None,
-                error: Some(ChildKillError::from(error)),
-            },
+            Err(error) => {
+                ChildKillItem { child: plan.child, ok: false, result: None, error: Some(ChildKillError::from(error)) }
+            }
         });
     }
     core.flush_saved().await?;
     Ok(TerminalKillResult::Batch { results })
 }
 
-async fn retire_child(
-    core: Ctx<'_>,
-    p: &TerminalForceParams,
-    target: ChildKillTarget,
-) -> Result<Public, RpcError> {
+async fn retire_child(core: Ctx<'_>, p: &TerminalForceParams, target: ChildKillTarget) -> Result<Public, RpcError> {
     let terminal_id = match target {
         ChildKillTarget::Agent { agent_uuid, revision, terminal_id, .. } => {
             retire_agent(core.core, &agent_uuid, revision)?;
@@ -264,8 +254,7 @@ pub(super) async fn terminal_label_assign(
     let assigned = {
         let mut st = core.lock();
         let was = st.reg.terminals.get(&id).cloned();
-        let assigned =
-            st.reg.assign_terminal_label(id, &p.space, p.label.as_deref(), p.source, p.owner.as_deref())?;
+        let assigned = st.reg.assign_terminal_label(id, &p.space, p.label.as_deref(), p.source, p.owner.as_deref())?;
         core.save(&st);
         let label = serde_json::to_value(&assigned).unwrap_or_default();
         core.emit_from(&mut st, "labels", id, json!({"terminal_label": label}), was.as_ref());
