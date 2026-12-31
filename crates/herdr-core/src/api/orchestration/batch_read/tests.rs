@@ -1055,3 +1055,169 @@ fn human_acceptance_facts_from_view_matches_run_record_projection() {
     assert!(from_view_summary.failed_items.contains(&"signal=15".into()));
     assert!(from_view_summary.failed_items.contains(&"acceptance_not_passed".into()));
 }
+
+#[test]
+fn human_acceptance_summary_projects_live_spec_scenarios_without_copying_prose() {
+    let root = std::env::temp_dir().join(format!("hc-acceptance-scenarios-{}", crate::platform::random_hex()));
+    let change_dir = root.join(".torcho/tspec/changes/torcho-human-attention");
+    let spec_dir = change_dir.join("specs/orchestration/human-attention");
+    std::fs::create_dir_all(&spec_dir).unwrap();
+    std::fs::write(
+        change_dir.join("tasks.org"),
+        "* TODO Project summary\n:PROPERTIES:\n:ID: e04b8774-e590-4c1d-93f3-865999dc474c\n:HANDLE: leaf-1\n:END:\n** Criteria\n对应 specs/orchestration/human-attention 的 Human acceptance summary is projected from existing records 场景。\n** Evidences\nUNREFERENCED_SENTINEL\n",
+    )
+    .unwrap();
+    std::fs::write(
+        spec_dir.join("spec.org"),
+        "* Requirement: Acceptance\n*** Scenario: Human acceptance summary is projected from existing records\n- *WHEN* WHEN_PROSE_SENTINEL\n- *THEN* THEN_PROSE_SENTINEL\n*** Scenario: UNREFERENCED_SENTINEL\n- *WHEN* hidden\n- *THEN* hidden\n",
+    )
+    .unwrap();
+    let before: Vec<_> = std::fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+
+    let mut record = sample_record(NodeState::Completed);
+    record.run_id = "run-live-spec".into();
+    record.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-1");
+    record.acceptance = vec!["cargo test --lib".into()];
+    let mut facts = human_acceptance_facts_from_run(&record, "completed");
+    facts.spec_root = Some(root.clone());
+    let summary = project_human_acceptance_summary(&facts);
+    let expected =
+        ".torcho/tspec/changes/torcho-human-attention/specs/orchestration/human-attention/spec.org#Human acceptance summary is projected from existing records";
+    assert_eq!(summary.spec_scenarios, vec![expected]);
+    let rendered = format_human_acceptance_summary(&summary);
+    assert!(rendered.contains(&format!("spec_scenarios: {expected}")), "{rendered}");
+    assert!(!rendered.contains("WHEN_PROSE_SENTINEL"), "{rendered}");
+    assert!(!rendered.contains("THEN_PROSE_SENTINEL"), "{rendered}");
+    assert!(!rendered.contains("UNREFERENCED_SENTINEL"), "{rendered}");
+
+    let mut traversal = facts;
+    traversal.change = Some("../escape".into());
+    let traversal_summary = project_human_acceptance_summary(&traversal);
+    assert!(traversal_summary.spec_ref.is_none());
+    assert!(traversal_summary.spec_scenarios.is_empty());
+
+    let after: Vec<_> = std::fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(before, after, "projection must not create files");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn coordinator_revocation_blocks_batch_read_immediately() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::roles::Operation;
+
+    let (core, root) = read_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        let t = terminal(&mut st, 20, 1000);
+        t.pid = Some(2020);
+        t.program_started_ms = Some(1000);
+        screen(&mut st, 20, "coordinator-revoked-secret\r\n");
+        st.orchestration.core.put_run(bound_run("revoked-read", "t20", Some(2020), Some(1000))).unwrap();
+    }
+    let dir = core.paths.state.join(crate::orchestration::DIR);
+    let mut authority = crate::orchestration::persistence::load_authority(&dir).unwrap();
+    authority.grants.insert(
+        "g-coordinator".into(),
+        PermissionGrant {
+            grant_id: "g-coordinator".into(),
+            parent_grant_id: None,
+            issuer: Principal::Human("owner".into()),
+            grantee: Principal::Human("coordinator".into()),
+            domain: AuthorityDomain::ProjectAuthority,
+            rules: vec![PermissionRule::new(Operation::RunRead.grant_action(), "*", PermissionTier::Allow)],
+            expires_at_ms: None,
+            budget_limit: None,
+            revocation_epoch: 0,
+            one_time: false,
+            consumed: false,
+            status: GrantStatus::Revoked,
+            bound_params_digest: None,
+            preset: None,
+            source: Some("test".into()),
+            content_digest: None,
+        },
+    );
+    let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir).unwrap();
+    persistence.save_deferred(authority);
+    persistence.flush_blocking().unwrap();
+
+    let err = run_read_batch_from_core(
+        &call,
+        &[ReadRequest { id: "revoked-read".into(), max_bytes: 4096 }],
+        coordinator_auth(),
+    )
+    .await
+    .expect_err("revoked coordinator grant must block run.read_batch");
+    assert_eq!(err.kind, "permission_denied", "{err:?}");
+
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn gate_enforces_coordinator_grant_revocation_and_corruption() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::roles::Operation;
+    use crate::orchestration::types::{AUTHORITY_FILE, AuthorityFile};
+
+    let (core, root) = read_core();
+    let dir = core.paths.state.join(crate::orchestration::DIR);
+    let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir).unwrap();
+
+    assert_eq!(super::super::check_effective_authority(&core, None, true, Operation::RunKill).unwrap(), None);
+
+    let grant = |status: GrantStatus| PermissionGrant {
+        grant_id: "g-coordinator".into(),
+        parent_grant_id: None,
+        issuer: Principal::Human("owner".into()),
+        grantee: Principal::Human("coordinator".into()),
+        domain: AuthorityDomain::ProjectAuthority,
+        rules: vec![PermissionRule::new(Operation::RunKill.grant_action(), "*", PermissionTier::Allow)],
+        expires_at_ms: None,
+        budget_limit: None,
+        revocation_epoch: 0,
+        one_time: false,
+        consumed: false,
+        status,
+        bound_params_digest: None,
+        preset: None,
+        source: Some("test".into()),
+        content_digest: None,
+    };
+    persistence.save_deferred(AuthorityFile {
+        grants: BTreeMap::from([("g-coordinator".into(), grant(GrantStatus::Active))]),
+        ..AuthorityFile::default()
+    });
+    persistence.flush_blocking().unwrap();
+    assert_eq!(super::super::check_effective_authority(&core, None, true, Operation::RunKill).unwrap(), None);
+    assert_eq!(
+        super::super::check_effective_authority(&core, None, true, Operation::WorkspaceRemove).unwrap_err().kind,
+        "permission_denied"
+    );
+
+    persistence.save_deferred(AuthorityFile {
+        grants: BTreeMap::from([("g-coordinator".into(), grant(GrantStatus::Revoked))]),
+        ..AuthorityFile::default()
+    });
+    persistence.flush_blocking().unwrap();
+    assert_eq!(
+        super::super::check_effective_authority(&core, None, true, Operation::RunKill).unwrap_err().kind,
+        "permission_denied"
+    );
+
+    std::fs::write(dir.join(AUTHORITY_FILE), b"{broken").unwrap();
+    assert_eq!(
+        super::super::check_effective_authority(&core, None, true, Operation::RunKill).unwrap_err().kind,
+        "recovery_required"
+    );
+
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
