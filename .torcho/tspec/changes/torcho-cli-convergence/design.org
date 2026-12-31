@@ -10,7 +10,7 @@
 - 不修改业务源码、不执行 Cargo、不新增兼容别名或旧命令回退；本阶段只落盘文档。
 - 不引入新的状态或事件；~cmd~ 退出码为 ~0~ 时复用既有 ~NodeEvent::DeterministicCompleted~ 进入 ~NodeState::Verifying~。
 - 创建运行期 ~Node~ 不必然需要 ~Task~：派发项可以没有 OpenSpec 或 direct 任务身份，仅凭 ~prompt~ 或 ~cmd~ 创建运行期节点。
-- 单任务旗标、~--items~ 与 ~--items-file~ 三种输入形式严格互斥；全局 ~--json~ 只控制输出，不作为输入形式。
+- 单任务旗标、~--input~ 与 ~--input-file~ 三种输入形式严格互斥（旧 ~--items~ / ~--items-file~ 已退役并在参数解析阶段以退出码 ~2~ 拒绝）；全局 ~--json~ 只控制输出，不作为输入形式。
 - ~:FILES:~ 仅是可选提示；本设计不逐文件枚举单任务范围，串行任务省略该属性，并行时才使用粗粒度目录或模块范围。
 
 * Architecture & Module Breakdown
@@ -20,8 +20,9 @@
 - 从 ~Cmd~ 枚举与帮助输出删除 ~Delegate~ 与顶层 ~Batch~，不注册别名或隐藏子命令。运行 ~torcho delegate~ 或 ~torcho batch~ 时由 clap 报未知子命令，不发出 RPC、不产生状态。
 - ~Cmd::Dispatch(DispatchArgs)~ 成为唯一派发命令，单任务与多任务都走一次 ~batch.dispatch~ RPC：
   - 单任务 CLI 旗标形式保留 ~checkout~、~request_id~、~store_id~、~--task~ 选择器与既有默认配置选项，并增加顶层 ~--to <handle>~、~--fork <handle>~、~--cmd <shell>~；
-  - 内联 JSON 数组形式为 ~--items '<json>'~，内容与 ~--items-file~ 的数组结构相同，不需要临时文件；
-  - 文件形式为 ~--items-file <path|->~，路径为 ~-~ 时从 stdin 读取；
+  - 内联 JSON 数组形式为 ~--input '<json>'~，内容与 ~--input-file~ 的数组结构相同，不需要临时文件；
+  - 文件形式为 ~--input-file <path|->~，路径为 ~-~ 时从 stdin 读取；
+  - 已退役的 ~--items~ 与 ~--items-file~ 作为未知参数以退出码 ~2~ 本地拒绝且不发出 RPC；
   - 三种输入形式由纯校验函数在调用 RPC 前判定，任意两种或多种同时出现、全部缺失、JSON 无法解析、元素字段冲突或空数组均返回结构性拒绝并映射到退出码 ~12~；
   - 全局 ~--json~ 仍只控制输出格式，不参与输入选项解析。
 - ~Cmd::Get(RunGetArgs)~ 同时承载运行详情与批次详情：

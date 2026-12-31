@@ -248,3 +248,12 @@ Accepted by verifier-d40eae18 after independent verification.
 在隔离 ~HC_SESSION~ 与 ~/var/tmp~ 临时 XDG/state 下使用真实 Core 与 PTY 验证完整链路，清理 scratch 且不触碰生产 Core。覆盖单任务与多任务 ~dispatch~、~--items~ 与 ~--items-file -~、同键重放与冲突、处理中退出码 ~14~、提交前拒绝 ~12~、提交后部分失败 ~13~、~to~ 排队不并发、~fork~ 上下文与权限收窄、~cmd~ 退出码 ~0~ 进入 ~Verifying~、非零退出/超时/取消的失败或取消状态与结束详情通过 ~torcho get~ 和 ~torcho get --batch~ 可查询、~get --batch~ 读取，以及 ~delegate~/~batch~ 命令不存在。
 ** Criteria
 隔离真实 Core/PTY 端到端测试通过并清理临时目录；所有场景有独立证据且手册与 schema 校验通过，不生成工作树内 ~target~ 目录。
+** Evidences
+*** [PARTIAL] 2026-12-31T13:20:00.000Z Code-only E2E and tspec gap closure on top of 7e2983da (no Cargo run)
+:PROPERTIES:
+:ID: 8f5a2c91-4b3e-4d1a-9c7e-2a6b1d3f4e50
+:SLUG: record-1
+:RESULT: partial
+:RECORDED_AT: 2026-12-31T13:20:00.000Z
+:END:
+Code-only pass on top of origin/master 7e2983da (no Cargo run; task remains TODO). Audited ~crates/herdr-core/tests/orchestration_cli_convergence_dispatch.rs~, ~orchestration_cli_convergence.rs~, and ~batch_dispatch.rs~ against all 53b93803 scenarios. Closed remaining E2E test gaps in ~orchestration_cli_convergence_dispatch.rs~: (1) single-task CLI flag dispatch (~--direct --task-id seed-task --whole-repo --default-worktree --accept -- sh -c 'exit 0'~) verified end-to-end instead of JSON-only; (2) ~to~ queue serialization now gates ~to-1~ on a file and asserts ~to-1~ active, ~to-2~ queued in ~node_queue~ and not started, then exact ordered log ~to-1-start/to-1-end/to-2-start/to-2-end~; (3) ~fork~ now seeds ~authorities.json~ and verifies child grant narrowing (~code:write~ narrowed to child worktree path, ~can_grant_delegation~ denied) plus refusal (~attenuation_violation~, exit 12, worktree rollback) when parent scope excludes the child worktree; (4) ~cmd~ exit 0 now verifies non-empty ~deterministic_receipt~ and observes ~verifying~ state via a gated acceptance command before completion, while nonzero/timeout/cancel verify ~duration_ms~, null ~deterministic_receipt~, and ~get --batch~ parity. Reconciled stale ~--items~/~--items-file~ wording in ~design.org~, ~specs/orchestration/cli-convergence/spec.org~, and ~specs/orchestration/host-bridge/spec.org~ to ~--input~/~--input-file~ (matching 0b3b8bd8; retired spellings rejected with exit 2). Exit 14 (~in_progress_batch_hit_exits_14_without_new_side_effects~) and partial exit 13 remain covered in ~batch_dispatch.rs~ and ~orchestration_cli_convergence.rs~. Pending: serial Cargo verification of ~orchestration_cli_convergence_dispatch~, ~orchestration_cli_convergence~, ~batch_dispatch~, ~cli_docs~, ~skill~, and ~m0~.
