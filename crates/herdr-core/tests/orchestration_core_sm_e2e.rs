@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, TOKEN, digest, session_stopped, start, torcho_bin, write_runs};
+use common::orchestration::{
+    COORDINATOR, TOKEN, digest, session_stopped, start, torcho_bin, workspace_create, write_runs,
+};
 use common::{Conn, Session, pid_alive, wait_until};
 use herdr_core::orchestration::authority::{
     ACTION_CODE_WRITE, AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
@@ -693,4 +695,140 @@ fn node_attention_requirements_changed_and_resume_state_are_wired_through_api_an
     assert_eq!(state["nodes"]["node-ready"]["wait"]["resume_state"], "ready", "{state}");
     assert_eq!(state["nodes"]["node-verifying"]["state"], "waiting", "{state}");
     assert_eq!(state["nodes"]["node-verifying"]["wait"]["resume_state"], "verifying", "{state}");
+}
+
+#[test]
+fn torcho_dispatch_window_defaults_visible_and_honors_none_and_tab_refusal() {
+    let s = session_stopped();
+    start(&s);
+    let mut conn = long_conn(&s);
+
+    let help = s.program(torcho_bin()).args(["dispatch", "--help"]).output().expect("torcho dispatch --help");
+    assert!(help.status.success(), "help failed: {}", String::from_utf8_lossy(&help.stderr));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--window"), "dispatch help must expose --window");
+
+    let repo = s.root.join("repo-window");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    for args in [
+        vec!["init", "-q", "-b", "main"],
+        vec!["-c", "user.name=test", "-c", "user.email=test@test", "commit", "--allow-empty", "-qm", "initial"],
+    ] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&repo).status().expect("git").success());
+    }
+    let ws_visible = workspace_create(&s, &repo.display().to_string(), "ws-visible", "branch/ws-visible", "HEAD");
+    let ws_none = workspace_create(&s, &repo.display().to_string(), "ws-none", "branch/ws-none", "HEAD");
+    let ws_tab = workspace_create(&s, &repo.display().to_string(), "ws-tab", "branch/ws-tab", "HEAD");
+    let ws_visible_id = ws_visible["workspace_id"].as_str().expect("ws visible id").to_string();
+    let ws_none_id = ws_none["workspace_id"].as_str().expect("ws none id").to_string();
+    let ws_tab_id = ws_tab["workspace_id"].as_str().expect("ws tab id").to_string();
+
+    let caller_with_space = conn.call(
+        1,
+        "terminal.run",
+        json!({"argv": ["sleep", "60"], "name": "caller-with-space", "labels": {"herdr.space": "sp-parent"}}),
+    );
+    let caller_space_addr = caller_with_space["result"]["address"].as_str().expect("caller space addr").to_string();
+    let caller_without_space =
+        conn.call(2, "terminal.run", json!({"argv": ["sleep", "60"], "name": "caller-no-space"}));
+    let caller_plain_addr =
+        caller_without_space["result"]["address"].as_str().expect("caller plain addr").to_string();
+
+    let run_dispatch = |caller: &str, args: &[&str]| {
+        s.program(torcho_bin())
+            .env("HC_TERMINAL_ID", caller)
+            .env("HC_TERMINAL_SOCKET", s.socket())
+            .args(args)
+            .output()
+            .expect("torcho dispatch")
+    };
+
+    let visible_out = run_dispatch(
+        &caller_space_addr,
+        &[
+            "--json",
+            "dispatch",
+            &repo.display().to_string(),
+            "req-visible",
+            "--direct",
+            "--task-id",
+            "win-visible",
+            "--role",
+            "executor",
+            "--default-worktree",
+            &ws_visible_id,
+            "--",
+            "sh",
+            "-c",
+            "sleep 30",
+        ],
+    );
+    assert!(visible_out.status.success(), "default dispatch failed: {}", String::from_utf8_lossy(&visible_out.stderr));
+    let visible_json: serde_json::Value = serde_json::from_slice(&visible_out.stdout).expect("visible json");
+    let visible_agent = visible_json["items"][0]["agent_uuid"].as_str().expect("visible agent uuid");
+    let visible_term = visible_json["items"][0]["terminal"].as_str().expect("visible terminal");
+    assert_eq!(core_state(&s)["agents"][visible_agent]["window_mode"], "visible");
+    let visible_get = conn.call(10, "terminal.get", json!({"terminal": visible_term}));
+    assert_eq!(visible_get["result"]["labels"]["herdr.space"], "sp-parent", "{visible_get}");
+    let _ = conn.call(11, "terminal.kill", json!({"terminal": visible_term, "force": true}));
+
+    let none_out = run_dispatch(
+        &caller_space_addr,
+        &[
+            "--json",
+            "dispatch",
+            &repo.display().to_string(),
+            "req-none",
+            "--direct",
+            "--task-id",
+            "win-none",
+            "--role",
+            "executor",
+            "--default-worktree",
+            &ws_none_id,
+            "--window",
+            "none",
+            "--",
+            "sh",
+            "-c",
+            "sleep 30",
+        ],
+    );
+    assert!(none_out.status.success(), "--window none dispatch failed: {}", String::from_utf8_lossy(&none_out.stderr));
+    let none_json: serde_json::Value = serde_json::from_slice(&none_out.stdout).expect("none json");
+    let none_agent = none_json["items"][0]["agent_uuid"].as_str().expect("none agent uuid");
+    let none_term = none_json["items"][0]["terminal"].as_str().expect("none terminal");
+    assert_eq!(core_state(&s)["agents"][none_agent]["window_mode"], "headless");
+    let none_get = conn.call(20, "terminal.get", json!({"terminal": none_term}));
+    assert!(none_get["result"]["labels"].get("herdr.space").is_none(), "{none_get}");
+    let _ = conn.call(21, "terminal.kill", json!({"terminal": none_term, "force": true}));
+
+    let batches_before = core_state(&s)["batches"]["records"].as_object().map(serde_json::Map::len).unwrap_or(0);
+    let tab_out = run_dispatch(
+        &caller_plain_addr,
+        &[
+            "--json",
+            "dispatch",
+            &repo.display().to_string(),
+            "req-tab-refused",
+            "--direct",
+            "--task-id",
+            "win-tab-refused",
+            "--role",
+            "executor",
+            "--default-worktree",
+            &ws_tab_id,
+            "--window",
+            "tab",
+            "--",
+            "true",
+        ],
+    );
+    assert!(!tab_out.status.success(), "--window tab without herdr.space must refuse");
+    let tab_err: serde_json::Value = serde_json::from_slice(&tab_out.stderr).expect("tab error json");
+    assert_eq!(tab_err["error"]["kind"], "desktop_space_unavailable", "{tab_err}");
+    let batches_after = core_state(&s)["batches"]["records"].as_object().map(serde_json::Map::len).unwrap_or(0);
+    assert_eq!(batches_after, batches_before, "refused --window tab must commit no batch record");
+
+    let _ = conn.call(90, "terminal.kill", json!({"terminal": caller_space_addr, "force": true}));
+    let _ = conn.call(91, "terminal.kill", json!({"terminal": caller_plain_addr, "force": true}));
 }

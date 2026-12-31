@@ -533,6 +533,15 @@ async fn dispatch_prepared_with_sample(
             request.caller_terminal.as_deref(),
             &request.verifier_bindings,
         )?;
+        if super::window::Window::parse(request.window.as_deref())? == super::window::Window::Hidden {
+            for tx in &transactions {
+                if !previous.state().agents.contains_key(&tx.agent_uuid)
+                    && let Some(agent) = snapshot.core.state_mut().agents.get_mut(&tx.agent_uuid)
+                {
+                    agent.window_mode = AgentWindowMode::Headless;
+                }
+            }
+        }
         let context = AdmissionContext {
             targets: &targets,
             facts: &facts,
@@ -881,6 +890,7 @@ async fn promote_queued_node_in(
         active_verifier,
         assigned_verifier,
         parent_terminal,
+        agent_window_mode,
     ) = {
         let st = call.lock();
         let agent = st
@@ -952,6 +962,7 @@ async fn promote_queued_node_in(
             active_verifier,
             assigned_verifier,
             parent_terminal,
+            agent.window_mode,
         )
     };
     let work_role = WorkRole::parse(&item.effective.role)?;
@@ -980,7 +991,12 @@ async fn promote_queued_node_in(
     let mut guard = super::role_mount::RoleFileGuard::new(mount.role_file.as_deref());
     let mut env = BTreeMap::new();
     mount.insert_env(&mut env, work_role, profile.permission, agent_uuid, &profile);
-    let labels = mount.labels(work_role, profile.permission, super::permission_role_name(work_role), agent_uuid);
+    let mut labels = mount.labels(work_role, profile.permission, super::permission_role_name(work_role), agent_uuid);
+    if agent_window_mode == AgentWindowMode::Visible
+        && let Some(space) = super::window::caller_space(call.core, parent_terminal.as_deref())
+    {
+        labels.push(crate::api::types::Label(super::window::SPACE_LABEL.into(), space));
+    }
     let _ = super::seed_admission_grant(
         &call.paths.state.join(crate::orchestration::DIR),
         agent_uuid,

@@ -25,6 +25,7 @@ pub(in crate::api) struct BatchDispatchRequest {
     pub claims: BTreeMap<TaskKey, ClaimSnapshot>,
     pub forks: BTreeMap<usize, ForkPrepared>,
     pub verifier_bindings: BTreeMap<String, crate::orchestration::verifier_assignment::VerifierDispatchBinding>,
+    pub window: Option<String>,
 }
 
 pub(super) async fn cleanup_fork_worktrees(core: Ctx<'_>, created: Vec<ForkCreated>) {

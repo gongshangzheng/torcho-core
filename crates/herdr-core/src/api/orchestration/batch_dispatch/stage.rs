@@ -993,7 +993,18 @@ pub(super) async fn launch_for_item(
     let guard = super::super::role_mount::RoleFileGuard::new(mount.role_file.as_deref());
     let mut env = BTreeMap::new();
     mount.insert_env(&mut env, work_role, profile.permission, &agent_uuid, &profile);
-    let labels = mount.labels(work_role, profile.permission, super::super::permission_role_name(work_role), &agent_uuid);
+    let mut labels =
+        mount.labels(work_role, profile.permission, super::super::permission_role_name(work_role), &agent_uuid);
+    let window = super::super::window::Window::parse(request.window.as_deref())?;
+    let caller_space = super::super::window::caller_space(core.core, request.caller_terminal.as_deref());
+    if let Some(space) = super::super::window::desktop_space(
+        window,
+        work_role,
+        request.caller_terminal.as_deref(),
+        caller_space.as_deref(),
+    )? {
+        labels.push(crate::api::types::Label(super::super::window::SPACE_LABEL.into(), space));
+    }
     super::super::seed_admission_grant(
         &core.paths.state.join(crate::orchestration::DIR),
         &agent_uuid,
@@ -1212,6 +1223,25 @@ pub(in crate::api) async fn dispatch_batch(
     let mut created_forks = Vec::new();
     let result = async {
         check_static_for_gate(&request.input, &request.checkout, request.caller, request.caller_work_role)?;
+        let window = super::super::window::Window::parse(request.window.as_deref())?;
+        let caller_space = super::super::window::caller_space(core.core, request.caller_terminal.as_deref());
+        for item in &request.input.items {
+            if !matches!(item.target, batch::BatchExecutionTarget::Cmd { .. }) {
+                let role_name = item
+                    .overrides
+                    .role
+                    .as_deref()
+                    .or(request.input.defaults.role.as_deref())
+                    .unwrap_or(WorkRole::Executor.name());
+                let work_role = WorkRole::parse(role_name)?;
+                super::super::window::desktop_space(
+                    window,
+                    work_role,
+                    request.caller_terminal.as_deref(),
+                    caller_space.as_deref(),
+                )?;
+            }
+        }
         if crate::orchestration::git::is_bare(&request.checkout).await? {
             return Err(RpcError::new(
                 crate::orchestration::workspace::KIND_BARE,

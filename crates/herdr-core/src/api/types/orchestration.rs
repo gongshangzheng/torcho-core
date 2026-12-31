@@ -1470,6 +1470,10 @@ pub struct BatchDispatchParams {
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub verifier_bindings: BTreeMap<String, crate::orchestration::verifier_assignment::VerifierDispatchBinding>,
+    /// `auto` (default), `tab`, or `none`.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
     #[arg(skip)]
     pub coordinator_token: Option<String>,
     #[arg(skip)]
