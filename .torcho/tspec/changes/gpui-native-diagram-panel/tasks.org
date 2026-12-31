@@ -35,7 +35,7 @@ Verified on torcho-core origin/master 9bae9b61 (docs/tspec-only; no Cargo). Zero
 :RECORDER: verifier-9bae9b61
 :END:
 Accepted by verifier-9bae9b61 after independent verification.
-* TODO Extend torcho-viewer host with multi-view snapshots, runtime overlay and Roles endpoints
+* DONE Extend torcho-viewer host with multi-view snapshots, runtime overlay and Roles endpoints
 :PROPERTIES:
 :ID: 79dbff0b-77a0-4f14-9a76-1718ece3d3dd
 :HANDLE: extend-torcho-viewer-host-with-multi-view-snapshots-runtime-overlay-and-roles-endpoints
@@ -70,6 +70,28 @@ Verified on torcho-core 9bae9b61 (docs/tspec-only; no Cargo). web/torcho-viewer/
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Rust edits, no Cargo). Commit 8ab7c992 (merged at 35294bbd) adds /api/viewer/v1/global/{specs,fsms,events}, /api/viewer/v1/changes/<id>/{specs,fsms}, /api/viewer/v1/roles, PUT /api/viewer/v1/roles/<role>, auto-discovered changes, and typed runtime overlay entities (command outcome success/failure/timeout/cancelled, integer or null exit_code; timeout/cancelled with numeric exit_code rejected). Executed npm test in web/torcho-viewer: 19 passed, 0 failed (covers global/change isolation, mismatched overlay 409/422, 9 roles CRUD, invalid save preserving original file, path traversal rejection, and absence of BatchRecord/PermissionGrant endpoints). User role root in web/torcho-viewer/src/roles.ts matches crates/herdr-core/src/orchestration/role_config.rs::user_torcho_core_root (XDG_CONFIG_HOME/torcho-core/roles or HOME/.config/torcho-core/roles, no legacy fallback). Kept TODO because: (1) web/torcho-viewer/src/roles.ts:6 and design.org:73 define 9 roles (architect, planner, executor, reviewer, explorer, tester, writer, researcher, worker) whereas crates/herdr-core/src/orchestration/roles.rs:77-86 (WorkRole) defines 8 roles (architect, planner, executor, reviewer, explorer, verifier, writer, researcher) -- verifier is absent from torcho-viewer while tester/worker do not exist in core WorkRole; (2) tsc -p tsconfig.json --noEmit fails with TS2688 (Cannot find type definition file for 'node') because web/torcho-viewer/node_modules is absent in this worktree. Not accepted.
+*** [PASS] 2026-12-31T02:51:39.611Z Independent PASS on d1d7b6cb (c57ec419): 8 canonical WorkRole entries aligned; viewer tests 19/19 standalone and typecheck pass
+:PROPERTIES:
+:ID: 0f272890-578b-4628-b85a-bec9ae2910ae
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 9d678c5156280f0ebddda4026207dd5efbbe68ae961c1a8df405e0b9390dbea1
+:RECORDED_AT: 2026-12-31T02:51:39.611Z
+:STAGE: independent
+:RECORDER: verifier-d1d7b6cb
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit c57ec419 aligned web/torcho-viewer/src/roles.ts, design.org, spec.org, tasks.org, README.md, and test/roles.test.ts with crates/herdr-core/src/orchestration/roles.rs WorkRole (8 roles: architect, planner, executor, reviewer, explorer, verifier, writer, researcher) and matching permission ceilings (verifier=worker); stale tester and worker role names are rejected with 422. web/torcho-viewer/src/roles.ts rolesRoot matches role_config.rs::user_torcho_core_root (XDG_CONFIG_HOME/torcho-core/roles or HOME/.config/torcho-core/roles, no legacy fallback). Zero matches remain in web/torcho-viewer/src for BatchRecord, PermissionGrant, task-graph-host, or /api/graph/v1. Fresh checks: pnpm --dir web/torcho-viewer typecheck PASS (tsc -p tsconfig.json --noEmit); pnpm --dir web/torcho-viewer test 19/19 PASS standalone in 4286ms (note: an initial parallel invocation alongside typecheck timed out once on test/host.test.ts:281 SSE snapshot). Accepted.
+*** [PASS] 2026-12-31T02:52:09.201Z Accepted by verifier-d1d7b6cb
+:PROPERTIES:
+:ID: a2531d37-96dd-4449-b4e0-cfb6830426aa
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 9d678c5156280f0ebddda4026207dd5efbbe68ae961c1a8df405e0b9390dbea1
+:RECORDED_AT: 2026-12-31T02:52:09.201Z
+:RECORDER: verifier-d1d7b6cb
+:END:
+Accepted by verifier-d1d7b6cb after independent verification.
 * TODO Build WebView torcho-viewer multi-view surfaces and Roles editor
 :PROPERTIES:
 :ID: de7ea836-80bf-40b8-b981-d1c2b8bc7dda

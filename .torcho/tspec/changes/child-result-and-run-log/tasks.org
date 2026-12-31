@@ -105,3 +105,15 @@ Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). orchestration/repo
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 857d586b (merged at 2038a428) added the run.log RPC (crates/herdr-core/src/api.rs:282, api/orchestration/run_log.rs, schema/hc.openrpc.json:16326) and torcho run log CLI (cli/orch/run_log.rs), verified present in installed torcho 0.1.23 via torcho run log --help. Kept TODO because: (1) publish_result_file, revoke_result_file_access, sweep_expired_result_files, and route_remote_result in orchestration/report/result_log.rs remain uncalled outside report.rs re-exports and result_log.rs tests; (2) numerical thresholds (directory quota, remote segment size, concurrent read limit, cross-machine temp lifecycle) remain open; (3) paid real-agent smoke has not run; (4) post-sync 235 CLI composition and Cargo run of orchestration_cli_convergence --test-threads=1 are not recorded on 6f17ada6. Not accepted.
+*** [PARTIAL] 2026-12-31T02:52:06.069Z TODO kept open on d1d7b6cb (dee2c046): publish/revoke/expiry/run.log wired (report 33, run_log 3); route_remote_result, thresholds, smoke, and E2E open
+:PROPERTIES:
+:ID: 16fca558-0f8f-4d70-8213-1ba53580fcd9
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 3b0390658bf0b21c82e199eba2d9bb977082c5b7e0654d2df7b038ff0ea3b412
+:RECORDED_AT: 2026-12-31T02:52:06.069Z
+:STAGE: independent
+:RECORDER: verifier-d1d7b6cb
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit dee2c046 wired publish_long_result (RESULT_PUBLISH_MIN_BYTES=64 KiB, PARENT_RESULT_QUOTA_BYTES=64 MiB) in report.rs, revoke_result_files_for_scopes in api/orchestration/mod.rs::authority_revoke, sweep_expired_result_files at startup in runtime.rs:390, and mark_result_delivered plus remote run.log forwarding (crate::remote::forward) in api/orchestration/run_log.rs. Coordinator-reported Cargo pass (289/289) includes report 33, run_log 3, and runtime::tests_orchestration 17. Kept TODO because: (1) route_remote_result (report/result_log.rs:536) remains uncalled outside report.rs re-exports and unit tests; (2) numerical thresholds (directory quota, remote segment size, concurrent read limit, cross-machine temp lifecycle) remain open for owner ratification in proposal.org/design.org; (3) paid real-agent smoke with installed binary version/SHA evidence has not run; (4) post-sync 235 CLI composition and orchestration_cli_convergence --test-threads=1 are absent from the coordinator-reported 289/289 run. Not accepted.

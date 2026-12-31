@@ -144,6 +144,18 @@ Verified on torcho-core f201fb94 (docs/tspec-only; no Cargo). Commit 8c189a81 re
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Commit 857d586b (merged at 2038a428) modified api/orchestration/batch_dispatch.rs, batch_dispatch/stage.rs, batch_dispatch/tests.rs, tests/orchestration_cli_convergence.rs, and tests/orchestration_cli_convergence_dispatch.rs. Kept TODO because no Cargo rerun of batch_dispatch, orchestration_cli_convergence, or orchestration_cli_convergence_dispatch is recorded on 6f17ada6, and isolated PTY E2E remains open under 53b93803. Not accepted.
+*** [PARTIAL] 2026-12-31T02:52:07.404Z TODO kept open on d1d7b6cb (b7c36fe5/1e155fba): to/cmd gaps closed (batch_dispatch 23, batch_finish 2); convergence E2E tests not in 289/289 run
+:PROPERTIES:
+:ID: d65f69b2-be7b-4a96-9ccf-cd6a6f990709
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: 325a17ed0417ab4e733fbede9917898f755d6562bf26026d47faa4751dd6262c
+:RECORDED_AT: 2026-12-31T02:52:07.404Z
+:STAGE: independent
+:RECORDER: verifier-d1d7b6cb
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit b7c36fe5 (plus fixture fix 1e155fba) requires non-blank cwd for cmd targets, drains queued to promotions across synchronous launch failures, records observed duration_ms on cmd timeout, preserves bound worktree_uuid on cmd and to finish/failure (transactions.rs), and rejects unbound or foreign-held to worktrees (stage.rs). Coordinator-reported Cargo pass (289/289) includes batch_dispatch 23 and batch_finish 2. Kept TODO because crates/herdr-core/tests/orchestration_cli_convergence.rs and crates/herdr-core/tests/orchestration_cli_convergence_dispatch.rs are not in the coordinator-reported 289/289 target list, and isolated real Core/PTY E2E remains open under 53b93803. Not accepted.
 
 * TODO Update manuals, CLI docs and regenerated schema for the converged surface
 :PROPERTIES:
@@ -154,6 +166,19 @@ Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Comm
 更新 ~crates/herdr-core/src/skill/supervision.md~、~skills/torcho/SKILL.md~、CLI 文档测试与相关帮助示例，只记录 ~torcho dispatch~、~torcho get --batch~、三种互斥输入形式、逐项 ~to~ / ~fork~ / ~cmd~ 目标、运行期 ~Node~ 可省略 ~Task~、~cmd~ 通过详情与批次视图可查看成功/失败/超时/取消/结束、退出码、耗时与输出摘要，以及 ~0/12/13/14~ 退出码，不保留 ~delegate~ 或顶层 ~batch~ 的旧用法。API 类型变化后按仓库约定通过 ~HC_UPDATE_SCHEMA=1~ 重新生成 ~schema/hc.openrpc.json~。
 ** Criteria
 ~cli_docs~、~skill~ 与 schema 契约测试通过；帮助与技能文档无已删除命令示例且说明 ~cmd~ 的完整生命周期与查询字段；~torcho dispatch --items '[]' --json~ 等示例语义清晰且 schema 与实现字段一致。
+** Evidences
+*** [PARTIAL] 2026-12-31T02:52:08.334Z TODO kept open on d1d7b6cb (41d0899e): CLI contracts reconciled and cli_docs 3, skill 25, m0 13 pass; DEPENDS_ON 9e2ef9fe open
+:PROPERTIES:
+:ID: ce54c625-82c0-44c5-b97e-bb088d2ffc3f
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: e402a9810576f6ce6a9d9986efbe16b42b74993049e48c5bf311bd42caad7e88
+:RECORDED_AT: 2026-12-31T02:52:08.334Z
+:STAGE: independent
+:RECORDER: verifier-d1d7b6cb
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit 41d0899e reconciled design.org and specs/orchestration/host-bridge/spec.org; supervision.md and skills/torcho/SKILL.md document torcho dispatch, torcho get --batch, to/fork/cmd targets, optional task, cmd lifecycle/result fields, and exit codes 0/12/13/14 without legacy delegate/batch examples. Coordinator-reported Cargo pass (289/289) includes cli_docs 3, skill 25, and m0 13. Kept TODO because DEPENDS_ON 9e2ef9fe remains TODO. Not accepted.
 
 * TODO Verify converged dispatch and get end to end in isolated PTY sessions
 :PROPERTIES:
