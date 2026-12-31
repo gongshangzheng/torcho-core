@@ -56,7 +56,7 @@ WebView ~torcho-viewer~ SHALL 提供侧栏 Change 切换、全局基线 Spec 视
 - *THEN* 不存在 ~BatchRecord~ 图或 ~PermissionGrant~ 图，不生成对应节点或边
 
 ** Requirement: Roles view manages user role profiles under ~/.config/torcho-core/roles/
-Roles 角色管理界面 SHALL 读取并写入 ~/.config/torcho-core/roles/<role>.md 的九个合法用户角色 profile，提供权限档位、技能条目与补充正文的编辑；保存前 MUST 按核心 profile 语法校验，非法内容 MUST 拒绝且不覆盖原文件，写入 MUST 限定在固定角色目录并使用原子替换。
+Roles 角色管理界面 SHALL 读取并写入 ~/.config/torcho-core/roles/<role>.md 的八个合法用户角色 profile（~architect~、~planner~、~executor~、~reviewer~、~explorer~、~verifier~、~writer~、~researcher~），提供权限档位、技能条目与补充正文的编辑；保存前 MUST 按核心 profile 语法校验，非法内容 MUST 拒绝且不覆盖原文件，写入 MUST 限定在固定角色目录并使用原子替换。
 
 *** Scenario: Valid role profile saved atomically
 - *WHEN* 用户在 Roles 界面修改合法角色的权限、技能条目或正文并保存
