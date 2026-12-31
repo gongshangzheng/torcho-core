@@ -863,10 +863,6 @@ fn delegate_and_dispatch_summaries_prefer_semantic_handles() {
         !summary.contains("uuid-node") && !summary.contains("uuid-agent") && !summary.contains("uuid-worktree"),
         "{summary}"
     );
-
-    let dispatch_full = Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", "--task", "direct:x", "--full"])
-        .expect("dispatch full parses");
-    assert!(matches!(dispatch_full.cmd, Cmd::Dispatch(p) if p.full));
 }
 
 #[test]
@@ -968,7 +964,17 @@ fn dispatch_input_forms_are_mutually_exclusive_and_validated_before_rpc() {
             "strict item validation must reject before RPC: {bad_item}"
         );
     }
-    for removed in ["--items", "--items-file"] {
+    for removed in [
+        "--items",
+        "--items-file",
+        "--batch-id",
+        "--change",
+        "--default-accept",
+        "--default-prompt",
+        "--default-role",
+        "--full",
+        "--store-id",
+    ] {
         let error = Cli::try_parse_from(["torcho", "dispatch", "/repo", "req", removed, "[]"])
             .err()
             .expect("removed dispatch spelling is rejected locally");
