@@ -1,5 +1,4 @@
 use super::*;
-use std::path::Path;
 
 pub(super) fn parse_lines_limit(raw: Option<&str>) -> Result<Option<usize>, RpcError> {
     match raw {
@@ -285,23 +284,4 @@ pub(super) fn parse_principal(raw: &str) -> Result<crate::orchestration::authori
     };
     p.validate()?;
     Ok(p)
-}
-
-pub(super) fn load_local_authority_store(
-    dir: &Path,
-) -> Result<(crate::orchestration::types::AuthorityFile, crate::orchestration::authority::AuthorityStore), RpcError> {
-    let file = crate::orchestration::persistence::load_authority(dir)?;
-    let mut store = crate::orchestration::authority::AuthorityStore::new();
-    for grant in file.grants.values().cloned() {
-        store.restore_grant(grant)?;
-    }
-    for req in file.pending_requests.values().cloned() {
-        let _ = store.submit_request(req);
-    }
-    for (node_id, writers) in &file.node_writers {
-        for writer in writers {
-            store.record_code_write(node_id, &crate::orchestration::authority::Principal::Agent(writer.clone()));
-        }
-    }
-    Ok((file, store))
 }

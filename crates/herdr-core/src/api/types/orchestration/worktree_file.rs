@@ -59,9 +59,10 @@ pub struct WorktreeFileReadParams {
     pub worktree: String,
     /// Relative path inside the worktree.
     pub path: String,
-    /// Calling agent handle or UUID.
+    /// Optional calling agent handle or UUID (must match the authenticated session).
     #[arg(long)]
-    pub caller: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
     /// First line (1-based) to read.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,6 +74,15 @@ pub struct WorktreeFileReadParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_uuid: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
@@ -83,9 +93,10 @@ pub struct WorktreeFileWriteParams {
     pub worktree: String,
     /// Relative path inside the worktree.
     pub path: String,
-    /// Calling agent handle or UUID.
+    /// Optional calling agent handle or UUID (must match the authenticated session).
     #[arg(long)]
-    pub caller: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
     /// Base64 file bytes (populated from stdin by `torcho file write`).
     #[arg(skip)]
     #[serde(default)]
@@ -93,4 +104,13 @@ pub struct WorktreeFileWriteParams {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_uuid: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }

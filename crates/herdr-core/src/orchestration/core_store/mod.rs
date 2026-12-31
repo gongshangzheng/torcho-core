@@ -1783,7 +1783,62 @@ impl CoreStore {
             entry.status = ConfirmationStatus::Consumed;
             entry.consumed_ms = Some(now_ms);
         }
-        Ok(resumed)
+        Ok(self.consume_deferred_deterministic_exit(node_uuid, now_ms)?.unwrap_or(resumed))
+    }
+
+    pub fn consume_deferred_deterministic_exit(
+        &mut self,
+        node_uuid: &str,
+        now_ms: u64,
+    ) -> Result<Option<NodeRow>, RpcError> {
+        let Some(node) = self.state.nodes.get(node_uuid).cloned() else {
+            return Ok(None);
+        };
+        if node.node_kind != crate::orchestration::core_sm::NodeKind::Command
+            || !matches!(node.state, NodeState::Ready | NodeState::Active)
+            || node.deterministic_receipt.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(result) = self.state.deterministic_results.get(node_uuid).cloned() else {
+            return Ok(None);
+        };
+        if !result.ended {
+            return Ok(None);
+        }
+        if node.state == NodeState::Ready && result.outcome != "cancelled" {
+            self.tx_node_event_at(
+                node_uuid,
+                NodeEvent::Activate,
+                &NodeTransitionContext {
+                    queue_head_matches: true,
+                    queue_entry_token_matches: true,
+                    agent_ready_or_idle: true,
+                    queue_membership_count: 1,
+                    ..Default::default()
+                },
+                now_ms,
+            )?;
+        }
+        let next = match result.outcome.as_str() {
+            "succeeded" => {
+                if result.exit_code != Some(0) || result.failure_reason.is_some() {
+                    return Ok(None);
+                }
+                let receipt = format!("exit_code=0 duration_ms={}", result.duration_ms.unwrap_or(0));
+                self.tx_node_event_at(
+                    node_uuid,
+                    NodeEvent::DeterministicCompleted,
+                    &NodeTransitionContext { deterministic_receipt: Some(receipt), ..Default::default() },
+                    now_ms,
+                )?
+            }
+            "cancelled" => {
+                self.tx_node_event_at(node_uuid, NodeEvent::Cancel, &NodeTransitionContext::default(), now_ms)?
+            }
+            _ => self.tx_node_event_at(node_uuid, NodeEvent::Fail, &NodeTransitionContext::default(), now_ms)?,
+        };
+        Ok(Some(next))
     }
 
     pub fn wake_payloads_for(&self, node_uuid: &str) -> Vec<WakePayload> {
