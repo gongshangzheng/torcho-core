@@ -19,7 +19,14 @@ pub(super) fn validate_batch_configs(st: &crate::runtime::State, prepared: &Prep
     for (index, item) in normalized.items.iter().enumerate() {
         let label = item.display_key(index);
         let (worktree, is_cmd) = match &item.target {
-            batch::BatchExecutionTarget::Cmd { .. } => (item.effective.worktree_uuid.as_deref().unwrap_or(""), true),
+            batch::BatchExecutionTarget::Cmd { .. } => (
+                item.effective
+                    .worktree_uuid
+                    .as_deref()
+                    .or_else(|| prepared.input.items.get(index).and_then(|binding| binding.worktree_uuid.as_deref()))
+                    .unwrap_or(""),
+                true,
+            ),
             batch::BatchExecutionTarget::To { handle } => {
                 let agent_uuid = super::super::handles::resolve_agent(&st.orchestration.core, handle)?;
                 let agent = st.orchestration.core.state().agents.get(&agent_uuid).ok_or_else(|| {
@@ -151,7 +158,11 @@ pub(super) fn validate_target_write_domains(
                     .and_then(|agent| agent.worktree_uuid.clone())
                     .or_else(|| item.effective.worktree_uuid.clone())
             }
-            batch::BatchExecutionTarget::Cmd { .. } => item.effective.worktree_uuid.clone(),
+            batch::BatchExecutionTarget::Cmd { .. } => item
+                .effective
+                .worktree_uuid
+                .clone()
+                .or_else(|| input.items.get(index).and_then(|binding| binding.worktree_uuid.clone())),
             batch::BatchExecutionTarget::New if item.task.is_none() => {
                 if item.claim.as_ref().is_some_and(|claim| claim.files.is_empty() && claim.resources.is_empty()) {
                     return Err(RpcError::invalid_params(format!(
@@ -356,7 +367,7 @@ pub(super) fn stage_entities(
         let admission_id = format!("batch:{}:{index}", prepared.input.batch_id);
         match &normalized_item.target {
             batch::BatchExecutionTarget::Cmd { shell } => {
-                let worktree_uuid = config.worktree_uuid.clone();
+                let worktree_uuid = config.worktree_uuid.clone().or_else(|| binding.worktree_uuid.clone());
                 validate_cmd_target(
                     &snapshot.core,
                     worktree_uuid.as_deref(),
@@ -480,6 +491,7 @@ pub(super) fn stage_entities(
                 )?;
                 binding.node_uuid = Some(node_uuid.clone());
                 binding.agent_uuid = Some(agent_uuid.clone());
+                binding.worktree_uuid = Some(worktree_uuid.clone());
                 binding.attempt = Some(0);
                 transactions.push(AdmissionTx {
                     node_uuid,
@@ -886,9 +898,14 @@ pub(super) fn validate_reused_worktree(
     admission_id: &str,
 ) -> Result<(), RpcError> {
     let state = core.state();
-    if let Some(bound) = state.agents.get(agent_uuid).and_then(|agent| agent.worktree_uuid.as_deref())
-        && bound != worktree_uuid
-    {
+    let Some(bound) = state.agents.get(agent_uuid).and_then(|agent| agent.worktree_uuid.as_deref()) else {
+        return Err(RpcError::new(
+            "precondition_unmet",
+            format!("to target agent {agent_uuid} has no bound worktree to reuse for {admission_id}"),
+            "bind a worktree before targeting this agent",
+        ));
+    };
+    if bound != worktree_uuid {
         return Err(RpcError::new(
             "precondition_unmet",
             format!("to target agent {agent_uuid} is bound to worktree {bound}, not {worktree_uuid}"),
@@ -898,7 +915,6 @@ pub(super) fn validate_reused_worktree(
     if let Some(holder) = state.worktree_bindings.get(worktree_uuid)
         && !holder.is_empty()
         && holder != agent_uuid
-        && !state.agents.get(holder).is_some_and(|agent| agent.state == AgentState::Idle)
     {
         return Err(RpcError::new(
             "precondition_unmet",
@@ -917,7 +933,6 @@ pub(super) fn validate_reused_worktree(
             "choose an idle target or wait for it to settle",
         ));
     }
-    let _ = admission_id;
     Ok(())
 }
 

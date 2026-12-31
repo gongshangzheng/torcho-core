@@ -319,6 +319,8 @@ impl CoreStore {
             return Err(not_found("agent", agent_uuid));
         }
         let is_command = matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. });
+        let reuses_worktree =
+            matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::To { .. });
         let mut recorded_attempt = attempt;
         match outcome {
             BatchItemState::Started if is_command => {
@@ -514,7 +516,7 @@ impl CoreStore {
                     if agent.node_queue.len() != before {
                         changed = true;
                     }
-                    if agent.worktree_uuid.take().is_some() {
+                    if !reuses_worktree && agent.worktree_uuid.take().is_some() {
                         changed = true;
                     }
                     if agent.state == AgentState::Active {
@@ -530,7 +532,8 @@ impl CoreStore {
                     if changed {
                         agent.revision = agent.revision.saturating_add(1);
                     }
-                    if let Some(worktree) = worktree_uuid.as_deref()
+                    if !reuses_worktree
+                        && let Some(worktree) = worktree_uuid.as_deref()
                         && self.state.worktree_bindings.get(worktree).is_some_and(|holder| holder == agent_uuid)
                     {
                         self.state.worktree_bindings.remove(worktree);
