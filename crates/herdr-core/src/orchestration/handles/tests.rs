@@ -107,12 +107,15 @@ fn needs_you_id_validates_strictly_and_stays_disjoint_from_other_namespaces() {
 fn is_canonical_id_distinguishes_uuids_random_hex_and_handles() {
     assert!(is_canonical_id("550e8400-e29b-41d4-a716-446655440000"));
     assert!(is_canonical_id("550E8400-E29B-41D4-A716-446655440000"));
+    assert!(is_canonical_id("0123456789abcdef01234567"));
     assert!(is_canonical_id("0123456789abcdef0123456789abcdef"));
 
     for non_canonical in [
         "worker-1",
         "node-3",
         "worker-99",
+        "0123456789abcdef0123456",
+        "0123456789abcdef012345678",
         "0123456789abcdef0123456789abcde",
         "0123456789abcdef0123456789abcdef0",
         "0123456789ABCDEF0123456789ABCDEF",

@@ -53,7 +53,7 @@ impl HandleSeq {
 }
 
 fn is_random_hex_id(raw: &str) -> bool {
-    raw.len() == 32 && raw.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    matches!(raw.len(), 24 | 32) && raw.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 fn is_hyphenated_uuid(raw: &str) -> bool {

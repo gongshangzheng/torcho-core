@@ -43,7 +43,7 @@ struct Rich {
     subject_beta: String,
     head_ret: String,
     subject_ret: String,
-    ws_name_alpha: String,
+    ws_handle_alpha: String,
 }
 
 fn rpc_err_kind(s: &Session, params: Value) -> String {
@@ -87,11 +87,12 @@ fn rich_session() -> Rich {
         ws.push((
             created["workspace_id"].as_str().unwrap().to_string(),
             PathBuf::from(created["path"].as_str().unwrap()),
+            created["handle"].as_str().unwrap().to_string(),
         ));
     }
-    let (ws_alpha, path_alpha) = ws[0].clone();
-    let (ws_beta, path_beta) = ws[1].clone();
-    let (ws_ret, path_ret) = ws[2].clone();
+    let (ws_alpha, path_alpha, ws_handle_alpha) = ws[0].clone();
+    let (ws_beta, path_beta, _) = ws[1].clone();
+    let (ws_ret, path_ret, _) = ws[2].clone();
     let (head_alpha, subject_alpha) = git_commit(&path_alpha, "alpha commit subject");
     let (head_beta, subject_beta) = git_commit(&path_beta, "beta commit subject");
     let (head_ret, subject_ret) = git_commit(&path_ret, "retired commit subject");
@@ -131,7 +132,6 @@ fn rich_session() -> Rich {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_else(|| json!({"format_version": 6, "edges": []}));
-    let ws_name_alpha = core_doc["worktrees"][&ws_alpha]["name"].as_str().unwrap().to_string();
     let repo_id = core_doc["worktrees"][&ws_alpha]["repo_id"].clone();
     let common_dir = core_doc["worktrees"][&ws_alpha]["common_dir"].clone();
     let machine_id = core_doc["worktrees"][&ws_alpha]["machine_id"].clone();
@@ -274,7 +274,7 @@ fn rich_session() -> Rich {
         subject_beta,
         head_ret,
         subject_ret,
-        ws_name_alpha,
+        ws_handle_alpha,
     }
 }
 
@@ -516,7 +516,7 @@ fn tty_headers_compact_json_and_composable_display_options() {
 
     let json_default = agent_list_children(s, &child_env, &["--json"]);
     for row in json_default["agents"].as_array().unwrap() {
-        assert_eq!(keys_of(row), vec!["commit", "handle", "role", "state", "title"]);
+        assert_eq!(keys_of(row), vec!["commit", "handle", "kind", "role", "state", "title"]);
         assert_ne!(row["handle"], row["agent_uuid"]);
     }
     let alpha = json_default["agents"].as_array().unwrap().iter().find(|r| r["handle"] == "executor-alpha").unwrap();
@@ -530,11 +530,14 @@ fn tty_headers_compact_json_and_composable_display_options() {
     let composed_json = agent_list_children(s, &child_env, &["--run", "--parent", "--workspace", "--json"]);
     assert_eq!(agent_handles(&composed_json), agent_handles(&json_default));
     for row in composed_json["agents"].as_array().unwrap() {
-        assert_eq!(keys_of(row), vec!["commit", "handle", "parent", "role", "run", "state", "title", "workspace"]);
+        assert_eq!(
+            keys_of(row),
+            vec!["commit", "handle", "kind", "parent", "role", "run", "state", "title", "workspace"]
+        );
         assert_eq!(row["parent"], json!("planner-p"));
     }
     let ca = composed_json["agents"].as_array().unwrap().iter().find(|r| r["handle"] == "executor-alpha").unwrap();
-    assert_eq!(ca["workspace"], json!(f.ws_name_alpha));
+    assert_eq!(ca["workspace"], json!(f.ws_handle_alpha));
     assert_eq!(ca["run"], json!("node-alpha-handle"));
     let cb = composed_json["agents"].as_array().unwrap().iter().find(|r| r["handle"] == "executor-beta").unwrap();
     assert_eq!(cb["run"], Value::Null, "no node handle means null run, never a UUID prefix");

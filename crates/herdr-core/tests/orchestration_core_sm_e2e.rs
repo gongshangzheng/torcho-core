@@ -65,6 +65,7 @@ fn seed_core_state(s: &Session) {
     store.insert_agent(mk_agent("parent-1", AgentState::Ready, None)).unwrap();
     store.insert_agent(mk_agent("child-1", AgentState::Active, Some("parent-1"))).unwrap();
     store.insert_agent(mk_agent("peer-1", AgentState::Ready, Some("parent-1"))).unwrap();
+    store.insert_agent(mk_agent("outsider", AgentState::Ready, None)).unwrap();
     store
         .insert_node(NodeRow {
             node_uuid: "node-1".into(),

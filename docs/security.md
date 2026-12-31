@@ -62,7 +62,7 @@ See [machines](machines.md).
 The orchestration API models a Node with eight states: `pending`, `ready`, `active`, `waiting`, `verifying`, `completed`, `failed`, and `cancelled`.
 An Agent has five states: `ready`, `idle`, `active`, `failed`, and `retired`; `retired` is the only terminal state.
 Each Agent's `parent_agent_uuid` is fixed at creation, and startup rejects a missing parent or a cycle in the parent tree.
-Spawned Subagents are visible by default; `--window none` requests an explicitly headless Subagent.
+Spawned Subagents are visible by default; `window: "none"` requests an explicitly headless Subagent.
 
 Groups have only the `active` state.
 The modes are `hierarchical`, `claim_board`, and `best_of_n`.

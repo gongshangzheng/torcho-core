@@ -133,7 +133,7 @@ fn worktree_merge_keeps_the_worktree_until_explicit_remove() {
             "run_id": "run-merge",
         }),
     );
-    let ws_id = created["workspace_id"].as_str().unwrap().to_string();
+    let ws_handle = created["handle"].as_str().unwrap().to_string();
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
     git(&ws_path, &["config", "user.email", "t@t.t"]);
     git(&ws_path, &["config", "user.name", "t"]);
@@ -141,13 +141,13 @@ fn worktree_merge_keeps_the_worktree_until_explicit_remove() {
     git(&ws_path, &["add", "merged.txt"]);
     git(&ws_path, &["commit", "-qm", "work"]);
 
-    let merged = torcho_ok(&s, &["worktree", "merge", &ws_id, "--json"]);
-    assert_eq!(merged["workspace_id"], ws_id);
+    let merged = torcho_ok(&s, &["worktree", "merge", &ws_handle, "--json"]);
+    assert_eq!(merged["handle"], ws_handle);
     assert_eq!(std::fs::read_to_string(repo.join("merged.txt")).unwrap(), "merged\n");
     assert!(ws_path.exists(), "merge must not remove the worktree implicitly");
 
-    let removed = torcho_ok(&s, &["worktree", "remove", &ws_id, "main", "--json"]);
-    assert_eq!(removed["workspace_id"], ws_id);
+    let removed = torcho_ok(&s, &["worktree", "remove", &ws_handle, "main", "--json"]);
+    assert_eq!(removed["handle"], ws_handle);
     assert!(!ws_path.exists(), "explicit worktree remove deletes the worktree");
 }
 
@@ -167,6 +167,7 @@ fn worktree_list_show_preflight_and_remove_e2e() {
         }),
     );
     let ws_id = created["workspace_id"].as_str().unwrap().to_string();
+    let ws_handle = created["handle"].as_str().unwrap().to_string();
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
 
     assert_eq!(created["reused"], false);
@@ -177,11 +178,11 @@ fn worktree_list_show_preflight_and_remove_e2e() {
 
     let listed = torcho_ok(&s, &["worktree", "list", "--json"]);
     assert!(
-        listed["workspaces"].as_array().unwrap().iter().any(|row| row["workspace_id"] == ws_id),
+        listed["worktrees"].as_array().unwrap().iter().any(|row| row["handle"] == ws_handle),
         "worktree list includes the created worktree: {listed}"
     );
-    let shown = torcho_ok(&s, &["worktree", "show", &ws_id, "--json"]);
-    assert_eq!(shown["workspace_id"], ws_id);
+    let shown = torcho_ok(&s, &["worktree", "show", &ws_handle, "--json"]);
+    assert_eq!(shown["handle"], ws_handle);
     assert_eq!(shown["name"], "ws-a");
 
     let output_record = &created["provisioning"]["per_task_outputs"][0];
@@ -191,7 +192,7 @@ fn worktree_list_show_preflight_and_remove_e2e() {
     assert_eq!(std::fs::read_to_string(output_path.join("artifact.txt")).unwrap(), "run-a-result\n");
 
     let preflight = torcho_ok(&s, &["worktree", "preflight", &ws_id, "--json"]);
-    assert_eq!(preflight["worktree_uuid"], ws_id);
+    assert_eq!(preflight["handle"], ws_handle);
     assert_eq!(preflight["state"], "retained");
     let gates = preflight["preflight"].as_array().expect("six preflight gates");
     assert_eq!(
@@ -201,8 +202,8 @@ fn worktree_list_show_preflight_and_remove_e2e() {
     assert!(gates.iter().all(|gate| gate["blocked"] == false), "{preflight}");
     assert!(gates[5]["fact"].as_str().unwrap().contains(".recovery-barrier.json"), "{preflight}");
 
-    let removed = torcho_ok(&s, &["worktree", "remove", &ws_id, "main", "--json"]);
-    assert_eq!(removed["workspace_id"], ws_id);
+    let removed = torcho_ok(&s, &["worktree", "remove", &ws_handle, "main", "--json"]);
+    assert_eq!(removed["handle"], ws_handle);
     assert!(!ws_path.exists(), "git worktree remove must remove the worktree directory");
     assert_eq!(
         std::fs::read_to_string(shared.join("datasets/corpus.txt")).unwrap(),
@@ -231,10 +232,11 @@ fn worktree_preflight_reports_ignored_blockers_and_refuses_on_barrier() {
         }),
     );
     let ws_id = created["workspace_id"].as_str().unwrap().to_string();
+    let ws_handle = created["handle"].as_str().unwrap().to_string();
     let ws_path = PathBuf::from(created["path"].as_str().unwrap());
 
     std::fs::write(ws_path.join("undeclared.tmp"), "rogue\n").unwrap();
-    let blocked = torcho_ok(&s, &["worktree", "preflight", &ws_id, "--json"]);
+    let blocked = torcho_ok(&s, &["worktree", "preflight", &ws_handle, "--json"]);
     let gates = blocked["preflight"].as_array().expect("six preflight gates");
     assert_eq!(gates.len(), 6, "{blocked}");
     let ignored = gates.iter().find(|gate| gate["name"] == "ignored").expect("ignored gate");
