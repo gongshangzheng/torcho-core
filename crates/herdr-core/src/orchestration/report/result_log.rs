@@ -7,6 +7,7 @@ use crate::rpc::RpcError;
 use std::path::{Component, Path, PathBuf};
 
 const META_SUFFIX: &str = ".meta.json";
+pub const REMOTE_RESULT_INLINE_MAX_BYTES: usize = crate::remote::MAX_AFAR_NOTE_BYTES;
 
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -298,6 +299,31 @@ pub fn sweep_expired_result_files(state_dir: &Path, now_ms: u64) -> Result<Vec<R
         expired.push(record);
     }
     Ok(expired)
+}
+
+fn scope_selects_run(scope: &str, run_id: &str) -> bool {
+    if crate::orchestration::authority::scope_covers(scope, &format!("run/{run_id}")) {
+        return true;
+    }
+    scope.split_once("/run/").and_then(|(_, tail)| tail.split('/').next()).is_some_and(|selected| selected == run_id)
+}
+
+pub fn revoke_result_files_for_scopes(
+    state_dir: &Path,
+    scopes: &[String],
+    now_ms: u64,
+) -> Result<Vec<ResultFileRecord>, RpcError> {
+    let mut revoked = Vec::new();
+    for mut record in list_result_file_records(state_dir)? {
+        if !matches!(record.state, ResultFileState::Complete | ResultFileState::Published)
+            || !scopes.iter().any(|scope| scope_selects_run(scope, &record.run_id))
+        {
+            continue;
+        }
+        revoke_result_file_access(state_dir, &mut record, now_ms)?;
+        revoked.push(record);
+    }
+    Ok(revoked)
 }
 
 pub fn read_run_log_segment(
@@ -657,6 +683,32 @@ mod tests {
         assert_eq!(seg.total_lines, 3);
         assert_eq!(seg.truncated, RunLogTruncation::Head);
         assert_eq!(seg.next_range, Some(RunLogSegmentRef { offset: 1, limit: 1 }));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn revoked_scopes_withdraw_only_matching_complete_or_published_results() {
+        let root = scratch_dir("revoke-scopes");
+        let parent_dir = root.join("parent-ro");
+        for (run_id, publish) in [("run-one", true), ("run-two", false), ("run-three", false)] {
+            let rel = write_private(&root, run_id, 1, "result body\n");
+            let mut record = complete_record_for(run_id, 1, rel, 4000);
+            save_result_file_record(&root, &record).unwrap();
+            if publish {
+                publish_result_file(&root, &parent_dir, &mut record, true, None, 4001).unwrap();
+            }
+        }
+
+        let revoked =
+            revoke_result_files_for_scopes(&root, &["run/run-one".into(), "machine/mac/run/run-two".into()], 4002)
+                .unwrap();
+        assert_eq!(revoked.len(), 2);
+        assert!(revoked.iter().all(|record| record.state == ResultFileState::Withdrawn));
+        assert!(revoked.iter().all(|record| record.parent_link.is_none()));
+        let untouched = load_result_file_record(&root, "run-three", 1).unwrap().expect("unrelated record");
+        assert_eq!(untouched.state, ResultFileState::Complete);
+        assert!(!root.join("parent-ro").join("run-one-1.txt").exists(), "the revoked parent-visible link is removed");
 
         std::fs::remove_dir_all(root).unwrap();
     }
