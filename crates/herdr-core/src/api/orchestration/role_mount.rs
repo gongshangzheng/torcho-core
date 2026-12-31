@@ -58,6 +58,14 @@ pub(super) fn role_file_path(state: &Path, run_id: &str) -> PathBuf {
     state.join(crate::orchestration::DIR).join("roles").join(format!("{run_id}.md"))
 }
 
+pub(in crate::api) fn first_message_role_body(profile_body: &str, role_file: Option<&Path>) -> String {
+    let Some(role_file) = role_file else { return profile_body.to_string() };
+    format!(
+        "Read {} for the role contract and expanded guidance. Act only within the current task boundary and declared write scope; stop and report when the task or requested decision is complete. Acceptance and verification commands, when required, are in the task prompt.",
+        role_file.display()
+    )
+}
+
 pub(super) struct RoleMount {
     pub title: String,
     pub role_file: Option<PathBuf>,
@@ -166,5 +174,18 @@ mod tests {
     fn terminal_name_uses_work_role_and_short_run_id() {
         assert_eq!(terminal_name(WorkRole::Architect, "0123456789abcdef"), "architect-0123456789ab");
         assert_eq!(terminal_name(WorkRole::Verifier, "short"), "verifier-short");
+    }
+
+    #[test]
+    fn first_message_names_role_artifact_without_copying_expanded_body() {
+        let profile_body = "Duty and detailed rules.\n\nHistorical scenario not active in this task.";
+        let role_file = Path::new("/state/orchestration/roles/run-1.md");
+        let body = first_message_role_body(profile_body, Some(role_file));
+        assert!(body.contains("/state/orchestration/roles/run-1.md"), "{body}");
+        assert!(body.contains("current task boundary"));
+        assert!(body.contains("Acceptance and verification commands"));
+        assert!(!body.contains("detailed rules"));
+        assert!(!body.contains("Historical scenario"));
+        assert_eq!(first_message_role_body(profile_body, None), profile_body);
     }
 }

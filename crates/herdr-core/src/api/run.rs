@@ -150,10 +150,11 @@ async fn terminal_run_inner(
     };
     let task = p.argv.get(1..).unwrap_or(&[]).join(" ");
     let prompt = p.prompt.take().filter(|text| !text.trim().is_empty());
+    let role_body = super::orchestration::role_mount::first_message_role_body(&role.body, role.role_file.as_deref());
     let first = if template.is_some() || prompt.is_some() {
         Some(crate::templates::first_message_parts(
             template.as_ref().map(|t| t.body.as_str()),
-            &role.body,
+            &role_body,
             prompt.as_deref().unwrap_or(&task),
         ))
     } else {
