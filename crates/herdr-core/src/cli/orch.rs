@@ -102,6 +102,8 @@ enum Cmd {
         #[command(subcommand)]
         action: automation::AutomationCmd,
     },
+    /// Read embedded semantic-key guidance offline.
+    Instruction(instruction::InstructionArgs),
 }
 
 #[derive(Subcommand)]
@@ -785,6 +787,7 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
         Cmd::Authority { action: AuthorityCmd::Roles(args) } => return super::role::run(args, json),
         Cmd::Role { action } => return run_role(action),
         Cmd::Config(args) => return super::config::run(args, json),
+        Cmd::Instruction(args) => return instruction::out(args).map(|out| (Some(out), 0)),
         other => other,
     };
     let paths = Paths::from_env()?;
@@ -945,6 +948,7 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
         Cmd::Automation { action } => automation::run(&paths, action)?,
         Cmd::Authority { action } => run_authority(&paths, action)?,
         Cmd::Config(_) => unreachable!("config commands return before resolving paths"),
+        Cmd::Instruction(_) => unreachable!("instruction commands return before resolving paths"),
     };
     Ok((Some(out), 0))
 }
@@ -1339,6 +1343,7 @@ mod doctor;
 mod error;
 mod file;
 mod format;
+mod instruction;
 mod role_cmd;
 mod run_log;
 mod worktree;
