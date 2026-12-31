@@ -294,18 +294,7 @@ pub(in crate::api) async fn node_get(core: Ctx<'_>, p: NodeGetParams) -> Result<
     let children = agent
         .into_iter()
         .filter_map(|agent| {
-            let handle = agent
-                .terminal_address
-                .as_deref()
-                .and_then(crate::terminals::parse_id)
-                .and_then(|id| st.reg.terminals.get(&id))
-                .and_then(|terminal| {
-                    terminal.terminal_label.as_ref().filter(|label| {
-                        label.space == crate::terminals::CHILD_LABEL_SPACE && label.terminal_id == terminal.address
-                    })
-                })
-                .map(|label| label.label.clone())
-                .or_else(|| (!agent.handle.is_empty()).then(|| agent.handle.clone()))?;
+            let handle = super::handles::bound_agent_label(&st.reg.terminals, agent)?;
             Some(NodeChildView { handle, state: agent.state })
         })
         .collect();

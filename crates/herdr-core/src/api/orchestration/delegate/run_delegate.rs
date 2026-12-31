@@ -456,15 +456,15 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             {
                 let caller_handle = caller_agent_id
                     .and_then(|id| st.orchestration.core.state().agents.get(id))
-                    .map(|agent| agent.handle.as_str())
-                    .or(p.caller.as_deref())
-                    .unwrap_or("delegate");
+                    .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent))
+                    .or_else(|| p.caller.clone())
+                    .unwrap_or_else(|| "delegate".to_string());
                 super::placement::check_shared_claim_conflicts(
                     &st.orchestration.core,
                     ws_id,
                     ws.generation,
                     &node_uuid,
-                    caller_handle,
+                    &caller_handle,
                     &declared_scopes,
                     false,
                     true,
@@ -695,11 +695,9 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
             && p.verifier_binding.is_some())
         .then(|| st.orchestration.core.clone());
         if !st.orchestration.core.state().agents.contains_key(&agent_uuid) {
-            let role = crate::orchestration::handles::role_token(work_role.name())?;
-            let handle = st.orchestration.core.allocate_agent_handle(&role)?;
             st.orchestration.core.insert_agent(crate::orchestration::core_sm::AgentRow {
                 agent_uuid: agent_uuid.clone(),
-                handle,
+                handle: String::new(),
                 display_name: format!("{} ({})", work_role.name(), &agent_uuid[..agent_uuid.len().min(8)]),
                 revision: 0,
                 state: crate::orchestration::core_sm::AgentState::Ready,
@@ -793,14 +791,21 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         }
         if let Some(binding) = p.verifier_binding.as_ref() {
             let bound = (|| -> Result<(), RpcError> {
-                let verifier_handle = st
-                    .orchestration
-                    .core
-                    .state()
-                    .agents
-                    .get(&agent_uuid)
-                    .map(|agent| agent.handle.clone())
-                    .ok_or_else(|| RpcError::internal("verifier agent vanished before assignment binding"))?;
+                let verifier_handle = {
+                    let agent = st
+                        .orchestration
+                        .core
+                        .state()
+                        .agents
+                        .get(&agent_uuid)
+                        .ok_or_else(|| RpcError::internal("verifier agent vanished before assignment binding"))?;
+                    match super::handles::bound_agent_label(&st.reg.terminals, agent) {
+                        Some(label) => label,
+                        None => st
+                            .reg
+                            .next_semantic_terminal_label(crate::terminals::CHILD_LABEL_SPACE, &agent_uuid)?,
+                    }
+                };
                 let staged = crate::orchestration::verifier_assignment::stage_for_runs(
                     &st.orchestration.core,
                     binding,
@@ -941,12 +946,31 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
     env.insert("TORCHO_LEASE_TOKEN".into(), token_hex);
     env.insert("TORCHO_LEASE_GENERATION".into(), next_generation.to_string());
     role_mount.insert_env(&mut env, work_role, profile.permission, &run_id, &agent_uuid, &profile);
-    let verifier_handle = {
-        let st = core.lock();
-        st.orchestration.core.state().agents.get(&agent_uuid).map(|agent| agent.handle.clone())
-    };
     let is_assigned_verifier =
         work_role == crate::orchestration::roles::WorkRole::Verifier && p.verifier_binding.is_some();
+    let verifier_handle = if is_assigned_verifier {
+        let st = core.lock();
+        match st
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(&agent_uuid)
+            .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent))
+        {
+            Some(label) => Some(label),
+            None => match st.reg.next_semantic_terminal_label(crate::terminals::CHILD_LABEL_SPACE, &agent_uuid) {
+                Ok(label) => Some(label),
+                Err(err) => {
+                    drop(st);
+                    park_step(core, &run_id, attempt, "verifier terminal label", &err).await;
+                    return Err(err);
+                }
+            },
+        }
+    } else {
+        None
+    };
     let sandbox_options = if is_assigned_verifier {
         crate::orchestration::sandbox::SandboxOptions {
             mode: crate::orchestration::sandbox::SandboxMode::ReadOnly,
@@ -1235,13 +1259,25 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         if let Some(terminal_id) = crate::terminals::parse_id(&address)
             && st.reg.terminals.get(&terminal_id).is_some_and(|terminal| terminal.is_live())
         {
-            let assigned = st.reg.assign_semantic_terminal_label(
-                terminal_id,
-                crate::terminals::CHILD_LABEL_SPACE,
-                &agent_uuid,
-                crate::terminals::LabelSource::Dispatch,
-                Some(&agent_uuid),
-            );
+            let assigned = if is_assigned_verifier
+                && let Some(expected_label) = verifier_handle.as_deref()
+            {
+                st.reg.assign_terminal_label(
+                    terminal_id,
+                    crate::terminals::CHILD_LABEL_SPACE,
+                    Some(expected_label),
+                    crate::terminals::LabelSource::Dispatch,
+                    Some(&agent_uuid),
+                )
+            } else {
+                st.reg.assign_semantic_terminal_label(
+                    terminal_id,
+                    crate::terminals::CHILD_LABEL_SPACE,
+                    &agent_uuid,
+                    crate::terminals::LabelSource::Dispatch,
+                    Some(&agent_uuid),
+                )
+            };
             if assigned.is_ok() {
                 core.save(&st);
             }
@@ -1364,7 +1400,11 @@ pub(in crate::api) async fn run_delegate(core: Ctx<'_>, p: DelegateParams) -> Re
         let state = st.orchestration.core.state();
         (
             run_view_in_state(Some(&st), &executed),
-            state.agents.get(&agent_uuid).map(|agent| agent.handle.clone()).unwrap_or_default(),
+            state
+                .agents
+                .get(&agent_uuid)
+                .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent))
+                .unwrap_or_default(),
             state.nodes.get(&node_uuid).map(|node| node.handle.clone()).unwrap_or_default(),
         )
     };

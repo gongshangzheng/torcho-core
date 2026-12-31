@@ -309,18 +309,7 @@ fn agent_run_handle(sources: &ProjectionSources<'_>, agent: &AgentRow, batch: Op
 }
 
 fn projected_agent_handle(sources: &ProjectionSources<'_>, agent: &AgentRow) -> String {
-    agent
-        .terminal_address
-        .as_deref()
-        .and_then(crate::terminals::parse_id)
-        .and_then(|id| sources.terminals.get(&id))
-        .and_then(|terminal| {
-            terminal.terminal_label.as_ref().filter(|label| {
-                label.space == crate::terminals::CHILD_LABEL_SPACE && label.terminal_id == terminal.address
-            })
-        })
-        .map(|label| label.label.clone())
-        .unwrap_or_else(|| agent.handle.clone())
+    super::handles::bound_agent_label(sources.terminals, agent).unwrap_or_default()
 }
 
 fn command_parent<'a>(sources: &'a ProjectionSources<'_>, item: &BatchItem) -> Option<&'a AgentRow> {
@@ -389,7 +378,7 @@ fn select_rows(
                     .parent_agent_uuid
                     .as_deref()
                     .and_then(|id| sources.agents.get(id))
-                    .map(|parent| projected_agent_handle(sources, parent))
+                    .and_then(|parent| super::handles::bound_agent_label(sources.terminals, parent))
             }),
             run: p.run.then(|| agent_run_handle(sources, agent, batch)),
         };
@@ -455,7 +444,9 @@ fn select_rows(
                     workspace: p.workspace.then(|| {
                         item.worktree_uuid.as_deref().and_then(|id| sources.worktree_handles.get(id)).cloned()
                     }),
-                    parent: p.parent.then(|| parent.map(|parent| projected_agent_handle(sources, parent))),
+                    parent: p.parent.then(|| {
+                        parent.and_then(|parent| super::handles::bound_agent_label(sources.terminals, parent))
+                    }),
                     run: None,
                 },
                 workspace_path: workspace.map(|workspace| workspace.path.clone()),
@@ -619,10 +610,11 @@ mod tests {
         .unwrap()
     }
 
-    fn child_terminal(
+    fn child_terminal_owned(
         registry: &mut crate::terminals::Registry,
         parent: &str,
         handle: Option<&str>,
+        owner: Option<&str>,
     ) -> crate::terminals::Terminal {
         let id = registry
             .create(
@@ -642,11 +634,19 @@ mod tests {
                     crate::terminals::CHILD_LABEL_SPACE,
                     Some(handle),
                     crate::terminals::LabelSource::Dispatch,
-                    None,
+                    owner,
                 )
                 .unwrap();
         }
         registry.terminals.get(&id).unwrap().clone()
+    }
+
+    fn child_terminal(
+        registry: &mut crate::terminals::Registry,
+        parent: &str,
+        handle: Option<&str>,
+    ) -> crate::terminals::Terminal {
+        child_terminal_owned(registry, parent, handle, None)
     }
 
     fn empty_sources<'a>(
@@ -948,12 +948,16 @@ mod tests {
 
     #[test]
     fn batch_item_resolves_agent_and_role_when_terminal_and_run_id_are_unavailable() {
+        let mut registry = crate::terminals::Registry::default();
+        let child_term = child_terminal_owned(&mut registry, "t-host", Some("executor-1"), Some("agent-child"));
+        let role_only_term = child_terminal_owned(&mut registry, "t-host", Some("reviewer-1"), Some("agent-role-only"));
+        let terminals = BTreeMap::from([(child_term.id(), child_term.clone()), (role_only_term.id(), role_only_term.clone())]);
         let token = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
         let parent = agent("agent-parent", "planner-1", "active", None);
         let mut child = agent("agent-child", "executor-1", "idle", Some("agent-parent"));
-        child.terminal_address = Some("t-child".into());
+        child.terminal_address = Some(child_term.address.clone());
         let mut role_only_child = agent("agent-role-only", "reviewer-1", "idle", Some("agent-parent"));
-        role_only_child.terminal_address = Some("t-role-only".into());
+        role_only_child.terminal_address = Some(role_only_term.address.clone());
         let mut agents = BTreeMap::new();
         agents.insert(parent.agent_uuid.clone(), parent);
         agents.insert(child.agent_uuid.clone(), child);
@@ -969,11 +973,18 @@ mod tests {
         let item = batch_item(Some("agent-parent"), Some("run-node-9"), "planner", 1);
         let child_item = batch_item(Some("agent-child"), Some("run-child-1"), "reviewer", 2);
         let role_only_item = batch_item(Some("agent-role-only"), Some("run-role-only"), "reviewer", 3);
-        let s = empty_sources(
-            &agents,
-            vec![&record, &child_run],
-            vec![(&item, 10), (&child_item, 20), (&role_only_item, 30)],
-        );
+        let s = ProjectionSources {
+            agents: &agents,
+            nodes: &EMPTY_NODES,
+            workspaces: &EMPTY_WORKSPACES,
+            worktree_handles: &EMPTY_WORKTREE_HANDLES,
+            terminals: &terminals,
+            runs: vec![&record, &child_run],
+            batch_items: vec![(&item, 10), (&child_item, 20), (&role_only_item, 30)],
+            deterministic_results: &EMPTY_RESULTS,
+            authority: &EMPTY_AUTHORITY,
+            now_ms: 1_000,
+        };
         let p = AgentListParams { run_capability: Some(token.into()), run_generation: Some(2), ..Default::default() };
         assert_eq!(
             resolve_scope(&s, &p, false).unwrap(),
@@ -1162,11 +1173,14 @@ mod tests {
     #[test]
     fn agent_rows_project_bound_child_labels_and_reject_mismatched_bindings() {
         let mut registry = crate::terminals::Registry::default();
-        let parent_term = child_terminal(&mut registry, "t-host", Some("amber-fox"));
-        let child_term = child_terminal(&mut registry, &parent_term.address, Some("blue-otter"));
-        let mut stale_term = child_terminal(&mut registry, &parent_term.address, Some("stale-fox"));
+        let parent_term = child_terminal_owned(&mut registry, "t-host", Some("amber-fox"), Some("parent-a"));
+        let child_term =
+            child_terminal_owned(&mut registry, &parent_term.address, Some("blue-otter"), Some("child-bound"));
+        let mut stale_term =
+            child_terminal_owned(&mut registry, &parent_term.address, Some("stale-fox"), Some("child-stale"));
         stale_term.terminal_label.as_mut().unwrap().terminal_id = "t999".into();
-        let mut other_space_term = child_terminal(&mut registry, &parent_term.address, Some("other-fox"));
+        let mut other_space_term =
+            child_terminal_owned(&mut registry, &parent_term.address, Some("other-fox"), Some("child-other"));
         other_space_term.terminal_label.as_mut().unwrap().space = "ws-1".into();
 
         let mut parent = agent("parent-a", "planner-1", "active", None);
@@ -1206,7 +1220,7 @@ mod tests {
         let (rows, hidden) = select_rows(&sources, &CallerScope::Agent("parent-a".into()), &params);
         assert_eq!(hidden, None);
         let handles: Vec<&str> = rows.iter().map(|row| row.view.handle.as_str()).collect();
-        assert_eq!(handles, vec!["blue-otter", "executor-2", "executor-3"]);
+        assert_eq!(handles, vec!["", "", "blue-otter"]);
         for row in &rows {
             assert_eq!(row.view.parent, Some(Some("amber-fox".to_string())));
         }

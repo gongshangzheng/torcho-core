@@ -54,7 +54,10 @@ fn verify_session_caller(
     let st = core.lock();
     let agent = st.orchestration.core.state().agents.get(agent_uuid);
     let matches_agent = agent_uuid == raw_caller
-        || agent.is_some_and(|a| a.handle == raw_caller || a.terminal_address.as_deref() == Some(raw_caller));
+        || agent.is_some_and(|a| {
+            orchestration::handles::bound_agent_label(&st.reg.terminals, a).as_deref() == Some(raw_caller)
+                || a.terminal_address.as_deref() == Some(raw_caller)
+        });
     let matches_run_terminal = st.orchestration.core.runs().values().any(|run| {
         run.agent_uuid == *agent_uuid
             && !st.orchestration.core.run_state(run).is_terminal()
@@ -317,7 +320,7 @@ pub(super) fn batch_view(st: &crate::runtime::State, record: &crate::orchestrati
                     .agent_uuid
                     .as_deref()
                     .and_then(|id| state.agents.get(id))
-                    .map(|agent| agent.handle.clone()),
+                    .and_then(|agent| orchestration::handles::bound_agent_label(&st.reg.terminals, agent)),
                 worktree_uuid: item.worktree_uuid.clone(),
                 terminal: item.reserved_terminal_id.clone(),
                 terminal_label: item

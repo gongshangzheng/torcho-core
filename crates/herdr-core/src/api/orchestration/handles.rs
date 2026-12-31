@@ -1,7 +1,23 @@
+use crate::orchestration::core_sm::AgentRow;
 use crate::orchestration::core_store::CoreStore;
 use crate::orchestration::handles::is_canonical_id;
 use crate::rpc::RpcError;
-use crate::terminals::{CHILD_LABEL_SPACE, Registry};
+use crate::terminals::{CHILD_LABEL_SPACE, Registry, Terminal};
+use std::collections::BTreeMap;
+
+pub(in crate::api) fn bound_agent_label(terminals: &BTreeMap<u32, Terminal>, agent: &AgentRow) -> Option<String> {
+    let id = agent.terminal_address.as_deref().and_then(crate::terminals::parse_id)?;
+    let terminal = terminals.get(&id)?;
+    terminal
+        .terminal_label
+        .as_ref()
+        .filter(|label| {
+            label.space == CHILD_LABEL_SPACE
+                && label.terminal_id == terminal.address
+                && label.owner.as_deref() == Some(agent.agent_uuid.as_str())
+        })
+        .map(|label| label.label.clone())
+}
 
 pub(in crate::api) fn resolve_agent(reg: &Registry, store: &CoreStore, raw: &str) -> Result<String, RpcError> {
     if !is_canonical_id(raw) {
@@ -25,7 +41,10 @@ pub(in crate::api) fn resolve_agent(reg: &Registry, store: &CoreStore, raw: &str
             Err(_) => {}
         }
     }
-    resolve(raw, "agent", store.state().agents.contains_key(raw), || store.agent_uuid_by_handle(raw))
+    if store.state().agents.contains_key(raw) {
+        return Ok(raw.to_string());
+    }
+    Err(RpcError::new("not_found", format!("agent {raw} not found"), "check the ID or handle"))
 }
 
 pub(in crate::api) fn resolve_node(store: &CoreStore, raw: &str) -> Result<String, RpcError> {
@@ -106,14 +125,11 @@ mod tests {
             );
         }
         let reg = Registry::default();
-        for (error, handle) in [
-            (resolve_agent(&reg, &store, "worker-1").unwrap_err(), "worker-1"),
-            (resolve_node(&store, "node-1").unwrap_err(), "node-1"),
-        ] {
-            assert_eq!(error.kind, "invalid_params");
-            assert!(error.message.contains(&format!("{handle} (first)")));
-            assert!(error.message.contains(&format!("{handle} (second)")));
-        }
+        assert_eq!(resolve_agent(&reg, &store, "worker-1").unwrap_err().kind, "not_found");
+        let node_err = resolve_node(&store, "node-1").unwrap_err();
+        assert_eq!(node_err.kind, "invalid_params");
+        assert!(node_err.message.contains("node-1 (first)"));
+        assert!(node_err.message.contains("node-1 (second)"));
         assert_eq!(resolve_agent(&reg, &store, "first").unwrap(), "first");
         assert_eq!(resolve_node(&store, "first").unwrap(), "first");
         assert_eq!(resolve_agent(&reg, &store, "missing").unwrap_err().kind, "not_found");
@@ -124,7 +140,7 @@ mod tests {
         }
         store.state_mut().agents.remove("second");
         store.state_mut().nodes.remove("second");
-        assert_eq!(resolve_agent(&reg, &store, "worker-1").unwrap(), "first");
+        assert_eq!(resolve_agent(&reg, &store, "worker-1").unwrap_err().kind, "not_found");
         assert_eq!(resolve_node(&store, "node-1").unwrap(), "first");
         for canonical in ["0123456789abcdef0123456789abcdef", "01234567-89ab-cdef-0123-456789abcdef"] {
             store.state_mut().agents.get_mut("first").unwrap().handle = canonical.into();
@@ -179,6 +195,12 @@ mod tests {
             .assign_semantic_terminal_label(t1, CHILD_LABEL_SPACE, "agent-1", LabelSource::Dispatch, Some("agent-1"))
             .unwrap();
         assert_eq!(resolve_agent(&reg, &store, &label.label).unwrap(), "agent-1");
+        assert_eq!(
+            bound_agent_label(&reg.terminals, &store.state().agents["agent-1"]).as_deref(),
+            Some(label.label.as_str())
+        );
+        assert_eq!(bound_agent_label(&reg.terminals, &store.state().agents["decoy-cmd"]), None);
+        assert_eq!(bound_agent_label(&reg.terminals, &store.state().agents["decoy-stale"]), None);
 
         let dup = reg
             .assign_terminal_label(t_cmd, CHILD_LABEL_SPACE, Some(&label.label), LabelSource::Dispatch, None)

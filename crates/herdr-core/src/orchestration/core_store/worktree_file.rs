@@ -115,6 +115,7 @@ impl CoreStore {
         agent_uuid: &str,
         worktree_uuid: &str,
         raw_path: &str,
+        caller_handle: Option<&str>,
     ) -> Result<(), RpcError> {
         let assignments: Vec<_> = self
             .state
@@ -125,7 +126,7 @@ impl CoreStore {
         if assignments.is_empty() {
             return Ok(());
         }
-        let handle = self.state.agents.get(agent_uuid).map(|agent| agent.handle.as_str()).unwrap_or_default();
+        let handle = caller_handle.unwrap_or_default();
         for assignment in assignments {
             let bound_worktree =
                 self.state.runs.get(&assignment.verify_run_id).and_then(|run| run.workspace_id.as_deref());
@@ -149,7 +150,11 @@ impl CoreStore {
     /// Raw file APIs carry no caller identity, so any absolute path inside a
     /// worktree bound to an active verifier assignment is refused unless it is
     /// inside that verifier's personal directory.
-    pub fn guard_raw_write_inside_verifier_worktree(&self, absolute_path: &Path) -> Result<(), RpcError> {
+    pub fn guard_raw_write_inside_verifier_worktree(
+        &self,
+        absolute_path: &Path,
+        resolve_handle: impl Fn(&str) -> Option<String>,
+    ) -> Result<(), RpcError> {
         let target = crate::orchestration::workspace::canonicalize_with_ancestor(absolute_path).map_err(|error| {
             RpcError::new(
                 KIND_FORCE_UNAUTHORIZED,
@@ -179,16 +184,11 @@ impl CoreStore {
                 continue;
             };
             inside_verifier_worktree = true;
-            let handle = self
-                .state
-                .agents
-                .get(&assignment.verifier_agent_uuid)
-                .map(|agent| agent.handle.as_str())
-                .unwrap_or_default();
+            let handle = resolve_handle(&assignment.verifier_agent_uuid).unwrap_or_default();
             let change = crate::orchestration::verifier_assignment::bound_change(&assignment.task_key);
             if crate::orchestration::session_root::validate_personal_access(
                 change,
-                handle,
+                &handle,
                 &relative.to_string_lossy(),
             )
             .is_ok()
@@ -348,6 +348,7 @@ impl CoreStore {
         op: FileAccessOp,
         caller_node_uuid: Option<&str>,
         local_machine_id: &str,
+        caller_handle: Option<&str>,
     ) -> Result<WorktreeFileAuthResult, RpcError> {
         let norm_path = validate_worktree_rel_path(raw_path)?;
         let wt = self.state.worktrees.get(worktree_uuid).ok_or_else(|| not_found("worktree", worktree_uuid))?;
@@ -390,13 +391,16 @@ impl CoreStore {
         if !is_self_bound && !is_direct_parent && !has_explicit_grant {
             return Err(RpcError::new(
                 KIND_FORCE_UNAUTHORIZED,
-                format!("agent {} lacks {op:?} access to {norm_path:?} in worktree {worktree_uuid}", caller.handle),
+                format!(
+                    "agent {} lacks {op:?} access to {norm_path:?} in worktree {worktree_uuid}",
+                    caller_handle.unwrap_or(&caller.agent_uuid)
+                ),
                 "request a direct downward grant or bind directly to the target worktree",
             ));
         }
 
         if op == FileAccessOp::Write {
-            self.authorize_verifier_file_write(caller_agent_uuid, worktree_uuid, &norm_path)?;
+            self.authorize_verifier_file_write(caller_agent_uuid, worktree_uuid, &norm_path, caller_handle)?;
             let guard = WorktreeIdentity {
                 worktree_uuid: wt.worktree_uuid.clone(),
                 generation: wt.generation,
@@ -446,7 +450,10 @@ impl CoreStore {
                         KIND_WRITE_CONFLICT,
                         format!(
                             "write domain conflict: {} vs {} @ {}[gen={}]: {norm_path}",
-                            caller.handle, claim.visible_handle, wt.worktree_uuid, wt.generation
+                            caller_handle.unwrap_or(&caller.agent_uuid),
+                            claim.visible_handle,
+                            wt.worktree_uuid,
+                            wt.generation
                         ),
                         "wait for release or obtain an explicit overlap approval before writing",
                     ));

@@ -246,7 +246,13 @@ pub(in crate::api) async fn session_personal_dir(
         check_core_ready(&st)?;
         let agent_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.agent_uuid)?;
         let agent = &st.orchestration.core.state().agents[&agent_uuid];
-        let agent_handle = agent.handle.clone();
+        let agent_handle = super::handles::bound_agent_label(&st.reg.terminals, agent).ok_or_else(|| {
+            RpcError::new(
+                KIND_PERSONAL_DIR_DENIED,
+                format!("agent {agent_uuid} has no bound child terminal label"),
+                "bind a child terminal label before requesting personal directory",
+            )
+        })?;
         let relative_dir = personal_work_dir(p.change.as_deref(), &agent_handle)?;
         let change = p.change.as_deref().expect("validated by personal_work_dir").trim().to_string();
         let validated_path = p
@@ -387,6 +393,30 @@ mod tests {
                 .unwrap();
             st.orchestration.core.insert_agent(seed_agent("a1", "amber-owl", None, "wt-1")).unwrap();
             st.orchestration.core.insert_agent(seed_agent("a2", "cobalt-fox", Some("a1"), "wt-1")).unwrap();
+            for (agent_uuid, label) in [("a1", "amber-owl"), ("a2", "cobalt-fox")] {
+                let term_id = st
+                    .reg
+                    .create(
+                        crate::terminals::NewTerminal {
+                            argv: vec!["true".into()],
+                            cwd: wt_dir.display().to_string(),
+                            ..Default::default()
+                        },
+                        1,
+                    )
+                    .unwrap();
+                let addr = st.reg.terminals.get(&term_id).unwrap().address.clone();
+                st.orchestration.core.state_mut().agents.get_mut(agent_uuid).unwrap().terminal_address = Some(addr);
+                st.reg
+                    .assign_terminal_label(
+                        term_id,
+                        crate::terminals::CHILD_LABEL_SPACE,
+                        Some(label),
+                        crate::terminals::LabelSource::Dispatch,
+                        Some(agent_uuid),
+                    )
+                    .unwrap();
+            }
             st.orchestration.core.insert_node(seed_node("n1", NodeState::Ready)).unwrap();
             st.orchestration.core.insert_node(seed_node("n2", NodeState::Ready)).unwrap();
             st.orchestration.save_core_state().unwrap();

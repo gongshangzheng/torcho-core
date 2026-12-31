@@ -207,6 +207,13 @@ pub(in crate::api) async fn worktree_file_read(
     let auth = {
         let st = core.lock();
         check_core_ready(&st)?;
+        let caller_handle = st
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(&caller_uuid)
+            .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent));
         st.orchestration.core.authorize_worktree_file_access(
             &caller_uuid,
             &p.worktree,
@@ -214,6 +221,7 @@ pub(in crate::api) async fn worktree_file_read(
             FileAccessOp::Read,
             Some(&node_uuid),
             &local_machine,
+            caller_handle.as_deref(),
         )?
     };
     let root = verify_confined_file_path(Path::new(&auth.worktree_path), &auth.normalized_path)?;
@@ -273,6 +281,13 @@ pub(in crate::api) async fn worktree_file_write(
     let (auth, requester, verified_parent) = {
         let st = core.lock();
         check_core_ready(&st)?;
+        let caller_handle = st
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(&caller_uuid)
+            .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent));
         let auth = st.orchestration.core.authorize_worktree_file_access(
             &caller_uuid,
             &p.worktree,
@@ -280,6 +295,7 @@ pub(in crate::api) async fn worktree_file_write(
             FileAccessOp::Write,
             Some(&node_uuid),
             &local_machine,
+            caller_handle.as_deref(),
         )?;
         let parent = st
             .orchestration

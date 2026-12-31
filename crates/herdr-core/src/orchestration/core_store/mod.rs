@@ -2688,19 +2688,21 @@ impl CoreStore {
                 "use a fresh UUID or update the existing row",
             ));
         }
-        if row.handle.trim().is_empty() {
-            return Err(RpcError::new(
-                KIND_INVALID_TRANSITION,
-                format!("agent {} handle must not be empty", row.agent_uuid),
-                "allocate an agent handle before inserting the row",
-            ));
-        }
-        if !self.agent_uuid_by_handle(&row.handle).is_empty() {
-            return Err(RpcError::new(
-                KIND_INVALID_TRANSITION,
-                format!("agent handle {} is already in use", row.handle),
-                "allocate a fresh handle instead of reusing an existing one",
-            ));
+        if !row.handle.is_empty() {
+            if row.handle.trim().is_empty() {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!("agent {} handle must not be blank", row.agent_uuid),
+                    "leave terminal-backed agent handles empty or provide a valid handle",
+                ));
+            }
+            if !self.agent_uuid_by_handle(&row.handle).is_empty() {
+                return Err(RpcError::new(
+                    KIND_INVALID_TRANSITION,
+                    format!("agent handle {} is already in use", row.handle),
+                    "allocate a fresh handle instead of reusing an existing one",
+                ));
+            }
         }
         let mut candidate: Vec<AgentRow> = self.state.agents.values().cloned().collect();
         candidate.push(row.clone());

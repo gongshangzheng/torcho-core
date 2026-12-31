@@ -13,6 +13,30 @@ use crate::runtime::Core;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+fn bind_test_label(
+    store: &mut CoreStore,
+    reg: &mut crate::terminals::Registry,
+    agent_uuid: &str,
+    label: &str,
+) {
+    let id = reg
+        .create(
+            crate::terminals::NewTerminal { argv: vec!["true".into()], cwd: "/var/tmp".into(), ..Default::default() },
+            1000,
+        )
+        .unwrap();
+    let addr = reg.terminals.get(&id).unwrap().address.clone();
+    store.state_mut().agents.get_mut(agent_uuid).unwrap().terminal_address = Some(addr);
+    reg.assign_terminal_label(
+        id,
+        crate::terminals::CHILD_LABEL_SPACE,
+        Some(label),
+        crate::terminals::LabelSource::Dispatch,
+        Some(agent_uuid),
+    )
+    .unwrap();
+}
+
 fn fixture() -> (
     PreparedBatch,
     DispatchSnapshot,
@@ -330,11 +354,13 @@ fn idle_to_target_uses_idle_agent_write_scope_when_no_run_scope_exists() {
         scope_digest: None,
         now_ms: 1000,
     };
+    let mut reg = crate::terminals::Registry::default();
+    bind_test_label(&mut base_store, &mut reg, "a-target", "worker-1");
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: base_store };
     let (items, transactions) = stage_entities(
         &mut snapshot,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -741,11 +767,13 @@ fn to_target_reuses_agent_serializes_queue_and_rejects_mismatched_worktree() {
         scope_digest: None,
         now_ms: 1000,
     };
+    let mut reg = crate::terminals::Registry::default();
+    bind_test_label(&mut store, &mut reg, "a-target", "worker-1");
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: store };
     let (items, transactions) = stage_entities(
         &mut snapshot,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -844,11 +872,13 @@ fn to_target_without_bound_worktree_refuses_without_creating_a_node() {
         scope_digest: None,
         now_ms: 1000,
     };
+    let mut reg = crate::terminals::Registry::default();
+    bind_test_label(&mut store, &mut reg, "a-target", "worker-1");
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: store };
     let err = stage_entities(
         &mut snapshot,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -906,11 +936,13 @@ fn to_launch_failure_keeps_reused_worktree_lease_and_releases_queue_head() {
         scope_digest: None,
         now_ms: 1000,
     };
+    let mut reg = crate::terminals::Registry::default();
+    bind_test_label(&mut store, &mut reg, "a-target", "worker-1");
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: store };
     let (items, transactions) = stage_entities(
         &mut snapshot,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -1129,6 +1161,8 @@ fn cmd_and_to_write_domain_guards_block_conflicting_writers_and_allow_same_to_qu
             })
             .unwrap();
     }
+    bind_test_label(&mut st.orchestration.core, &mut st.reg, "a1", "worker-1");
+    bind_test_label(&mut st.orchestration.core, &mut st.reg, "a2", "worker-2");
     st.orchestration.core.state_mut().worktree_bindings.insert("w2".into(), "a2".into());
     assert_eq!(validate_cmd_target(&st.orchestration.core, Some("w2"), None, "adm-cmd").unwrap_err().kind, "precondition_unmet");
     assert_eq!(
@@ -1198,6 +1232,8 @@ fn to_item_write_scope_out_of_scope_refuses_and_in_scope_commits() {
             session: None,
         })
         .unwrap();
+    let mut reg = crate::terminals::Registry::default();
+    bind_test_label(&mut base_store, &mut reg, "a-target", "worker-1");
     let make_to_prepared = |batch_id: &str,
                             req_id: &str,
                             task: Option<BatchTaskIdentity>,
@@ -1270,7 +1306,7 @@ fn to_item_write_scope_out_of_scope_refuses_and_in_scope_commits() {
     );
     let (items, transactions) = stage_entities(
         &mut snapshot,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -1322,7 +1358,7 @@ fn to_item_write_scope_out_of_scope_refuses_and_in_scope_commits() {
     );
     let (items_os, transactions_os) = stage_entities(
         &mut snapshot_os,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared_os,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -1364,7 +1400,7 @@ fn to_item_write_scope_out_of_scope_refuses_and_in_scope_commits() {
     );
     let (items_ok, transactions_ok) = stage_entities(
         &mut snapshot_ok,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared_ok,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -1436,11 +1472,13 @@ fn queued_parent_terminal_reads_latest_non_blank_parent_from_staged_runs() {
         graphs: BTreeMap::new(),
     };
 
+    let mut reg = crate::terminals::Registry::default();
+    bind_test_label(&mut base_store, &mut reg, "a-target", "worker-1");
     let mut snapshot = DispatchSnapshot { core: base_store.clone() };
     let mut prepared = make_prepared("batch-parent", "req-parent");
     stage_entities(
         &mut snapshot,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -1466,7 +1504,7 @@ fn queued_parent_terminal_reads_latest_non_blank_parent_from_staged_runs() {
     let mut prepared_none = make_prepared("batch-parent-none", "req-parent-none");
     stage_entities(
         &mut snapshot_none,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared_none,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -2105,11 +2143,13 @@ fn verifier_binding_rejects_fork_target_before_staging() {
     assert_eq!(err.kind, "invalid_params");
     assert!(err.message.contains("must not fork"), "{}", err.message);
 
+    let mut reg = crate::terminals::Registry::default();
+    bind_test_label(&mut store, &mut reg, "source-1", "worker-1");
     let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
     let mut snapshot = DispatchSnapshot { core: store };
     let err = stage_entities(
         &mut snapshot,
-        &crate::terminals::Registry::default(),
+        &reg,
         &mut prepared,
         &BTreeMap::new(),
         &BTreeMap::new(),
@@ -2494,7 +2534,7 @@ fn to_target_omits_program_only_when_agent_has_live_bound_terminal() {
                 ..Default::default()
             },
             claim: None,
-            target: batch::BatchExecutionTarget::To { handle: "worker-1".into() },
+            target: batch::BatchExecutionTarget::To { handle: "a1".into() },
             node_uuid: None,
             agent_uuid: None,
             worktree_uuid: None,
@@ -2560,4 +2600,47 @@ fn to_target_omits_program_only_when_agent_has_live_bound_terminal() {
         Some(crate::terminals::address(term_id));
     validate_batch_configs(&st, &prepared)
         .expect("live bound terminal lets --to reuse without program");
+}
+
+#[test]
+fn new_item_stages_empty_agent_handle_without_touching_agent_handle_seq() {
+    let input = BatchCommitInput {
+        batch_id: "batch-new-no-agent-seq".into(),
+        scope: BatchScopeKey::new("core", "store", "req-new-no-agent-seq"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some("executor".into()), program: Some("true".into()), ..Default::default() },
+        items: vec![BatchCommitItem {
+            task: None,
+            overrides: BatchItemOverride {
+                prompt: Some("run task".into()),
+                worktree_uuid: Some("w1".into()),
+                ..Default::default()
+            },
+            claim: None,
+            target: batch::BatchExecutionTarget::New,
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+    let mut snapshot = DispatchSnapshot { core: CoreStore::empty() };
+    stage_entities(
+        &mut snapshot,
+        &crate::terminals::Registry::default(),
+        &mut prepared,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let agent_uuid = prepared.input.items[0].agent_uuid.as_deref().expect("new agent uuid");
+    assert_eq!(snapshot.core.state().agents[agent_uuid].handle, "");
+    assert!(snapshot.core.state().handle_seq.keys().all(|key| !key.starts_with("agent:")));
 }

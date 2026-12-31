@@ -1052,7 +1052,7 @@ fn direct_delegate_prompt_reaches_non_template_program_and_exposes_semantic_hand
     let terminal = delegated["terminal"].as_str().unwrap().to_string();
     let agent_handle = delegated["agent_handle"].as_str().expect("agent_handle");
     let node_handle = delegated["node_handle"].as_str().expect("node_handle");
-    assert!(agent_handle.starts_with("executor-"), "{delegated}");
+    assert!(herdr_core::orchestration::handles::is_semantic_word_pair(agent_handle), "{delegated}");
     assert!(node_handle.starts_with("node-"), "{delegated}");
     assert_ne!(agent_handle, run_id, "the semantic handle replaces the raw UUID in default display");
     common::wait_until_for("prompt reaches the terminal", Duration::from_secs(30), || {

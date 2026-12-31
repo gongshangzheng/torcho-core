@@ -515,13 +515,13 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
         {
             "task": {"source": "direct", "task_key": "to-1"},
             "claim": {"scope": "whole_repository", "files": [], "resources": []},
-            "to": "executor-1",
+            "to": agent_uuid,
             "overrides": {"program": to1_program, "accept": "true"}
         },
         {
             "task": {"source": "direct", "task_key": "to-2"},
             "claim": {"scope": "whole_repository", "files": [], "resources": []},
-            "to": "executor-1",
+            "to": agent_uuid,
             "overrides": {"program": to2_program, "accept": "true"}
         }
     ]);
