@@ -32,7 +32,10 @@ def handle(ident, method, params):
         if CONFIG.get("omit_codex_home"):
             return success(ident, {})
         home = CONFIG.get("codex_home_override") or os.environ.get("CODEX_HOME", "")
-        return success(ident, {"codexHome": home})
+        result = {"codexHome": home}
+        if "capabilities" in CONFIG:
+            result["capabilities"] = CONFIG["capabilities"]
+        return success(ident, result)
     if method == "thread/read":
         result = {"thread": CONFIG.get("thread", {})}
         if "thread_read_items_revision" in CONFIG:
@@ -62,6 +65,10 @@ for raw in sys.stdin:
     request = json.loads(raw)
     if "id" not in request:
         continue
+    if "raw_stdout" in CONFIG:
+        sys.stdout.write(CONFIG["raw_stdout"])
+        sys.stdout.flush()
+        break
     reply = handle(request["id"], request.get("method", ""), request.get("params") or {})
     sys.stdout.write(json.dumps(reply) + "\n")
     sys.stdout.flush()

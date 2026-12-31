@@ -251,9 +251,11 @@ pub(in crate::api) async fn group_get(core: Ctx<'_>, p: GroupGetParams) -> Resul
 struct GroupAccess {
     watermark: u64,
     granted: bool,
+    grant_id: Option<String>,
 }
 
 fn group_access(
+    orch_dir: &std::path::Path,
     caller: &Caller,
     group: &GroupRow,
     board: &Board,
@@ -261,7 +263,9 @@ fn group_access(
     historical_read_grant: bool,
 ) -> Result<GroupAccess, RpcError> {
     match caller {
-        Caller::Coordinator => Ok(GroupAccess { watermark: 0, granted: true }),
+        Caller::Coordinator => {
+            Ok(GroupAccess { watermark: 0, granted: true, grant_id: Some("coordinator".to_string()) })
+        }
         Caller::Run { agent_uuid, terminal } => {
             let terminal = terminal
                 .clone()
@@ -274,10 +278,32 @@ fn group_access(
             if matches.next().is_some() {
                 return Err(target_not_found(&group.group_uuid));
             }
-            if let Some(member) = member {
-                return Ok(GroupAccess { watermark: member.joined_seq, granted: historical_read_grant });
+            let Some(member) = member else {
+                return Err(target_not_found(&group.group_uuid));
+            };
+            let grant_id = {
+                let store = load_authority_store(orch_dir)?;
+                match store.evaluate(
+                    &crate::orchestration::authority::Principal::Agent(agent_uuid.clone()),
+                    crate::orchestration::authority::ACTION_SWARM_HISTORICAL_READ,
+                    board.board_id.as_str(),
+                    crate::orchestration::authority::AuthorityDomain::ScopedGrant,
+                    None,
+                    now_ms(),
+                ) {
+                    crate::orchestration::authority::GateDecision::Allow { grant_id, .. } => Some(grant_id),
+                    _ => None,
+                }
+            };
+            if historical_read_grant && grant_id.is_none() {
+                return Err(historical_denied(member.joined_seq));
             }
-            Err(target_not_found(&group.group_uuid))
+            let granted = historical_read_grant && grant_id.is_some();
+            Ok(GroupAccess {
+                watermark: member.joined_seq,
+                granted,
+                grant_id: granted.then_some(grant_id).flatten(),
+            })
         }
     }
 }
@@ -351,17 +377,30 @@ fn group_context_item(message: &GroupMessageView, full: bool) -> ConversationIte
 fn group_search(
     st: &crate::runtime::State,
     state: &std::path::Path,
+    orch_dir: &std::path::Path,
     caller: &Caller,
     p: &ConversationSearchParams,
     scope: Scope,
     query: &SearchQuery,
 ) -> Result<ConversationSearchResult, RpcError> {
     let (group, board) = resolve_group(st, &p.target, caller)?;
-    let access =
-        group_access(caller, &group, &board, &st.orchestration.core.state().agents, p.historical_read_grant)?;
+    let access = group_access(
+        orch_dir,
+        caller,
+        &group,
+        &board,
+        &st.orchestration.core.state().agents,
+        p.historical_read_grant,
+    )?;
     let source_version = group_source_version(&group, &board);
     let canonical_target = group.group_uuid.clone();
-    let authorization = format!("watermark={};granted={};board={}", access.watermark, access.granted, board.board_id);
+    let authorization = format!(
+        "watermark={};granted={};grant={};board={}",
+        access.watermark,
+        access.granted,
+        access.grant_id.as_deref().unwrap_or(""),
+        board.board_id
+    );
     let offset = match p.cursor.as_deref() {
         Some(raw) => CursorState::decode(raw)?.check_binding(
             scope,
@@ -375,13 +414,13 @@ fn group_search(
     };
     let all = from_board(&board);
     let visible = filter_by_watermark(all.clone(), access.watermark, false, access.granted)?;
-    crate::orchestration::conversation::index::ensure(
+    let _ = crate::orchestration::conversation::index::ensure(
         state,
         scope.name(),
         &canonical_target,
         &source_version,
-        &visible,
-    );
+        &all,
+    )?;
     let matched = select_group_messages(&visible, query);
     if matched.is_empty() && !access.granted && access.watermark > 0 && explicit_prejoin_query(&all, access.watermark, query, &board) {
         return Err(historical_denied(access.watermark));
@@ -416,6 +455,7 @@ fn group_search(
 
 fn group_show(
     st: &crate::runtime::State,
+    orch_dir: &std::path::Path,
     caller: &Caller,
     p: &ConversationShowParams,
     scope: Scope,
@@ -425,8 +465,14 @@ fn group_show(
     if board.board_id.as_str() != locator_board {
         return Err(invalid_locator("locator board does not match the resolved Group"));
     }
-    let access =
-        group_access(caller, &group, &board, &st.orchestration.core.state().agents, p.historical_read_grant)?;
+    let access = group_access(
+        orch_dir,
+        caller,
+        &group,
+        &board,
+        &st.orchestration.core.state().agents,
+        p.historical_read_grant,
+    )?;
     if !access.granted && seq <= access.watermark {
         return Err(historical_denied(access.watermark));
     }
@@ -586,6 +632,7 @@ fn codex_context_item(message: &CodexMessage, full: bool) -> ConversationItemVie
 }
 
 fn codex_search(
+    state: &std::path::Path,
     session: &VerifiedSession,
     target: &str,
     caller: &Caller,
@@ -593,16 +640,29 @@ fn codex_search(
     scope: Scope,
     query: &SearchQuery,
 ) -> Result<ConversationSearchResult, RpcError> {
-    let (snapshot, mut messages) =
-        codex::search_codex_messages(session, query.query.as_deref(), query.role.as_deref(), query.start_ms, query.end_ms)?;
-    let revision = snapshot.items_revision.ok_or_else(|| {
+    let (snapshot, all_messages, mut messages) = codex::read_and_search_codex_messages(
+        session,
+        query.query.as_deref(),
+        query.role.as_deref(),
+        query.start_ms,
+        query.end_ms,
+    )?;
+    let revision = snapshot.items_revision.as_ref().ok_or_else(|| {
         RpcError::new(
             crate::orchestration::conversation::KIND_UNAVAILABLE,
             "Codex thread did not expose a verifiable itemsRevision",
             "retry the query",
         )
     })?;
-    let source_version = revision_version(&revision);
+    let source_version = revision_version(revision);
+    let _ = crate::orchestration::conversation::index::ensure_codex(
+        state,
+        scope.name(),
+        target,
+        &source_version,
+        &snapshot,
+        &all_messages,
+    )?;
     let authorization = format!("session={}", session.thread_id);
     let offset = match p.cursor.as_deref() {
         Some(raw) => {
@@ -722,14 +782,15 @@ pub(in crate::api) async fn conversation_search(
         p.coordinator_token.as_deref(),
     )?;
     if scope == Scope::Group {
+        let dir = orch_dir(core);
         let st = core.lock();
-        return group_search(&st, &core.paths.state, &caller, &p, scope, &query);
+        return group_search(&st, &core.paths.state, &dir, &caller, &p, scope, &query);
     }
     let (agent, session) = {
         let st = core.lock();
         resolve_subagent(&st, &p.target, &caller)?
     };
-    codex_search(&session, &agent.agent_uuid, &caller, &p, scope, &query)
+    codex_search(&core.paths.state, &session, &agent.agent_uuid, &caller, &p, scope, &query)
 }
 
 pub(in crate::api) async fn conversation_show(
@@ -750,8 +811,9 @@ pub(in crate::api) async fn conversation_show(
         p.coordinator_token.as_deref(),
     )?;
     if scope == Scope::Group {
+        let dir = orch_dir(core);
         let st = core.lock();
-        return group_show(&st, &caller, &p, scope);
+        return group_show(&st, &dir, &caller, &p, scope);
     }
     let (agent, session) = {
         let st = core.lock();

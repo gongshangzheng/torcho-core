@@ -17,6 +17,7 @@ pub(in crate::api) struct BatchLaunchItem {
     pub role: RoleCarrier,
     pub now_ms: u64,
     pub ephemeral_env: std::collections::BTreeMap<String, String>,
+    pub codex_session: Option<crate::orchestration::role_adapters::SessionRef>,
 }
 
 fn launch_outcome(check: PreallocatedSpawnCheck, error: &RpcError) -> (BatchItemState, Option<String>) {
@@ -252,6 +253,13 @@ pub(in crate::api) async fn launch_batch_item(core: Ctx<'_>, item: BatchLaunchIt
         agent.sandbox_state = crate::orchestration::sandbox::EnforcementState::FailedClosed {
             reason: reason.clone().unwrap_or_else(|| "sandbox launch failed".into()),
         };
+        agent.revision = agent.revision.saturating_add(1);
+    }
+    if outcome == BatchItemState::Started
+        && let (Some(agent_uuid), Some(session)) = (item.agent_uuid.as_deref(), item.codex_session)
+        && let Some(agent) = st.orchestration.core.state_mut().agents.get_mut(agent_uuid)
+    {
+        agent.session = Some(session);
         agent.revision = agent.revision.saturating_add(1);
     }
     let record = st.orchestration.core.tx_batch_launch_finish(

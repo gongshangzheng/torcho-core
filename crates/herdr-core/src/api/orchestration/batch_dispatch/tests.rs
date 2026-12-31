@@ -512,7 +512,7 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
     };
     let now = crate::runtime::now_ms();
     let record =
-        start_item(&call, &prepared.input.scope, "n2", tx2.clone(), launch_params(), RoleCarrier::default(), now)
+        start_item(&call, &prepared.input.scope, "n2", tx2.clone(), launch_params(), RoleCarrier::default(), None, now)
             .await
             .unwrap();
     assert_eq!(record.status, BatchStatus::Partial);
@@ -532,9 +532,10 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
         assert!(state.agents["a2"].worktree_uuid.is_none());
     }
     let next_terminal = core.lock().reg.next_id;
-    let retried = start_item(&call, &prepared.input.scope, "n2", tx2, launch_params(), RoleCarrier::default(), now + 1)
-        .await
-        .unwrap();
+    let retried =
+        start_item(&call, &prepared.input.scope, "n2", tx2, launch_params(), RoleCarrier::default(), None, now + 1)
+            .await
+            .unwrap();
     assert_eq!(retried, record);
     assert_eq!(core.lock().reg.next_id, next_terminal);
     drop(call);

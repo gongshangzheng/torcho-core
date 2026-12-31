@@ -321,6 +321,7 @@ pub struct VerifiedSession {
 pub struct ThreadSnapshot {
     pub verified: VerifiedThread,
     pub items_revision: Option<Value>,
+    pub capabilities: Option<Value>,
 }
 
 pub fn open_verified(server: &mut CodexServer, session: &VerifiedSession) -> Result<ThreadSnapshot, RpcError> {
@@ -342,10 +343,10 @@ pub fn open_verified(server: &mut CodexServer, session: &VerifiedSession) -> Res
         .get("itemsRevision")
         .cloned()
         .filter(|value| !value.is_null());
-    Ok(ThreadSnapshot { verified, items_revision })
+    Ok(ThreadSnapshot { verified, items_revision, capabilities: None })
 }
 
-fn initialize_verified(server: &mut CodexServer, codex_home: &Path) -> Result<(), RpcError> {
+fn initialize_verified(server: &mut CodexServer, codex_home: &Path) -> Result<Option<Value>, RpcError> {
     let response = server.initialize()?;
     let reported = response
         .get("codexHome")
@@ -356,7 +357,16 @@ fn initialize_verified(server: &mut CodexServer, codex_home: &Path) -> Result<()
             "Codex app-server codexHome {reported:?} does not match the session account_home {codex_home:?}"
         )));
     }
-    Ok(())
+    let capabilities = response.get("capabilities").cloned().filter(|value| !value.is_null());
+    if let Some(caps) = &capabilities {
+        let Some(object) = caps.as_object() else {
+            return Err(unsupported("Codex app-server returned malformed capabilities"));
+        };
+        if object.get("experimentalApi") == Some(&Value::Bool(false)) {
+            return Err(unsupported("Codex app-server does not enable experimentalApi"));
+        }
+    }
+    Ok(capabilities)
 }
 
 fn item_body(item: &Value) -> Option<String> {
@@ -587,19 +597,28 @@ pub fn read_thread_messages(
             "retry the query; a verifiable source snapshot is required",
         )
     })?;
-    Ok((ThreadSnapshot { verified: snapshot.verified, items_revision: Some(items_revision) }, messages))
+    Ok((
+        ThreadSnapshot {
+            verified: snapshot.verified,
+            items_revision: Some(items_revision),
+            capabilities: snapshot.capabilities,
+        },
+        messages,
+    ))
 }
 
-pub fn search_codex_messages(
+pub fn read_and_search_codex_messages(
     session: &VerifiedSession,
     query: Option<&str>,
     role: Option<&str>,
     start_ms: Option<u64>,
     end_ms: Option<u64>,
-) -> Result<(ThreadSnapshot, Vec<CodexMessage>), RpcError> {
+) -> Result<(ThreadSnapshot, Vec<CodexMessage>, Vec<CodexMessage>), RpcError> {
     let mut server = CodexServer::start(&session.account_home)?;
-    initialize_verified(&mut server, &session.account_home)?;
-    let (snapshot, mut messages) = read_thread_messages(&mut server, session)?;
+    let capabilities = initialize_verified(&mut server, &session.account_home)?;
+    let (mut snapshot, all_messages) = read_thread_messages(&mut server, session)?;
+    snapshot.capabilities = capabilities;
+    let mut messages = all_messages.clone();
     if let Some(term) = query.map(str::trim).filter(|query| !query.is_empty()).and_then(|query| query.split_whitespace().next()) {
         let candidates = search_occurrence_pairs(&mut server, &session.thread_id, term)?;
         messages.retain(|message| {
@@ -621,6 +640,17 @@ pub fn search_codex_messages(
             && start_ms.is_none_or(|start| message.ts_ms.is_some_and(|ts| ts >= start))
             && end_ms.is_none_or(|end| message.ts_ms.is_some_and(|ts| ts <= end))
     });
+    Ok((snapshot, all_messages, messages))
+}
+
+pub fn search_codex_messages(
+    session: &VerifiedSession,
+    query: Option<&str>,
+    role: Option<&str>,
+    start_ms: Option<u64>,
+    end_ms: Option<u64>,
+) -> Result<(ThreadSnapshot, Vec<CodexMessage>), RpcError> {
+    let (snapshot, _, messages) = read_and_search_codex_messages(session, query, role, start_ms, end_ms)?;
     Ok((snapshot, messages))
 }
 
@@ -663,8 +693,9 @@ pub fn read_codex_item(
     item_id: &str,
 ) -> Result<(ThreadSnapshot, CodexMessage), RpcError> {
     let mut server = CodexServer::start(&session.account_home)?;
-    initialize_verified(&mut server, &session.account_home)?;
-    let (snapshot, messages) = read_thread_messages(&mut server, session)?;
+    let capabilities = initialize_verified(&mut server, &session.account_home)?;
+    let (mut snapshot, messages) = read_thread_messages(&mut server, session)?;
+    snapshot.capabilities = capabilities;
     messages
         .into_iter()
         .find(|message| message.turn_id == turn_id && message.item_id == item_id)
@@ -696,7 +727,7 @@ pub fn remote_wrapper_script(
     let extra = extra_args.iter().map(|arg| shell_quote(arg)).collect::<Vec<_>>().join(" ");
     let resume = shell_quote(thread_id);
     format!(
-        "set -e; export CODEX_HOME={home}; cd {cwd}; {program} app-server --listen unix://{socket} >/dev/null 2>&1 & srv=$!; trap 'kill $srv 2>/dev/null' EXIT INT TERM; i=0; while [ ! -S {socket} ] && [ $i -lt 100 ]; do i=$((i+1)); sleep 0.05; done; [ -S {socket} ]; {program} resume {resume} {extra} --remote unix://{socket}"
+        "set -e; export CODEX_HOME={home}; cd {cwd}; {program} app-server --listen unix://{socket} >/dev/null 2>&1 & srv=$!; trap 'kill $srv 2>/dev/null' EXIT INT TERM; i=0; while [ ! -S {socket} ] && kill -0 $srv 2>/dev/null && [ $i -lt 100 ]; do i=$((i+1)); sleep 0.05; done; [ -S {socket} ]; {program} resume {resume} {extra} --remote unix://{socket}"
     )
 }
 

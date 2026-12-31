@@ -941,7 +941,15 @@ pub(super) async fn launch_for_item(
     prepared: &PreparedBatch,
     item: &BatchItem,
     request: &BatchDispatchRequest,
-) -> Result<(RunParams, RoleCarrier, super::super::role_mount::RoleFileGuard), RpcError> {
+) -> Result<
+    (
+        RunParams,
+        RoleCarrier,
+        Option<crate::orchestration::role_adapters::SessionRef>,
+        super::super::role_mount::RoleFileGuard,
+    ),
+    RpcError,
+> {
     let effective = &item.effective;
     let work_role = WorkRole::parse(&effective.role)?;
     let agent_uuid = item.agent_uuid.clone().ok_or_else(|| RpcError::internal("batch item has no agent binding"))?;
@@ -1014,8 +1022,42 @@ pub(super) async fn launch_for_item(
             .as_deref()
             .and_then(|program| program.split_whitespace().next())
             .is_some_and(|first| matches!(first, "claude" | "pi" | "codex" | "opencode" | "acp"));
-    let (argv, line, prompt) =
+    let is_verifier = work_role == WorkRole::Verifier
+        && item
+            .task
+            .as_ref()
+            .map(BatchTaskIdentity::display_key)
+            .is_some_and(|key| request.verifier_bindings.contains_key(&key));
+    let (mut argv, mut line, prompt) =
         result_launch(effective.program.as_deref(), effective.prompt.as_deref(), fork_agent_program);
+    let codex_session = if fork.is_none() && !is_verifier {
+        let program_argv: Vec<String> = effective
+            .program
+            .as_deref()
+            .map(|program| program.split_whitespace().map(str::to_string).collect())
+            .unwrap_or_default();
+        let runtime_dir = core
+            .paths
+            .socket
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| core.paths.state.clone());
+        match crate::orchestration::conversation::codex::bind_dispatch_argv(
+            &program_argv,
+            std::path::Path::new(&workspace_path),
+            &runtime_dir,
+        )? {
+            Some((wrapped, session)) => {
+                argv = wrapped;
+                line = None;
+                Some(session)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
     let mut run_params = RunParams {
         argv,
         line,
@@ -1038,13 +1080,7 @@ pub(super) async fn launch_for_item(
         timeout: None,
         caller: parent,
     };
-    if work_role == WorkRole::Verifier
-        && item
-            .task
-            .as_ref()
-            .map(BatchTaskIdentity::display_key)
-            .is_some_and(|key| request.verifier_bindings.contains_key(&key))
-    {
+    if is_verifier {
         let binding = item
             .task
             .as_ref()
@@ -1081,7 +1117,7 @@ pub(super) async fn launch_for_item(
             sandbox_plan: Some(plan),
             fork,
         };
-        return Ok((run_params, role, guard));
+        return Ok((run_params, role, None, guard));
     }
     let role = RoleCarrier {
         body: profile.body.clone(),
@@ -1090,7 +1126,7 @@ pub(super) async fn launch_for_item(
         sandbox_plan: None,
         fork,
     };
-    Ok((run_params, role, guard))
+    Ok((run_params, role, codex_session, guard))
 }
 
 pub(super) fn result_launch(
@@ -1114,6 +1150,7 @@ pub(super) async fn start_item(
     tx: DispatchStartTx,
     run_params: RunParams,
     role: RoleCarrier,
+    codex_session: Option<crate::orchestration::role_adapters::SessionRef>,
     now_ms: u64,
 ) -> Result<BatchRecord, RpcError> {
     let attempt = {
@@ -1167,6 +1204,7 @@ pub(super) async fn start_item(
             role,
             now_ms,
             ephemeral_env: BTreeMap::new(),
+            codex_session,
         },
     )
     .await

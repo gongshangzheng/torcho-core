@@ -232,6 +232,54 @@ fn write_codex_config(dir: &Path, config: &Value) {
     write_json(&dir.join("config.json"), config);
 }
 
+fn issue_historical_read_grant(conn: &mut Conn, id: u64, grant_id: &str, grantee: &str, board: &str, expires_at_ms: u64) {
+    let reply = conn.call(
+        id,
+        "authority.issue",
+        json!({
+            "coordinator_token": COORDINATOR,
+            "child": {
+                "grant_id": grant_id,
+                "parent_grant_id": null,
+                "issuer": {"kind": "human", "id": "owner"},
+                "grantee": {"kind": "agent", "id": grantee},
+                "domain": "scoped_grant",
+                "rules": [
+                    {"action": "swarm:historical_read", "scope": board, "tier": "allow"}
+                ],
+                "expires_at_ms": expires_at_ms,
+                "budget_limit": null,
+                "revocation_epoch": 0,
+                "one_time": false,
+                "consumed": false,
+                "status": "active",
+                "bound_params_digest": null,
+                "preset": null,
+                "source": null,
+                "content_digest": null
+            }
+        }),
+    );
+    assert!(reply.get("error").is_none(), "authority.issue {grant_id} failed: {reply}");
+}
+
+fn revoke_grant(conn: &mut Conn, id: u64, grant_id: &str) {
+    let reply = conn.call(id, "authority.revoke", json!({"grant_id": grant_id, "coordinator_token": COORDINATOR}));
+    assert!(reply.get("error").is_none(), "authority.revoke {grant_id} failed: {reply}");
+}
+
+fn index_files(s: &Session) -> Vec<PathBuf> {
+    let dir = state_file(s, "conversation-index");
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .collect();
+    files.sort();
+    files
+}
+
 #[test]
 fn group_search_enforces_watermark_permissions_cursors_and_show_bounds() {
     let s = session();
@@ -345,6 +393,16 @@ fn group_search_enforces_watermark_permissions_cursors_and_show_bounds() {
     assert_kind(&denied, "historical_read_denied", "pre-join search");
     assert_eq!(denied["data"].as_object().map(|data| data.len()), Some(2), "{denied}");
     assert!(!denied.to_string().contains("pre-alpha first"));
+
+    let bare_flag = rpc_error(
+        &mut conn,
+        61,
+        "orchestration.conversation.search",
+        run_params("group", &board, json!({"query": "pre-alpha", "historical_read_grant": true})),
+    );
+    assert_kind(&bare_flag, "historical_read_denied", "bare historical_read_grant flag without authority grant");
+
+    issue_historical_read_grant(&mut conn, 62, "g-conv-hist", "agent-run1", &board, u64::MAX / 8);
 
     let granted = rpc_result(
         &mut conn,
@@ -1398,4 +1456,472 @@ fn conversation_search_keyword_time_author_selects_message_for_show() {
     assert_eq!(shown["item"]["author"], "owner");
     assert_eq!(shown["item"]["ts_ms"], 2_000);
     assert_eq!(shown["item"]["body"], "needle selected target");
+}
+
+#[test]
+fn group_historical_read_grant_revocation_expiry_and_narrowing_fail_closed() {
+    let s = session();
+    seed(&s, "executing", &[]);
+    stop_core(&s);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(&mut core, "owner", "owner", None, None);
+    add_agent(&mut core, "outsider", "outsider", None, None);
+    write_json(&core_path, &core);
+    start(&s);
+
+    let board = torcho_json(
+        &s,
+        &["group", "create", "--group", "team", "--mode", "hierarchical", "--owner", "owner", "--member", "agent-run1"],
+    )["group"]["board_id"]
+        .as_str()
+        .expect("team board")
+        .to_string();
+    let other_board = torcho_json(
+        &s,
+        &["group", "create", "--group", "other", "--mode", "hierarchical", "--owner", "outsider"],
+    )["group"]["board_id"]
+        .as_str()
+        .expect("other board")
+        .to_string();
+    for body in ["pre-first secret", "pre-second secret"] {
+        torcho_json(&s, &["group", "send", &board, "--author", "owner", "--body", body, "--no-wake"]);
+    }
+    torcho_json(&s, &["group", "join", &board, "--name", "reader", "--terminal", "t1"]);
+    torcho_json(&s, &["group", "send", &board, "--author", "reader", "--body", "post-join", "--no-wake"]);
+
+    let mut conn = s.connect();
+    issue_historical_read_grant(&mut conn, 1, "g-hist-revoke", "agent-run1", &board, u64::MAX / 8);
+    let first = rpc_result(
+        &mut conn,
+        2,
+        "orchestration.conversation.search",
+        run_params("group", &board, json!({"limit": 1, "order": "asc", "historical_read_grant": true})),
+    );
+    assert_eq!(seqs(&first["items"]), vec![1]);
+    let cursor = first["next_cursor"].as_str().expect("cursor").to_string();
+
+    revoke_grant(&mut conn, 3, "g-hist-revoke");
+    let revoked = rpc_error(
+        &mut conn,
+        4,
+        "orchestration.conversation.search",
+        run_params(
+            "group",
+            &board,
+            json!({"limit": 1, "order": "asc", "cursor": &cursor, "historical_read_grant": true}),
+        ),
+    );
+    assert_kind(&revoked, "historical_read_denied", "revoked grant invalidates pagination");
+    assert!(!revoked.to_string().contains("pre-second secret"));
+
+    issue_historical_read_grant(&mut conn, 5, "g-hist-expired", "agent-run1", &board, 1);
+    let expired = rpc_error(
+        &mut conn,
+        6,
+        "orchestration.conversation.search",
+        run_params("group", &board, json!({"query": "pre-first", "historical_read_grant": true})),
+    );
+    assert_kind(&expired, "historical_read_denied", "expired grant is denied");
+
+    issue_historical_read_grant(&mut conn, 7, "g-hist-narrow", "agent-run1", &other_board, u64::MAX / 8);
+    let narrowed = rpc_error(
+        &mut conn,
+        8,
+        "orchestration.conversation.search",
+        run_params("group", &board, json!({"query": "pre-first", "historical_read_grant": true})),
+    );
+    assert_kind(&narrowed, "historical_read_denied", "grant scoped to another board does not apply");
+}
+
+#[test]
+fn codex_cross_turn_show_context_and_run_authorization() {
+    let mut s = session();
+    seed(&s, "executing", &[]);
+    let fake_dir = s.root.join("fake-codex-turns");
+    let home = fake_dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let script = fake_dir.join("codex");
+    std::fs::write(&script, include_str!("fixtures/fake_codex.py")).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home_text = home.display().to_string();
+    write_codex_config(
+        &fake_dir,
+        &json!({
+            "thread": {
+                "id": CODEX_THREAD_ID,
+                "historyMode": "paginated",
+                "modelProvider": "openai",
+                "model": "gpt-5",
+                "cwd": "/tmp",
+            },
+            "turn_pages": [{
+                "data": [
+                    {"id": "turn-1", "status": "completed", "startedAt": 100, "completedAt": 101},
+                    {"id": "turn-2", "status": "completed", "startedAt": 200, "completedAt": 201},
+                ],
+                "itemsRevision": "rev-1",
+                "nextCursor": null,
+            }],
+            "item_pages": [{
+                "data": [
+                    {"turnId": "turn-1", "item": {"id": "item-1"}},
+                    {"turnId": "turn-1", "item": {"id": "item-2"}},
+                    {"turnId": "turn-2", "item": {"id": "item-3"}},
+                    {"turnId": "turn-2", "item": {"id": "item-4"}},
+                ],
+                "nextCursor": null,
+            }],
+            "item_reads": {
+                "turn-1/item-1": {"data": [{
+                    "turnId": "turn-1",
+                    "item": {"type": "userMessage", "id": "item-1", "content": [{"type": "text", "text": "turn one user"}]}
+                }]},
+                "turn-1/item-2": {"data": [{
+                    "turnId": "turn-1",
+                    "item": {"type": "agentMessage", "id": "item-2", "text": "turn one answer", "phase": "final_answer"}
+                }]},
+                "turn-2/item-3": {"data": [{
+                    "turnId": "turn-2",
+                    "item": {"type": "userMessage", "id": "item-3", "content": [{"type": "text", "text": "turn two user"}]}
+                }]},
+                "turn-2/item-4": {"data": [{
+                    "turnId": "turn-2",
+                    "item": {"type": "agentMessage", "id": "item-4", "text": "turn two answer", "phase": "final_answer"}
+                }]},
+            },
+        }),
+    );
+
+    stop_core(&s);
+    prepend_path(&mut s, &fake_dir);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(
+        &mut core,
+        "owned-codex",
+        "owned-codex",
+        Some("agent-run1"),
+        Some(session_ref("codex", CODEX_THREAD_ID, "openai", "gpt-5", &home_text)),
+    );
+    add_agent(
+        &mut core,
+        "other-codex",
+        "other-codex",
+        None,
+        Some(session_ref("codex", CODEX_THREAD_ID, "openai", "gpt-5", &home_text)),
+    );
+    write_json(&core_path, &core);
+    start(&s);
+
+    let mut conn = s.connect();
+    let cross_turn = rpc_result(
+        &mut conn,
+        1,
+        "orchestration.conversation.show",
+        coordinator_show("owned-codex", &format!("codex:{CODEX_THREAD_ID}:turn-1:item-2"), json!({"before": 1, "after": 1})),
+    );
+    assert_eq!(item_ids(&cross_turn["before"]), vec!["item-1"]);
+    assert_eq!(item_ids(&cross_turn["after"]), vec!["item-3"]);
+    assert_eq!(cross_turn["truncated_before"], false);
+    assert_eq!(cross_turn["truncated_after"], true);
+
+    let owned = rpc_result(
+        &mut conn,
+        2,
+        "orchestration.conversation.show",
+        run_params(
+            "subagent",
+            "owned-codex",
+            json!({"locator": format!("codex:{CODEX_THREAD_ID}:turn-2:item-3")}),
+        ),
+    );
+    assert_eq!(owned["item"]["body"], "turn two user");
+
+    let denied = rpc_error(
+        &mut conn,
+        3,
+        "orchestration.conversation.show",
+        run_params(
+            "subagent",
+            "other-codex",
+            json!({"locator": format!("codex:{CODEX_THREAD_ID}:turn-2:item-3")}),
+        ),
+    );
+    assert_kind(&denied, "not_found", "unrelated run cannot show another agent's Codex item");
+    assert!(!denied.to_string().contains("turn two user"));
+}
+
+#[test]
+fn codex_in_progress_occurrence_compaction_rpc_and_malformed_json() {
+    let mut s = session();
+    seed(&s, "executing", &[]);
+    let fake_dir = s.root.join("fake-codex-compact");
+    let home = fake_dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let script = fake_dir.join("codex");
+    std::fs::write(&script, include_str!("fixtures/fake_codex.py")).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home_text = home.display().to_string();
+    let base = json!({
+        "thread": {
+            "id": CODEX_THREAD_ID,
+            "historyMode": "paginated",
+            "modelProvider": "openai",
+            "model": "gpt-5",
+            "cwd": "/tmp",
+        },
+        "turn_pages": [{
+            "data": [
+                {"id": "turn-1", "status": "completed", "startedAt": 100, "completedAt": 101},
+                {"id": "turn-2", "status": "inProgress", "startedAt": 200},
+            ],
+            "itemsRevision": "rev-1",
+            "nextCursor": null,
+        }],
+        "item_pages": [{
+            "data": [
+                {"turnId": "turn-1", "item": {"id": "item-1"}},
+                {"turnId": "turn-1", "item": {"id": "item-2"}},
+                {"turnId": "turn-2", "item": {"id": "item-3"}},
+            ],
+            "nextCursor": null,
+        }],
+        "item_reads": {
+            "turn-1/item-1": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "userMessage", "id": "item-1", "content": [{"type": "text", "text": "needle original"}]}
+            }]},
+            "turn-1/item-2": {"data": [{
+                "turnId": "turn-1",
+                "item": {"type": "contextCompaction", "id": "item-2"}
+            }]},
+            "turn-2/item-3": {"data": [{
+                "turnId": "turn-2",
+                "item": {"type": "userMessage", "id": "item-3", "content": [{"type": "text", "text": "needle running"}]}
+            }]},
+        },
+        "occurrence_pages": [{
+            "data": [
+                {"turnId": "turn-1", "itemId": "item-1", "turnCursor": "tc1", "snippet": "needle original", "snippetMatchRange": {"start": 0, "end": 6}},
+                {"turnId": "turn-1", "itemId": "item-2", "turnCursor": "tc1", "snippet": "needle compressed", "snippetMatchRange": {"start": 0, "end": 6}},
+                {"turnId": "turn-2", "itemId": "item-3", "turnCursor": "tc2", "snippet": "needle running", "snippetMatchRange": {"start": 0, "end": 6}},
+            ],
+            "nextCursor": null,
+        }],
+    });
+    write_codex_config(&fake_dir, &base);
+
+    stop_core(&s);
+    prepend_path(&mut s, &fake_dir);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(
+        &mut core,
+        "codex-compact",
+        "codex-compact",
+        None,
+        Some(session_ref("codex", CODEX_THREAD_ID, "openai", "gpt-5", &home_text)),
+    );
+    write_json(&core_path, &core);
+    start(&s);
+
+    let mut conn = s.connect();
+    let before = rpc_result(
+        &mut conn,
+        1,
+        "orchestration.conversation.search",
+        coordinator_params("subagent", "codex-compact", json!({"query": "needle"})),
+    );
+    assert_eq!(item_ids(&before["items"]), vec!["item-1"], "inProgress and compaction hits are excluded");
+    assert_eq!(index_files(&s).len(), 1, "codex search writes a derived index");
+    let locator = before["items"][0]["locator"].as_str().expect("locator").to_string();
+    let show_before = rpc_result(&mut conn, 2, "orchestration.conversation.show", coordinator_show("codex-compact", &locator, json!({})));
+
+    let mut compacted = base.clone();
+    compacted["item_reads"]["turn-1/item-2"] = json!({"data": [{
+        "turnId": "turn-1",
+        "item": {"type": "contextCompaction", "id": "item-2", "summary": "needle compressed"}
+    }]});
+    write_codex_config(&fake_dir, &compacted);
+    let after = rpc_result(
+        &mut conn,
+        3,
+        "orchestration.conversation.search",
+        coordinator_params("subagent", "codex-compact", json!({"query": "needle"})),
+    );
+    assert_eq!(after["items"], before["items"], "compaction must not change searchable original item");
+    let show_after = rpc_result(&mut conn, 4, "orchestration.conversation.show", coordinator_show("codex-compact", &locator, json!({})));
+    assert_eq!(show_after["item"], show_before["item"]);
+
+    let mut missing_original = compacted;
+    missing_original["item_reads"]["turn-1/item-1"] = json!({"data": []});
+    write_codex_config(&fake_dir, &missing_original);
+    let missing = rpc_error(
+        &mut conn,
+        5,
+        "orchestration.conversation.search",
+        coordinator_params("subagent", "codex-compact", json!({"query": "needle"})),
+    );
+    assert_kind(&missing, "unavailable", "stale derived index must not mask missing original");
+    assert!(!missing.to_string().contains("needle original"));
+
+    write_codex_config(&fake_dir, &json!({"raw_stdout": "{broken json"}));
+    let malformed = rpc_error(
+        &mut conn,
+        6,
+        "orchestration.conversation.search",
+        coordinator_params("subagent", "codex-compact", json!({"query": "needle"})),
+    );
+    assert_kind(&malformed, "unavailable", "malformed codex stdout fails unavailable");
+}
+
+#[test]
+fn group_index_delete_corrupt_rebuild_and_binding_change_invalidate_cursor() {
+    let s = session();
+    seed(&s, "executing", &[]);
+    stop_core(&s);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(&mut core, "owner", "owner", None, None);
+    write_json(&core_path, &core);
+    start(&s);
+
+    let board = torcho_json(
+        &s,
+        &["group", "create", "--group", "team", "--mode", "hierarchical", "--owner", "owner", "--member", "agent-run1"],
+    )["group"]["board_id"]
+        .as_str()
+        .expect("team board")
+        .to_string();
+    for index in 1..=3 {
+        torcho_json(
+            &s,
+            &["group", "send", &board, "--author", "owner", "--body", &format!("entry {index}"), "--no-wake"],
+        );
+    }
+    let swarm_path = state_file(&s, "swarm.json");
+    let swarm_before = std::fs::read(&swarm_path).expect("swarm bytes");
+    let mut conn = s.connect();
+
+    let first = rpc_result(
+        &mut conn,
+        1,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"limit": 2, "order": "asc"})),
+    );
+    let cursor = first["next_cursor"].as_str().expect("cursor").to_string();
+    let files = index_files(&s);
+    assert_eq!(files.len(), 1, "one derived index file created");
+    assert_eq!(std::fs::read(&swarm_path).expect("swarm bytes"), swarm_before);
+
+    std::fs::remove_file(&files[0]).expect("delete index");
+    let after_delete = rpc_result(
+        &mut conn,
+        2,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"limit": 2, "order": "asc"})),
+    );
+    assert_eq!(after_delete["items"], first["items"]);
+    assert_eq!(index_files(&s).len(), 1, "deleted index is rebuilt");
+    assert_eq!(std::fs::read(&swarm_path).expect("swarm bytes"), swarm_before);
+
+    std::fs::write(&files[0], b"{corrupt").expect("corrupt index");
+    let after_corrupt = rpc_result(
+        &mut conn,
+        3,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"limit": 2, "order": "asc"})),
+    );
+    assert_eq!(after_corrupt["items"], first["items"]);
+    let rebuilt_json: Value = read_json(&files[0]);
+    assert_eq!(rebuilt_json["schema"], 1);
+    assert_eq!(std::fs::read(&swarm_path).expect("swarm bytes"), swarm_before);
+
+    stop_core(&s);
+    let mut core = read_json(&core_path);
+    core["groups"]["team"]["board_id"] = json!("rebound-board");
+    write_json(&core_path, &core);
+    start(&s);
+    let mut conn = s.connect();
+    let rebound = rpc_error(
+        &mut conn,
+        4,
+        "orchestration.conversation.search",
+        coordinator_params("group", "team", json!({"limit": 2, "order": "asc", "cursor": &cursor})),
+    );
+    assert!(
+        matches!(rebound["data"]["kind"].as_str(), Some("unresolved" | "invalid_binding" | "stale_cursor")),
+        "binding change must fail closed: {rebound}"
+    );
+    assert!(!rebound.to_string().contains("entry 3"));
+}
+
+#[test]
+fn group_concurrent_append_and_search_keep_single_snapshot() {
+    let s = session();
+    seed(&s, "executing", &[]);
+    stop_core(&s);
+    let core_path = state_file(&s, "core-state.json");
+    let mut core = read_json(&core_path);
+    add_agent(&mut core, "owner", "owner", None, None);
+    write_json(&core_path, &core);
+    start(&s);
+
+    let board = torcho_json(
+        &s,
+        &["group", "create", "--group", "team", "--mode", "hierarchical", "--owner", "owner", "--member", "agent-run1"],
+    )["group"]["board_id"]
+        .as_str()
+        .expect("team board")
+        .to_string();
+    for index in 1..=3 {
+        torcho_json(
+            &s,
+            &["group", "send", &board, "--author", "owner", "--body", &format!("seed {index}"), "--no-wake"],
+        );
+    }
+
+    let mut conn = s.connect();
+    std::thread::scope(|scope| {
+        let session_ref = &s;
+        let board_for_writer = board.as_str();
+        let writer = scope.spawn(move || {
+            for index in 4..=10 {
+                torcho_json(
+                    session_ref,
+                    &[
+                        "group",
+                        "send",
+                        board_for_writer,
+                        "--author",
+                        "owner",
+                        "--body",
+                        &format!("concurrent {index}"),
+                        "--no-wake",
+                    ],
+                );
+            }
+        });
+        for id in 1..=12 {
+            let page = rpc_result(
+                &mut conn,
+                id,
+                "orchestration.conversation.search",
+                coordinator_params("group", &board, json!({"limit": 100, "order": "asc"})),
+            );
+            let observed = seqs(&page["items"]);
+            let expected: Vec<u64> = (1..=observed.len() as u64).collect();
+            assert_eq!(observed, expected, "snapshot must be contiguous without duplicates or gaps");
+        }
+        writer.join().expect("writer finishes");
+    });
+
+    let final_page = rpc_result(
+        &mut conn,
+        99,
+        "orchestration.conversation.search",
+        coordinator_params("group", &board, json!({"limit": 100, "order": "asc"})),
+    );
+    assert_eq!(seqs(&final_page["items"]), (1..=10).collect::<Vec<u64>>());
 }
