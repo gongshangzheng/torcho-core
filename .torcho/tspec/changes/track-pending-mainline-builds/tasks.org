@@ -477,6 +477,18 @@ Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Inst
 :VERIFICATION_MODE: manual
 :END:
 Independent audit on torcho-core origin/master 259d3ea2 (docs/tspec-only; no Rust edits, no Cargo). Installed Core: ~/.local/bin/torcho (sha256 12a98fcfc7651cf679ba248beb62f5041b079fa65e85d56be91030bc090f03f4) and ~/.local/bin/hc (sha256 31ffa2d9dbac8c1c6bd903234f639158721a55fbb32a11de4b708d481e8e7dcd) symlink to ~/.local/share/torcho-core/current/Contents/MacOS (active/Torcho Core.app, dev.herdr.core, version 0.1.23, mtime Dec 31 16:31). CLI and isolated Core: torcho --version and hc --version print 0.1.23; isolated HC_SESSION=verify217 under /var/tmp (cleaned up) returned version 0.1.23 and torcho_startup_reconciled=true on hc server start/status --json and stopped cleanly; torcho child --help and torcho run log --help are present; torcho dispatch --help shows no --window flag. torcho skill source-of-truth: torcho --skill equals crates/herdr-core/src/skill/supervision.md (sha256 9f6441a08179881d9d705316f929d181f37adc315fc1d46d6e8bd9994095de75); hc --skill equals terminal.md (sha256 40404539d6d3523bdc33722229e62bed40636bb26818c14fcde336a68cd9708d); ~/.agents/skills/torcho/SKILL.md (sha256 a65bd6e425a355653885410466ed5f6ac8cae00b00d472f06b971a22e0b0c323) differs from supervision.md solely by line 5 managed-by sha256 comment; all 8 files under ~/.agents/skills/torcho/references/ match crates/herdr-core/src/skill/ byte-for-byte; ~/.codex/skills/torcho and ~/.gemini/config/skills/torcho symlink to ~/.agents/skills/torcho. tspec skill source-of-truth: /opt/homebrew/bin/tspec now resolves to 0.1.0-8d62d90d (PROVENANCE.json sourceCommit 8d62d90dd0267f4659df09e08dc0b8f1c26dbf9e, built Dec 31 14:06:03+0800), and expectedSkillContents(0.1.0).get(tspec) equals ~/.agents/skills/tspec/SKILL.md byte-for-byte (sha256 f7135b8d0688855f77812cf6d2f6b8dfdb138f00040f07455ee0ef95529ce1ad). Sole remaining blocker keeping TODO: active/Torcho Core.app contains only Info.plist, MacOS/, and _CodeSignature/ with no embedded git source commit SHA or PROVENANCE.json, and neither binary hash matches any of the 6 directories under ~/.local/share/torcho-core/versions/ (newest 0cb366b33e49d71dfc9b8db6bd97401c holds prior 12856dbd/83a520a3), so the installed Core bundle cannot be cryptographically mapped to 259d3ea2.
+*** [PARTIAL] 2026-12-31T10:41:53.370Z Audit on d8983e9b: Core still lacks provenance and installed hc --skill lags terminal.md debrand
+:PROPERTIES:
+:ID: 476f0b6f-9be4-4a80-8eda-5b89c437c75c
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: f39775ec3f961853e7d7c002b6a8661c7cab848007c7ac4da10837c25bada0d0
+:RECORDED_AT: 2026-12-31T10:41:53.370Z
+:STAGE: independent
+:RECORDER: verifier-d8983e9b
+:VERIFICATION_MODE: manual
+:END:
+Independent docs/tspec-only audit on torcho-core origin/master d8983e9b (no Rust edits, no Cargo). Installed binaries (~/.local/bin/torcho sha256 12a98fcfc7651cf679ba248beb62f5041b079fa65e85d56be91030bc090f03f4, ~/.local/bin/hc sha256 31ffa2d9dbac8c1c6bd903234f639158721a55fbb32a11de4b708d481e8e7dcd) remain the Dec 31 16:31 build of Torcho Core.app without embedded git source commit SHA or PROVENANCE.json. torcho --skill matches crates/herdr-core/src/skill/supervision.md, but hc --skill now DIFFERS from crates/herdr-core/src/skill/terminal.md because d8983e9b debranded Herdr Network to Torcho Network in help.txt and terminal.md. Kept TODO.
 * DONE Item 218：补已安装 tspec 模板验收
 :PROPERTIES:
 :ID: c47e54ab-7de1-408d-81d2-074dddc22538
