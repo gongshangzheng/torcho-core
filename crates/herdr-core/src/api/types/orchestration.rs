@@ -1268,6 +1268,18 @@ pub struct RunGetBatchParams {
     #[arg(long)]
     #[serde(default)]
     pub full: bool,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -1285,6 +1297,18 @@ pub struct BatchGetParams {
     #[arg(long = "store-id")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store_id: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_token: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_capability: Option<String>,
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_generation: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]

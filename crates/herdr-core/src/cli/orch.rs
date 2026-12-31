@@ -707,6 +707,18 @@ pub fn main() -> i32 {
     }
 }
 
+pub(super) fn with_session_auth(paths: &Paths, mut params: Value) -> Value {
+    let in_run = in_run_context();
+    let (lease_token, lease_generation) = effective_lease(paths);
+    if let Some(map) = params.as_object_mut() {
+        let token = if in_run { None } else { coordinator_token(paths) };
+        map.insert("coordinator_token".into(), json!(token));
+        map.insert("run_capability".into(), json!(lease_token));
+        map.insert("run_generation".into(), json!(lease_generation));
+    }
+    params
+}
+
 pub(super) fn with_caller(paths: &Paths, mut params: Value) -> Value {
     if let (Some(id), Some(map)) = (client::terminal_id(), params.as_object_mut())
         && map.contains_key("caller")
@@ -863,7 +875,7 @@ fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) 
         Cmd::Get(p) => {
             let full = p.full;
             let (method, params, single) = get_request(p)?;
-            let params = if method == "node.graph" { with_caller(&paths, add_auth_keys(params)) } else { params };
+            let params = with_caller(&paths, add_auth_keys(params));
             let r = call(&paths, method, params)?;
             let payload = if method == "node.graph" { r } else { cli_items_payload(&r, single) };
             let mut out = json_out(payload.clone());

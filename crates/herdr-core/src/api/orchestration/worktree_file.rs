@@ -67,10 +67,57 @@ fn verify_confined_file_path(worktree_root: &Path, rel_path: &str) -> Result<Pat
     Ok(root)
 }
 
+fn authenticate_worktree_file_session(
+    core: Ctx<'_>,
+    claimed_caller: Option<&str>,
+    claimed_node_uuid: Option<&str>,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+) -> Result<(String, String), RpcError> {
+    let st = core.lock();
+    check_core_ready(&st)?;
+    let Some(run) = super::invoking_run(&st, run_capability, run_generation) else {
+        return Err(RpcError::new(
+            "role_denied",
+            "worktree file access requires an authenticated active run capability",
+            "present the run capability and generation issued for the calling agent session",
+        ));
+    };
+    let auth_agent_uuid = run.agent_uuid.clone();
+    let auth_node_uuid = run.node_uuid.clone();
+    if st.orchestration.core.has_incomplete_role_switch(&auth_agent_uuid) {
+        return Err(RpcError::new(
+            crate::orchestration::core_store::KIND_RECOVERY_REQUIRED,
+            format!("agent {auth_agent_uuid} has an incomplete role-switch intent; operations are paused"),
+            "recover or reconcile the failed role switch before retrying",
+        ));
+    }
+    if let Some(raw_caller) = claimed_caller.map(str::trim).filter(|s| !s.is_empty()) {
+        let resolved_caller = resolve_agent(&st.reg, &st.orchestration.core, raw_caller)?;
+        if resolved_caller != auth_agent_uuid {
+            return Err(crate::orchestration::authority::permission_denied_error(format!(
+                "caller {raw_caller:?} does not match the authenticated session agent"
+            )));
+        }
+    }
+    if let Some(raw_node) = claimed_node_uuid.map(str::trim).filter(|s| !s.is_empty()) {
+        let resolved_node = resolve_node(&st.orchestration.core, raw_node)?;
+        if resolved_node != auth_node_uuid {
+            return Err(crate::orchestration::authority::permission_denied_error(format!(
+                "node_uuid {raw_node:?} does not match the authenticated session node"
+            )));
+        }
+    }
+    Ok((auth_agent_uuid, auth_node_uuid))
+}
+
 pub(in crate::api) async fn worktree_file_grant(
     core: Ctx<'_>,
     p: WorktreeFileGrantParams,
 ) -> Result<WorktreeFileGrantResult, RpcError> {
+    if core.peer.is_some() || from_afar(core) {
+        return Err(RpcError::new("denied", "worktree.file_grant requires a local control connection", ""));
+    }
     super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:worktree_file_grant")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -102,6 +149,9 @@ pub(in crate::api) async fn worktree_file_revoke(
     core: Ctx<'_>,
     p: WorktreeFileRevokeParams,
 ) -> Result<WorktreeFileRevokeResult, RpcError> {
+    if core.peer.is_some() || from_afar(core) {
+        return Err(RpcError::new("denied", "worktree.file_revoke requires a local control connection", ""));
+    }
     super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:worktree_file_revoke")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
@@ -112,8 +162,17 @@ pub(in crate::api) async fn worktree_file_revoke(
 
 pub(in crate::api) async fn worktree_file_read(
     core: Ctx<'_>,
-    p: WorktreeFileReadParams,
+    mut p: WorktreeFileReadParams,
 ) -> Result<FileReadResult, RpcError> {
+    let (caller_uuid, node_uuid) = authenticate_worktree_file_session(
+        core,
+        p.caller.as_deref(),
+        p.node_uuid.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+    )?;
+    p.caller = Some(caller_uuid.clone());
+    p.node_uuid = Some(node_uuid.clone());
     let local_machine = core.core.info.id.clone();
     let remote = if from_afar(core) {
         None
@@ -148,14 +207,12 @@ pub(in crate::api) async fn worktree_file_read(
     let auth = {
         let st = core.lock();
         check_core_ready(&st)?;
-        let caller_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.caller)?;
-        let node_uuid = p.node_uuid.as_deref().map(|n| resolve_node(&st.orchestration.core, n)).transpose()?;
         st.orchestration.core.authorize_worktree_file_access(
             &caller_uuid,
             &p.worktree,
             &p.path,
             FileAccessOp::Read,
-            node_uuid.as_deref(),
+            Some(&node_uuid),
             &local_machine,
         )?
     };
@@ -171,8 +228,17 @@ pub(in crate::api) async fn worktree_file_read(
 
 pub(in crate::api) async fn worktree_file_write(
     core: Ctx<'_>,
-    p: WorktreeFileWriteParams,
+    mut p: WorktreeFileWriteParams,
 ) -> Result<FileResult, RpcError> {
+    let (caller_uuid, node_uuid) = authenticate_worktree_file_session(
+        core,
+        p.caller.as_deref(),
+        p.node_uuid.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+    )?;
+    p.caller = Some(caller_uuid.clone());
+    p.node_uuid = Some(node_uuid.clone());
     let local_machine = core.core.info.id.clone();
     let remote = if from_afar(core) {
         None
@@ -207,14 +273,12 @@ pub(in crate::api) async fn worktree_file_write(
     let (auth, requester, verified_parent) = {
         let st = core.lock();
         check_core_ready(&st)?;
-        let caller_uuid = resolve_agent(&st.reg, &st.orchestration.core, &p.caller)?;
-        let node_uuid = p.node_uuid.as_deref().map(|n| resolve_node(&st.orchestration.core, n)).transpose()?;
         let auth = st.orchestration.core.authorize_worktree_file_access(
             &caller_uuid,
             &p.worktree,
             &p.path,
             FileAccessOp::Write,
-            node_uuid.as_deref(),
+            Some(&node_uuid),
             &local_machine,
         )?;
         let parent = st
@@ -234,7 +298,7 @@ pub(in crate::api) async fn worktree_file_write(
         &auth,
         &requester,
         verified_parent.as_ref(),
-        p.node_uuid.as_deref(),
+        Some(&node_uuid),
         &p.data,
     )
     .await?;
@@ -431,7 +495,7 @@ mod tests {
             summary: "test node summary".into(),
             revision: 0,
             state: NodeState::Active,
-            attempt: 0,
+            attempt: 1,
             queue_reservation: None,
             wait: None,
             park_cause: None,
@@ -441,9 +505,32 @@ mod tests {
         }
     }
 
+    fn seed_auth_run(
+        store: &mut CoreStore,
+        run_id: &str,
+        node_uuid: &str,
+        agent_uuid: &str,
+        wt: Option<&str>,
+        token: &str,
+    ) {
+        let mut run = crate::orchestration::run::sample_record(NodeState::Active);
+        run.run_id = run_id.into();
+        run.node_uuid = node_uuid.into();
+        run.agent_uuid = agent_uuid.into();
+        run.attempt = 1;
+        run.terminal = Some(format!("term-{agent_uuid}"));
+        run.workspace_id = wt.map(str::to_string);
+        run.capability_digest = Some(crate::orchestration::identity::digest(token).unwrap());
+        run.capability_generation = Some(1);
+        crate::orchestration::run::test_add_run(store, run, NodeState::Active);
+    }
+
     #[tokio::test]
     async fn worktree_file_grants_parent_access_metadata_and_symlink_guards_end_to_end() {
         let token = "bb".repeat(32);
+        let parent_tok = "11".repeat(32);
+        let child_tok = "22".repeat(32);
+        let stranger_tok = "33".repeat(32);
         let (core, root) = test_core("e2e", &token);
         let wt_dir = root.join("wt");
         let main_dir = root.join("wt-main");
@@ -510,7 +597,16 @@ mod tests {
             st.orchestration.core.insert_agent(seed_agent("parent", "parent-a", None, Some("wt-main"))).unwrap();
             st.orchestration.core.insert_agent(seed_agent("child", "child-a", Some("parent"), Some("wt-1"))).unwrap();
             st.orchestration.core.insert_agent(seed_agent("stranger", "stranger-a", None, None)).unwrap();
-            st.orchestration.core.insert_node(seed_node("n-child")).unwrap();
+            seed_auth_run(&mut st.orchestration.core, "run-parent", "n-parent", "parent", Some("wt-main"), &parent_tok);
+            seed_auth_run(&mut st.orchestration.core, "run-child", "n-child", "child", Some("wt-1"), &child_tok);
+            seed_auth_run(
+                &mut st.orchestration.core,
+                "run-stranger",
+                "n-stranger",
+                "stranger",
+                Some("wt-1"),
+                &stranger_tok,
+            );
             st.orchestration.core.state_mut().task_write_claims.insert(
                 "n-child".into(),
                 TaskWriteClaim {
@@ -530,15 +626,71 @@ mod tests {
         let call = Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
         let ctx = &call;
 
+        let unauth_read = worktree_file_read(
+            ctx,
+            WorktreeFileReadParams {
+                worktree: "wt-1".into(),
+                path: "src/lib.rs".into(),
+                caller: Some("parent-a".into()),
+                offset: None,
+                limit: None,
+                node_uuid: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unauth_read.kind, "role_denied");
+
+        let spoofed_caller = worktree_file_read(
+            ctx,
+            WorktreeFileReadParams {
+                worktree: "wt-1".into(),
+                path: "src/lib.rs".into(),
+                caller: Some("parent-a".into()),
+                offset: None,
+                limit: None,
+                node_uuid: None,
+                coordinator_token: None,
+                run_capability: Some(child_tok.clone()),
+                run_generation: Some(1),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(spoofed_caller.kind, crate::orchestration::authority::KIND_PERMISSION_DENIED);
+
+        let spoofed_node = worktree_file_write(
+            ctx,
+            WorktreeFileWriteParams {
+                worktree: "wt-1".into(),
+                path: "src/lib.rs".into(),
+                caller: Some("child-a".into()),
+                data: crate::put::encode(b"spoofed"),
+                node_uuid: Some("n-parent".into()),
+                coordinator_token: None,
+                run_capability: Some(child_tok.clone()),
+                run_generation: Some(1),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(spoofed_node.kind, crate::orchestration::authority::KIND_PERMISSION_DENIED);
+
         let read_parent = worktree_file_read(
             ctx,
             WorktreeFileReadParams {
                 worktree: "wt-1".into(),
                 path: "src/lib.rs".into(),
-                caller: "parent-a".into(),
+                caller: None,
                 offset: Some(1),
                 limit: Some(1),
                 node_uuid: None,
+                coordinator_token: None,
+                run_capability: Some(parent_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
@@ -550,9 +702,12 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "src/lib.rs".into(),
-                caller: "parent-a".into(),
+                caller: Some("parent-a".into()),
                 data: crate::put::encode(b"updated"),
                 node_uuid: None,
+                coordinator_token: None,
+                run_capability: Some(parent_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
@@ -565,9 +720,12 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-main".into(),
                 path: "README.md".into(),
-                caller: "parent-a".into(),
+                caller: Some("parent-a".into()),
                 data: crate::put::encode(b"blocked"),
                 node_uuid: None,
+                coordinator_token: None,
+                run_capability: Some(parent_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
@@ -580,10 +738,13 @@ mod tests {
             WorktreeFileReadParams {
                 worktree: "wt-1".into(),
                 path: "src/lib.rs".into(),
-                caller: "stranger-a".into(),
+                caller: Some("stranger-a".into()),
                 offset: None,
                 limit: None,
                 node_uuid: None,
+                coordinator_token: None,
+                run_capability: Some(stranger_tok),
+                run_generation: Some(1),
             },
         )
         .await
@@ -596,10 +757,13 @@ mod tests {
             WorktreeFileReadParams {
                 worktree: "wt-1".into(),
                 path: ".git/config".into(),
-                caller: "child-a".into(),
+                caller: Some("child-a".into()),
                 offset: None,
                 limit: None,
                 node_uuid: None,
+                coordinator_token: None,
+                run_capability: Some(child_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
@@ -612,10 +776,13 @@ mod tests {
             WorktreeFileReadParams {
                 worktree: "wt-remote".into(),
                 path: "src/lib.rs".into(),
-                caller: "parent-a".into(),
+                caller: Some("parent-a".into()),
                 offset: None,
                 limit: None,
                 node_uuid: None,
+                coordinator_token: None,
+                run_capability: Some(parent_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
@@ -630,10 +797,13 @@ mod tests {
                 WorktreeFileReadParams {
                     worktree: "wt-1".into(),
                     path: "link.txt".into(),
-                    caller: "child-a".into(),
+                    caller: Some("child-a".into()),
                     offset: None,
                     limit: None,
                     node_uuid: None,
+                    coordinator_token: None,
+                    run_capability: Some(child_tok.clone()),
+                    run_generation: Some(1),
                 },
             )
             .await
@@ -646,9 +816,12 @@ mod tests {
                 WorktreeFileWriteParams {
                     worktree: "wt-1".into(),
                     path: "link.txt".into(),
-                    caller: "child-a".into(),
+                    caller: Some("child-a".into()),
                     data: crate::put::encode(b"overwrite"),
                     node_uuid: Some("n-child".into()),
+                    coordinator_token: None,
+                    run_capability: Some(child_tok),
+                    run_generation: Some(1),
                 },
             )
             .await
@@ -668,15 +841,52 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "src/lib.rs".into(),
-                caller: "parent-a".into(),
+                caller: Some("parent-a".into()),
                 data: crate::put::encode(b"after-release"),
                 node_uuid: None,
+                coordinator_token: None,
+                run_capability: Some(parent_tok),
+                run_generation: Some(1),
             },
         )
         .await
         .unwrap();
         assert_eq!(wrote.bytes, 13);
         assert_eq!(std::fs::read_to_string(wt_dir.join("src/lib.rs")).unwrap(), "after-release");
+
+        let unauth_grant = worktree_file_grant(
+            ctx,
+            WorktreeFileGrantParams {
+                grant_id: "g-unauth".into(),
+                grantor_agent_uuid: "parent".into(),
+                grantee_agent_uuid: "child".into(),
+                machine_id: "m1".into(),
+                worktree_uuid: "wt-1".into(),
+                worktree_generation: 1,
+                path: "src/".into(),
+                is_dir: true,
+                ops: vec![FileAccessOp::Read],
+                delegable: false,
+                grantor_permissions: BTreeSet::from(["read".into(), "write".into()]),
+                grantee_permissions: BTreeSet::from(["read".into()]),
+                parent_sandboxed: true,
+                child_sandbox_policy: Some("restricted".into()),
+                sandbox_policy_parse_ok: true,
+                sandbox_platform_supported: true,
+                coordinator_token: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unauth_grant.kind, "role_denied");
+
+        let unauth_revoke = worktree_file_revoke(
+            ctx,
+            WorktreeFileRevokeParams { grant_id: "g-unauth".into(), sandbox_confirmed: true, coordinator_token: None },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unauth_revoke.kind, "role_denied");
 
         let bad_subset = worktree_file_grant(
             ctx,
@@ -796,6 +1006,7 @@ mod tests {
         };
 
         let token = "cc".repeat(32);
+        let child_tok = "44".repeat(32);
         let (core, root) = test_core("policy-write", &token);
         let wt_dir = root.join("wt");
         std::fs::create_dir_all(wt_dir.join("infra/prod")).unwrap();
@@ -866,7 +1077,8 @@ mod tests {
                 .unwrap();
             st.orchestration.core.insert_agent(seed_agent("parent", "parent-a", None, None)).unwrap();
             st.orchestration.core.insert_agent(seed_agent("child", "child-a", Some("parent"), Some("wt-1"))).unwrap();
-            st.orchestration.core.insert_node(seed_node("n-child")).unwrap();
+            st.orchestration.core.insert_node(seed_node("n-other")).unwrap();
+            seed_auth_run(&mut st.orchestration.core, "run-child", "n-child", "child", Some("wt-1"), &child_tok);
             st.orchestration.save_core_state().unwrap();
         }
         let call = Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
@@ -878,9 +1090,12 @@ mod tests {
                 WorktreeFileWriteParams {
                     worktree: "wt-1".into(),
                     path: path.into(),
-                    caller: "child-a".into(),
+                    caller: Some("child-a".into()),
                     data: crate::put::encode(b"mutated"),
                     node_uuid: Some("n-child".into()),
+                    coordinator_token: None,
+                    run_capability: Some(child_tok.clone()),
+                    run_generation: Some(1),
                 },
             )
             .await
@@ -914,9 +1129,12 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "docs/infra/guide.org".into(),
-                caller: "child-a".into(),
+                caller: Some("child-a".into()),
                 data: crate::put::encode(b"updated-doc"),
                 node_uuid: Some("n-child".into()),
+                coordinator_token: None,
+                run_capability: Some(child_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
@@ -929,29 +1147,35 @@ mod tests {
             WorktreeFileReadParams {
                 worktree: "wt-1".into(),
                 path: "infra/prod/settings.toml".into(),
-                caller: "child-a".into(),
+                caller: Some("child-a".into()),
                 offset: None,
                 limit: None,
                 node_uuid: Some("n-child".into()),
+                coordinator_token: None,
+                run_capability: Some(child_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
         .unwrap();
         assert_eq!(read_infra.text, "orig-infra");
 
-        let no_node = worktree_file_write(
+        let override_node = worktree_file_write(
             ctx,
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "infra/prod/settings.toml".into(),
-                caller: "child-a".into(),
-                data: crate::put::encode(b"no-node"),
-                node_uuid: None,
+                caller: Some("child-a".into()),
+                data: crate::put::encode(b"spoofed-node"),
+                node_uuid: Some("n-other".into()),
+                coordinator_token: None,
+                run_capability: Some(child_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
         .unwrap_err();
-        assert_eq!(no_node.kind, KIND_PERMISSION_DENIED);
+        assert_eq!(override_node.kind, KIND_PERMISSION_DENIED);
         assert_eq!(std::fs::read_to_string(wt_dir.join("infra/prod/settings.toml")).unwrap(), "orig-infra");
 
         std::fs::write(
@@ -972,9 +1196,12 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "infra/prod/settings.toml".into(),
-                caller: "child-a".into(),
+                caller: Some("child-a".into()),
                 data: crate::put::encode(b"blocked"),
                 node_uuid: Some("n-child".into()),
+                coordinator_token: None,
+                run_capability: Some(child_tok.clone()),
+                run_generation: Some(1),
             },
         )
         .await
@@ -990,9 +1217,12 @@ mod tests {
             WorktreeFileWriteParams {
                 worktree: "wt-1".into(),
                 path: "../outside.txt".into(),
-                caller: "child-a".into(),
+                caller: Some("child-a".into()),
                 data: crate::put::encode(b"escape"),
                 node_uuid: Some("n-child".into()),
+                coordinator_token: None,
+                run_capability: Some(child_tok),
+                run_generation: Some(1),
             },
         )
         .await

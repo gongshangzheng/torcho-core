@@ -164,6 +164,12 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         } else {
             default_program.clone()
         };
+        if accept.len() > 1 {
+            return Err(RpcError::invalid_params(
+                "dispatch does not support multiple --accept flags; refusing to truncate acceptance commands",
+            )
+            .with_hint("pass a single --accept command or freeze multiple commands on the task definition"));
+        }
         let overrides = json!({
             "role": role.clone(),
             "program": program_line,

@@ -1307,59 +1307,112 @@ fn diagnostic_registry_covers_closed_codes_exit_parity_and_sanitization() {
 }
 
 #[test]
-fn authority_list_full_human_prints_grants_and_snapshot() {
-    use crate::orchestration::authority::{
-        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
-    };
-    let dir = std::env::temp_dir().join(format!("hc-authority-list-full-{}", std::process::id()));
+fn authority_commands_fail_closed_when_core_socket_is_unavailable() {
+    let dir = std::env::temp_dir().join(format!("hc-authority-offline-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let orch_dir = dir.join(crate::orchestration::DIR);
     std::fs::create_dir_all(&orch_dir).unwrap();
-    let grant = PermissionGrant {
-        grant_id: "g-plan".into(),
-        parent_grant_id: None,
-        issuer: Principal::Human("owner".into()),
-        grantee: Principal::Agent("plan-1".into()),
-        domain: AuthorityDomain::ProjectAuthority,
-        rules: vec![PermissionRule::new("repo:read", "*", PermissionTier::Allow)],
-        expires_at_ms: None,
-        budget_limit: None,
-        revocation_epoch: 0,
-        one_time: false,
-        consumed: false,
-        status: GrantStatus::Active,
-        bound_params_digest: None,
-        preset: None,
-        source: None,
-        content_digest: None,
-    };
-    let file = json!({
-        "grants": {"g-plan": grant},
+    let initial = json!({
+        "grants": {},
         "pending_requests": {},
     });
-    std::fs::write(
-        orch_dir.join(crate::orchestration::types::AUTHORITY_FILE),
-        serde_json::to_vec_pretty(&file).unwrap(),
-    )
-    .unwrap();
+    let auth_path = orch_dir.join(crate::orchestration::types::AUTHORITY_FILE);
+    std::fs::write(&auth_path, serde_json::to_vec_pretty(&initial).unwrap()).unwrap();
+    let before = std::fs::read(&auth_path).unwrap();
     let paths = Paths {
-        socket: dir.join("default.sock"),
-        holder_socket: dir.join("default.holder.sock"),
+        socket: dir.join("missing.sock"),
+        holder_socket: dir.join("missing.holder.sock"),
         state: dir.clone(),
         config: dir.join("config.toml"),
         coordinator_token_path: dir.join("coordinator.token"),
     };
-    let out = run_authority(
-        &paths,
-        AuthorityCmd::List(AuthorityListArgs { principal: Some("agent:plan-1".into()), full: true }),
-    )
-    .unwrap();
-    assert!(out.human.contains("\"grants\""), "full human lists grants: {}", out.human);
-    assert!(out.human.contains("g-plan"), "full human shows grant entries: {}", out.human);
-    assert!(out.human.contains("\"snapshot\""), "full human lists snapshot fields: {}", out.human);
-    assert!(out.human.contains("active_grant_ids"), "snapshot carries active grant ids: {}", out.human);
-    assert!(out.human.contains("g-plan"), "snapshot carries the active grant: {}", out.human);
+    assert!(
+        run_authority(&paths, AuthorityCmd::List(AuthorityListArgs { principal: None, full: true })).is_err(),
+        "authority list must fail closed offline"
+    );
+    assert!(
+        run_authority(
+            &paths,
+            AuthorityCmd::Revoke(AuthorityRevokeArgs {
+                grant_id: "g-1".into(),
+                active_effects: Vec::new(),
+                full: false,
+            }),
+        )
+        .is_err(),
+        "authority revoke must fail closed offline"
+    );
+    assert!(
+        run_authority(
+            &paths,
+            AuthorityCmd::Approve(AuthorityApproveArgs {
+                request_id: "req-1".into(),
+                approver: "human:owner".into(),
+                approver_grant_id: "g-owner".into(),
+                expected_digest: "abc".into(),
+                new_grant_id: "g-new".into(),
+                full: false,
+            }),
+        )
+        .is_err(),
+        "authority approve must fail closed offline"
+    );
+    assert!(
+        run_authority(
+            &paths,
+            AuthorityCmd::RoleSwitch(AuthorityRoleSwitchArgs {
+                actor: "human:owner".into(),
+                target_agent: "agent:plan-1".into(),
+                parent_grant_id: "g-owner".into(),
+                new_grant_id: "g-new".into(),
+                role_name: "Verifier".into(),
+                role_file: None,
+                role_json: None,
+                scope: ".".into(),
+                expires_at_ms: None,
+                budget_limit: None,
+                identity_prompt: None,
+                worktree_uuid: None,
+                node_attempt: None,
+                checkout: Some(dir.clone()),
+                full: false,
+            }),
+        )
+        .is_err(),
+        "authority role-switch must fail closed offline"
+    );
+    assert!(
+        run_authority(
+            &paths,
+            AuthorityCmd::Snapshot(AuthoritySnapshotArgs { principal: "agent:plan-1".into(), full: false }),
+        )
+        .is_err(),
+        "authority snapshot must fail closed offline"
+    );
+    assert_eq!(std::fs::read(&auth_path).unwrap(), before, "offline calls must not mutate authorities.json");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dispatch_rejects_duplicate_accept_flags_without_truncation() {
+    let dup = Cli::try_parse_from([
+        "torcho",
+        "dispatch",
+        "/repo",
+        "req-dup-accept",
+        "--direct",
+        "--task-id",
+        "t1",
+        "--accept",
+        "true",
+        "--accept",
+        "false",
+    ])
+    .expect("clap parses duplicate --accept");
+    let Cmd::Dispatch(p) = dup.cmd else { panic!("expected dispatch") };
+    let err = dispatch_request(p).expect_err("duplicate --accept must fail closed");
+    assert_eq!(err.kind, "invalid_params");
+    assert!(err.message.contains("truncate"), "{}", err.message);
 }
 
 #[test]

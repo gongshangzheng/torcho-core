@@ -40,17 +40,83 @@ pub(super) fn batch_gate(
     orchestration::check_effective_authority(core, bound_run, coordinator_authorized, operation)
 }
 
+fn verify_session_caller(
+    core: &Core,
+    auth: &orchestration::batch_read::ReadCallerAuth,
+    claimed_caller: Option<&str>,
+) -> Result<(), RpcError> {
+    let Some(raw_caller) = claimed_caller.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let Some((agent_uuid, _)) = auth.bound_run.as_ref() else {
+        return Ok(());
+    };
+    let st = core.lock();
+    let agent = st.orchestration.core.state().agents.get(agent_uuid);
+    let matches_agent = agent_uuid == raw_caller
+        || agent.is_some_and(|a| a.handle == raw_caller || a.terminal_address.as_deref() == Some(raw_caller));
+    let matches_run_terminal = st.orchestration.core.runs().values().any(|run| {
+        run.agent_uuid == *agent_uuid
+            && !st.orchestration.core.run_state(run).is_terminal()
+            && run.terminal.as_deref() == Some(raw_caller)
+    });
+    if !matches_agent && !matches_run_terminal {
+        return Err(crate::orchestration::authority::permission_denied_error(format!(
+            "caller {raw_caller:?} does not match the authenticated session"
+        )));
+    }
+    Ok(())
+}
+
+fn require_local_control(is_remote: bool, method: &str) -> Result<(), RpcError> {
+    if is_remote {
+        return Err(RpcError::new("denied", format!("{method} requires a local control connection"), ""));
+    }
+    Ok(())
+}
+
+fn verify_batch_read_auth(
+    core: Ctx<'_>,
+    method: &str,
+    caller: Option<&str>,
+    coordinator_token: Option<&str>,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+) -> Result<orchestration::batch_read::ReadCallerAuth, RpcError> {
+    require_local_control(core.peer.is_some() || from_afar(core), method)?;
+    let auth = orchestration::read_caller_auth(core.core, caller, coordinator_token, run_capability, run_generation)?;
+    if auth.bound_run.is_none() && !auth.coordinator_authorized {
+        return Err(crate::orchestration::authority::permission_denied_error(format!(
+            "{method} requires coordinator_token or an authorized run capability"
+        )));
+    }
+    verify_session_caller(core.core, &auth, caller)?;
+    Ok(auth)
+}
+
 pub(super) async fn run_get_batch(core: Ctx<'_>, p: RunGetBatchParams) -> Result<RunGetBatchResult, RpcError> {
+    let auth = verify_batch_read_auth(
+        core,
+        "run.get_batch",
+        p.caller.as_deref(),
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+    )?;
+    orchestration::check_effective_authority(
+        core.core,
+        auth.bound_run,
+        auth.coordinator_authorized,
+        crate::orchestration::roles::Operation::RunRead,
+    )?;
     let result = orchestration::batch_read::run_get_batch_from_core(core, &p.ids, p.full)?;
     Ok(RunGetBatchResult { items: result.items })
 }
 
 pub(super) async fn run_read_batch(core: Ctx<'_>, p: RunReadBatchParams) -> Result<RunReadBatchResult, RpcError> {
-    if core.peer.is_some() || from_afar(core) {
-        return Err(RpcError::new("denied", "run.read_batch requires a local control connection", ""));
-    }
-    let auth = orchestration::read_caller_auth(
-        core.core,
+    let auth = verify_batch_read_auth(
+        core,
+        "run.read_batch",
         p.caller.as_deref(),
         p.coordinator_token.as_deref(),
         p.run_capability.as_deref(),
@@ -66,7 +132,27 @@ pub(super) async fn run_read_batch(core: Ctx<'_>, p: RunReadBatchParams) -> Resu
 }
 
 pub(super) async fn batch_get(core: Ctx<'_>, p: BatchGetParams) -> Result<BatchGetResult, RpcError> {
+    let auth = verify_batch_read_auth(
+        core,
+        "batch.get",
+        p.caller.as_deref(),
+        p.coordinator_token.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+    )?;
+    let coordinator_authorized = auth.coordinator_authorized;
+    orchestration::check_effective_authority(
+        core.core,
+        auth.bound_run,
+        coordinator_authorized,
+        crate::orchestration::roles::Operation::RunRead,
+    )?;
     let store_id = p.store_id.as_deref().unwrap_or("default");
+    if store_id != "default" && !coordinator_authorized {
+        return Err(crate::orchestration::authority::permission_denied_error(
+            "non-coordinator callers cannot override batch.get store_id",
+        ));
+    }
     let result = orchestration::batch_read::batch_get_from_core(core, store_id, &p.ids)?;
     Ok(BatchGetResult { items: result.items })
 }
@@ -566,4 +652,202 @@ pub(super) async fn batch_dispatch(core: Ctx<'_>, p: BatchDispatchParams) -> Res
         batch_view(&st, &record)
     };
     Ok(BatchDispatchResult { outcome, batch })
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, KIND_PERMISSION_DENIED, PermissionGrant, PermissionRule, PermissionTier,
+        Principal,
+    };
+    use crate::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeState};
+    use crate::orchestration::sandbox::EnforcementState;
+    use crate::paths::Paths;
+
+    fn test_core(tag: &str, token: &str) -> (std::sync::Arc<Core>, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("hc-batch-auth-{tag}-{}", crate::platform::random_hex()));
+        let token_path = root.join("torcho/coordinator.token");
+        std::fs::create_dir_all(token_path.parent().unwrap()).unwrap();
+        std::fs::write(&token_path, token).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let paths = Paths {
+            coordinator_token_path: token_path,
+            socket: root.join("run/core.sock"),
+            holder_socket: root.join("run/core.holder.sock"),
+            state: root.join("state"),
+            config: root.join("config.toml"),
+        };
+        paths.create_dirs().unwrap();
+        let core = Core::start(paths, CoreInfo { id: "m1".into(), name: "m1".into() }).unwrap();
+        (core, root)
+    }
+
+    #[tokio::test]
+    async fn batch_get_and_run_get_batch_fail_closed_and_reject_overrides() {
+        let coord = "aa".repeat(32);
+        let run_tok = "bb".repeat(32);
+        let (core, root) = test_core("fail-closed", &coord);
+        let orch_dir = root.join("state/orchestration");
+        {
+            let mut st = core.lock();
+            st.orchestration
+                .core
+                .insert_agent(AgentRow {
+                    agent_uuid: "a1".into(),
+                    handle: "agent-a1".into(),
+                    display_name: "agent-a1".into(),
+                    revision: 0,
+                    state: AgentState::Active,
+                    parent_agent_uuid: None,
+                    worktree_uuid: Some("w1".into()),
+                    node_queue: Vec::new(),
+                    inbox: Vec::new(),
+                    worktree_retention_intent_key: None,
+                    revocation_epoch: 0,
+                    sandbox_state: EnforcementState::Disabled,
+                    window_mode: AgentWindowMode::Visible,
+                    terminal_address: Some("t1".into()),
+                    session: None,
+                })
+                .unwrap();
+            let mut run = crate::orchestration::run::sample_record(NodeState::Active);
+            run.run_id = "r1".into();
+            run.node_uuid = "n1".into();
+            run.agent_uuid = "a1".into();
+            run.attempt = 1;
+            run.terminal = Some("t1".into());
+            run.workspace_id = Some("w1".into());
+            run.role = "reviewer".into();
+            run.work_role = Some("reviewer".into());
+            run.capability_digest = Some(crate::orchestration::identity::digest(&run_tok).unwrap());
+            run.capability_generation = Some(1);
+            crate::orchestration::run::test_add_run(&mut st.orchestration.core, run, NodeState::Active);
+            st.orchestration.save_core_state().unwrap();
+        }
+        let mut auth_file = crate::orchestration::persistence::load_authority(&orch_dir).unwrap();
+        auth_file.grants.insert(
+            "g-a1".into(),
+            PermissionGrant {
+                grant_id: "g-a1".into(),
+                parent_grant_id: None,
+                issuer: Principal::Human("owner".into()),
+                grantee: Principal::Agent("a1".into()),
+                domain: AuthorityDomain::ScopedGrant,
+                rules: vec![PermissionRule::new("operation:run_read", "*", PermissionTier::Allow)],
+                expires_at_ms: None,
+                budget_limit: None,
+                revocation_epoch: 0,
+                one_time: false,
+                consumed: false,
+                status: GrantStatus::Active,
+                bound_params_digest: None,
+                preset: None,
+                source: None,
+                content_digest: None,
+            },
+        );
+        let writer = crate::orchestration::persistence::AuthorityPersistence::new(&orch_dir).unwrap();
+        writer.save_deferred(auth_file);
+        writer.flush_blocking().unwrap();
+
+        let call = Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+        let ctx = &call;
+
+        let unauth_run_get = run_get_batch(
+            ctx,
+            RunGetBatchParams {
+                ids: vec!["r1".into()],
+                full: false,
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
+            },
+        )
+        .await
+        .err()
+        .expect("unauth run.get_batch must fail closed");
+        assert_eq!(unauth_run_get.kind, KIND_PERMISSION_DENIED);
+
+        let unauth_batch_get = batch_get(
+            ctx,
+            BatchGetParams {
+                ids: vec!["req-1".into()],
+                store_id: None,
+                caller: None,
+                coordinator_token: None,
+                run_capability: None,
+                run_generation: None,
+            },
+        )
+        .await
+        .err()
+        .expect("unauth batch.get must fail closed");
+        assert_eq!(unauth_batch_get.kind, KIND_PERMISSION_DENIED);
+
+        let spoofed_caller = run_get_batch(
+            ctx,
+            RunGetBatchParams {
+                ids: vec!["r1".into()],
+                full: false,
+                caller: Some("t-other".into()),
+                coordinator_token: None,
+                run_capability: Some(run_tok.clone()),
+                run_generation: Some(1),
+            },
+        )
+        .await
+        .err()
+        .expect("caller mismatch must fail closed");
+        assert_eq!(spoofed_caller.kind, KIND_PERMISSION_DENIED);
+
+        let store_override = batch_get(
+            ctx,
+            BatchGetParams {
+                ids: vec!["req-1".into()],
+                store_id: Some("other-store".into()),
+                caller: None,
+                coordinator_token: None,
+                run_capability: Some(run_tok.clone()),
+                run_generation: Some(1),
+            },
+        )
+        .await
+        .err()
+        .expect("non-coordinator store_id override must fail closed");
+        assert_eq!(store_override.kind, KIND_PERMISSION_DENIED);
+
+        let remote_err = require_local_control(true, "run.get_batch")
+            .err()
+            .expect("remote run.get_batch must fail closed");
+        assert_eq!(remote_err.kind, "denied");
+        let remote_batch_err = require_local_control(true, "batch.get")
+            .err()
+            .expect("remote batch.get must fail closed");
+        assert_eq!(remote_batch_err.kind, "denied");
+
+        let ok = run_get_batch(
+            ctx,
+            RunGetBatchParams {
+                ids: vec!["r1".into()],
+                full: false,
+                caller: Some("t1".into()),
+                coordinator_token: None,
+                run_capability: Some(run_tok),
+                run_generation: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok.items.len(), 1);
+        assert_eq!(ok.items[0].minimal.run_uuid, "r1");
+
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
