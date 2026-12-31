@@ -9,7 +9,7 @@ Supervised state-machine command surface over herdr-core. Run `torcho --skill` b
 
 Core actions:
 
-- Runs: `torcho dispatch` (single-task flags, `--items '<json>'`, `--items-file <path|->`, or `--harness codex|pi [--model <id>] [--effort <level>]`; exit 0/12/13/14), `torcho run list`, `torcho get` (run ids), `torcho get --batch <batch_id>`, `torcho get --graph [<node>]` (read-only `node.graph`), `torcho read`, `torcho wait`, `torcho run cancel`, `torcho run log <run-handle>`.
+- Runs: `torcho dispatch` (single-task flags, `--input '<json>'`, `--input-file <path|->`, or `--harness codex|pi [--model <id>] [--effort <level>]`; exit 0/12/13/14), `torcho run list`, `torcho get` (run ids), `torcho get --batch <batch_id>`, `torcho get --graph [<node>]` (read-only `node.graph`), `torcho read`, `torcho wait`, `torcho run cancel`, `torcho run log <run-handle>`.
 - Defaults: `torcho run list` shows attention runs (`--all`, `--full`); `torcho read` keeps 40 lines, 200 chars (`--lines`, `--max-width`). Retired `delegate`, top-level `batch`, and `graph` are gone; `graph.list` remains an RPC.
 - Children: `torcho child list` queries `agent.list`: `CHILD TYPE ROLE STATE LATEST` (JSON when piped or `--json`). `--all` adds retired direct children; `--workspace`, `--parent`, `--run` append those fields. `role` prefers unambiguous active builtin grants, else admitted `work_role`/batch/label. No `--full`, `--children`, `agent`, or `agent list` alias.
 - Child actions: `torcho child show <handle>`, `torcho child send <handle> <text>`, `torcho child interrupt <handle>`, `torcho child kill <handle...>`.

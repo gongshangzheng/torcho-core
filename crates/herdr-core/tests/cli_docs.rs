@@ -375,8 +375,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         ("dispatch", "--default-program", Some(true)),
         ("dispatch", "--default-accept", Some(true)),
         ("dispatch", "--default-worktree", Some(true)),
-        ("dispatch", "--items", Some(true)),
-        ("dispatch", "--items-file", Some(true)),
+        ("dispatch", "--input", Some(true)),
+        ("dispatch", "--input-file", Some(true)),
         ("dispatch", "--task", Some(true)),
         ("dispatch", "--to", Some(true)),
         ("dispatch", "--independent-acceptance", Some(false)),
@@ -442,7 +442,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         reference["authority roles"]
     );
     assert!(
-        reference["dispatch"].contains("--items") && reference["dispatch"].contains("--items-file"),
+        reference["dispatch"].contains("--input") && reference["dispatch"].contains("--input-file"),
         "torcho dispatch help names both batch input forms: {}",
         reference["dispatch"]
     );
@@ -592,8 +592,8 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho dispatch /repo req-1 --direct --task-id check-readme --title 'Check README' --files README.md --resource worktree/docs --accept 'test -f README.md' --default-worktree ws-1 -- sh -c 'agent'",
         "torcho dispatch /repo req-2 --direct --task-id check-tree --whole-repo --default-worktree ws-1 -- true",
         "torcho dispatch <checkout> <request_id> --task openspec:<change>:<leaf_id> --role architect --default-worktree <workspace_id> -- pi",
-        "torcho dispatch /repo req-3 --items '[{\"cmd\":\"true\"}]'",
-        "torcho dispatch /repo req-4 --items-file -",
+        "torcho dispatch /repo req-3 --input '[{\"cmd\":\"true\"}]'",
+        "torcho dispatch /repo req-4 --input-file -",
         "torcho get --batch req-3",
         "torcho get --graph",
         "torcho get --graph node-1",

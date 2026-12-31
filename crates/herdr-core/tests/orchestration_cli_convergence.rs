@@ -98,7 +98,7 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
         "overrides": {"program": "sh -c 'sleep 30'"}
     }])
     .to_string();
-    let first = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--items", &items]);
+    let first = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--input", &items]);
     assert_eq!(
         first.status.code(),
         Some(0),
@@ -135,7 +135,7 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
     if !terminal.is_empty() {
         s.json(&["kill", "--force", &terminal]);
     }
-    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--items", &items]);
+    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--input", &items]);
     assert_eq!(replay.status.code(), Some(0), "{}", String::from_utf8_lossy(&replay.stderr));
     let replay_json: Value = serde_json::from_slice(&replay.stdout).expect("first dispatch replay");
     assert_eq!(replay_json["outcome"], "replayed", "{replay_json}");
@@ -151,7 +151,7 @@ fn first_dispatch_registers_repository_and_reuses_its_slot() {
     );
     s.json(&["server", "stop"]);
     start(&s);
-    let restored = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--items", &items]);
+    let restored = torcho(&s, &["--json", "dispatch", &repo_s, "req-first", "--input", &items]);
     assert_eq!(restored.status.code(), Some(0), "{}", String::from_utf8_lossy(&restored.stderr));
     let restored_json: Value = serde_json::from_slice(&restored.stdout).expect("first dispatch restart replay");
     assert_eq!(restored_json["outcome"], "replayed", "{restored_json}");
@@ -188,7 +188,7 @@ fn first_dispatch_refuses_invalid_checkout_without_registration_or_workspace() {
             "dispatch",
             &not_repo.display().to_string(),
             "req-invalid",
-            "--items",
+            "--input",
             r#"[{"prompt":"inspect","overrides":{"program":"sleep 30"}}]"#,
         ],
     );
@@ -213,7 +213,7 @@ fn first_dispatch_missing_program_registers_nothing() {
         "claim": {"scope": "whole_repository", "files": [], "resources": []}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing-program", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing-program", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
     assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
@@ -237,7 +237,7 @@ fn registered_repository_new_item_without_program_creates_no_worktree() {
         "claim": {"scope": "whole_repository", "files": [], "resources": []}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing-program-registered", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing-program-registered", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
     assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
@@ -278,7 +278,7 @@ fn first_dispatch_failure_keeps_auto_registration_for_retry() {
         }
     ]);
     std::fs::write(s.root.join("probe-fail"), "").unwrap();
-    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-first-failed", "--items", &failing.to_string()]);
+    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-first-failed", "--input", &failing.to_string()]);
     assert_eq!(failed.status.code(), Some(12), "{}", String::from_utf8_lossy(&failed.stderr));
     let error: Value = serde_json::from_slice(&failed.stderr).expect("failure json");
     assert_eq!(error["error"]["kind"], "batch_refused", "{}", String::from_utf8_lossy(&failed.stderr));
@@ -309,7 +309,7 @@ fn first_dispatch_failure_keeps_auto_registration_for_retry() {
         "claim": {"scope": "whole_repository", "files": [], "resources": []},
         "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
     }]);
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-first-retry", "--items", &retry.to_string()]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-first-retry", "--input", &retry.to_string()]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -351,7 +351,7 @@ fn first_dispatch_permission_refusal_registers_nothing() {
         "overrides": {"role": "planner", "program": "sh -c 'sleep 30'"}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-refused", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-refused", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
     assert_eq!(error["error"]["kind"], "role_denied", "{error}");
@@ -377,7 +377,7 @@ fn first_dispatch_existing_registration_is_unchanged_by_explicit_target_refusal(
         "overrides": {"worktree_uuid": "does-not-exist", "program": "sh -c 'sleep 30'"}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-explicit", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-explicit", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(torcho_ok(&s, &["--json", "worktree", "list"]), before, "refusal must not rewrite registrations");
     assert_eq!(before["workspaces"][0]["workspace_id"], registered["workspace_id"]);
@@ -420,7 +420,7 @@ fn first_dispatch_cross_repository_refusal_registers_nothing() {
             "overrides": {"program": "sh -c 'sleep 30'"}
         }
     ]);
-    let out = torcho(&s, &["--json", "dispatch", &repo_b_s, "req-cross", "--items", &items.to_string()]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_b_s, "req-cross", "--input", &items.to_string()]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
     assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
@@ -449,7 +449,7 @@ fn first_dispatch_post_registration_refusal_keeps_one_registration_across_restar
         "overrides": {"program": "sh -c 'sleep 30'"}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-domain", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-domain", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
     assert_eq!(error["error"]["kind"], "invalid_params", "{error}");
@@ -484,7 +484,7 @@ fn first_dispatch_startup_gate_refusal_registers_nothing() {
         "overrides": {"program": "sh -c 'sleep 30'"}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-gated", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-gated", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
     assert_eq!(error["error"]["kind"], "startup_reconcile_pending", "{error}");
@@ -512,7 +512,7 @@ fn first_dispatch_refuses_bare_checkout_without_registration() {
         "overrides": {"program": "sh -c 'sleep 30'"}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", &bare_s, "req-bare", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", &bare_s, "req-bare", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     let error: Value = serde_json::from_slice(&out.stderr).expect("refusal json");
     assert_eq!(error["error"]["kind"], "bare_repository", "{error}");
@@ -554,7 +554,7 @@ fn linked_worktree_explicit_target_on_bare_checkout_is_refused_without_side_effe
         "overrides": {"worktree_uuid": registered["workspace_id"], "program": "sleep 30"}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-linked", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-linked", "--input", &items]);
     assert_dispatch_refusal_has_no_side_effects(&s, before, "req-bare-linked", &out);
 }
 
@@ -599,7 +599,7 @@ fn linked_worktree_new_item_on_bare_checkout_is_refused_without_side_effects() {
         }
     ])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-mixed", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-mixed", "--input", &items]);
     assert_dispatch_refusal_has_no_side_effects(&s, before, "req-bare-mixed", &out);
 }
 
@@ -646,7 +646,7 @@ fn linked_worktree_fork_item_on_bare_checkout_is_refused_without_side_effects() 
     .to_string();
     seed_fork_source(&s, registered["workspace_id"].as_str().unwrap(), "claude");
     let before = dispatch_state_snapshot(&s);
-    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-fork", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", bare.to_str().unwrap(), "req-bare-fork", "--input", &items]);
     assert_dispatch_refusal_has_no_side_effects(&s, before, "req-bare-fork", &out);
 }
 
@@ -662,7 +662,7 @@ fn first_dispatch_refusal_leaves_no_state_after_restart() {
         "overrides": {"role": "planner", "program": "sh -c 'sleep 30'"}
     }])
     .to_string();
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-refused-restart", "--items", &items]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-refused-restart", "--input", &items]);
     assert_eq!(out.status.code(), Some(12), "{}", String::from_utf8_lossy(&out.stderr));
     s.json(&["server", "stop"]);
     start(&s);
@@ -690,7 +690,7 @@ fn kill_paths_enforce_ownership_force_guard_and_terminal_semantics() {
         }
     ])
     .to_string();
-    let dispatched = torcho_ok(&s, &["--json", "dispatch", &repo_s, "req-kill-e2e", "--items", &items]);
+    let dispatched = torcho_ok(&s, &["--json", "dispatch", &repo_s, "req-kill-e2e", "--input", &items]);
     let run_cancel = dispatched["items"][0]["run_uuid"].as_str().expect("cancel run").to_string();
     let term_cancel = dispatched["items"][0]["terminal"].as_str().expect("cancel terminal").to_string();
     let run_force = dispatched["items"][1]["run_uuid"].as_str().expect("force run").to_string();
@@ -776,7 +776,7 @@ fn partial_batch_exposes_bound_facts_and_replays_committed_truth() {
         "overrides": {"program": "sh -c 'sleep 60'"}
     }])
     .to_string();
-    let holder = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-holder", "--items", &holder_items]);
+    let holder = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-holder", "--input", &holder_items]);
     assert_eq!(
         holder.status.code(),
         Some(0),
@@ -812,7 +812,7 @@ fn partial_batch_exposes_bound_facts_and_replays_committed_truth() {
         }
     ])
     .to_string();
-    let first = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--items", &items]);
+    let first = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--input", &items]);
     assert_eq!(
         first.status.code(),
         Some(13),
@@ -869,7 +869,7 @@ fn partial_batch_exposes_bound_facts_and_replays_committed_truth() {
     let workspaces_before = torcho_ok(&s, &["--json", "worktree", "list"]);
 
     // Same-key replay before and after restart returns committed truth without new side effects.
-    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--items", &items]);
+    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--input", &items]);
     assert_eq!(replay.status.code(), Some(13), "{}", String::from_utf8_lossy(&replay.stderr));
     let replay_json: Value = serde_json::from_slice(&replay.stdout).expect("replay json");
     assert_eq!(replay_json["outcome"], "replayed", "{replay_json}");
@@ -877,7 +877,7 @@ fn partial_batch_exposes_bound_facts_and_replays_committed_truth() {
 
     assert!(s.hc(&["server", "stop"]).status.success());
     start(&s);
-    let after_restart = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--items", &items]);
+    let after_restart = torcho(&s, &["--json", "dispatch", &repo_s, "req-btb-partial", "--input", &items]);
     assert_eq!(after_restart.status.code(), Some(13), "{}", String::from_utf8_lossy(&after_restart.stderr));
     let after_json: Value = serde_json::from_slice(&after_restart.stdout).expect("restart replay json");
     assert_eq!(after_json["outcome"], "replayed", "{after_json}");
@@ -1030,7 +1030,7 @@ fn terminal_labels_enforce_uniqueness_spaces_deletion_and_unified_views() {
         "overrides": {"program": "sh -c 'sleep 60'"}
     }])
     .to_string();
-    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-tlc-label", "--items", &items]);
+    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-tlc-label", "--input", &items]);
     assert_eq!(
         dispatched.status.code(),
         Some(0),
@@ -1081,7 +1081,7 @@ fn auto_return_wait_timeout_late_result_and_restart_do_not_duplicate() {
         "overrides": {"program": "sh -c 'sleep 60'"}
     }])
     .to_string();
-    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-sar-e2e", "--items", &items]);
+    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-sar-e2e", "--input", &items]);
     assert_eq!(
         dispatched.status.code(),
         Some(0),
@@ -1310,7 +1310,7 @@ fn recovery_wait_broken_attempt_and_exit_without_acceptance() {
         "overrides": {"program": "sh -c 'sleep 60'"}
     }])
     .to_string();
-    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-rra-recovery", "--items", &items]);
+    let dispatched = torcho(&s, &["--json", "dispatch", &repo_s, "req-rra-recovery", "--input", &items]);
     assert_eq!(
         dispatched.status.code(),
         Some(0),

@@ -48,7 +48,7 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         "cmd": format!("printf 'cmd-summary-ok {} '; head -c 2000 /dev/zero | tr '\\0' 'x'; exit 0", secret),
         "overrides": {"worktree_uuid": ws, "accept": "true", "title": "cmd ok"}
     }]);
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-ok", "--items", &items.to_string()]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-ok", "--input", &items.to_string()]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -110,7 +110,7 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
     ]);
     let conflict = torcho(
         &s,
-        &["--json", "dispatch", &repo_s, "req-resource-conflict", "--items", &resource_conflict.to_string()],
+        &["--json", "dispatch", &repo_s, "req-resource-conflict", "--input", &resource_conflict.to_string()],
     );
     assert_eq!(
         conflict.status.code(),
@@ -130,7 +130,7 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         "overrides": {"worktree_uuid": ws, "accept": "true"}
     }]);
     assert_eq!(
-        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-bad", "--items", &bad.to_string()]).status.code(),
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-bad", "--input", &bad.to_string()]).status.code(),
         Some(0)
     );
     let bad_batch = torcho_ok(&s, &["--json", "get", "--batch", "req-cmd-bad"]);
@@ -158,7 +158,7 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         "overrides": {"worktree_uuid": ws, "accept": "true", "timeout_ms": 300}
     }]);
     assert_eq!(
-        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-timeout", "--items", &timeout_items.to_string()])
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-timeout", "--input", &timeout_items.to_string()])
             .status
             .code(),
         Some(0)
@@ -181,7 +181,7 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         {"cmd": "true", "overrides": {"worktree_uuid": ws, "accept": "true"}},
         {"cmd": "true", "overrides": {"worktree_uuid": ws, "accept": "true"}}
     ]);
-    let shared = torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-shared", "--items", &shared_cmds.to_string()]);
+    let shared = torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-shared", "--input", &shared_cmds.to_string()]);
     assert_eq!(shared.status.code(), Some(12), "two cmd items on one worktree are refused before commit");
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-cmd-shared"]).status.code(), Some(3));
 
@@ -190,7 +190,7 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         "overrides": {"worktree_uuid": ws, "accept": "true"}
     }]);
     let cancel_out =
-        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-cancel", "--items", &cancel_items.to_string()]);
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-cmd-cancel", "--input", &cancel_items.to_string()]);
     assert_eq!(
         cancel_out.status.code(),
         Some(0),
@@ -213,7 +213,7 @@ fn dispatch_cmd_results_and_failures_are_durable_in_get_and_get_batch() {
         "overrides": {"worktree_uuid": ws, "program": "sh -c 'sleep 30'"}
     }]);
     let blocked =
-        torcho(&s, &["--json", "dispatch", &repo_s, "req-runtime-blocked", "--items", &runtime_no_claim.to_string()]);
+        torcho(&s, &["--json", "dispatch", &repo_s, "req-runtime-blocked", "--input", &runtime_no_claim.to_string()]);
     assert_eq!(blocked.status.code(), Some(12), "runtime New without claim cannot overlap an active cmd item");
     assert!(
         String::from_utf8_lossy(&blocked.stderr).contains("active batch item"),
@@ -250,15 +250,15 @@ fn dispatch_input_forms_stdin_runtime_nodes_and_legacy_verbs() {
     let before = core_state(&s);
     let mixed = torcho(
         &s,
-        &["--json", "dispatch", &repo_s, "req-mixed", "--items", r#"[{"cmd":"true"}]"#, "--task", "direct:also"],
+        &["--json", "dispatch", &repo_s, "req-mixed", "--input", r#"[{"cmd":"true"}]"#, "--task", "direct:also"],
     );
     assert_eq!(mixed.status.code(), Some(12), "mixed forms refused with 12");
     let conflict = torcho(
         &s,
-        &["--json", "dispatch", &repo_s, "req-conflict", "--items", r#"[{"cmd":"true","to":"executor-1"}]"#],
+        &["--json", "dispatch", &repo_s, "req-conflict", "--input", r#"[{"cmd":"true","to":"executor-1"}]"#],
     );
     assert_eq!(conflict.status.code(), Some(12));
-    let missing = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing", "--items", "[]"]);
+    let missing = torcho(&s, &["--json", "dispatch", &repo_s, "req-missing", "--input", "[]"]);
     assert_eq!(missing.status.code(), Some(12));
     assert_eq!(core_state(&s), before, "refused input forms leave zero side effects");
     assert_eq!(torcho(&s, &["--json", "get", "--batch", "req-mixed"]).status.code(), Some(3));
@@ -271,7 +271,7 @@ fn dispatch_input_forms_stdin_runtime_nodes_and_legacy_verbs() {
     .to_string();
     let mut child = s
         .program(torcho_bin())
-        .args(["--json", "dispatch", &repo_s, "req-stdin", "--items-file", "-"])
+        .args(["--json", "dispatch", &repo_s, "req-stdin", "--input-file", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -306,7 +306,7 @@ fn dispatch_input_forms_stdin_runtime_nodes_and_legacy_verbs() {
     if !terminal.is_empty() {
         s.json(&["kill", "--force", &terminal]);
     }
-    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-stdin", "--items", &stdin_items]);
+    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-stdin", "--input", &stdin_items]);
     assert!(
         replay.status.success(),
         "same request id and content replays: stdout={} stderr={}",
@@ -320,7 +320,7 @@ fn dispatch_input_forms_stdin_runtime_nodes_and_legacy_verbs() {
         "prompt": "changed",
         "overrides": {"worktree_uuid": ws, "program": "sh -c 'sleep 30'"}
     }]);
-    let conflict = torcho(&s, &["--json", "dispatch", &repo_s, "req-stdin", "--items", &changed.to_string()]);
+    let conflict = torcho(&s, &["--json", "dispatch", &repo_s, "req-stdin", "--input", &changed.to_string()]);
     assert_eq!(conflict.status.code(), Some(12), "changed content conflicts on request_id");
     let mixed_get = torcho(&s, &["--json", "get", "--batch", "req-stdin", &node_uuid]);
     assert!(!mixed_get.status.success(), "get --batch and run ids are mutually exclusive");
@@ -337,7 +337,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
         "claim": {"scope": "whole_repository", "files": [], "resources": []},
         "overrides": {"worktree_uuid": w1, "program": "sh -c 'exit 0'", "accept": "true"}
     }]);
-    let seed_out = torcho(&s, &["--json", "dispatch", &repo_s, "req-seed", "--items", &first.to_string()]);
+    let seed_out = torcho(&s, &["--json", "dispatch", &repo_s, "req-seed", "--input", &first.to_string()]);
     assert_eq!(
         seed_out.status.code(),
         Some(0),
@@ -370,7 +370,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
             "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
         }
     ]);
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-to", "--items", &queued.to_string()]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-to", "--input", &queued.to_string()]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -421,7 +421,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
         "fork": "executor-source",
         "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
     }]);
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-fork", "--items", &fork_items.to_string()]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-fork", "--input", &fork_items.to_string()]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -460,7 +460,7 @@ fn dispatch_to_reuses_agent_and_serializes_and_fork_creates_child_worktree() {
             "overrides": {"worktree_uuid": w1}
         }
     ]);
-    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-fork-cleanup", "--items", &failing_fork.to_string()]);
+    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-fork-cleanup", "--input", &failing_fork.to_string()]);
     assert_eq!(
         failed.status.code(),
         Some(12),
@@ -493,7 +493,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
         "claim": {"scope": "whole_repository", "files": [], "resources": []},
         "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
     }]);
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-new", "--items", &items.to_string()]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-new", "--input", &items.to_string()]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -517,7 +517,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
                 .any(|agent| { agent["worktree_uuid"] == created_worktree.as_str() })),
         "auto-created worktree is recorded: {state}"
     );
-    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-new", "--items", &items.to_string()]);
+    let replay = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-new", "--input", &items.to_string()]);
     assert_eq!(
         replay.status.code(),
         Some(0),
@@ -561,7 +561,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
             "overrides": {"accept": "true"}
         }
     ]);
-    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-clean", "--items", &failing.to_string()]);
+    let failed = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-clean", "--input", &failing.to_string()]);
     assert_eq!(failed.status.code(), Some(12), "{}", String::from_utf8_lossy(&failed.stderr));
     wait_until("auto-created worktrees cleaned up", 10, || {
         torcho_ok(&s, &["--json", "worktree", "list"])["workspaces"].as_array().map(|list| list.len()).unwrap_or(0)
@@ -579,7 +579,7 @@ fn dispatch_new_without_worktree_uuid_auto_creates_and_cleans_up_on_failure() {
         "claim": {"scope": "whole_repository", "files": [], "resources": []},
         "overrides": {"program": "sh -c 'exit 0'", "accept": "true"}
     }]);
-    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-retry", "--items", &retry.to_string()]);
+    let out = torcho(&s, &["--json", "dispatch", &repo_s, "req-auto-retry", "--input", &retry.to_string()]);
     assert_eq!(
         out.status.code(),
         Some(0),

@@ -662,11 +662,11 @@ struct DispatchArgs {
     #[arg(long)]
     accept: Vec<String>,
     /// Inline JSON array of batch items.
-    #[arg(long = "items", value_name = "JSON")]
-    items: Option<String>,
+    #[arg(long = "input", value_name = "JSON")]
+    input: Option<String>,
     /// JSON file holding an array of batch items, or - to read stdin.
-    #[arg(long = "items-file", value_name = "PATH")]
-    items_file: Option<String>,
+    #[arg(long = "input-file", value_name = "PATH")]
+    input_file: Option<String>,
     /// Inline JSON object declaring a frozen dispatch scope.
     #[arg(long = "scope", value_name = "JSON")]
     scope: Option<String>,
@@ -1251,13 +1251,13 @@ fn reads_stdin(args: &[String]) -> bool {
         if arg == "--" {
             break;
         }
-        if matches!(arg.as_str(), "--items-file" | "--scope-file") {
+        if matches!(arg.as_str(), "--input-file" | "--scope-file") {
             if iter.next().is_some_and(|value| value == "-") {
                 return true;
             }
             continue;
         }
-        if matches!(arg.as_str(), "--items-file=-" | "--scope-file=-") {
+        if matches!(arg.as_str(), "--input-file=-" | "--scope-file=-") {
             return true;
         }
     }

@@ -69,8 +69,8 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         resources,
         role,
         accept,
-        items: inline_items,
-        items_file,
+        input: inline_items,
+        input_file,
         scope: inline_scope,
         scope_file,
         window,
@@ -101,18 +101,18 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         || model.is_some()
         || effort.is_some()
         || !program.is_empty();
-    if inline_items.is_some() && items_file.is_some() {
-        return Err(RpcError::invalid_params("dispatch accepts either --items or --items-file, not both"));
+    if inline_items.is_some() && input_file.is_some() {
+        return Err(RpcError::invalid_params("dispatch accepts either --input or --input-file, not both"));
     }
     if inline_scope.is_some() && scope_file.is_some() {
         return Err(RpcError::invalid_params("dispatch accepts either --scope or --scope-file, not both"));
     }
-    if items_file.as_deref() == Some("-") && scope_file.as_deref() == Some("-") {
-        return Err(RpcError::invalid_params("dispatch cannot read both --items-file and --scope-file from stdin"));
+    if input_file.as_deref() == Some("-") && scope_file.as_deref() == Some("-") {
+        return Err(RpcError::invalid_params("dispatch cannot read both --input-file and --scope-file from stdin"));
     }
-    if (inline_items.is_some() || items_file.is_some()) && single_marker {
+    if (inline_items.is_some() || input_file.is_some()) && single_marker {
         return Err(RpcError::invalid_params(
-            "dispatch single-task flags cannot be combined with --items or --items-file",
+            "dispatch single-task flags cannot be combined with --input or --input-file",
         ));
     }
     let target_count = [to.as_ref(), fork.as_ref(), cmd.as_ref()].into_iter().filter(|value| value.is_some()).count();
@@ -120,20 +120,20 @@ pub(super) fn dispatch_request(p: DispatchArgs) -> Result<Value, RpcError> {
         return Err(RpcError::invalid_params("dispatch accepts only one of --to, --fork or --cmd"));
     }
     let items = if let Some(raw) = inline_items {
-        parse_dispatch_items(&raw, "dispatch --items")?
-    } else if let Some(path) = items_file {
+        parse_dispatch_items(&raw, "dispatch --input")?
+    } else if let Some(path) = input_file {
         let text = if path == "-" {
             stdin_text()?
         } else {
             std::fs::read_to_string(&path)
                 .map_err(|error| RpcError::invalid_params(format!("cannot read dispatch items file {path}: {error}")))?
         };
-        parse_dispatch_items(&text, "dispatch --items-file")?
+        parse_dispatch_items(&text, "dispatch --input-file")?
     } else {
         let single_has_identity = task.is_some() || task_id.is_some() || direct;
         if !single_has_identity && default_prompt.is_none() && cmd.is_none() {
             return Err(RpcError::invalid_params(
-                "dispatch requires single-task flags (for example --task or --cmd), --items, or --items-file",
+                "dispatch requires single-task flags (for example --task or --cmd), --input, or --input-file",
             )
             .with_hint("see `torcho dispatch --help`"));
         }

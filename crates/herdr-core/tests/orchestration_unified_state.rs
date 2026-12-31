@@ -37,7 +37,7 @@ fn cmd_dispatch_creates_node_without_agent_or_run_and_applies_acceptance() {
             "dispatch",
             &s.root.join("repo").display().to_string(),
             "req-unified",
-            "--items",
+            "--input",
             &items.to_string(),
         ],
     );
@@ -174,7 +174,7 @@ fn cmd_dispatch_failed_acceptance_marks_deterministic_result_failed() {
             "dispatch",
             &s.root.join("repo").display().to_string(),
             "req-unified-fail",
-            "--items",
+            "--input",
             &items.to_string(),
         ],
     );
