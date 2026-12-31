@@ -146,55 +146,23 @@ pub(in crate::api) async fn run_send(core: Ctx<'_>, mut p: RunSendParams) -> Res
             p.caller.as_deref(),
             Operation::RunSend,
         )?;
-        match super::child::child_io_target(
-            core,
-            &child,
-            p.run_capability.as_deref(),
-            p.run_generation,
-        )? {
+        match super::child::child_io_target(core, &child, p.run_capability.as_deref(), p.run_generation)? {
             super::child::ChildIoTarget::Run { run_id, attempt, .. } => {
                 p.run_id = Some(run_id);
                 p.attempt = attempt;
                 p.child = None;
             }
-            super::child::ChildIoTarget::Terminal { terminal_id, address } => {
+            super::child::ChildIoTarget::Terminal { terminal_id, address, node_uuid, parent_uuid } => {
                 let expected_address = address.clone();
                 let check: Arc<TerminalCheck> = Arc::new(move |st: &State| {
-                    let current = st
-                        .reg
-                        .resolve_by_label(crate::terminals::CHILD_LABEL_SPACE, &child)
-                        .map_err(|_| {
-                            RpcError::new(
-                                "binding_lost",
-                                format!("child command {child} is no longer bound to its terminal"),
-                                "run `torcho child list` and retry with a current child handle",
-                            )
-                        })?;
-                    let unchanged = current == terminal_id
-                        && st.reg.terminals.get(&terminal_id).is_some_and(|terminal| {
-                            terminal.address == expected_address
-                                && terminal.terminal_label.as_ref().is_some_and(|label| {
-                                    label.space == crate::terminals::CHILD_LABEL_SPACE && label.owner.is_none()
-                                })
-                        })
-                        && st.orchestration.core.state().batches.records.values().any(|record| {
-                            record.items.iter().any(|item| {
-                                item.reserved_terminal_id.as_deref() == Some(expected_address.as_str())
-                                    && matches!(
-                                        item.target,
-                                        crate::orchestration::batch::BatchExecutionTarget::Cmd { .. }
-                                    )
-                            })
-                        });
-                    if unchanged {
-                        Ok(())
-                    } else {
-                        Err(RpcError::new(
-                            "binding_lost",
-                            format!("child command {child} binding changed"),
-                            "run `torcho child list` and retry with a current child handle",
-                        ))
-                    }
+                    super::child::command_child_still_bound(
+                        st,
+                        &child,
+                        terminal_id,
+                        &expected_address,
+                        &node_uuid,
+                        &parent_uuid,
+                    )
                 });
                 let timeout = wait_timeout(core, p.timeout)?;
                 return terminal::send(
@@ -414,8 +382,8 @@ fn parent_return_text(from: &str, text: String) -> String {
 }
 
 pub(in crate::api) fn verified_parent_terminal_id(st: &State, parent_addr: &str) -> Option<u32> {
-    let parent_id = crate::terminals::parse_id(parent_addr)
-        .filter(|id| crate::terminals::address(*id) == parent_addr)?;
+    let parent_id =
+        crate::terminals::parse_id(parent_addr).filter(|id| crate::terminals::address(*id) == parent_addr)?;
     st.reg
         .terminals
         .get(&parent_id)

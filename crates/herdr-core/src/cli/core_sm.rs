@@ -630,10 +630,8 @@ fn describe_group_list(result: &Value) -> String {
             serde_json::to_string(&group["state"]).unwrap_or_default().trim_matches('"').to_string(),
             group["revision"].to_string(),
             group["members"].as_array().map_or(0, Vec::len).to_string(),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ];
+        for (index, value) in values.into_iter().enumerate() {
             widths[index] = widths[index].max(value.chars().count());
         }
     }

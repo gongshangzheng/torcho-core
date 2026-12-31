@@ -98,7 +98,7 @@ pub(super) async fn workspace_preflight_batch(
         crate::orchestration::roles::Operation::WorkspacePreflight,
     )?;
     orchestration::space_guard(core, p.run_capability.as_deref(), p.run_generation)?;
-    let worktree_uuids = orchestration::workspace::resolve_worktree_ids(
+    let worktree_uuids = orchestration::resolve_worktree_ids(
         core.core,
         &p.worktree_uuids,
         p.caller.as_deref(),

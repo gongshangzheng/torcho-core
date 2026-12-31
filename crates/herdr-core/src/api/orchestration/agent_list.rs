@@ -1,9 +1,9 @@
 use super::hydrate_runs;
 use crate::api::Ctx;
 use crate::orchestration::authority::{PermissionGrant, Principal};
-use crate::orchestration::batch::BatchItem;
-use crate::orchestration::core_sm::{AgentRow, NodeRow};
+use crate::orchestration::batch::{BatchExecutionTarget, BatchItem};
 use crate::orchestration::batch_finish::bounded_redacted_cmd_tail;
+use crate::orchestration::core_sm::{AgentRow, NodeRow};
 use crate::orchestration::git::run_git_with_timeout;
 use crate::orchestration::identity;
 use crate::orchestration::persistence::load_authority;
@@ -320,10 +320,7 @@ fn projected_agent_handle(sources: &ProjectionSources<'_>, agent: &AgentRow) -> 
         .unwrap_or_else(|| agent.handle.clone())
 }
 
-fn command_parent(
-    sources: &ProjectionSources<'_>,
-    item: &BatchItem,
-) -> Option<&AgentRow> {
+fn command_parent<'a>(sources: &'a ProjectionSources<'_>, item: &BatchItem) -> Option<&'a AgentRow> {
     let parent_address = item
         .reserved_terminal_id
         .as_deref()
@@ -347,17 +344,7 @@ fn command_tail(result: Option<&crate::orchestration::run::DeterministicResult>)
             None => "ended".to_string(),
         };
     }
-    let redacted = text
-        .split_whitespace()
-        .map(|word| {
-            if word.contains(['/', '\\']) || crate::orchestration::handles::is_canonical_id(word) {
-                "[redacted]"
-            } else {
-                word
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    bounded_redacted_cmd_tail(text)
 }
 
 fn select_rows(
@@ -375,7 +362,8 @@ fn select_rows(
         .collect();
     in_scope
         .sort_by(|a, b| (a.handle.as_str(), a.agent_uuid.as_str()).cmp(&(b.handle.as_str(), b.agent_uuid.as_str())));
-    let mut hidden_count = if p.all { 0 } else { in_scope.iter().filter(|agent| agent.state.is_terminal()).count() as u64 };
+    let mut hidden_count =
+        if p.all { 0 } else { in_scope.iter().filter(|agent| agent.state.is_terminal()).count() as u64 };
     let mut prepared = Vec::new();
     for agent in in_scope {
         if !p.all && agent.state.is_terminal() {
@@ -390,13 +378,9 @@ fn select_rows(
             state: agent.state.name().to_string(),
             commit: None,
             title: None,
-            workspace: p.workspace.then(|| {
-                agent
-                    .worktree_uuid
-                    .as_deref()
-                    .and_then(|id| sources.worktree_handles.get(id))
-                    .map(String::as_str)
-            }),
+            workspace: p
+                .workspace
+                .then(|| agent.worktree_uuid.as_deref().and_then(|id| sources.worktree_handles.get(id)).cloned()),
             parent: p.parent.then(|| {
                 agent
                     .parent_agent_uuid
@@ -409,35 +393,48 @@ fn select_rows(
         prepared.push(PreparedRow { view, workspace_path: workspace.map(|ws| ws.path.clone()) });
     }
     if p.commands {
-        for (item, _) in &sources.batch_items {
-            if !matches!(item.target, crate::orchestration::batch::BatchExecutionTarget::Cmd { .. }) {
+        let mut latest_cmds: BTreeMap<u32, (&BatchItem, u64)> = BTreeMap::new();
+        for (item, created_ms) in &sources.batch_items {
+            if !matches!(item.target, BatchExecutionTarget::Cmd { .. }) {
                 continue;
             }
-            let Some(node_uuid) = item.node_uuid.as_deref() else { continue };
-            let Some(node) = sources.nodes.get(node_uuid) else { continue };
-            let Some(terminal) = item
-                .reserved_terminal_id
-                .as_deref()
-                .and_then(crate::terminals::parse_id)
-                .and_then(|id| sources.terminals.get(&id))
-            else {
+            let Some(terminal_id) = item.reserved_terminal_id.as_deref().and_then(crate::terminals::parse_id) else {
                 continue;
             };
-            let Some(label) = terminal
-                .terminal_label
-                .as_ref()
-                .filter(|label| label.space == crate::terminals::CHILD_LABEL_SPACE)
-            else {
+            match latest_cmds.entry(terminal_id) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert((*item, *created_ms));
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    if entry.get().1 < *created_ms {
+                        entry.insert((*item, *created_ms));
+                    }
+                }
+            }
+        }
+        for (terminal_id, (item, _)) in latest_cmds {
+            let Some(node_uuid) = item.node_uuid.as_deref() else { continue };
+            let Some(node) = sources.nodes.get(node_uuid) else { continue };
+            let Some(terminal) = sources.terminals.get(&terminal_id) else { continue };
+            let Some(label) = terminal.terminal_label.as_ref().filter(|label| {
+                label.space == crate::terminals::CHILD_LABEL_SPACE
+                    && label.owner.is_none()
+                    && label.terminal_id == terminal.address
+            }) else {
                 continue;
             };
             let parent = command_parent(sources, item);
-            if let CallerScope::Agent(caller) = scope
-                && parent.is_none_or(|parent| parent.agent_uuid != *caller)
-            {
+            let direct_parent = match scope {
+                CallerScope::Agent(caller) => parent.is_some_and(|parent| {
+                    parent.agent_uuid == *caller && terminal.parent.as_deref() == parent.terminal_address.as_deref()
+                }),
+                CallerScope::Coordinator => parent.is_none(),
+            };
+            if !direct_parent {
                 continue;
             }
             let result = sources.deterministic_results.get(node_uuid);
-            if !p.all && result.is_some_and(|result| result.ended) {
+            if !p.all && !terminal.is_live() {
                 hidden_count = hidden_count.saturating_add(1);
                 continue;
             }
@@ -447,14 +444,13 @@ fn select_rows(
                     handle: label.label.clone(),
                     kind: Some("cmd".to_string()),
                     role: Some("cmd".to_string()),
-                    state: result.filter(|result| result.ended).map_or_else(|| node.state.name().to_string(), |_| "ended".to_string()),
+                    state: result
+                        .filter(|result| result.ended)
+                        .map_or_else(|| node.state.name().to_string(), |_| "ended".to_string()),
                     commit: None,
                     title: Some(command_tail(result)),
                     workspace: p.workspace.then(|| {
-                        item.worktree_uuid
-                            .as_deref()
-                            .and_then(|id| sources.worktree_handles.get(id))
-                            .map(String::as_str)
+                        item.worktree_uuid.as_deref().and_then(|id| sources.worktree_handles.get(id)).cloned()
                     }),
                     parent: p.parent.then(|| parent.map(|parent| projected_agent_handle(sources, parent))),
                     run: None,
@@ -463,6 +459,13 @@ fn select_rows(
             });
         }
     }
+    prepared.sort_by(|a, b| {
+        a.view
+            .handle
+            .as_str()
+            .cmp(b.view.handle.as_str())
+            .then_with(|| a.view.kind.as_deref().cmp(&b.view.kind.as_deref()))
+    });
     if let Some(child) = p.child.as_deref() {
         prepared.retain(|row| row.view.handle == child);
     }
@@ -520,6 +523,9 @@ pub(in crate::api) async fn agent_list(core: Ctx<'_>, p: AgentListParams) -> Res
 
     let mut cache: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
     for row in &mut prepared {
+        if row.view.kind.as_deref() == Some("cmd") {
+            continue;
+        }
         let Some(path) = row.workspace_path.as_deref().filter(|path| Path::new(path).is_dir()) else { continue };
         if !cache.contains_key(path) {
             let observed = observe_head(Path::new(path)).await;
@@ -574,6 +580,72 @@ mod tests {
         .unwrap()
     }
 
+    fn command_item(node_uuid: &str, terminal: &str) -> BatchItem {
+        serde_json::from_value(json!({
+            "target": {"kind": "cmd", "shell": "printf cmd"},
+            "effective": {"role": "cmd"},
+            "node_uuid": node_uuid,
+            "attempt": 1,
+            "reserved_terminal_id": terminal,
+            "state": "started"
+        }))
+        .unwrap()
+    }
+
+    fn command_node(node_uuid: &str) -> NodeRow {
+        serde_json::from_value(json!({
+            "node_uuid": node_uuid,
+            "handle": format!("node-{node_uuid}"),
+            "node_kind": "command",
+            "title": "command",
+            "summary": "command",
+            "revision": 0,
+            "state": "active",
+            "attempt": 1
+        }))
+        .unwrap()
+    }
+
+    fn command_result(summary: &str) -> crate::orchestration::run::DeterministicResult {
+        serde_json::from_value(json!({
+            "ended": true,
+            "outcome": "completed",
+            "exit_code": 0,
+            "output_summary": summary
+        }))
+        .unwrap()
+    }
+
+    fn child_terminal(
+        registry: &mut crate::terminals::Registry,
+        parent: &str,
+        handle: Option<&str>,
+    ) -> crate::terminals::Terminal {
+        let id = registry
+            .create(
+                crate::terminals::NewTerminal {
+                    argv: vec!["sh".into()],
+                    cwd: "/tmp".into(),
+                    parent: Some(parent.into()),
+                    ..Default::default()
+                },
+                10,
+            )
+            .unwrap();
+        if let Some(handle) = handle {
+            registry
+                .assign_terminal_label(
+                    id,
+                    crate::terminals::CHILD_LABEL_SPACE,
+                    Some(handle),
+                    crate::terminals::LabelSource::Dispatch,
+                    None,
+                )
+                .unwrap();
+        }
+        registry.terminals.get(&id).unwrap().clone()
+    }
+
     fn empty_sources<'a>(
         agents: &'a BTreeMap<String, AgentRow>,
         runs: Vec<&'a Run>,
@@ -600,9 +672,8 @@ mod tests {
         std::sync::LazyLock::new(BTreeMap::new);
     static EMPTY_TERMINALS: std::sync::LazyLock<BTreeMap<u32, Terminal>> = std::sync::LazyLock::new(BTreeMap::new);
     static EMPTY_AUTHORITY: std::sync::LazyLock<AuthorityFile> = std::sync::LazyLock::new(AuthorityFile::default);
-    static EMPTY_RESULTS: std::sync::LazyLock<
-        BTreeMap<String, crate::orchestration::run::DeterministicResult>,
-    > = std::sync::LazyLock::new(BTreeMap::new);
+    static EMPTY_RESULTS: std::sync::LazyLock<BTreeMap<String, crate::orchestration::run::DeterministicResult>> =
+        std::sync::LazyLock::new(BTreeMap::new);
 
     #[test]
     fn role_skips_permission_tier_and_run_handle_uses_node_handle_only() {
@@ -686,10 +757,7 @@ mod tests {
     }
 
     fn authority_with(grants: Vec<PermissionGrant>) -> AuthorityFile {
-        AuthorityFile {
-            grants: grants.into_iter().map(|g| (g.grant_id.clone(), g)).collect(),
-            ..Default::default()
-        }
+        AuthorityFile { grants: grants.into_iter().map(|g| (g.grant_id.clone(), g)).collect(), ..Default::default() }
     }
 
     #[test]
@@ -735,11 +803,7 @@ mod tests {
         let label_map = BTreeMap::from([("torcho.role".to_string(), "reviewer".to_string())]);
         let tid = registry
             .create(
-                crate::terminals::NewTerminal {
-                    argv: vec!["sh".into()],
-                    labels: label_map,
-                    ..Default::default()
-                },
+                crate::terminals::NewTerminal { argv: vec!["sh".into()], labels: label_map, ..Default::default() },
                 1,
             )
             .unwrap();
@@ -777,7 +841,11 @@ mod tests {
             None,
         )]);
         let s_amb = ProjectionSources { authority: &ambiguous, ..s };
-        assert_eq!(agent_role(&s_amb, a_ref, Some(&item)), None, "ambiguous current grant never falls back to reviewer");
+        assert_eq!(
+            agent_role(&s_amb, a_ref, Some(&item)),
+            None,
+            "ambiguous current grant never falls back to reviewer"
+        );
     }
 
     #[test]
@@ -826,7 +894,11 @@ mod tests {
             role_grant("g-other", "other-agent", Some("Executor"), Some(SOURCE_BUILTIN), GrantStatus::Active, None),
         ] {
             let auth = authority_with(vec![non_assignment]);
-            assert_eq!(authority_role_for(&auth, id, 1_000), None, "non-role-assignment grants leave admission fallback");
+            assert_eq!(
+                authority_role_for(&auth, id, 1_000),
+                None,
+                "non-role-assignment grants leave admission fallback"
+            );
         }
     }
 
@@ -894,12 +966,12 @@ mod tests {
         let item = batch_item(Some("agent-parent"), Some("run-node-9"), "planner", 1);
         let child_item = batch_item(Some("agent-child"), Some("run-child-1"), "reviewer", 2);
         let role_only_item = batch_item(Some("agent-role-only"), Some("run-role-only"), "reviewer", 3);
-        let s = empty_sources(&agents, vec![&record, &child_run], vec![(&item, 10), (&child_item, 20), (&role_only_item, 30)]);
-        let p = AgentListParams {
-            run_capability: Some(token.into()),
-            run_generation: Some(2),
-            ..Default::default()
-        };
+        let s = empty_sources(
+            &agents,
+            vec![&record, &child_run],
+            vec![(&item, 10), (&child_item, 20), (&role_only_item, 30)],
+        );
+        let p = AgentListParams { run_capability: Some(token.into()), run_generation: Some(2), ..Default::default() };
         assert_eq!(
             resolve_scope(&s, &p, false).unwrap(),
             CallerScope::Agent("agent-parent".into()),
@@ -919,12 +991,7 @@ mod tests {
         let role_sources = empty_sources(&agents, Vec::new(), vec![(&role_only_item, 50)]);
         let role_only_ref = role_sources.agents.get("agent-role-only").unwrap();
         assert_eq!(
-            agent_role(
-                &role_sources,
-                role_only_ref,
-                latest_batch_item(&role_sources, "agent-role-only")
-            )
-            .as_deref(),
+            agent_role(&role_sources, role_only_ref, latest_batch_item(&role_sources, "agent-role-only")).as_deref(),
             Some("reviewer"),
             "batch effective.role fallback applies when no run or terminal role exists"
         );
@@ -954,11 +1021,138 @@ mod tests {
         record.capability_digest = Some(identity::digest(token).unwrap());
         record.capability_generation = Some(4);
         let s = empty_sources(&agents, vec![&record], Vec::new());
-        let p = AgentListParams {
-            run_capability: Some(token.into()),
-            run_generation: Some(4),
-            ..Default::default()
-        };
+        let p = AgentListParams { run_capability: Some(token.into()), run_generation: Some(4), ..Default::default() };
         assert_eq!(resolve_scope(&s, &p, true).unwrap_err().kind, "role_denied");
+    }
+
+    #[test]
+    fn cmd_rows_are_direct_parent_scoped_latest_bounded_and_not_hidden_by_command_end() {
+        let mut registry = crate::terminals::Registry::default();
+        let parent_home = child_terminal(&mut registry, "t-host", None);
+        let sibling_home = child_terminal(&mut registry, "t-host", None);
+        let own_cmd = child_terminal(&mut registry, &parent_home.address, Some("amber-fox"));
+        let sibling_cmd = child_terminal(&mut registry, &sibling_home.address, Some("blue-fox"));
+        let agent_owned_id = child_terminal(&mut registry, &parent_home.address, Some("green-fox")).id();
+        registry
+            .assign_terminal_label(
+                agent_owned_id,
+                crate::terminals::CHILD_LABEL_SPACE,
+                Some("green-fox"),
+                crate::terminals::LabelSource::Dispatch,
+                Some("agent-owned"),
+            )
+            .unwrap();
+        let agent_owned = registry.terminals.get(&agent_owned_id).unwrap().clone();
+
+        let mut parent = agent("parent-a", "planner-1", "active", None);
+        parent.terminal_address = Some(parent_home.address.clone());
+        let mut sibling = agent("parent-b", "planner-2", "active", None);
+        sibling.terminal_address = Some(sibling_home.address.clone());
+        let mut child = agent("child-agent", "executor-1", "idle", Some("parent-a"));
+        child.terminal_address = Some("t-child".into());
+        let agents = BTreeMap::from([
+            (parent.agent_uuid.clone(), parent),
+            (sibling.agent_uuid.clone(), sibling),
+            (child.agent_uuid.clone(), child),
+        ]);
+        let own_node = "cmd-own";
+        let sibling_node = "cmd-sibling";
+        let latest_node = "cmd-latest";
+        let owned_node = "cmd-owned";
+        let nodes = BTreeMap::from([
+            (own_node.to_string(), command_node(own_node)),
+            (sibling_node.to_string(), command_node(sibling_node)),
+            (latest_node.to_string(), command_node(latest_node)),
+            (owned_node.to_string(), command_node(owned_node)),
+        ]);
+        let stale = command_item(own_node, &own_cmd.address);
+        let latest = command_item(latest_node, &own_cmd.address);
+        let foreign = command_item(sibling_node, &sibling_cmd.address);
+        let owned = command_item(owned_node, &agent_owned.address);
+        let batch_items = vec![(&stale, 1), (&latest, 2), (&foreign, 2), (&owned, 2)];
+        let results = BTreeMap::from([
+            (latest_node.to_string(), command_result("line-1 api_key=sk-1234567890abcdefghijkl\nline-2 tail")),
+            (owned_node.to_string(), command_result("agent terminal")),
+        ]);
+        let terminals =
+            BTreeMap::from([(own_cmd.id(), own_cmd), (sibling_cmd.id(), sibling_cmd), (agent_owned.id(), agent_owned)]);
+        let sources = ProjectionSources {
+            agents: &agents,
+            nodes: &nodes,
+            workspaces: &EMPTY_WORKSPACES,
+            worktree_handles: &EMPTY_WORKTREE_HANDLES,
+            terminals: &terminals,
+            runs: Vec::new(),
+            batch_items,
+            deterministic_results: &results,
+            authority: &EMPTY_AUTHORITY,
+            now_ms: 1_000,
+        };
+        let params = AgentListParams { commands: true, ..Default::default() };
+        let (rows, hidden) = select_rows(&sources, &CallerScope::Agent("parent-a".into()), &params);
+        assert_eq!(hidden, None);
+        assert_eq!(rows.iter().filter(|row| row.view.kind.as_deref() == Some("cmd")).count(), 1);
+        let row = rows.iter().find(|row| row.view.kind.as_deref() == Some("cmd")).unwrap();
+        assert_eq!(row.view.handle, "amber-fox");
+        assert!(!rows.iter().any(|row| row.view.handle == "green-fox"), "agent terminals are not CMD rows");
+        assert_eq!(row.view.state, "ended");
+        let tail = row.view.title.as_deref().unwrap();
+        assert!(tail.lines().count() <= 2, "{tail}");
+        assert!(tail.chars().count() <= 120, "{tail}");
+        assert!(!tail.contains("sk-1234567890abcdefghijkl"), "{tail}");
+
+        let coordinator_rows = select_rows(&sources, &CallerScope::Coordinator, &params).0;
+        assert!(
+            coordinator_rows.iter().all(|row| row.view.kind.as_deref() != Some("cmd")),
+            "coordinator scope contains only direct children, not commands owned by top-level agents"
+        );
+    }
+
+    #[test]
+    fn cmd_shell_visibility_tracks_terminal_liveness_after_the_command_ends() {
+        let mut registry = crate::terminals::Registry::default();
+        let host = child_terminal(&mut registry, "t-host", None);
+        let live_shell = child_terminal(&mut registry, &host.address, Some("amber-fox"));
+        let dead_shell = child_terminal(&mut registry, &host.address, Some("blue-fox"));
+        let mut parent = agent("parent-a", "planner-1", "active", None);
+        parent.terminal_address = Some(host.address.clone());
+        let agents = BTreeMap::from([(parent.agent_uuid.clone(), parent)]);
+        let live_node = "cmd-live";
+        let dead_node = "cmd-dead";
+        let live_item = command_item(live_node, &live_shell.address);
+        let dead_item = command_item(dead_node, &dead_shell.address);
+        let nodes = BTreeMap::from([
+            (live_node.to_string(), command_node(live_node)),
+            (dead_node.to_string(), command_node(dead_node)),
+        ]);
+        let results = BTreeMap::from([
+            (live_node.to_string(), command_result("still idle")),
+            (dead_node.to_string(), command_result("shell gone")),
+        ]);
+        let mut dead_shell = dead_shell;
+        dead_shell.state = "finished".into();
+        let terminals = BTreeMap::from([(live_shell.id(), live_shell), (dead_shell.id(), dead_shell)]);
+        let batch_items = vec![(&live_item, 1), (&dead_item, 1)];
+        let sources = ProjectionSources {
+            agents: &agents,
+            nodes: &nodes,
+            workspaces: &EMPTY_WORKSPACES,
+            worktree_handles: &EMPTY_WORKTREE_HANDLES,
+            terminals: &terminals,
+            runs: Vec::new(),
+            batch_items,
+            deterministic_results: &results,
+            authority: &EMPTY_AUTHORITY,
+            now_ms: 1_000,
+        };
+        let params = AgentListParams { commands: true, ..Default::default() };
+        let (rows, hidden) = select_rows(&sources, &CallerScope::Agent("parent-a".into()), &params);
+        assert_eq!(hidden, Some(1));
+        assert_eq!(rows.iter().filter(|row| row.view.kind.as_deref() == Some("cmd")).count(), 1);
+        assert_eq!(rows.iter().find(|row| row.view.kind.as_deref() == Some("cmd")).unwrap().view.handle, "amber-fox");
+
+        let all = AgentListParams { commands: true, all: true, ..Default::default() };
+        let all_rows = select_rows(&sources, &CallerScope::Agent("parent-a".into()), &all).0;
+        assert_eq!(all_rows.iter().filter(|row| row.view.kind.as_deref() == Some("cmd")).count(), 2);
     }
 }

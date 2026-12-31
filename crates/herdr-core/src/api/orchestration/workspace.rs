@@ -350,7 +350,7 @@ pub(in crate::api) async fn workspace_list(
         .as_deref()
         .map(|raw| core_store.resolve_worktree_handle(raw, |id| worktree_visible(&st, id, caller_agent.as_deref())))
         .transpose()?;
-    let path_prefix = p.path.as_deref().map(canonical_or_self);
+    let path_prefix = p.path.as_deref().map(|path| canonical_or_self(Path::new(path)));
     Ok(WorkspaceListResult {
         workspaces: core_store
             .worktrees()
@@ -413,13 +413,16 @@ fn workspace_caller_agent(
     if auth.coordinator_authorized {
         return Ok(None);
     }
-    auth.bound_run.map(|(agent_uuid, _)| agent_uuid).ok_or_else(|| {
-        RpcError::new(
-            "role_denied",
-            "workspace.list requires coordinator credentials or a bound run capability",
-            "run from an agent session with its lease token or pass coordinator credentials",
-        )
-    })
+    auth.bound_run
+        .map(|(agent_uuid, _)| agent_uuid)
+        .map(Some)
+        .ok_or_else(|| {
+            RpcError::new(
+                "role_denied",
+                "workspace.list requires coordinator credentials or a bound run capability",
+                "run from an agent session with its lease token or pass coordinator credentials",
+            )
+        })
 }
 
 fn worktree_view(
@@ -472,10 +475,12 @@ fn resolve_workspace_record(
     run_capability: Option<&str>,
     run_generation: Option<u64>,
 ) -> Result<(WorkspaceRecord, String), RpcError> {
-    let id = resolve_worktree_ids(core, std::slice::from_ref(raw), caller, coordinator_token, run_capability, run_generation)?
+    let raw_string = raw.to_string();
+    let raw = [raw_string];
+    let id = resolve_worktree_ids(core, &raw, caller, coordinator_token, run_capability, run_generation)?
         .into_iter()
         .next()
-        .ok_or_else(|| not_found("worktree", raw))?;
+        .ok_or_else(|| not_found("worktree", &raw[0]))?;
     let st = core.lock();
     let record = st
         .orchestration
