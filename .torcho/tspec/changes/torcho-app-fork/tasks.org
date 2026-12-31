@@ -383,6 +383,13 @@ Reconciled Criteria wording to match shipped torcho-app@2aff89c layout: scripts/
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 and /Volumes/LEGION_PSSD/code/torcho-app HEAD 5c7e6a4 (docs/tspec-only; no Cargo). specs/distribution/torcho-app/spec.org now matches Torcho.app (aligned in 2399433e). In torcho-app@5c7e6a4: Cargo.toml:13 sets version 0.1.21, README.md:7,9 records baseline 11ca88ff7f968cf7bb6503b9707893ebb7b53bef and TORCHO_APP_CONFIG_DIR, src/ and defaults/ have zero herdr.png or HERDR_APP_CONFIG_DIR matches, and tests/config_root.rs tests TORCHO_APP_CONFIG_DIR vs HERDR_APP_CONFIG_DIR for status (no-write path) and --version. Kept TODO: (1) DEPENDS_ON 589f5300 remains TODO. (2) No recorded runtime config-write isolation launch test or Cargo run of tests/config_root.rs at 5c7e6a4. (3) scripts/install-macos:27 still hardcodes CFBundleShortVersionString 0.0.1 while Cargo.toml:13 and scripts/package:90 use 0.1.21 (local Mac Torcho.app reports 0.0.1 vs Windows 0.1.21).
+**** Implementation note: config-write isolation covered on daeb976
+:PROPERTIES:
+:ID: c55367e0-7fdc-474f-9cc7-1ad58fab3397
+:SLUG: implementation-note-config-write-isolation-covered-on-daeb976
+:END:
+App-side implementation branch gongshangzheng/undine commit daeb976bb7c4b6f41dd26c94eec27cad8d4d0fd0 (parent 8c89a89a36adcbbaa1d04ec4db8306f6ca259491) adds write_workspace_uses_only_torcho_app_config_dir in src/mods.rs. The test runs the real write_workspace startup write in an exact child test process with TORCHO_APP_CONFIG_DIR plus decoy HERDR_APP_CONFIG_DIR, HERDR_APP_HOME, and HOME paths, then verifies AGENTS.md, herdr.d.ts, mods/sheet-side-roles/main.js, and frame/welcome/torcho.png exist only under the Torcho root while every decoy path stays absent. Parent 8c89a89 already carries the executable name, Torcho display and bundle metadata, torcho-app icon and welcome image, dev.torcho.app Info.plist inline packaging, README baseline commit and LICENSE record, and TORCHO_APP_CONFIG_DIR-only config root. Static checks: git diff --check exit 0; rustfmt --edition 2024 --emit stdout src/mods.rs exit 0; bun test scripts/brand-audit.test.ts 6/6 with 76 expects; python3 -m unittest discover -s scripts -p test_distribution.py 19/19. No Cargo was run. Batched Cargo filters: cargo test --locked -p torcho-app --test config_root -- --test-threads=1; cargo test --locked -p torcho-app --bin torcho-app mods::tests::write_workspace_uses_only_torcho_app_config_dir -- --exact; cargo test --locked -p torcho-app --test commands -- --test-threads=1. Independent acceptance remains pending.
+
 * TODO Wave 4: torcho-app 内置侧边栏、预留扩展点与发布流程（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: f062a844-4d62-4a21-97bb-fdc738a5d352
