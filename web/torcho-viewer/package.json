@@ -13,6 +13,8 @@
     "test": "node --test 'test/*.test.ts'"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5"
+    "@types/jsdom": "^27.0.0",
+    "@types/node": "^22.20.5",
+    "jsdom": "^27.4.0"
   }
 }

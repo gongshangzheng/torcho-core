@@ -92,7 +92,7 @@ Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, 
 :RECORDER: verifier-d1d7b6cb
 :END:
 Accepted by verifier-d1d7b6cb after independent verification.
-* TODO Build WebView torcho-viewer multi-view surfaces and Roles editor
+* DONE Build WebView torcho-viewer multi-view surfaces and Roles editor
 :PROPERTIES:
 :ID: de7ea836-80bf-40b8-b981-d1c2b8bc7dda
 :HANDLE: build-web-view-torcho-viewer-multi-view-surfaces-and-roles-editor
@@ -115,6 +115,28 @@ Accepted by verifier-d1d7b6cb after independent verification.
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core verify-viewer-14fff3e7 at 14fff3e7 (merge of d3fdfb25; docs/verification only, no Rust edits, no Cargo, no push/merge). Fresh checks: pnpm --dir web/torcho-viewer test PASS (28 passed, 0 failed, 0 cancelled, 0 skipped, 0 todo, 18911.824ms; host.test.ts 10, roles.test.ts 4, viewer.test.ts 9, views.test.ts 5); pnpm --dir web/torcho-viewer typecheck PASS (tsc -p tsconfig.json --noEmit, exit 0, covering src, test, viewer with allowJs/checkJs). Passing criteria: all 3 global views (global-specs, global-fsms, roles) and 9 change views (change-specs, change-fsms, change-tasks, change-nodes, change-agents, change-worktrees, change-groups, change-decisions, change-terminals) exist with isolated global/change scopes; zero BatchRecord, PermissionGrant, task-graph-host, torcho-task-graph-host, /api/graph/v1, or task_graph. entries in web/torcho-viewer/{src,viewer}; Node lifecycle is separated from command outcome (success/failure/timeout/cancelled) and nullable exit_code; Agents (parent_agent_uuid + handoff metadata), Worktrees (agent_binding, retention, preflight), Groups (independent group_member/group_owner), Decision Trees (data-reference-only=true, no form controls), and Terminal/Machine (identity, alive, pid, exit_code, osc7501, terminal_machine) preserve boundaries; Roles exposes the 8 canonical WorkRole entries and PUT /api/viewer/v1/roles/<role> is the sole write endpoint (rejects ceiling/traversal/unknown roles without overwrite). Kept TODO (not accepted DONE) due to concrete defects and gaps: (1) web/torcho-viewer/viewer/render.js:206 labels skills as "comma or newline separated", while viewer/model.js:992-994 (roleSaveInput) sends draft.skills unchanged and src/roles.ts:86 splits only on comma; reproduced saveRoleProfile(planner, skills="verification-rules\\ntorcho") rejecting with 422 "skill entry \"verification-rules\\ntorcho\" contains a control character". (2) web/torcho-viewer/viewer/render.js:203 renders summary?.permission (the saved permission from src/roles.ts:166 listRoleProfiles) as "Role ceiling"; reproduced saving planner at permission=worker causing renderRoles to show "Role ceiling: worker; a higher tier is refused by the host.". (3) web/torcho-viewer/viewer/app.js:176-180 sets state.roleError and calls render(state) without updating state.roleEditor.error, so invalid-permission errors are not rendered; viewer/app.js:107-115 and viewer/render.js:187-189 hide the role form when GET /roles/<role> returns 422 on a malformed file even though the UI states a valid save replaces it. (4) web/torcho-viewer/test/viewer.test.ts tests ViewerApi plus pure model/render functions and never imports or executes viewer/app.js or a DOM/browser E2E flow. (5) Additional notes: viewer/model.js:736 matches handoffs only by snapshot node.id (not facts.node_uuid when they differ); viewer/model.js is 36854 bytes (995 lines, above the ~32 KB AGENTS.md guideline); task description references torcho-spec spec-viz alongside torcho-viewer while d3fdfb25 delivers the views solely in web/torcho-viewer/viewer/ (installed torcho-spec dist/ui contains only ascii-patterns and welcome-screen). Not accepted.
+*** [PASS] 2026-12-31T06:16:00.188Z Independent PASS on cdf5b8d0 (1ab41d01): all Roles editor defects fixed, handoff node_uuid fallback removed, unmocked app.js jsdom DOM tests added; 30/30 tests + typecheck pass
+:PROPERTIES:
+:ID: fcfdac77-bc21-437e-becb-b98a4ed1abff
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: c072fa014fa80e650a49a586ecf652c11de4a5e744571690f85c518353278b46
+:RECORDED_AT: 2026-12-31T06:16:00.188Z
+:STAGE: independent
+:RECORDER: verifier-1ab41d01
+:VERIFICATION_MODE: manual
+:END:
+Verified on torcho-core verify-viewer-14fff3e7 at cdf5b8d0 (merge of 1ab41d01 onto 30c626c8; docs/verification only, no Rust edits, no Cargo, no push). Fresh checks: pnpm --dir web/torcho-viewer test PASS (30 passed, 0 failed, 0 cancelled, 0 skipped, 0 todo, 8727.084958ms; host.test.ts 10, roles.test.ts 4, viewer.test.ts 11, views.test.ts 5); pnpm --dir web/torcho-viewer typecheck PASS (tsc -p tsconfig.json --noEmit, exit 0, covering src, test, viewer with allowJs/checkJs). Verified all prior record-1 defects fixed in 1ab41d01: (1) viewer/model.js:1014 (roleSaveInput) splits skills on /[,\n]/, trims and filters blanks, and joins with ", "; verified via unmocked app.js DOM form submit saving "verification-rules\n  torcho" to reviewer.md as "skills: verification-rules, torcho". (2) viewer/model.js:968-985 defines ROLE_CEILINGS matching src/roles.ts::CEILING for all 8 canonical WorkRole entries (architect, planner, executor, reviewer, explorer, verifier, writer, researcher); viewer/render.js:206 renders roleCeiling(editor.selectedRole) instead of summary?.permission; verified reviewer saved at worker still displays "Role ceiling: reviewer". (3) viewer/app.js:209 updates state.roleEditor.error on client-side invalid permission before render(); viewer/app.js:60-64,148 (replacementDraft) keeps the replacement role form visible with [data-role-error] when GET /roles/<role> returns 422 on a malformed file; verified malformed planner.md opens with both error and form and saves "repaired planner". (4) viewer/model.js:609 narrowed handoff node matching strictly to request.node_uuid ?? handoff.node_id without speculative fallback keys. (5) viewer/main.js splits browser bootstrap out of viewer/app.js (createViewerApp, startViewer) and web/torcho-viewer/test/viewer.test.ts adds 2 unmocked jsdom DOM tests against a real loopback startHost server exercising click, change, and submit events across global/change switching, agents/handoffs, roles ceilings, newline skills, rejected invalid saves preserving draft, and malformed-profile replacement. Zero matches remain in web/torcho-viewer/{src,viewer} for BatchRecord, PermissionGrant, task-graph-host, torcho-task-graph-host, /api/graph/v1, or task_graph.. Non-blocking notes: viewer/model.js is 37284 bytes (1016 lines, slightly over the ~32 KB AGENTS.md guideline), and multi-view WebView surfaces ship in web/torcho-viewer/viewer/ (installed torcho-spec dist/ui contains only ascii-patterns and welcome-screen). All criteria met; accepted DONE.
+*** [PASS] 2026-12-31T06:16:22.020Z Accepted by verifier-1ab41d01
+:PROPERTIES:
+:ID: d9be5666-912e-4c40-9219-c1972f5a1488
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c072fa014fa80e650a49a586ecf652c11de4a5e744571690f85c518353278b46
+:RECORDED_AT: 2026-12-31T06:16:22.020Z
+:RECORDER: verifier-1ab41d01
+:END:
+Accepted by verifier-1ab41d01 after independent verification.
 * TODO Verify the torcho-app extension and packaging baseline
 :PROPERTIES:
 :ID: ecd016d7-81d0-4711-a167-ad3e7a9d4a49
