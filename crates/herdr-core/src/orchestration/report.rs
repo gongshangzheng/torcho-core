@@ -438,9 +438,14 @@ pub async fn persist_captured(
                 (body.len() >= RESULT_PUBLISH_MIN_BYTES).then(|| parent_result_dir.clone()).flatten();
             let written = tokio::task::spawn_blocking(move || {
                 let written = write_report_body_blocking(&state_dir, &run_id_fs, attempt, &body_fs)?;
-                if let Some((ref name, _)) = written {
-                    let record =
-                        result_log::complete_record_for(&run_id_fs, attempt, name.clone(), crate::runtime::now_ms());
+                if let Some((ref name, truncated)) = written {
+                    let record = result_log::result_record_for(
+                        &run_id_fs,
+                        attempt,
+                        name.clone(),
+                        truncated,
+                        crate::runtime::now_ms(),
+                    );
                     save_result_file_record(&state_dir, &record)?;
                     if let Some(parent_dir) = publish_parent_dir.as_deref()
                         && let Err(error) =

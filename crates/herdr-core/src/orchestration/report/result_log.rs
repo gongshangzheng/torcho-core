@@ -144,13 +144,19 @@ pub fn result_meta_path(state_dir: &Path, run_id: &str, attempt: u32) -> PathBuf
     bodies_dir(state_dir).join(format!("{run_id}-{attempt}{META_SUFFIX}"))
 }
 
-pub(super) fn complete_record_for(run_id: &str, attempt: u32, path: String, now_ms: u64) -> ResultFileRecord {
+pub(super) fn result_record_for(
+    run_id: &str,
+    attempt: u32,
+    path: String,
+    incomplete: bool,
+    now_ms: u64,
+) -> ResultFileRecord {
     ResultFileRecord {
         run_id: run_id.to_string(),
         attempt,
-        state: ResultFileState::Complete,
+        state: if incomplete { ResultFileState::Incomplete } else { ResultFileState::Complete },
         path,
-        incomplete: false,
+        incomplete,
         parent_link: None,
         delivered_before_withdraw: false,
         created_ms: now_ms,
@@ -596,7 +602,7 @@ mod tests {
         let root = scratch_dir("lifecycle");
         let parent_dir = root.join("parent-ro");
         let rel = write_private(&root, "run-1", 1, "alpha\nbeta\ngamma\n");
-        let mut record = complete_record_for("run-1", 1, rel, 1000);
+        let mut record = result_record_for("run-1", 1, rel, false, 1000);
         save_result_file_record(&root, &record).unwrap();
 
         let denied = publish_result_file(&root, &parent_dir, &mut record, false, None, 1001).unwrap_err();
@@ -657,9 +663,7 @@ mod tests {
         let root = scratch_dir("incomplete");
         let parent_dir = root.join("parent-ro");
         let rel = write_private(&root, "run-inc", 2, "one\ntwo\nthree\n");
-        let mut record = complete_record_for("run-inc", 2, rel, 2000);
-        record.state = ResultFileState::Incomplete;
-        record.incomplete = true;
+        let mut record = result_record_for("run-inc", 2, rel, true, 2000);
         save_result_file_record(&root, &record).unwrap();
 
         publish_result_file(&root, &parent_dir, &mut record, true, None, 2001).unwrap();
@@ -693,7 +697,7 @@ mod tests {
         let parent_dir = root.join("parent-ro");
         for (run_id, publish) in [("run-one", true), ("run-two", false), ("run-three", false)] {
             let rel = write_private(&root, run_id, 1, "result body\n");
-            let mut record = complete_record_for(run_id, 1, rel, 4000);
+            let mut record = result_record_for(run_id, 1, rel, false, 4000);
             save_result_file_record(&root, &record).unwrap();
             if publish {
                 publish_result_file(&root, &parent_dir, &mut record, true, None, 4001).unwrap();
@@ -717,7 +721,7 @@ mod tests {
     fn run_log_supports_head_tail_range_byte_cap_and_rejects_unauthorized_or_traversal() {
         let root = scratch_dir("log-bounds");
         let rel = write_private(&root, "run-log", 1, "1\n2\n3\n4\n");
-        let record = complete_record_for("run-log", 1, rel, 3000);
+        let record = result_record_for("run-log", 1, rel, false, 3000);
 
         let head = read_authorized_run_log(&root, &record, None, true, RunLogQuery::Head { lines: 2 }, 1024).unwrap();
         assert_eq!(head.text, "1\n2\n");
