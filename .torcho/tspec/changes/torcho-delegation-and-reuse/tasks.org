@@ -336,12 +336,12 @@ Accepted by final-verifier-1462102e after independent verification.
 :ID: ca9c4949-f924-400e-a599-7efb19994864
 :HANDLE: expose-cli-subcommands-refresh-open-rpc-schema-and-update-supervision-docs
 :DEPENDS_ON: 74f80aa0-4091-4b53-957c-31fa02c8b679, afb0684f-38c3-4ab7-9dc7-d7532221771d, 605d79a4-f3b7-4396-a6eb-1d16c53c07ba
-:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/worked-examples.md,skills/torcho/SKILL.md,docs/commands.md,schema/hc.openrpc.json
+:FILES: crates/herdr-core/src/cli/orch.rs,crates/herdr-core/src/cli/tests.rs,crates/herdr-core/src/skill/supervision.md,crates/herdr-core/src/skill/admission-and-graph.md,crates/herdr-core/src/skill/roles-and-profiles.md,crates/herdr-core/src/skill/worked-examples.md,skills/torcho/SKILL.md,schema/hc.openrpc.json
 :RESOURCES: shared-cargo
-:ACCEPTANCE: torcho delegate exposes --fork <source> and --fork-through <item>; torcho handoff gains --mode and --source-session flags and no compact subcommand is added; torcho graph output shows claimable_by, out_of_scope, and the separate out_of_scope count; torcho role output shows can_delegate and can_grant_delegation; schema/hc.openrpc.json is regenerated via HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0; supervision.md and SKILL.md document --fork as a delegate parameter, handoff --mode full|compact with the note that daily compaction uses send "/compact", both handoff modes, the two delegation keys, and the experimental switch without leaking internal enums; cli tests, cli_docs, and skill tests pass.
+:ACCEPTANCE: torcho dispatch exposes --fork <HANDLE> (retired torcho delegate verb stays absent) and the run.delegate RPC exposes fork and fork_through; torcho handoff request exposes --mode full_session|compact|portable and --source-session <JSON> and no compact subcommand is added; the graph.list RPC exposes claimable_by, out_of_scope, and counts.out_of_scope (retired torcho graph verb stays absent; torcho get --graph reads node.graph); torcho role show prints can_delegate and can_grant_delegation rule tiers via authority.roles_list (and authority.self exposes can_delegate, can_grant_delegation, targets, and delegation_targets); schema/hc.openrpc.json is regenerated via HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0; supervision.md (installed as SKILL.md) documents dispatch --fork, handoff request --mode full_session|compact|portable with the note that daily compaction uses send "/compact", both handoff modes, the two delegation keys (can_delegate, can_grant_delegation), and a pointer to references/admission-and-graph.md for reuse_idle_agent_by_write_scope, claimable_by, and out_of_scope without leaking internal enums, while skills/torcho/SKILL.md remains a short stub pointing to torcho --skill and noting retired delegate and graph verbs; docs/commands.md stays hc-only per crates/herdr-core/tests/cli_docs.rs; cli tests, cli_docs, and skill tests pass.
 :DRIVER: orca
 :END:
-同步更新 ~cli/orch.rs~、~cli/tests.rs~、内置手册、~skills/torcho/SKILL.md~ 与 ~docs/commands.md~，并按项目流程重新生成 ~schema/hc.openrpc.json~。
+同步更新 ~cli/orch.rs~、~cli/tests.rs~、内置手册（含 ~admission-and-graph.md~）与 ~skills/torcho/SKILL.md~，保持 ~docs/commands.md~ 仅含 ~hc~（依 ~cli_docs.rs~），并按项目流程重新生成 ~schema/hc.openrpc.json~。
 ** Criteria
 CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且无手改漂移；手册不出现内部状态枚举或 UUID。
 ** Evidences
@@ -405,6 +405,18 @@ Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, 
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0c18376b. DEPENDS_ON 74f80aa0 is now accepted DONE, unlocking this leaf. supervision.md is 182 lines / 11287 bytes (<12000-byte cap). Directly inspected queenfish logs: verify_b4b43d07_fix.log (m0 13/0/0, skill 25/0/0), verify_b4b43d07_fix3.log (cli_docs 4/0/0, OVERALL_FAIL=0). Kept TODO because crates/herdr-core/src/skill/supervision.md has zero matches for send "/compact" (daily compaction note absent after trims) and task ACCEPTANCE still names docs/commands.md (hc-only per cli_docs.rs), retired torcho delegate, and retired torcho graph.
+*** [PARTIAL] 2026-12-31T15:07:46.974Z Restored send "/compact" note in supervision.md and refreshed stale ca9c4949 acceptance text; awaiting Cargo rerun of skill and cli_docs
+:PROPERTIES:
+:ID: 03624a6d-f4c9-4338-b87e-3ca84db4e776
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: 30f8cba8d8aae9f8df96a980fe577b3b4ccc1140c8e6073cba66db4fbed68db7
+:RECORDED_AT: 2026-12-31T15:07:46.974Z
+:STAGE: worker
+:RECORDER: gemini-helium-goosefish
+:VERIFICATION_MODE: manual
+:END:
+Docs/tspec-only update on top of origin/master 1fe94f28 (no Cargo run). Restored the daily compaction note ~(daily: send "/compact")~ in crates/herdr-core/src/skill/supervision.md lines 56-57 (under skill.rs 12000-byte and 220-line caps; no backtick torcho command added, no internal enum or retired verb leaked). Updated ca9c4949 :FILES:, :ACCEPTANCE:, and summary prose to match origin/master 1fe94f28: docs/commands.md stays hc-only per crates/herdr-core/tests/cli_docs.rs:675-677, retired torcho delegate and torcho graph verbs are replaced by torcho dispatch --fork / run.delegate (fork, fork_through) and graph.list (claimable_by, out_of_scope, counts.out_of_scope) / torcho get --graph (node.graph), torcho handoff request documents --mode full_session|compact|portable and --source-session, and torcho role show prints can_delegate and can_grant_delegation rule tiers via authority.roles_list (with authority.self exposing can_delegate, can_grant_delegation, targets, and delegation_targets). Kept TODO pending a serial Cargo rerun of skill and cli_docs tests after editing supervision.md (and independent acceptance), which will unlock d160c5d6.
 
 * TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:
