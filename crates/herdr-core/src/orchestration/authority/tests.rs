@@ -769,3 +769,50 @@ fn file_write_path_glob_matches_segments_and_rejects_invalid_selectors() {
         assert_eq!(err.kind, crate::orchestration::config::KIND_INVALID_CONFIG);
     }
 }
+
+#[test]
+fn reject_request_transitions_pending_to_denied_and_refuses_terminal_or_expired() {
+    let mut store = AuthorityStore::new();
+    let req = OneTimeGrantRequest::new(
+        "req-reject",
+        agent("plan-1"),
+        "worktree:merge_remove",
+        "wt-1",
+        AuthorityDomain::ProjectAuthority,
+        "sha256-params-r",
+        1,
+        5_000,
+        Some(agent("arch-1")),
+        Some("g-plan".into()),
+    )
+    .unwrap();
+    store.submit_request(req).unwrap();
+
+    let missing = store.reject_request("req-missing", 1_000).unwrap_err();
+    assert_eq!(missing.kind, "not_found");
+
+    let rejected = store.reject_request("req-reject", 1_100).unwrap();
+    assert_eq!(rejected.status, RequestStatus::Denied);
+    assert_eq!(store.request("req-reject").unwrap().status, RequestStatus::Denied);
+
+    let repeat = store.reject_request("req-reject", 1_200).unwrap_err();
+    assert_eq!(repeat.kind, KIND_NEEDS_AUTHORITY);
+
+    let expiring = OneTimeGrantRequest::new(
+        "req-expire",
+        agent("plan-1"),
+        "worktree:merge_remove",
+        "wt-1",
+        AuthorityDomain::ProjectAuthority,
+        "sha256-params-e",
+        1,
+        2_000,
+        Some(agent("arch-1")),
+        Some("g-plan".into()),
+    )
+    .unwrap();
+    store.submit_request(expiring).unwrap();
+    let expired_err = store.reject_request("req-expire", 2_000).unwrap_err();
+    assert_eq!(expired_err.kind, KIND_NEEDS_AUTHORITY);
+    assert_eq!(store.request("req-expire").unwrap().status, RequestStatus::Expired);
+}

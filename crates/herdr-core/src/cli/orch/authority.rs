@@ -5,7 +5,6 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
     let dir = paths.state.join(crate::orchestration::DIR);
     let now = crate::runtime::now_ms();
     match action {
-        AuthorityCmd::Roles(_) => unreachable!("roles returns before resolving paths"),
         AuthorityCmd::List(args) => {
             let principal = args.principal.as_deref().map(parse_principal).transpose()?;
             let (file, store) = load_local_authority_store(&dir)?;
@@ -371,16 +370,154 @@ pub(super) fn run_authority(paths: &Paths, action: AuthorityCmd) -> Result<Out, 
             });
             Ok(Out { human: lines.join("\n"), json: value })
         }
-        AuthorityCmd::MigrateLegacy(args) => {
-            let value = call(
-                paths,
-                "authority.migrate_legacy",
-                with_caller(paths, json!({"agent_uuid": args.agent, "caller": super::super::caller()})),
-            )?;
-            let count = value["migrated"].as_array().map_or(0, Vec::len);
-            let skipped = value["skipped"].as_u64().unwrap_or(0);
-            let human = format!("migrated {count} legacy run grant(s), skipped {skipped}");
+        AuthorityCmd::Request(args) => {
+            let run_id = std::env::var("TORCHO_RUN_ID").ok().filter(|v| !v.trim().is_empty()).ok_or_else(|| {
+                RpcError::new(
+                    "permission_denied",
+                    "authority request requires an active run binding (TORCHO_RUN_ID)",
+                    "run inside a bound agent terminal",
+                )
+            })?;
+            let core_store = crate::orchestration::core_store::CoreStore::load(&dir)?;
+            let params = build_write_scope_request_params(&core_store, &run_id, &args.write)?;
+            let value = call(paths, "authority.write_scope_request", with_caller(paths, params))?;
+            let request_id = value["record"]["request_id"].as_str().unwrap_or("?");
+            let state = value["record"]["state"].as_str().unwrap_or("?");
+            let reused = value["reused"].as_bool().unwrap_or(false);
+            let human = if reused {
+                format!("reused write-scope request {request_id} (state={state})")
+            } else {
+                format!("submitted write-scope request {request_id} (state={state})")
+            };
             Ok(Out { human, json: value })
         }
+        AuthorityCmd::Reject(args) => {
+            if args.reason.trim().is_empty() {
+                return Err(RpcError::invalid_params("reject reason must not be empty"));
+            }
+            let core_store = crate::orchestration::core_store::CoreStore::load(&dir)?;
+            if let Some(record) = core_store.write_scope_request(&args.request_id).cloned() {
+                let value = call(
+                    paths,
+                    "authority.write_scope_refuse",
+                    with_caller(
+                        paths,
+                        json!({
+                            "request_id": record.request_id,
+                            "expected_revision": record.revision,
+                            "reason": args.reason,
+                        }),
+                    ),
+                )?;
+                let request_id = value["record"]["request_id"].as_str().unwrap_or(&args.request_id);
+                let state = value["record"]["state"].as_str().unwrap_or("?");
+                let human = format!("rejected write-scope request {request_id} (state={state})");
+                return Ok(Out { human, json: value });
+            }
+            let (mut file, mut store) = load_local_authority_store(&dir)?;
+            if file.pending_requests.contains_key(&args.request_id) {
+                let updated = store.reject_request(&args.request_id, now)?;
+                file.pending_requests.insert(args.request_id.clone(), updated.clone());
+                let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir)
+                    .map_err(|e| RpcError::internal(format!("cannot open authority writer: {e}")))?;
+                persistence.save_deferred(file);
+                persistence
+                    .flush_blocking()
+                    .map_err(|e| RpcError::internal(format!("cannot flush authority table: {e}")))?;
+                let _ = crate::orchestration::audit::AuthorityAudit::new(&dir).append(
+                    &crate::orchestration::audit::AuthorityAuditEvent::PermissionDenied {
+                        principal: updated.requester,
+                        action: updated.action,
+                        scope: updated.scope,
+                        domain: updated.domain,
+                        reason: args.reason.clone(),
+                        requestable: false,
+                        ms: now,
+                    },
+                );
+                let human = format!("rejected request {} (status=denied): {}", args.request_id, args.reason);
+                let json = json!({
+                    "ok": true,
+                    "request_id": args.request_id,
+                    "status": "denied",
+                    "reason": args.reason,
+                });
+                return Ok(Out { human, json });
+            }
+            Err(RpcError::new(
+                "not_found",
+                format!("request {:?} not found", args.request_id),
+                "run `torcho authority list`",
+            ))
+        }
     }
+}
+
+pub(super) fn build_write_scope_request_params(
+    store: &crate::orchestration::core_store::CoreStore,
+    run_id: &str,
+    raw_writes: &[String],
+) -> Result<Value, RpcError> {
+    use sha2::{Digest, Sha256};
+
+    if raw_writes.is_empty() {
+        return Err(RpcError::invalid_params("authority request requires at least one --write <path>"));
+    }
+    let mut requested_scopes = Vec::new();
+    for raw in raw_writes {
+        let entry = crate::orchestration::write_scope::ScopeEntry::from_raw(raw, false)?;
+        if !requested_scopes.contains(&entry) {
+            requested_scopes.push(entry);
+        }
+    }
+    let run = store.runs().values().find(|run| run.run_id == run_id).ok_or_else(|| {
+        RpcError::new(
+            "not_found",
+            format!("bound run {run_id:?} not found"),
+            "run inside an active dispatched terminal",
+        )
+    })?;
+    let agent = store
+        .state()
+        .agents
+        .get(&run.agent_uuid)
+        .ok_or_else(|| RpcError::new("not_found", format!("bound agent {:?} not found", run.agent_uuid), ""))?;
+    let worktree_uuid = agent.worktree_uuid.as_deref().ok_or_else(|| {
+        RpcError::new(
+            crate::orchestration::core_store::worktree::KIND_WORKSPACE_MISMATCH,
+            format!("agent {} is not bound to a worktree", run.agent_uuid),
+            "dispatch the run in a managed worktree before requesting write scope",
+        )
+    })?;
+    let worktree = store
+        .state()
+        .worktrees
+        .get(worktree_uuid)
+        .ok_or_else(|| RpcError::new("not_found", format!("worktree {worktree_uuid:?} not found"), ""))?;
+    let scope_version = store.task_write_claim(&run.node_uuid).map_or(0, |claim| claim.scope_version);
+    let permission_epoch = agent.revocation_epoch;
+    let bytes = serde_json::to_vec(&(
+        &run.node_uuid,
+        worktree_uuid,
+        worktree.generation,
+        scope_version,
+        permission_epoch,
+        &requested_scopes,
+    ))
+    .unwrap_or_default();
+    let delta_digest: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let request_id = format!("wsr-{}-{}", run.node_uuid, &delta_digest[..12]);
+    Ok(json!({
+        "request_id": request_id,
+        "requester_agent_uuid": run.agent_uuid,
+        "node_uuid": run.node_uuid,
+        "worktree_uuid": worktree_uuid,
+        "worktree_generation": worktree.generation,
+        "scope_version": scope_version,
+        "permission_epoch": permission_epoch,
+        "delta_digest": delta_digest,
+        "requested_scopes": requested_scopes,
+        "approver_agent_uuid": agent.parent_agent_uuid,
+        "approver_waiting_on_requester": Value::Null,
+    }))
 }

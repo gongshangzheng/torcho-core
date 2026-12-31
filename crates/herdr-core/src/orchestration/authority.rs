@@ -942,6 +942,28 @@ impl AuthorityStore {
         Ok(temp_grant)
     }
 
+    pub fn reject_request(&mut self, request_id: &str, now_ms: u64) -> Result<OneTimeGrantRequest, RpcError> {
+        let Some(req) = self.pending_requests.get(request_id).cloned() else {
+            return Err(RpcError::new("not_found", format!("request {request_id:?} not found"), ""));
+        };
+        if req.status != RequestStatus::Pending {
+            return Err(RpcError::new(
+                KIND_NEEDS_AUTHORITY,
+                format!("request {request_id:?} is {:?}, not pending", req.status),
+                "submit a new approval request",
+            ));
+        }
+        if now_ms >= req.expires_at_ms {
+            if let Some(slot) = self.pending_requests.get_mut(request_id) {
+                slot.status = RequestStatus::Expired;
+            }
+            return Err(RpcError::new(KIND_NEEDS_AUTHORITY, "approval request expired", "submit a new request"));
+        }
+        let slot = self.pending_requests.get_mut(request_id).expect("request present");
+        slot.status = RequestStatus::Denied;
+        Ok(slot.clone())
+    }
+
     pub fn consume_one_time_grant(
         &mut self,
         grant_id: &str,

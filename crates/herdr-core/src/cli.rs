@@ -20,7 +20,6 @@ mod machine;
 mod network;
 pub mod orch;
 mod output;
-mod role;
 mod run;
 mod server;
 mod skill;

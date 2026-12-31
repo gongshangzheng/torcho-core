@@ -24,8 +24,8 @@ Valid =AUDIENCE= values: =model=, =operator=, =internal=.
 | torcho | file | model | keep | Confined Worktree file read/write via worktree.file_read/file_write; origin: session-worktree-execution-root (245db303), confirmed by torcho-cli-entity-discovery |
 | torcho | doctor | operator | keep | Read-only observed runtime facts; origin: initial torcho CLI (c37929da), hc-doctor-barrier-convergence (2064573c) |
 | torcho | barrier | operator | remove | removed; use torcho recover barrier clear (owner-approved 2026-12-30, no alias); origin: hc-doctor-barrier-convergence (2064573c) |
-| torcho | authority | model | keep | Grants, revoke, approve, role-switch, snapshot (operator: migrate-legacy); origin: torcho-authority-and-permissions, torcho-cli-entity-discovery |
-| torcho | role | model | rename-or-merge | Live CLI exposes catalog/self; target is role list/show (self moves to authority snapshot); origin: torcho-role-calibration (1c621bc1), target in torcho-cli-entity-discovery |
+| torcho | authority | model | keep | Grants, request, approve, reject, revoke, role-switch, snapshot, list; origin: torcho-authority-and-permissions, torcho-cli-entity-discovery |
+| torcho | role | model | keep | Role template list and show via authority.roles_list (catalog, self, and authority roles retired); origin: torcho-role-calibration (1c621bc1), torcho-cli-entity-discovery |
 | torcho | decision | model | keep | Static decision trees and cursors (operator: tree-put, tick); origin: torcho-decision-tree (6a9a102b), torcho-cli-entity-discovery |
 | torcho | node | model | keep | Node attention waits, resume, and show (node.get); origin: torcho-human-attention-node-fsm (53e2f59b), torcho-cli-entity-discovery |
 | torcho | group | model | keep | Mode-bound Groups and board (list/show/search; operator: join/state/monitor); origin: native-torcho-swarm (6a9a102b, de231960), torcho-cli-entity-discovery |

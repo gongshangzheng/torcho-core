@@ -83,7 +83,8 @@ fn the_torcho_stub_is_a_valid_skill_pointing_to_torcho_skill() {
         "torcho group create",
         "torcho group send",
         "torcho group roster",
-        "torcho role self",
+        "torcho role list",
+        "torcho role show",
     ] {
         assert!(stub.contains(needle), "the stub misses {needle:?}");
     }
@@ -212,7 +213,10 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "torcho group state",
         "torcho group wait",
         "torcho group monitor",
-        "torcho role self",
+        "torcho role list",
+        "torcho role show",
+        "torcho authority request",
+        "torcho authority reject",
         "decision pending:",
         "needs_authority",
         "Conclusion:",
@@ -308,7 +312,7 @@ fn swarm_reference_documents_native_board_semantics() {
 #[test]
 fn role_reference_skill_search_order_matches_the_code_order() {
     let reference = ROLES_AND_PROFILES;
-    for needle in ["torcho role self", "torcho role catalog", "role grant"] {
+    for needle in ["torcho role list", "torcho role show", "role grant"] {
         assert!(reference.contains(needle), "role reference misses self-check text {needle:?}");
     }
     let ordered = [

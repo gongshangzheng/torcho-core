@@ -316,10 +316,11 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "config skill install",
         "config skill check",
         "authority",
-        "authority roles",
+        "authority request",
+        "authority reject",
         "role",
-        "role catalog",
-        "role self",
+        "role list",
+        "role show",
         "get",
         "dispatch",
         "read",
@@ -416,9 +417,19 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert_eq!(flag_value(&reference[path], flag), takes_value, "torcho {path} {flag}");
     }
     assert_eq!(
-        flag_value(&reference["authority roles"], "--checkout"),
+        flag_value(&reference["role list"], "--checkout"),
         Some(true),
-        "torcho authority roles presents --checkout <path>"
+        "torcho role list presents --checkout <path>"
+    );
+    assert_eq!(
+        flag_value(&reference["role show"], "--checkout"),
+        Some(true),
+        "torcho role show presents --checkout <path>"
+    );
+    assert_eq!(
+        flag_value(&reference["authority request"], "--write"),
+        Some(true),
+        "torcho authority request presents --write <PATH>"
     );
     assert!(
         flag_value(&reference["run log"], "--full").is_none(),
@@ -426,19 +437,16 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         reference["run log"]
     );
     assert!(
-        reference["authority roles"].contains("[ROLE]"),
-        "torcho authority roles takes an optional role: {}",
-        reference["authority roles"]
+        reference["role show"].contains("<ROLE>"),
+        "torcho role show requires at least one role: {}",
+        reference["role show"]
     );
     assert!(
-        reference["authority roles"].contains("No ROLE lists all eight"),
-        "torcho authority roles help describes the listing: {}",
-        reference["authority roles"]
-    );
-    assert!(
-        reference["authority roles"].contains("delegation targets"),
-        "torcho authority roles help names delegation targets: {}",
-        reference["authority roles"]
+        !reference.contains_key("authority roles")
+            && !reference.contains_key("authority migrate-legacy")
+            && !reference.contains_key("role catalog")
+            && !reference.contains_key("role self"),
+        "retired authority/role verbs are absent from help"
     );
     assert!(
         reference["dispatch"].contains("--input") && reference["dispatch"].contains("--input-file"),
@@ -567,7 +575,7 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         assert!(stub.contains(needle), "torcho stub misses {needle:?}");
     }
     let roles_reference = include_str!("../src/skill/roles-and-profiles.md");
-    for needle in ["torcho authority roles <role>", "--checkout <path>", "no core connection, no token"] {
+    for needle in ["torcho role list", "torcho role show <role>...", "--checkout <path>"] {
         assert!(roles_reference.contains(needle), "roles reference misses role command text {needle:?}");
     }
     let examples = references
@@ -596,9 +604,12 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho get --batch req-3",
         "torcho get --graph",
         "torcho get --graph node-1",
-        "torcho authority roles",
-        "torcho authority roles planner --json",
-        "torcho authority roles planner --checkout /repo",
+        "torcho role list",
+        "torcho role list --checkout /repo",
+        "torcho role show Planner Executor --json",
+        "torcho role show Planner --checkout /repo",
+        "torcho authority request --write src/a.rs --write src/b.rs",
+        "torcho authority reject req-1 'out of scope'",
         "torcho group join team --name writer-a --terminal t5 --role executor --worktree /repo",
         "torcho group send team --author writer-a --kind report --body '@verifier review #1'",
         "torcho group wait team --member verifier --since 2 --timeout 30",
@@ -633,8 +644,14 @@ fn torcho_skill_help_and_supervision_examples_are_current() {
         "torcho config nope",
         "torcho config sync --bogus",
         "torcho config skill install --bad",
-        "torcho authority roles planner --bad",
+        "torcho authority roles",
+        "torcho authority migrate-legacy",
+        "torcho role catalog",
+        "torcho role self",
+        "torcho role show",
         "torcho role planner --bad",
+        "torcho authority request",
+        "torcho authority reject req-1",
         "torcho workspace list",
         "torcho workspace create /repo ws-1 feat/a main",
         "torcho worktree create /repo ws-1 feat/a main",
@@ -705,16 +722,19 @@ fn runtime_boundary_help_and_design_principles_are_offline() {
         );
     }
     let authority = read_torcho_help(&["authority", "--help"]);
-    for command in ["roles", "list", "revoke", "approve", "role-switch", "snapshot", "migrate-legacy"] {
+    for command in ["list", "request", "revoke", "approve", "reject", "role-switch", "snapshot"] {
         assert!(authority.contains(&format!("  {command} ")), "authority help misses {command}: {authority}");
+    }
+    for retired in ["roles", "migrate-legacy"] {
+        assert!(!authority.contains(&format!("  {retired} ")), "authority help keeps retired {retired}: {authority}");
     }
     let recover = read_torcho_help(&["recover", "--help"]);
     assert!(
         recover.contains("--apply") && recover.contains("dry-run plan"),
         "recover help misses the explicit plan and apply surfaces: {recover}"
     );
-    let role = read_torcho_help(&["role", "self", "--help"]);
-    assert!(role.contains("effective permissions"), "role self help misses the effective permission surface: {role}");
+    let role = read_torcho_help(&["role", "show", "--help"]);
+    assert!(role.contains("declared permissions"), "role show help misses declared permissions: {role}");
     for help in [&root, &authority, &recover, &role] {
         assert!(!help.contains(" hc "), "torcho help recommends bare hc: {help}");
     }

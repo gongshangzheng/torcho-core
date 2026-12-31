@@ -27,30 +27,11 @@ and writes no files; it reports findings with citations through the shared
 report contract. Roles remain a closed set; undeclared or custom role words are
 refused.
 
-`torcho authority roles <role>` reports the resolved role contract and profile for one
-work role offline (no core connection, no token): source path and level, the
-effective body (built-in contract plus profile supplement), effective
-permission, lifecycle defaults, skill entries with resolved paths, the
-orchestration operations the effective permission permits and denies, and the
-delegation matrix (`delegation.can_delegate`, `delegation.can_grant_delegation`,
-`delegation.targets`, `delegation.delegation_targets`, and the
-architect's `delegation.guidance`). Delegation needs the caller to hold
-`can_delegate`, plus `can_grant_delegation` when the target role's preset
-itself carries `can_delegate = Allow`. `torcho authority roles` with no role lists all eight
-roles; `--checkout <path>` reads the profiles of another checkout and `--json`
-emits the same facts structured. A missing profile still shows the built-in
-contract body with profile source `none`.
-
-`torcho role self` is the self-check for a run: it reads the caller's
-`TORCHO_LEASE_TOKEN`/`TORCHO_LEASE_GENERATION`, finds the matching non-terminal
-run, and returns the effective snapshot, the role name, work role and permission
-bound to its effective role grant, the role contract, delegation targets, and an
-executable `--checkout` command. It never accepts a principal string and never
-falls back to the coordinator; outside a run terminal it returns
-`permission_denied`.
-`torcho role catalog --checkout <path>` lists built-in templates and user and
-checkout `roles.json` entries without `identity_prompt` or `roles/*.md` profiles.
-Labels and prompt text are display data.
+`torcho role list [--checkout <path>]` lists resolved role templates from
+built-in presets and user and checkout `roles.json` entries without
+`identity_prompt` or `roles/*.md` profiles. `torcho role show <role>...
+[--checkout <path>]` prints declared permissions and source for one or more
+named templates in input order. Labels and prompt text are display data.
 
 A bare skill entry resolves in the fixed order
 `<checkout>/.agents/skills/<name>`, `<checkout>/.pi/skills/<name>`,
@@ -67,7 +48,7 @@ work, while direct delegation stays permitted. A planner may delegate only
 `executor`, `reviewer`, `explorer`, `verifier`, `writer`, or
 `researcher`; it cannot delegate `planner`, `architect`, or `coordinator`. Only a
 coordinator may reuse a workspace with `--workspace`. The effective permission recorded at admission governs
-both the RPC role gate and `torcho authority roles` output, so lowering a planner or
+both the RPC role gate and resolved role declarations, so lowering a planner or
 architect profile to `reviewer` or `worker` removes
 `delegate` and `workspace.create` while preserving the work role and lifecycle
 defaults.
@@ -147,10 +128,11 @@ grant or expand authority. Permissions follow three tiers: `allow` proceeds,
 `ask` suspends with `needs_authority` pointing to a matching `Principal`
 (`human` or explicitly authorized `agent`) and grants only a single-use scoped
 temporary grant upon approval, and `deny` returns `permission_denied`
-immediately and cannot be requested. Use `torcho authority` (`list`, `revoke`, `approve`, `role-switch`, `snapshot`),
-`torcho authority roles --role-file <path>`, and `torcho authority roles --role-json <json>` to inspect
-or manage grants and templates. Use `torcho role catalog` to list every resolved role and
-`torcho role self` inside a run to read the grants actually in effect.
+immediately and cannot be requested. Use `torcho authority` (`list`, `request`,
+`approve`, `reject`, `revoke`, `role-switch`, `snapshot`) to manage grants and
+requests, `torcho role list` to list every resolved role template, and
+`torcho role show <role>...` to inspect declared permissions and source. The
+`authority.self` RPC remains available for capability-bound run self-checks.
 `.torcho/` is gitignored by default (users who track planning specs may add `!.torcho/tspec/` to their own `.gitignore`; torcho itself never edits `.gitignore`);
 `.torcho/groups/` holds readable message history only, while runtime cursors,
 locks, inboxes, and credentials stay in `~/.local/state/herdr-core/`.

@@ -3,7 +3,6 @@
 //! mounts it, so `hc` gains no command. Refusals print the typed kind and
 //! the next command, never a bare message.
 
-use super::role::RoleArgs;
 use super::{Out, call, print, to, usage_message};
 use crate::api::{
     HandoffCancelParams, HandoffGetParams, HandoffLaunchParams, HandoffRequestParams, RunAcceptParams, RunIdParams,
@@ -65,12 +64,12 @@ enum Cmd {
     },
     /// Holder, barrier, startup status, git locks, and host identity, as observed (read-only).
     Doctor(DoctorArgs),
-    /// Inspect grants, revoke chains, approve one-time Ask requests, or switch agent roles.
+    /// Inspect grants, request write-scope extensions, approve or reject requests, revoke chains, or switch agent roles.
     Authority {
         #[command(subcommand)]
         action: AuthorityCmd,
     },
-    /// Role catalog and the caller's own effective permissions.
+    /// List available role templates or show declared permissions for named roles.
     Role {
         #[command(subcommand)]
         action: RoleCmd,
@@ -379,27 +378,37 @@ fn handoff_conversation_params(args: HandoffConversationArgs) -> Result<HandoffR
 
 #[derive(Subcommand)]
 enum AuthorityCmd {
-    /// Show one work role's permissions, lifecycle defaults, delegation targets, and profile. No ROLE lists all eight.
-    Roles(RoleArgs),
     /// List active and historical permission grants and optional read-only snapshot.
     List(AuthorityListArgs),
+    /// Request a task-scoped write-domain extension for the current bound run.
+    Request(AuthorityRequestArgs),
     /// Cascade-revoke a grant and derived grants, preserving uncertain in-flight effects.
     Revoke(AuthorityRevokeArgs),
     /// Approve a pending needs_authority request and issue a single-use scoped grant.
     Approve(AuthorityApproveArgs),
+    /// Reject a pending needs_authority or write-scope request with an audited reason.
+    Reject(AuthorityRejectArgs),
     /// Atomically switch a running agent's role under parent strict proper subset ceiling.
     RoleSwitch(AuthorityRoleSwitchArgs),
     /// Export a read-only EffectivePermissionSnapshot for prompt rendering or OS sandbox.
     Snapshot(AuthoritySnapshotArgs),
-    /// Issue initial effective authority grants for active legacy runs that lack one.
-    MigrateLegacy(AuthorityMigrateLegacyArgs),
 }
 
 #[derive(clap::Args)]
-struct AuthorityMigrateLegacyArgs {
-    /// Migrate only this agent UUID; omitted scans all active runs.
-    #[arg(long)]
-    pub agent: Option<String>,
+struct AuthorityRequestArgs {
+    /// Relative repository path to request write access for; repeat for multiple paths.
+    #[arg(long = "write", required = true, value_name = "PATH")]
+    pub write: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct AuthorityRejectArgs {
+    /// Pending Ask or write-scope request handle to reject.
+    #[arg(value_name = "REQUEST_HANDLE")]
+    pub request_id: String,
+    /// Reason for rejecting the request.
+    #[arg(value_name = "REASON")]
+    pub reason: String,
 }
 
 #[derive(clap::Args)]
@@ -766,7 +775,6 @@ fn env_token() -> Option<String> {
 
 fn run(cmd: Cmd, raw_args: &[std::ffi::OsString], json: bool, error_json: bool) -> Result<(Option<Out>, i32), RpcError> {
     let cmd = match cmd {
-        Cmd::Authority { action: AuthorityCmd::Roles(args) } => return super::role::run(args, json),
         Cmd::Role { action } => return run_role(action),
         Cmd::Config(args) => return super::config::run(args, json),
         Cmd::Instruction(args) => return instruction::out(args).map(|out| (Some(out), 0)),
