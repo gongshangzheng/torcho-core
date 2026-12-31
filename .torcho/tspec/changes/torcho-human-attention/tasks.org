@@ -170,6 +170,8 @@ Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). core_store/mo
 :DRIVER: orca
 :END:
 在 AuthorityStore 记录 GrantRevoked 并按现有撤销代际级联失效，在每个新动作启动前的门禁重新判定当前有效授权；排队中的 Node 在启动前检查，执行中的 Node 在下一个安全边界停止并保留 unknown_pending_reconciliation 记录。依赖被撤销授权的等待与任务显式失效，有具名裁决人时转 needs_authority 暂停，否则以 permission_denied 拒绝，不依赖撤销授权的任务继续运行。
+** Owner decision (2026-12-31, 1A)
+~require_coordinator_at~ 只在 ~authority.json~ 对 ~Principal::Human("coordinator")~ 没有任何授权记录时保留 ~coordinator.token~ 引导；~authority.json~ 损坏、显式拒绝以及撤权、级联撤权或过期授权仍失败关闭。该零授权引导为已接受行为，不再作为未决缺口；本任务其余验收项不变。
 ** Criteria
 运行集成测试断言撤销后排队 Node 不启动、执行中 Node 在安全边界停止且记录未知副作用、无关任务继续；对应 specs/orchestration/human-attention 的 Queued task does not start after revocation 与 Unrelated work continues after revocation 场景。
 ** Evidences
@@ -269,6 +271,13 @@ Verified on torcho-core origin/master 6f17ada6 (docs/tspec-only; no Cargo). Comm
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core origin/master d1d7b6cb (docs/tspec-only; no Rust edits, no Cargo). Commit d13395a0 added require_coordinator_at re-checks to api/orchestration/admission_grant.rs:294-295 and api/orchestration/batch_read.rs:1387-1392 when coordinator_authorized is true, and added cascade_revoked, expired, and one_time_only coordinator grant tests (7 tests total in coordinator_authority_tests; 4ea35f59 and d1d7b6cb updated the batch_read revocation fixture and per-item error assertions). Coordinator-reported Cargo pass (289/289, 0 failed, 0 ignored) includes coordinator_authority_tests 7 and batch_read 22. Kept TODO because api/orchestration/mod.rs:419-421 still returns Ok(()) when authority.json has zero grants for Principal::Human("coordinator") (token-only bootstrap fallback when ungranted), and full Node/API/CLI enforcement before every action remains unproven end-to-end. Not accepted.
+*** Owner decision 1A (2026-12-31): coordinator token bootstrap stays when authority.json has zero coordinator grants
+:PROPERTIES:
+:ID: a0c5b66b-cbaf-4123-93fe-916fba59c2bc
+:SLUG: owner-decision-1a-2026-12-31-coordinator-token-bootstrap-stays-w
+:END:
+Owner settled decision 1A on 2026-12-31 at torcho-core origin/master d295e82e. api/orchestration/mod.rs::require_coordinator_at keeps the coordinator.token bootstrap path only when authority.json contains zero grants for Principal::Human("coordinator") (mod.rs:420-424). The same check fails closed when authority.json is corrupt or unreadable (load error at mod.rs:420), when an existing coordinator grant is revoked, expired, or cascade-revoked (permission_denied at mod.rs:426-430), and when an existing grant evaluates to Deny (permission_denied at mod.rs:445-447). coordinator_authority_tests records revoked, corrupt-file, cascade-revoked, and expired grant cases (mod.rs:1570, 1591, 1602, 1633). The zero-grant token bootstrap is accepted behavior, not an open gap. No Rust was edited and no Cargo was run for this docs-only record.
+
 * TODO Validate new scope, acceptance dependencies, and expired confirmation before resume
 :PROPERTIES:
 :ID: e58d5fb7-9f40-45fe-93f8-682115312b5d

@@ -11,6 +11,11 @@
 :DRIVER: orca
 :END:
 明确只在 ~master~ 构建时如何复验未合入候选。先保留候选；候选的合入、生产安装和重启各遵守既有授权。不以未合入分支冒充主线或先合入绕过验收。
+** Settled flow (owner decision 2026-12-31, 2A)
+所有者接受当前流程：候选批量合入目标分支；在合并后的检出上执行一次串行构建（Core 为全机 Cargo 窗口锁下的单次串行 Cargo，App 与 tspec 使用各自目标分支工作树内的对应构建或校验）；推送目标分支；再由独立复核者核对推送后的 HEAD。
+测试产物对应批量合入后的 HEAD（含合入后的修复提交），不以每个候选原 SHA 分别构建；候选原 SHA 通过其合并提交保持可追溯。
+串行构建失败时不推送，受影响候选回到待合；独立复核拒绝时该项保持未验。修复后的候选重新进入同一批量流程，独立复核者按新的推送 HEAD 复验。
+三仓台账分列；Core 记录全机 Cargo 锁，本流程不改变各仓目标分支与构建位置的既有约束。
 ** Criteria
 记录所有者批准的流程、原提交与测试产物的对应方式、失败处理和待验证事项恢复条件。
 三仓流程分列；Core 记录全机 Cargo 锁；候选失败后能恢复为待合。
@@ -39,6 +44,13 @@
 :VERIFICATION_MODE: manual
 :END:
 2026-12-31 重查：torcho-core HEAD f201fb94，安装版 torcho/hc 0.1.23，tspec 0.1.0-29f18dda。proposal.org:43 仍写明主分支构建限制下的合入前 E2E 流程尚未确定；design.org:16 仍要求未合候选等待所有者批准主分支验收流程。本轮未发现所有者批准的三仓分列流程、原提交到测试产物的对应规则、失败处理或候选恢复为待合的规则。Core 全机 Cargo 锁和仅允许 master 工作树构建的约束已记录，但所有者批准缺失，Item 202 等候选继续待合。未运行构建或合入。
+*** Owner decision 2A (2026-12-31): batch merge, single serial build, push, then independent verifier
+:PROPERTIES:
+:ID: 835ea9a3-a69c-4fd0-a460-4858bfb61be1
+:SLUG: owner-decision-2a-2026-12-31-batch-merge-single-serial-build-pus
+:END:
+Owner settled decision 2A on 2026-12-31 for task 120344b5; the record is made at torcho-core origin/master d295e82e. The accepted mainline acceptance flow is batch merge of the candidate set into the target branch, one serial build of the merged checkout (Core: single serial Cargo under the whole-machine Cargo window lock; App and tspec: their existing target-branch build or validation), push of the merged target branch, then independent verifier verification of the pushed HEAD. Test artifacts bind to the merged batch HEAD, including post-merge fix commits; each original candidate SHA remains traceable through its merge commit and is not built separately. A red serial build blocks push and leaves the affected candidates unaccepted in the ledger, so the candidate is restored to pending merge; a verifier rejection likewise leaves the item unverified. A fixed candidate re-enters the same batch flow, and the independent verifier re-verifies the new pushed HEAD. Core records the whole-machine Cargo lock, and the three repositories keep separate ledgers. No Rust was edited and no Cargo was run for this docs-only record.
+
 * TODO Item 202：主分支验收 agy → pi 交接
 :PROPERTIES:
 :ID: ab5f0d24-387c-4a03-aab1-1a47d723f064
