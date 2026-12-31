@@ -192,7 +192,6 @@ Torcho 经进程内 HC API 复用终端、机器路由和 Git 能力，不经 CL
 
 另有一组 ~torcho~ 内部重复或冗余层，处理方向是在 ~torcho~ 内合并或退场，而不是下沉至 ~hc~：
 - ~orchestration/persistence.rs:15~ 的 ~Writer~ 只是 ~runtime::persistence::RegistryWriter~ 的逐方法转发包装；保留 ~load_authority~ 与策略表读写即可。
-- ~orchestration/mod.rs:152~（~sync_workspaces_to_core~）与 ~orchestration/core_store/worktree.rs:125~（~sync_from_legacy_table~）维护双份工作区表副本，需收敛到 ~CoreStore.worktrees~ 单一真源。
 - ~api/orchestration/swarm.rs:155~ 与 ~api/orchestration/authority_role.rs:188~ 各自手写 ~core.send~ 通知循环与投递结果分类；应合并为一个 ~torcho~ 内部发送辅助函数。
 - ~api/orchestration/terminal_io.rs:313~（~parent_return_text~）与 ~orchestration/auto_return.rs:201~（~wrap_turn_result~）存在两套 ~<torcho>~ XML 封装；~orchestration/core_store/outbox.rs:114~（~DeliverMessage~）与 ~swarm.json~、~notes.rs~ 并行。
 - ~api/orchestration/batch_dispatch/stage.rs:358-406~ 为 ~BatchExecutionTarget::Cmd~ 伪造 ~cmd-*~ 的合成 ~AgentRow~；根因是上游结构强要求非空 ~agent_uuid~，应改为可选字段。
