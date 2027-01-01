@@ -612,14 +612,14 @@ Independent verification on torcho-core origin/master 4827f94f5991a6c1cd39788a45
 :END:
 Accepted by verifier-4827f94f after independent verification.
 
-* TODO Wave 5：隔离真实 Core 与 PTY 端到端验收
+* DONE Wave 5：隔离真实 Core 与 PTY 端到端验收
 :PROPERTIES:
 :ID: b1260500-0000-4000-8000-000000000500
 :HANDLE: wave-5-core-pty
 :END:
 在隔离会话与临时目录中完成全链路验收。
 
-** TODO 运行隔离真实 Core 与 PTY 的批量读写及并行派发 E2E 测试
+** DONE 运行隔离真实 Core 与 PTY 的批量读写及并行派发 E2E 测试
 :PROPERTIES:
 :ID: b1260501-0000-4000-8000-000000000501
 :HANDLE: core-pty-e2-e
@@ -635,3 +635,38 @@ Accepted by verifier-4827f94f after independent verification.
 *** Code-only audit (2026-12-29, master 3350573f)
 - 既有仓库中已存在 ~graph.rs~（~--full~/~sourceSha256~）、~orchestration/batch.rs~、~orchestration/admission/batch.rs~、~api/batch.rs~、~api/orchestration/batch_read.rs~、~api/orchestration/batch_dispatch.rs~、~crates/herdr-core/tests/batch_dispatch.rs~ 及对应单元测试模块（此前 ~tasks.org~ 未回填状态）。
 - 验收状态：CODE-ONLY 阶段未运行任何 Cargo 编译/测试/schema 再生，全部项保留 TODO 待统一验证后收口。
+*** Evidences
+**** [PASS] 2027-01-01T07:34:00.000Z 522d4f69: d8aaf8ec completed batch_dispatch E2E matrix; 8/8 green (19.43s, 0 warnings)
+:PROPERTIES:
+:ID: a9c34ae4-592e-404b-9435-19680bce34f9
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 93fb08eb8e501701e98e30ff6858ce57cc8fbdf013cfd97d43905a3a6645df99
+:RECORDED_AT: 2027-01-01T07:34:00.000Z
+:STAGE: independent
+:RECORDER: verifier-522d4f69
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 522d4f691c29e9d5e7da303d78031859041feeaf (incorporating d8aaf8ec; docs/tspec-only, no Cargo, no local target/). DEPENDS_ON b1260401 and b1260402 are DONE. Verified d8aaf8ec added pre_commit_refusals_cover_duplicate_shared_worktree_scope_cross_repo_and_allow_retry to crates/herdr-core/tests/batch_dispatch.rs (+91 lines), closing the isolated Core/PTY E2E matrix for duplicate selectors, shared worktree conflicts, out-of-scope refusal, cross-repo refusal, retry after pre-commit refusal, and idempotency conflicts. Matches brill 522d4f69 green pass (0 warnings): batch_dispatch 8/8 (19.43s).
+**** [PASS] 2027-01-01T07:34:00.000Z 522d4f69: d8aaf8ec completed batch_dispatch E2E matrix; 8/8 green (19.43s, 0 warnings)
+:PROPERTIES:
+:ID: bd805f24-9c13-4326-a3f9-7ef2f03e453e
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 93fb08eb8e501701e98e30ff6858ce57cc8fbdf013cfd97d43905a3a6645df99
+:RECORDED_AT: 2027-01-01T07:34:00.000Z
+:STAGE: independent
+:RECORDER: verifier-522d4f69
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 522d4f691c29e9d5e7da303d78031859041feeaf (incorporating d8aaf8ec; docs/tspec-only, no Cargo, no local target/). DEPENDS_ON b1260401 and b1260402 are DONE. Verified d8aaf8ec added pre_commit_refusals_cover_duplicate_shared_worktree_scope_cross_repo_and_allow_retry to crates/herdr-core/tests/batch_dispatch.rs (+91 lines), closing the isolated Core/PTY E2E matrix for duplicate selectors, shared worktree conflicts, out-of-scope refusal, cross-repo refusal, retry after pre-commit refusal, and idempotency conflicts. Matches brill 522d4f69 green pass (0 warnings): batch_dispatch 8/8 (19.43s).
+**** [PASS] 2027-01-01T07:34:00.000Z Accepted by verifier-522d4f69
+:PROPERTIES:
+:ID: b42c752d-4419-444a-a0c0-920fbd690239
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 93fb08eb8e501701e98e30ff6858ce57cc8fbdf013cfd97d43905a3a6645df99
+:RECORDED_AT: 2027-01-01T07:34:00.000Z
+:RECORDER: verifier-522d4f69
+:END:
+Accepted by verifier-522d4f69 after independent verification.
