@@ -19,8 +19,10 @@ terminals.
   responses add `node_uuid` and `agent_uuid`). Agent state is `ready`, `idle`,
   `active`, `failed`, or `retired`; `parent_agent_uuid` is immutable.
   Subagents are visible by default; `--window none` is headless.
-- Handles use `<role>-<seq>` (`worker-1`) and `node-<seq>` (`node-1`); canonical
-  32-hex IDs (`0123456789abcdef0123456789abcdef`) remain accepted (`format_version = 6`,
+- Agent handles are `<adjective>-<noun>` labels (`amber-otter`) scoped to
+  `torcho.children` on the current core (bound live terminals only); nodes use
+  `node-<seq>` (`node-1`). Canonical 32-hex IDs
+  (`0123456789abcdef0123456789abcdef`) remain accepted (`format_version = 6`,
   no auto-migration).
 - Groups are `hierarchical`, `claim_board`, or `best_of_n` (`active` only); the
   latter two require `--acceptance-gate`.
