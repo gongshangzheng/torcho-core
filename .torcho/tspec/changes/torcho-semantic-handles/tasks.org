@@ -276,13 +276,13 @@ Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f770
 :RECORDER: verifier-0541d28a
 :END:
 Accepted by verifier-0541d28a after independent verification.
-* TODO Wave 4: CLI 输出、文档与隔离端到端验收（3 路文件互斥，可并行）
+* DOING Wave 4: CLI 输出、文档与隔离端到端验收（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: 6a4d429d-8d8a-4d42-bcb3-4aae83764b86
 :HANDLE: wave-4-cli-3
 :END:
 三个叶子写域完全不相交，均依赖 Wave 3 接线完成；Rust 构建遵守 shared-cargo 串行约束。
-** TODO 调整 cli/core_sm.rs 默认显示句柄且 --verbose 追加 UUID
+** DONE 调整 cli/core_sm.rs 默认显示句柄且 --verbose 追加 UUID
 :PROPERTIES:
 :ID: 6c75b84a-6f3d-4b47-9bab-ad64c1eb0110
 :HANDLE: cli-core-sm-rs-verbose-uuid
@@ -304,6 +304,28 @@ cargo test -p herdr-core --lib cli::core_sm 全部通过：默认 human 输出�
 :RECORDED_AT: 2026-12-29T09:43:51.000Z
 :END:
 Code-only audit (no Cargo run): ~crates/herdr-core/src/cli/core_sm.rs:321-344~ implements compact vs ~--verbose~ rendering while preserving ~json~ unchanged, covered by ~handles_render_compact_and_verbose_without_changing_json~ at line 568. Pending serial Cargo verification: ~cargo test -p herdr-core --lib cli::core_sm~.
+**** [PASS] 2027-01-01T06:18:00.000Z 0541d28a: cli::core_sm 2/0/0 green (1233 filtered); compact/verbose/json handle rendering verified
+:PROPERTIES:
+:ID: fd7eb7c0-1533-4e31-beff-37dc0d56b828
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 20747d9e2eaa9cb5b9ca1f43b9f37e94ee5e597789cd22952067333e34625451
+:RECORDED_AT: 2027-01-01T06:18:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0541d28a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f7704c93d00c940617 (2064793c docs/tspec-only on top). DEPENDS_ON b97aa876 is DONE. Inspected crates/herdr-core/src/cli/core_sm.rs:345-365 (render strips id/agent_uuid/node_uuid from human output when handle is non-empty and verbose is false, retains both when verbose is true, and leaves json unchanged) and unit tests handles_render_compact_and_verbose_without_changing_json and verbose_flags_parse_for_decision_and_group_commands (lines 756-825). Matches brill serial Cargo pass on 0541d28a: cargo test --locked -p herdr-core --lib cli::core_sm -- --test-threads=1 -> 2 passed, 0 failed, 0 ignored (1233 filtered).
+**** [PASS] 2027-01-01T06:18:00.000Z Accepted by verifier-0541d28a
+:PROPERTIES:
+:ID: f6db3b51-44c6-42e5-a283-6c91668ef6b2
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 20747d9e2eaa9cb5b9ca1f43b9f37e94ee5e597789cd22952067333e34625451
+:RECORDED_AT: 2027-01-01T06:18:00.000Z
+:RECORDER: verifier-0541d28a
+:END:
+Accepted by verifier-0541d28a after independent verification.
 ** TODO 更新监督手册与技能文档示例并校验文档测试
 :PROPERTIES:
 :ID: 2f0c5c41-e52f-4e08-9a7f-5751068acbc3
@@ -338,7 +360,7 @@ Code-only edit (no Cargo run): ~crates/herdr-core/src/skill/supervision.md~ lack
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0541d28a (docs/tspec-only). DEPENDS_ON b97aa876 is now accepted DONE, unlocking this leaf. brill verified cli_docs 4/4 and skill 25/25 on 0541d28a. Kept TODO because crates/herdr-core/src/skill/supervision.md:19 still uses the legacy <role>-<seq> (worker-1) agent handle example rather than a bound terminal word-pair label and omits the terminal-label space scope vs non-terminal entity handle boundary.
-** TODO 验证 HC 终端标签与非终端句柄的隔离 Core 行为
+** DONE 验证 HC 终端标签与非终端句柄的隔离 Core 行为
 :PROPERTIES:
 :ID: 015d1998-baba-4e1e-96c9-0eb7b47f5b74
 :HANDLE: v2-core
@@ -360,3 +382,25 @@ cargo test -p herdr-core --test core_sm_engine --test orchestration_core_sm_e2e 
 :RECORDED_AT: 2026-12-29T09:43:51.000Z
 :END:
 Code-only audit (no Cargo run): ~crates/herdr-core/tests/common/orchestration.rs:61~ uses ~"format_version": 6~ (matching ~core_store/mod.rs:50~ ~FORMAT_VERSION: u32 = 6~, superseded from v2). ~crates/herdr-core/tests/orchestration_semantic_handles.rs~ implements ~handles_resolve_and_survive_restart~ and ~duplicate_import_reports_all_candidates~. Pending serial Cargo verification: ~cargo test -p herdr-core --test core_sm_engine --test orchestration_core_sm_e2e --test orchestration_semantic_handles~.
+**** [PASS] 2027-01-01T06:18:00.000Z 0541d28a: core_sm_engine 7/0/0, orchestration_core_sm_e2e 7/0/0, orchestration_semantic_handles 3/0/0 green
+:PROPERTIES:
+:ID: 699b6295-78c2-453f-ac98-ad3bb32540a7
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 120b5e521a50c40786808214f99e1ed15ab17f37010daf269cee4518fbdf120e
+:RECORDED_AT: 2027-01-01T06:18:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0541d28a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f7704c93d00c940617 (2064793c docs/tspec-only on top). DEPENDS_ON b97aa876 is DONE. Verified crates/herdr-core/tests/common/orchestration.rs:64 uses format_version 6 and no local target/ directory exists in the worktree. Matches brill serial Cargo runs on 0541d28a: cargo test --locked -p herdr-core --test core_sm_engine -- --test-threads=1 -> 7 passed, 0 failed, 0 ignored; cargo test --locked -p herdr-core --test orchestration_core_sm_e2e -- --test-threads=1 -> 7 passed, 0 failed, 0 ignored; and prior 0541d28a orchestration_semantic_handles -> 3 passed, 0 failed, 0 ignored.
+**** [PASS] 2027-01-01T06:18:00.000Z Accepted by verifier-0541d28a
+:PROPERTIES:
+:ID: 5bcc4e3d-5443-41c4-8d72-dfd2ee373968
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 120b5e521a50c40786808214f99e1ed15ab17f37010daf269cee4518fbdf120e
+:RECORDED_AT: 2027-01-01T06:18:00.000Z
+:RECORDER: verifier-0541d28a
+:END:
+Accepted by verifier-0541d28a after independent verification.
