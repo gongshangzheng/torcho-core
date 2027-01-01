@@ -160,7 +160,7 @@ Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check
 :RECORDER: final-verifier-1462102e
 :END:
 Accepted by final-verifier-1462102e after independent verification.
-* TODO Implement --cmd command Node execution, output capture, timeout and terminal stop
+* DONE Implement --cmd command Node execution, output capture, timeout and terminal stop
 :PROPERTIES:
 :ID: 4e19e209-ca77-4f2b-98bf-fa0d4c6f555f
 :HANDLE: implement-cmd-command-node-execution-output-capture-timeout-and-cancellation
@@ -277,7 +277,41 @@ Verified directly in queenfish verify_d40eae18.log: m0 passed 13/0/0 with 0 warn
 :RECORDED_AT: 2027-01-01T06:45:04.000Z
 :END:
 Code-only phase on origin/master 30a1a3a6; Cargo was not run. Confirmed commit 0ca9c943 is an ancestor of 30a1a3a6 and already tests Cancel before process start leaves no child in crates/herdr-core/src/api/orchestration/batch_dispatch/tests.rs (cancel_before_process_start_leaves_no_child_and_settles_failed_launch). Extended crates/herdr-core/tests/runtime_node_graph.rs::cmd_cancel_and_first_terminal_observation_win to dispatch req-cmd-cancel with HC_TERMINAL_ID pointing at a live --keep shell, then assert after active and repeated hc kill on the command terminal that the command terminal record is preserved (parent=shell, state=finished, reason=killed, keep=true) while the parent managed shell stays live with the same pid and evaluates a follow-up echo command. Scope note: each --cmd executes in its own sh -c terminal (batch_dispatch.rs:726-745) with keep=true and rm=false rather than sharing a single REPL shell across commands. Kept TODO pending serial Cargo execution of runtime_node_graph and batch_dispatch tests plus independent verifier review.
-* TODO Expose runtime graph and command view in RPC, CLI, manuals and schema
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: 34a5cfe8 verified managed shell survival on cmd cancel, 0ca9c943 covers cancel-before-start, runtime_node_graph 21/0/0 green
+:PROPERTIES:
+:ID: 4df98339-45e0-457f-82b3-b71b4aaf23de
+:SLUG: record-12
+:RESULT: pass
+:CRITERIA_SHA256: c8bb30e5ac91588a6a0f0d700db1b10f466e685ecef5a3c0ab3732472e33ba32
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9 (incorporating 34a5cfe8). DEPENDS_ON 17f6edec is DONE. Verified 0ca9c943 covers cancel_before_process_start_leaves_no_child_and_settles_failed_launch in batch_dispatch/tests.rs, and 34a5cfe8 extended tests/runtime_node_graph.rs::cmd_cancel_and_first_terminal_observation_win to assert parent managed --keep shell keeps its pid, stays live, and answers a follow-up echo command after active and repeated hc kill on the command terminal. Matches brill 6eed981a green pass (0 warnings): runtime_node_graph 21/0/0, m0 13/0/0, orchestration_unified_state 4/0/0.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: 34a5cfe8 verified managed shell survival on cmd cancel, 0ca9c943 covers cancel-before-start, runtime_node_graph 21/0/0 green
+:PROPERTIES:
+:ID: d6ffefc8-3533-40cd-b531-a64442104ad9
+:SLUG: record-13
+:RESULT: pass
+:CRITERIA_SHA256: c8bb30e5ac91588a6a0f0d700db1b10f466e685ecef5a3c0ab3732472e33ba32
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9 (incorporating 34a5cfe8). DEPENDS_ON 17f6edec is DONE. Verified 0ca9c943 covers cancel_before_process_start_leaves_no_child_and_settles_failed_launch in batch_dispatch/tests.rs, and 34a5cfe8 extended tests/runtime_node_graph.rs::cmd_cancel_and_first_terminal_observation_win to assert parent managed --keep shell keeps its pid, stays live, and answers a follow-up echo command after active and repeated hc kill on the command terminal. Matches brill 6eed981a green pass (0 warnings): runtime_node_graph 21/0/0, m0 13/0/0, orchestration_unified_state 4/0/0.
+*** [PASS] 2027-01-01T06:51:00.000Z Accepted by verifier-6eed981a
+:PROPERTIES:
+:ID: a175cf42-5a6c-4af3-9672-8f680948f27c
+:SLUG: record-14
+:RESULT: pass
+:CRITERIA_SHA256: c8bb30e5ac91588a6a0f0d700db1b10f466e685ecef5a3c0ab3732472e33ba32
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:RECORDER: verifier-6eed981a
+:END:
+Accepted by verifier-6eed981a after independent verification.
+* DONE Expose runtime graph and command view in RPC, CLI, manuals and schema
 :PROPERTIES:
 :ID: 2583492e-58c3-4f23-a3ae-756cf791ce54
 :HANDLE: expose-runtime-graph-command-view-and-cancel-in-rpc-cli-manuals-and-schema
@@ -343,6 +377,40 @@ Code-only phase; Cargo was not run. Added graph_read_and_run_log_read_enforce_se
 :RECORDED_AT: 2026-12-28T18:10:19.989Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): node.graph RPC, torcho get --graph CLI, manuals, regenerated schema/hc.openrpc.json, and graph-vs-log separate permission tests (graph_read_and_run_log_read_enforce_separate_permissions_for_a_bound_run) pass; the invoking_run bound-run lookup fix landed in 89d1952a.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: unblocked by 4e19e209 DONE; runtime_node_graph 21/0/0 and m0 13/0/0 green
+:PROPERTIES:
+:ID: 68d33a8c-e612-428b-9eaf-1a12bf12c91b
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: 4db88f12b7aad7423dd7eaffefca6d9dea9cb71424a46a1569f0cd5c942ff42d
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9. DEPENDS_ON 4e19e209 is now accepted DONE. Prior evidence verified node.graph RPC, torcho get --graph CLI, manuals, regenerated schema/hc.openrpc.json, and graph_read_and_run_log_read_enforce_separate_permissions_for_a_bound_run. Matches brill 6eed981a green pass (0 warnings): runtime_node_graph 21/0/0, m0 13/0/0, alongside prior 0568761e skill 25/25 and 0541d28a cli_docs 4/4.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: unblocked by 4e19e209 DONE; runtime_node_graph 21/0/0 and m0 13/0/0 green
+:PROPERTIES:
+:ID: e631cc90-fe8d-4704-92f0-2c7c47fa8924
+:SLUG: record-8
+:RESULT: pass
+:CRITERIA_SHA256: 4db88f12b7aad7423dd7eaffefca6d9dea9cb71424a46a1569f0cd5c942ff42d
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9. DEPENDS_ON 4e19e209 is now accepted DONE. Prior evidence verified node.graph RPC, torcho get --graph CLI, manuals, regenerated schema/hc.openrpc.json, and graph_read_and_run_log_read_enforce_separate_permissions_for_a_bound_run. Matches brill 6eed981a green pass (0 warnings): runtime_node_graph 21/0/0, m0 13/0/0, alongside prior 0568761e skill 25/25 and 0541d28a cli_docs 4/4.
+*** [PASS] 2027-01-01T06:51:00.000Z Accepted by verifier-6eed981a
+:PROPERTIES:
+:ID: 4973bdda-6897-4981-822a-201e1fe5268e
+:SLUG: record-9
+:RESULT: pass
+:CRITERIA_SHA256: 4db88f12b7aad7423dd7eaffefca6d9dea9cb71424a46a1569f0cd5c942ff42d
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:RECORDER: verifier-6eed981a
+:END:
+Accepted by verifier-6eed981a after independent verification.
 * TODO Verify runtime graph, metadata and --cmd end to end in isolated sessions
 :PROPERTIES:
 :ID: 27bfb3bb-c792-4038-bbf9-657249efc418
@@ -391,3 +459,27 @@ Code-only phase; Cargo was not run. Added six_node_kind_matrix_keeps_causal_tree
 :RECORDED_AT: 2026-12-28T18:10:20.116Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): runtime_node_graph exercises isolated real Core/PTY sessions including six_node_kind_matrix_keeps_causal_tree_worktree_view_and_private_paths_absent_across_restart; installed-binary six-node and restart authorization-slice acceptance remains unrecorded.
+*** [PARTIAL] 2027-01-01T06:51:00.000Z 6eed981a: unblocked on 2583492e; remains gated by task-submit-verifier-runtime/501dbca2
+:PROPERTIES:
+:ID: e1c7ef45-9dcb-4df3-894c-925c54f1f72c
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: e485eb7c635b1902b9125437fbaf11260d74333faa57223fa971cd14e3eda623
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a. DEPENDS_ON 2583492e is now accepted DONE and runtime_node_graph passed 21/0/0 with 0 warnings. Kept TODO solely because cross-Change DEPENDS_ON task-submit-verifier-runtime/501dbca2-bbd2-42e5-b883-94d65e715ab7 remains TODO.
+*** [PARTIAL] 2027-01-01T06:51:00.000Z 6eed981a: unblocked on 2583492e; remains gated by task-submit-verifier-runtime/501dbca2
+:PROPERTIES:
+:ID: 60f1fb19-2ae9-44f1-a5e3-bff394dad89b
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: e485eb7c635b1902b9125437fbaf11260d74333faa57223fa971cd14e3eda623
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a. DEPENDS_ON 2583492e is now accepted DONE and runtime_node_graph passed 21/0/0 with 0 warnings. Kept TODO solely because cross-Change DEPENDS_ON task-submit-verifier-runtime/501dbca2-bbd2-42e5-b883-94d65e715ab7 remains TODO.

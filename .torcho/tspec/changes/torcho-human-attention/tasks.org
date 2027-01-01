@@ -109,7 +109,7 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). WakeEventKind (crates/herdr-core/src/orchestration/types.rs:257-262) defines Decision, Authority, Info, and Signoff with WakePayload carrying all five fields (types.rs:335-345). Kept VERIFY: design.org still lists wake-payload persistence location as a pending owner decision with a no-merge gate, and recorded suite evidence exercises only the NeedsAuthority wake class.
-* VERIFY Pause affected nodes on requirement change and redo only invalidated parts
+* DONE Pause affected nodes on requirement change and redo only invalidated parts
 :PROPERTIES:
 :ID: 1c7c2e11-5c36-4d2e-bb1d-713f025fc573
 :FILES: crates/herdr-core/src/orchestration/run,crates/herdr-core/src/api/orchestration,crates/herdr-core/src/orchestration/core_store
@@ -160,6 +160,40 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). core_store/mod.rs stores scope_invalidations and cancels on full invalidation while preserving evidence. Kept VERIFY: selective re-execution scheduling of invalidated items and replacement-Node creation remain unimplemented in crates/herdr-core/src/orchestration/core_store (no replacement_node or selective_redo paths found).
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: b1a61c6d implemented selective redo planning and replacement-Node creation, 70/0/0 lib filters green
+:PROPERTIES:
+:ID: a5b69a66-7cb5-45ed-b77b-4193ea1e9db5
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: c9c10eb0c0fad5e4dc0b6cc2ce5d42b15b0629fb18b28c830a3cfb0475d82acf
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9 (incorporating b1a61c6d). Inspected crates/herdr-core/src/orchestration/core_store/human_attention.rs (SelectiveRedoPlan, ReplacementNodeSpec, selective_redo_for, complete_selective_redo_item, replace_cancelled_node, replacement_node_for, validate_pending_selective_redos) and core_store/mod.rs pending_selective_redos persistence/clearing and startup validation. Verified b1a61c6d added 5 unmocked tests in core_store/tests_human_attention.rs covering partial invalidation selective redo scheduling/persistence/clearing, full-valid/terminal clearing, fail-closed invalid persisted state, replacement-Node creation preserving cancelled evidence, and duplicate/invalid replacement rejection. Matches brill 6eed981a green pass (0 warnings): lib filters 70/0/0.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: b1a61c6d implemented selective redo planning and replacement-Node creation, 70/0/0 lib filters green
+:PROPERTIES:
+:ID: be652944-a0c5-4a6b-9e8a-509a464069a4
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: c9c10eb0c0fad5e4dc0b6cc2ce5d42b15b0629fb18b28c830a3cfb0475d82acf
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9 (incorporating b1a61c6d). Inspected crates/herdr-core/src/orchestration/core_store/human_attention.rs (SelectiveRedoPlan, ReplacementNodeSpec, selective_redo_for, complete_selective_redo_item, replace_cancelled_node, replacement_node_for, validate_pending_selective_redos) and core_store/mod.rs pending_selective_redos persistence/clearing and startup validation. Verified b1a61c6d added 5 unmocked tests in core_store/tests_human_attention.rs covering partial invalidation selective redo scheduling/persistence/clearing, full-valid/terminal clearing, fail-closed invalid persisted state, replacement-Node creation preserving cancelled evidence, and duplicate/invalid replacement rejection. Matches brill 6eed981a green pass (0 warnings): lib filters 70/0/0.
+*** [PASS] 2027-01-01T06:51:00.000Z Accepted by verifier-6eed981a
+:PROPERTIES:
+:ID: f2a6d59f-2027-4bfb-ad5d-587e7ebca438
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: c9c10eb0c0fad5e4dc0b6cc2ce5d42b15b0629fb18b28c830a3cfb0475d82acf
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:RECORDER: verifier-6eed981a
+:END:
+Accepted by verifier-6eed981a after independent verification.
 * DONE Check revocation immediately before every action gate
 :PROPERTIES:
 :ID: 00359e94-d118-4b8b-9f10-09a644581c90

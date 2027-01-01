@@ -184,7 +184,7 @@ Recorder: batch8-verifier. Verified 7157dbed is merged into origin/master@9e584c
 :END:
 Accepted by batch8-verifier after independent verification.
 
-* TODO Wire backend API onto core-engine and retire legacy state and lease layers
+* DONE Wire backend API onto core-engine and retire legacy state and lease layers
 :PROPERTIES:
 :ID: 22068c9c-d8c9-4868-9a9b-c1a7447cc613
 :HANDLE: wire-backend-api-onto-core-engine-and-retire-legacy-state-and-lease-layers
@@ -285,8 +285,42 @@ Verified on origin/master 77d6b256. Closed since e48fd642: triton 742e7544 remov
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0c18376b. Commit 7f105600 converged role/authority subcommands and removed cli/role.rs. Directly inspected queenfish logs: verify_b4b43d07.log (cli::orch::tests 31/2 + fixed 2/0 in verify_b4b43d07_fix.log, cli_manifest 3/0/0, brand_surface 6/0/0, api::orchestration::coordinator_authority_tests 7/0/0, core_store::tests_decision_tree 25/0/0, core_store::tests_human_attention 28/0/0); verify_b4b43d07_fix.log (m0 13/0/0, 0 warnings). Kept TODO because two code gaps remain: needs-you-<seq> persists at core_store/mod.rs:2620 (plus handles.rs and run/transition.rs), and CoreStateFile.runs persists at core_store/mod.rs:288.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: b1a61c6d added per-owner dec-<N> numbering; CoreStateFile.runs has no Run.state; needs-you-<seq> kept per semantic-handles spec
+:PROPERTIES:
+:ID: 6a99c20c-57bf-4381-97ba-76886976bbf2
+:SLUG: record-9
+:RESULT: pass
+:CRITERIA_SHA256: 74366dcdd3dde604537d0e5999bc0a28830aebe8f133fc198919996839d12cab
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9 (incorporating b1a61c6d). Verified b1a61c6d added per-owner decision_category/dec-<N> numbering in handles.rs and owner_key/owner_seq/allocate_decision_seq/decision_handle_for/decision_qualified_handle_for/node_uuid_by_decision_handle in core_store/decision_tree.rs with 2 new tests (decision_owner_seq_tracks_per_owner_dec_handles_across_forward_claim_and_reload, persisted_decision_owner_seq_fails_closed_when_inconsistent). Confirmed CoreStateFile.runs (core_store/mod.rs:290) is the live format_version=6 execution metadata table and pub struct Run (orchestration/run.rs:785-849) has no state field (pub state at line 853 is on Round). Confirmed needs-you-<seq> is required by accepted baseline spec .torcho/tspec/specs/orchestration/semantic-handles/spec.org:21. Prior gaps closed: sync_from_legacy_table retired (742e7544), restore_lease_credential settled by owner decision 3A (fe49ec38). Matches brill 6eed981a green pass (0 warnings): lib filters 70/0/0, m0 13/0/0, orchestration_core_sm_e2e 7/0/0, orchestration_decision_tree 7/0/0, orchestration_unified_state 4/0/0.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: b1a61c6d added per-owner dec-<N> numbering; CoreStateFile.runs has no Run.state; needs-you-<seq> kept per semantic-handles spec
+:PROPERTIES:
+:ID: 9f8a1acc-1801-4540-abaa-2fd85fbe81b8
+:SLUG: record-10
+:RESULT: pass
+:CRITERIA_SHA256: 74366dcdd3dde604537d0e5999bc0a28830aebe8f133fc198919996839d12cab
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9 (incorporating b1a61c6d). Verified b1a61c6d added per-owner decision_category/dec-<N> numbering in handles.rs and owner_key/owner_seq/allocate_decision_seq/decision_handle_for/decision_qualified_handle_for/node_uuid_by_decision_handle in core_store/decision_tree.rs with 2 new tests (decision_owner_seq_tracks_per_owner_dec_handles_across_forward_claim_and_reload, persisted_decision_owner_seq_fails_closed_when_inconsistent). Confirmed CoreStateFile.runs (core_store/mod.rs:290) is the live format_version=6 execution metadata table and pub struct Run (orchestration/run.rs:785-849) has no state field (pub state at line 853 is on Round). Confirmed needs-you-<seq> is required by accepted baseline spec .torcho/tspec/specs/orchestration/semantic-handles/spec.org:21. Prior gaps closed: sync_from_legacy_table retired (742e7544), restore_lease_credential settled by owner decision 3A (fe49ec38). Matches brill 6eed981a green pass (0 warnings): lib filters 70/0/0, m0 13/0/0, orchestration_core_sm_e2e 7/0/0, orchestration_decision_tree 7/0/0, orchestration_unified_state 4/0/0.
+*** [PASS] 2027-01-01T06:51:00.000Z Accepted by verifier-6eed981a
+:PROPERTIES:
+:ID: 40a1a3b2-11c0-48e9-80e2-4980b9847594
+:SLUG: record-11
+:RESULT: pass
+:CRITERIA_SHA256: 74366dcdd3dde604537d0e5999bc0a28830aebe8f133fc198919996839d12cab
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:RECORDER: verifier-6eed981a
+:END:
+Accepted by verifier-6eed981a after independent verification.
 
-* TODO Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
+* DONE Cut over CLI commands, compact payloads, short hints, and OpenRPC schema
 :PROPERTIES:
 :ID: 4163898c-4e11-4edd-954c-a7c930bb3e34
 :HANDLE: cut-over-cli-commands-compact-payloads-short-hints-and-open-rpc-schema
@@ -336,8 +370,42 @@ Verified on origin/master 77d6b256. Prior --window gap is closed: cli/orch.rs:66
 :VERIFICATION_MODE: manual
 :END:
 Verified directly in queenfish verify_d40eae18.log: m0 passed 13/0/0 (including the_schema_is_openrpc_and_the_committed_file_matches_the_code) with 0 warnings. Prior --window and m0 blockers are both cleared. Kept TODO solely because DEPENDS_ON 22068c9c remains TODO (needs-you-<seq>, CoreStateFile.runs).
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: unblocked by 22068c9c DONE; m0 13/0/0 green (0 warnings)
+:PROPERTIES:
+:ID: 089221e0-ec1b-4bba-87e2-5709fb3d68c4
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 569916e4bcc5d40bfb791630a28ba50689a32e3142446d71d670144839be9f8c
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9. DEPENDS_ON 22068c9c is now accepted DONE. Prior --window and OpenRPC schema gates remain satisfied; matches brill 6eed981a green pass (0 warnings): m0 13/0/0.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: unblocked by 22068c9c DONE; m0 13/0/0 green (0 warnings)
+:PROPERTIES:
+:ID: d07447bf-4d1c-41b0-9961-d7588636b496
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 569916e4bcc5d40bfb791630a28ba50689a32e3142446d71d670144839be9f8c
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9. DEPENDS_ON 22068c9c is now accepted DONE. Prior --window and OpenRPC schema gates remain satisfied; matches brill 6eed981a green pass (0 warnings): m0 13/0/0.
+*** [PASS] 2027-01-01T06:51:00.000Z Accepted by verifier-6eed981a
+:PROPERTIES:
+:ID: 344bbbfc-4b7d-4bfc-aaf3-606cee666c54
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: 569916e4bcc5d40bfb791630a28ba50689a32e3142446d71d670144839be9f8c
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:RECORDER: verifier-6eed981a
+:END:
+Accepted by verifier-6eed981a after independent verification.
 
-* TODO Align skill manuals, boundaries, and security documentation
+* DONE Align skill manuals, boundaries, and security documentation
 :PROPERTIES:
 :ID: 24d2db70-a0e9-43d6-84c7-bf3ba4f6042a
 :HANDLE: align-skill-manuals-boundaries-and-security-documentation
@@ -375,6 +443,40 @@ Independent docs/tspec-only audit on torcho-core origin/master 259d3ea2 (no Rust
 :VERIFICATION_MODE: manual
 :END:
 Verified on origin/master 77d6b256. Prior supervision.md --window none mismatch is resolved (cli/orch.rs:665 and dispatch.rs:80 expose --window auto|tab|none). supervision.md is 187 lines / 11900 bytes (<500 lines, <12000 bytes); cli_docs 4/0/0 and skill 25/0/0 passed on 77d6b256. Kept TODO because DEPENDS_ON 22068c9c remains TODO.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: unblocked by 22068c9c DONE; supervision.md 185 lines, skill 25/25 and cli_docs 4/4 green
+:PROPERTIES:
+:ID: 67374e5c-5472-4270-a916-a8da289c2576
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 4271eea62d14e0f88e887884fe60df5c5332a4bad453f21e13a32fd5a5346238
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9. DEPENDS_ON 22068c9c is now accepted DONE. Prior --window none doc/CLI mismatch resolved; docs/security.md updated, supervision.md is 185 lines (<500), and prior 0568761e skill 25/25 and 0541d28a cli_docs 4/4 passed with 0 warnings.
+*** [PASS] 2027-01-01T06:51:00.000Z 6eed981a: unblocked by 22068c9c DONE; supervision.md 185 lines, skill 25/25 and cli_docs 4/4 green
+:PROPERTIES:
+:ID: a2984851-1903-4fd5-b6a0-d4885a63ab25
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 4271eea62d14e0f88e887884fe60df5c5332a4bad453f21e13a32fd5a5346238
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7af4eddfd493eb9. DEPENDS_ON 22068c9c is now accepted DONE. Prior --window none doc/CLI mismatch resolved; docs/security.md updated, supervision.md is 185 lines (<500), and prior 0568761e skill 25/25 and 0541d28a cli_docs 4/4 passed with 0 warnings.
+*** [PASS] 2027-01-01T06:51:00.000Z Accepted by verifier-6eed981a
+:PROPERTIES:
+:ID: e04ffd90-43b7-43e4-adff-d933100b374b
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 4271eea62d14e0f88e887884fe60df5c5332a4bad453f21e13a32fd5a5346238
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:RECORDER: verifier-6eed981a
+:END:
+Accepted by verifier-6eed981a after independent verification.
 
 * TODO Run isolated end-to-end acceptance and crash-recovery verification
 :PROPERTIES:
@@ -426,3 +528,27 @@ Verified on origin/master 77d6b256 (0 warnings) and 41240228 int_all18 log: orch
 :VERIFICATION_MODE: manual
 :END:
 Verified directly in queenfish verify_d40eae18.log: m0 passed 13/0/0 with 0 warnings (alongside prior 41240228 orchestration_core_sm_e2e 7/0/0, orchestration_authority 4/0/0, and 77d6b256 cli_docs 4/0/0, skill 25/0/0). Kept TODO because DEPENDS_ON 4163898c/24d2db70 remain TODO and orchestration_sandbox was not in the 77d6b256/41240228/d40eae18 logs.
+*** [PARTIAL] 2027-01-01T06:51:00.000Z 6eed981a: unblocked by 4163898c/24d2db70 DONE; orchestration_core_sm_e2e 7/0/0 and m0 13/0/0 green; orchestration_sandbox rerun pending
+:PROPERTIES:
+:ID: e06f5b6e-4c29-4d01-b062-0a27947b7e7d
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: c2a97aa477b95c68ff577a2316f36b10eead57ffc4116090678138bd417c7b32
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a. DEPENDS_ON 4163898c and 24d2db70 are now accepted DONE. brill verified 0 warnings, orchestration_core_sm_e2e 7/0/0, m0 13/0/0, orchestration_decision_tree 7/0/0, orchestration_unified_state 4/0/0 (plus prior orchestration_authority 5/0/0, skill 25/25, cli_docs 4/4). Kept TODO solely because orchestration_sandbox (explicitly required by 54c21b5f Criteria) has not been run on recent master.
+*** [PARTIAL] 2027-01-01T06:51:00.000Z 6eed981a: unblocked by 4163898c/24d2db70 DONE; orchestration_core_sm_e2e 7/0/0 and m0 13/0/0 green; orchestration_sandbox rerun pending
+:PROPERTIES:
+:ID: 5bd97ff6-b771-456e-a607-cdb1a988854a
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: c2a97aa477b95c68ff577a2316f36b10eead57ffc4116090678138bd417c7b32
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a. DEPENDS_ON 4163898c and 24d2db70 are now accepted DONE. brill verified 0 warnings, orchestration_core_sm_e2e 7/0/0, m0 13/0/0, orchestration_decision_tree 7/0/0, orchestration_unified_state 4/0/0 (plus prior orchestration_authority 5/0/0, skill 25/25, cli_docs 4/4). Kept TODO solely because orchestration_sandbox (explicitly required by 54c21b5f Criteria) has not been run on recent master.

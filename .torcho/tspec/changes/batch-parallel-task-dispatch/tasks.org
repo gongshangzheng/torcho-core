@@ -124,6 +124,30 @@ Verified directly in queenfish verify_d40eae18.log: m0 passed 13/0/0 with 0 warn
 :RECORDED_AT: 2027-01-01T06:45:04.000Z
 :END:
 Docs-only audit against origin/master 30a1a3a6; no Cargo run. Refreshed .torcho/tspec/changes/batch-parallel-task-dispatch/design.org from the stale f201fb94/b2ac562c snapshot to 30a1a3a6: confirmed FORMAT_VERSION=6, LEGACY_FILES, CoreStateFile.{nodes,agents,groups,worktrees}, api.rs agent.list/decision.claim_group with no lease.*/agent.children/agent.parent RPCs, decision_tree routing/routing_reason/claim_group_decision, aligned DecisionAnswerParams::reason doc, zero sync_from_legacy_table matches, Owner decision 3A for restore_lease_credential, cli/orch.rs --window, m0 schema gate (d40eae18), and role/authority CLI convergence (7f105600/0c18376b). Gate b1260002 stays TODO (Waves 1-5 blocked) because torcho-core-state-machine-impl leaves 22068c9c (needs-you-<seq> at handles.rs:9 and core_store/mod.rs:2594-2635, CoreStateFile.runs at core_store/mod.rs:288), 4163898c, 24d2db70, and 54c21b5f (orchestration_sandbox) remain TODO.
+**** [PARTIAL] 2027-01-01T06:51:00.000Z 6eed981a: upstream 22068c9c/4163898c/24d2db70 now DONE; sole remaining gate is 54c21b5f (orchestration_sandbox)
+:PROPERTIES:
+:ID: a56f5033-37ba-45a3-bc3e-d022004fb2b9
+:SLUG: record-8
+:RESULT: partial
+:CRITERIA_SHA256: e3208e4a67bddfe912a4797dc9d3fb22b6c1e94b8f8766a2bce4d7a5cb159b8e
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a. Upstream torcho-core-state-machine-impl leaves 22068c9c, 4163898c, and 24d2db70 are now accepted DONE (CoreStateFile.runs has no Run.state field; dec-<N> landed in b1a61c6d; needs-you-<seq> kept per semantic-handles spec). Kept TODO solely because 54c21b5f (run-isolated-end-to-end-acceptance-and-crash-recovery-verification) awaits an orchestration_sandbox rerun.
+**** [PARTIAL] 2027-01-01T06:51:00.000Z 6eed981a: upstream 22068c9c/4163898c/24d2db70 now DONE; sole remaining gate is 54c21b5f (orchestration_sandbox)
+:PROPERTIES:
+:ID: 93fe9eff-34f3-4bec-8402-675976db19b8
+:SLUG: record-9
+:RESULT: partial
+:CRITERIA_SHA256: e3208e4a67bddfe912a4797dc9d3fb22b6c1e94b8f8766a2bce4d7a5cb159b8e
+:RECORDED_AT: 2027-01-01T06:51:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6eed981a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6eed981a. Upstream torcho-core-state-machine-impl leaves 22068c9c, 4163898c, and 24d2db70 are now accepted DONE (CoreStateFile.runs has no Run.state field; dec-<N> landed in b1a61c6d; needs-you-<seq> kept per semantic-handles spec). Kept TODO solely because 54c21b5f (run-isolated-end-to-end-acceptance-and-crash-recovery-verification) awaits an orchestration_sandbox rerun.
 
 * TODO Wave 1：核心底座并行实施（3 路文件互斥）
 :PROPERTIES:
