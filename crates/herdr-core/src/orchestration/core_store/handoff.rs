@@ -337,12 +337,13 @@ impl CoreStore {
                     "specify an existing parent_agent_uuid distinct from the target",
                 ));
             }
-            let handle = self.allocate_agent_handle(&init.role_token)?;
-            let display_name = init.display_name.unwrap_or_else(|| handle.clone());
+            let display_name = init.display_name.unwrap_or_else(|| {
+                format!("{} ({})", init.role_token, &req.target_agent_uuid[..req.target_agent_uuid.len().min(8)])
+            });
             let full_session = req.mode == HandoffMode::FullSession;
             self.insert_agent(AgentRow {
                 agent_uuid: req.target_agent_uuid.clone(),
-                handle,
+                handle: String::new(),
                 display_name,
                 revision: 0,
                 state: init.state,

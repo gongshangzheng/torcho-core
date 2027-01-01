@@ -49,6 +49,7 @@ fn shared_admission_allows_disjoint_claims_rejects_empty_and_refuses_cross_workt
                 scopes: Vec::new(),
                 force: false,
                 upstream_can_manage: true,
+                visible_handle: None,
             }],
         })
         .unwrap_err();
@@ -69,6 +70,7 @@ fn shared_admission_allows_disjoint_claims_rejects_empty_and_refuses_cross_workt
                 scopes: vec![ScopeEntry::File("src/x.rs".into())],
                 force: false,
                 upstream_can_manage: true,
+                visible_handle: None,
             }],
         })
         .unwrap_err();
@@ -90,6 +92,7 @@ fn shared_admission_allows_disjoint_claims_rejects_empty_and_refuses_cross_workt
                     scopes: vec![ScopeEntry::File("src/a".into())],
                     force: false,
                     upstream_can_manage: true,
+                    visible_handle: None,
                 },
                 SharedAdmissionItem {
                     node_uuid: "n2".into(),
@@ -100,6 +103,7 @@ fn shared_admission_allows_disjoint_claims_rejects_empty_and_refuses_cross_workt
                     scopes: vec![ScopeEntry::File("src/ab".into())],
                     force: false,
                     upstream_can_manage: true,
+                    visible_handle: None,
                 },
             ],
         })
@@ -138,6 +142,7 @@ fn forced_shared_admission_enforces_pair_authority_and_emits_overlap_and_release
                 scopes: vec![ScopeEntry::Dir("src".into())],
                 force: false,
                 upstream_can_manage: true,
+                visible_handle: None,
             }],
         })
         .unwrap();
@@ -156,6 +161,7 @@ fn forced_shared_admission_enforces_pair_authority_and_emits_overlap_and_release
                 scopes: vec![ScopeEntry::File("src/audio.rs".into())],
                 force: false,
                 upstream_can_manage: true,
+                visible_handle: None,
             }],
         })
         .unwrap_err();
@@ -178,6 +184,7 @@ fn forced_shared_admission_enforces_pair_authority_and_emits_overlap_and_release
                 scopes: vec![ScopeEntry::File("src/audio.rs".into())],
                 force: true,
                 upstream_can_manage: false,
+                visible_handle: None,
             }],
         })
         .unwrap_err();
@@ -199,6 +206,7 @@ fn forced_shared_admission_enforces_pair_authority_and_emits_overlap_and_release
                     scopes: vec![ScopeEntry::File("docs/a.md".into())],
                     force: true,
                     upstream_can_manage: true,
+                    visible_handle: None,
                 },
                 SharedAdmissionItem {
                     node_uuid: "n3".into(),
@@ -209,6 +217,7 @@ fn forced_shared_admission_enforces_pair_authority_and_emits_overlap_and_release
                     scopes: vec![ScopeEntry::File("docs/a.md".into())],
                     force: false,
                     upstream_can_manage: true,
+                    visible_handle: None,
                 },
             ],
         })
@@ -230,6 +239,7 @@ fn forced_shared_admission_enforces_pair_authority_and_emits_overlap_and_release
                 scopes: vec![ScopeEntry::File("src/audio.rs".into())],
                 force: true,
                 upstream_can_manage: true,
+                visible_handle: None,
             }],
         })
         .unwrap();
@@ -372,6 +382,7 @@ fn write_scope_request_queues_once_handles_conflict_then_force_approve_confirm_a
             approver: "approver".into(),
             force: false,
             upstream_can_manage: true,
+            requester_handle: None,
         })
         .unwrap_err();
     assert_eq!(conflict_err.kind, KIND_WRITE_CONFLICT);
@@ -385,12 +396,13 @@ fn write_scope_request_queues_once_handles_conflict_then_force_approve_confirm_a
             approver: "approver".into(),
             force: true,
             upstream_can_manage: true,
+            requester_handle: None,
         })
         .unwrap();
     assert_eq!(applying.record.state, WriteScopeRequestState::Applying);
     assert_eq!(applying.approved_overlaps.len(), 1);
 
-    let (applied, steer_notes) = reloaded.tx_confirm_write_scope_request("wsr-1", 1, true).unwrap();
+    let (applied, steer_notes) = reloaded.tx_confirm_write_scope_request("wsr-1", 1, true, None).unwrap();
     assert_eq!(applied.state, WriteScopeRequestState::Applied);
     assert_eq!(reloaded.task_write_claim("n-child").unwrap().scope_version, 2);
     assert_eq!(reloaded.task_write_claim("n-child").unwrap().scopes.len(), 2);
