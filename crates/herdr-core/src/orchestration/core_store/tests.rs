@@ -750,7 +750,7 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
     assert_eq!(target.parent_agent_uuid.as_deref(), Some("source"));
     assert_eq!(target.display_name, "successor");
     assert_eq!(target.window_mode, AgentWindowMode::Headless);
-    assert_eq!(target.handle, "worker-1");
+    assert_eq!(target.handle, "");
     let tx = &reloaded.state().handoffs["h-ready"];
     assert_eq!(tx.target_spec.as_ref(), Some(&spec));
     assert_eq!(tx.launch_state, None);
@@ -777,7 +777,7 @@ fn handoff_creates_terminalless_target_agent_atomically_and_persists_target_spec
     assert_eq!(idle_target.state, AgentState::Idle);
     assert_eq!(idle_target.terminal_address, None);
     assert_eq!(idle_target.worktree_uuid, None);
-    assert_eq!(idle_target.handle, "reviewer-1");
+    assert_eq!(idle_target.handle, "");
 
     let legacy_json = serde_json::json!({
         "record": make_record("h-legacy", "target-new", "target-grant"),

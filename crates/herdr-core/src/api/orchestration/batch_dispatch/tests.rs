@@ -2973,12 +2973,12 @@ async fn busy_agent_verifier_queues_once_across_replay_and_restart() {
         window: None,
     };
     let mut replay_prepared = PreparedBatch { input: initial_input.clone(), graphs: BTreeMap::new() };
-    let CommitOutcome::Replayed(replayed) =
+    let CommitOutcome::InProgress(replayed) =
         dispatch_prepared_with_sample(&call, &mut replay_prepared, &reordered_request, None, now, sample.clone())
             .await
             .unwrap()
     else {
-        panic!("expected replayed outcome");
+        panic!("expected in-progress replay outcome");
     };
     assert_eq!(replayed.items[0].node_uuid.as_deref(), Some(verify_node_uuid.as_str()));
 
@@ -3006,10 +3006,10 @@ async fn busy_agent_verifier_queues_once_across_replay_and_restart() {
     }
 
     let mut post_restart_prepared = PreparedBatch { input: initial_input, graphs: BTreeMap::new() };
-    let CommitOutcome::Replayed(after_restart) =
+    let CommitOutcome::InProgress(after_restart) =
         dispatch_prepared_with_sample(&call, &mut post_restart_prepared, &request, None, now, sample).await.unwrap()
     else {
-        panic!("expected replayed outcome after restart");
+        panic!("expected in-progress replay outcome after restart");
     };
     assert_eq!(after_restart.items[0].node_uuid.as_deref(), Some(verify_node_uuid.as_str()));
     {
