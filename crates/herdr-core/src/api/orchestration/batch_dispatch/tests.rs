@@ -2748,7 +2748,7 @@ fn validate_target_write_domains_allows_same_to_agent_with_active_run_in_own_wor
     active.node_uuid = "node-active-v1".into();
     active.agent_uuid = "v1".into();
     active.workspace_id = Some("w1".into());
-    active.claim = shared_claim.clone();
+    active.claim = Some(shared_claim.clone());
     active.task = TaskRef::openspec("chg", "1.0");
     active.terminal = None;
     test_add_run(&mut st.orchestration.core, active, NodeState::Active);
