@@ -48,6 +48,13 @@ impl Principal {
             Principal::Human(_) => None,
         }
     }
+
+    pub fn label(&self) -> String {
+        match self {
+            Principal::Human(id) => format!("human:{id}"),
+            Principal::Agent(id) => format!("agent:{id}"),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1004,6 +1011,32 @@ impl AuthorityStore {
         if let Some(agent_uuid) = writer.agent_uuid() {
             self.node_writers.entry(node_id.into()).or_default().insert(agent_uuid.into());
         }
+    }
+
+    /// Enforces `verifier_principal != driver_principal` across both human and
+    /// agent principals before delegating to [`Self::check_verification_passed`].
+    pub fn check_independent_task_verification(
+        &self,
+        node_id: &str,
+        driver_principal: &Principal,
+        verifier_principal: &Principal,
+        scope: &str,
+        domain: AuthorityDomain,
+        now_ms: u64,
+    ) -> Result<(), RpcError> {
+        driver_principal.validate()?;
+        verifier_principal.validate()?;
+        if verifier_principal == driver_principal {
+            return Err(RpcError::new(
+                KIND_SELF_VERIFICATION_DENIED,
+                format!(
+                    "principal {} drove node {node_id:?} and cannot verify or complete it",
+                    verifier_principal.label()
+                ),
+                "assign an independent principal holding VerificationPassed=allow to verify this node",
+            ));
+        }
+        self.check_verification_passed(node_id, verifier_principal, scope, domain, now_ms)
     }
 
     /// Enforces the runtime no-self-verification invariant alongside the grant gate.
