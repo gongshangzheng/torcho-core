@@ -816,3 +816,71 @@ fn reject_request_transitions_pending_to_denied_and_refuses_terminal_or_expired(
     assert_eq!(expired_err.kind, KIND_NEEDS_AUTHORITY);
     assert_eq!(store.request("req-expire").unwrap().status, RequestStatus::Expired);
 }
+
+#[test]
+fn independent_task_verification_blocks_driver_principal_and_human_self_signoff() {
+    let mut store = AuthorityStore::new();
+    store.insert_root_grant(architect_root("g-arch", agent("arch-1"))).unwrap();
+    store.issue_derived_grant(planner_child("g-arch", "g-plan", agent("arch-1"), agent("plan-1")), 1_000).unwrap();
+    store.insert_root_grant(architect_root("g-human", human("alice"))).unwrap();
+
+    let agent_self = store
+        .check_independent_task_verification(
+            "node-99",
+            &agent("plan-1"),
+            &agent("plan-1"),
+            "crates/herdr-core",
+            AuthorityDomain::ProjectAuthority,
+            1_000,
+        )
+        .unwrap_err();
+    assert_eq!(agent_self.kind, KIND_SELF_VERIFICATION_DENIED);
+
+    let human_self = store
+        .check_independent_task_verification(
+            "node-99",
+            &human("alice"),
+            &human("alice"),
+            "crates/herdr-core",
+            AuthorityDomain::ProjectAuthority,
+            1_000,
+        )
+        .unwrap_err();
+    assert_eq!(human_self.kind, KIND_SELF_VERIFICATION_DENIED);
+
+    store
+        .check_independent_task_verification(
+            "node-99",
+            &agent("plan-1"),
+            &agent("arch-1"),
+            "crates/herdr-core",
+            AuthorityDomain::ProjectAuthority,
+            1_000,
+        )
+        .expect("distinct principal with VerificationPassed=allow passes");
+
+    store.record_code_write("node-99", &agent("arch-1"));
+    let writer_denied = store
+        .check_independent_task_verification(
+            "node-99",
+            &agent("plan-1"),
+            &agent("arch-1"),
+            "crates/herdr-core",
+            AuthorityDomain::ProjectAuthority,
+            1_000,
+        )
+        .unwrap_err();
+    assert_eq!(writer_denied.kind, KIND_SELF_VERIFICATION_DENIED);
+
+    assert_ne!(human("alice").label(), agent("alice").label());
+    store
+        .check_independent_task_verification(
+            "node-100",
+            &agent("alice"),
+            &human("alice"),
+            "crates/herdr-core",
+            AuthorityDomain::ProjectAuthority,
+            1_000,
+        )
+        .expect("distinct identity domains human:alice and agent:alice do not collide");
+}

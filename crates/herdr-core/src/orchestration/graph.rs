@@ -31,6 +31,35 @@ pub const FALLBACK_PLANNING_DIR: &str = "tspec";
 /// mutual exclusion between its leaves and the workspace name admission asks
 /// for, so the second member lands in the checkout the first created.
 pub const CHECKOUT_PREFIX: &str = "worktree/";
+pub const TASK_STATES: &[&str] = &["TODO", "DOING", "VERIFY", "WAITING", "DONE", "CANCELLED", "ABORTED"];
+
+/// Validate one Org task keyword reported by `tspec`. `VERIFY` is accepted as
+/// an active, unclosed state; any unknown keyword fails explicitly.
+pub fn validate_task_state(state: &str) -> Result<&str, RpcError> {
+    if TASK_STATES.contains(&state) {
+        Ok(state)
+    } else {
+        Err(RpcError::new(
+            KIND_UNREADABLE,
+            format!("unknown Org task state {state:?}; expected one of {}", TASK_STATES.join(", ")),
+            "upgrade torcho-core or fix the invalid task state in tasks.org",
+        ))
+    }
+}
+
+/// Fail explicitly when a closed consumer whitelist does not recognize `state`
+/// (for example, an older whitelist omitting `VERIFY`).
+pub fn validate_closed_task_whitelist<'a>(state: &'a str, allowed: &[&str]) -> Result<&'a str, RpcError> {
+    if allowed.contains(&state) {
+        Ok(state)
+    } else {
+        Err(RpcError::new(
+            KIND_UNREADABLE,
+            format!("unsupported Org task state {state:?} for closed whitelist [{}]", allowed.join(", ")),
+            "upgrade the consumer to recognize VERIFY or use a compatible task manifest",
+        ))
+    }
+}
 
 /// One leaf as the CLI reports it. Every field beyond the identity is optional
 /// so a CLI that stops emitting one degrades to absent; the admission fields
@@ -787,6 +816,9 @@ pub fn parse_read_output(run: &Run) -> Result<Snapshot, RpcError> {
         };
         let files = resolve_claim_list(node, "files", "FILES", &node.files, properties)?;
         let resources = resolve_claim_list(node, "resources", "RESOURCES", &node.resources, properties)?;
+        if !node.state.is_empty() {
+            validate_task_state(&node.state)?;
+        }
         leaves.push(Leaf {
             id: node.id.clone(),
             position: node.position.clone(),
@@ -1064,6 +1096,7 @@ pub fn report(
                 "DONE" => "done",
                 "CANCELLED" => "cancelled",
                 "ABORTED" => "aborted",
+                "VERIFY" => "verifying",
                 _ => "blocked",
             },
         };

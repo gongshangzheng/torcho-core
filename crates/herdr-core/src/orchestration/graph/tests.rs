@@ -893,3 +893,37 @@ fn report_names_claimable_agents_and_counts_out_of_scope_separately() {
     assert_eq!(unrestricted.counts.out_of_scope, 0);
     assert!(unrestricted.leaves.iter().all(|row| row.out_of_scope.is_none() && row.claimable_by.is_empty()));
 }
+
+#[test]
+fn verify_state_is_accepted_not_startable_and_reported_as_verifying() {
+    let verify_node = r#"{"id":"v1","position":"1.1","title":"Awaiting verify","role":"leaf","state":"VERIFY","driver":"agent:driver-1","files":["crates/a.rs"],"resources":[],"dependencies":[],"entry":{"ready":true,"blockedBy":[]},"delivery":{"delivered":false,"closed":false,"cancelled":false}}"#;
+    let snapshot = read_snapshot(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_, _| {
+        ok(&document("c", verify_node))
+    })
+    .expect("VERIFY is a valid Org task state");
+    assert_eq!(snapshot.leaves.len(), 1);
+    let verify_leaf = &snapshot.leaves[0];
+    assert_eq!(verify_leaf.state, "VERIFY");
+    assert!(!startable(verify_leaf), "VERIFY leaves must never enter startable dispatch candidates");
+    assert!(!delivered(verify_leaf), "VERIFY leaves are not delivered");
+
+    let source = Ok(GraphFacts { leaves: vec![verify_leaf.clone()], accepted: Ok(()) });
+    let projected = report("c", "repo1", &source, &Default::default(), &[], 1_000);
+    assert_eq!(projected.leaves[0].readiness, "verifying");
+    assert!(!projected.leaves[0].startable);
+
+    let unknown_node = r#"{"id":"u1","position":"1.2","title":"Unknown","role":"leaf","state":"BOGUS","files":[],"resources":[],"dependencies":[],"entry":{"ready":true,"blockedBy":[]}}"#;
+    let err = read_snapshot(&Target { checkout: Path::new("/tmp"), change: "c" }, &|_, _| {
+        ok(&document("c", unknown_node))
+    })
+    .expect_err("unknown non-empty task state must fail explicitly");
+    assert_eq!(err.kind, KIND_UNREADABLE);
+    assert!(err.message.contains("BOGUS"), "{}", err.message);
+
+    validate_task_state("VERIFY").expect("VERIFY is in TASK_STATES");
+    let legacy_closed = ["TODO", "DOING", "WAITING", "DONE", "CANCELLED", "ABORTED"];
+    let err = validate_closed_task_whitelist("VERIFY", &legacy_closed)
+        .expect_err("legacy closed whitelist omitting VERIFY must fail explicitly");
+    assert_eq!(err.kind, KIND_UNREADABLE);
+    assert!(err.message.contains("VERIFY"), "{}", err.message);
+}
