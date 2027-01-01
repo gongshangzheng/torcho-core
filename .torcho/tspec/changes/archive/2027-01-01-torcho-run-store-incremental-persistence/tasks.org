@@ -1,0 +1,126 @@
+#+TITLE: Tasks
+#+STARTUP: num
+#+TSPEC_TASK_MODEL: workflow-v1
+#+TODO: TODO DOING WAITING | DONE CANCELLED ABORTED
+
+* DONE Incremental run store and generation decisions
+:PROPERTIES:
+:ID: 9ce25b66-67c1-4ccb-a3c6-80059541b0e2
+:HANDLE: incremental-run-store-and-generation-decisions
+:END:
+Track the approved v2 run-store implementation, static verification, and the
+shared-Cargo verification that remains blocked while item 106 holds the target
+directory.
+** DONE Implement the v2 run store, migration notes, and generation records
+:PROPERTIES:
+:ID: 429bffd0-ee0c-45c8-b10f-76d5b479aae4
+:HANDLE: implement-the-v2-run-store-migration-notes-and-generation-records
+:FILES: crates/herdr-core/src/orchestration/run.rs,crates/herdr-core/src/orchestration/run/file.rs,crates/herdr-core/src/orchestration/mod.rs,crates/herdr-core/src/orchestration/run/transition.rs,crates/herdr-core/src/orchestration/run/table_invariants.rs,crates/herdr-core/src/api/orchestration/mod.rs,crates/herdr-core/src/api/orchestration/run.rs,crates/herdr-core/src/runtime.rs,crates/herdr-core/src/runtime/tests_orchestration.rs,crates/herdr-core/tests/common/orchestration.rs,crates/herdr-core/tests/orchestration_delegate.rs,crates/herdr-core/tests/orchestration_direct_delegate.rs,crates/herdr-core/tests/orchestration_handover.rs,crates/herdr-core/tests/orchestration_stuck_run.rs,crates/herdr-core/tests/orchestration_verify.rs,crates/herdr-core/tests/orchestration_role_admission.rs,distribution/notices/README.md,.torcho/tspec/changes/torcho-run-store-incremental-persistence/**,docs/run-store.md
+:END:
+Implement the manifest-indexed v2 file, lazy startup parsing, per-record
+hydration, whole-table hydration for list and recovery, raw-body reuse on save,
+fail-closed integrity errors, fixture updates, migration notes, and the records
+for the approved notices/schema generation decision. This leaf runs no Cargo,
+rustc, schema regeneration, installation, or production command.
+*** Criteria
+The v2 encoder and loader are implemented with an index whose fields all have
+actual readers; startup parses only records whose state, handover fact, or
+outcome requires a decision; single-run APIs hydrate one key; list and recovery
+hydrate all keys; a save copies unparsed bodies byte-for-byte and an identical
+record marks nothing dirty; truncation, digest mismatch, format mismatch, old
+shape, and index/body disagreement produce typed unreadable errors that preserve
+the file; migration notes state the rebuild procedure and no fallback; notices
+and schema generation decisions are recorded in the change specs and docs;
+rustfmt check on changed Rust files, ~openspec validate --strict~, and git diff
+--check pass.
+*** Evidences
+**** [PASS] 2026-12-20T04:48:00.000Z Non-build implementation and static checks pass
+:PROPERTIES:
+:ID: c1967c83-666c-481b-bab6-52599d89fed2
+:SLUG: non-build-implementation-static-checks
+:RESULT: pass
+:RECORDED_AT: 2026-12-20T04:48:00.000Z
+:END:
+Implemented the manifest-indexed v2 run file, lazy startup parsing, per-record
+and whole-table hydration, raw-body reuse, the unchanged-file writer skip,
+fail-closed integrity errors, fixture updates, the migration note, and the
+records for the approved notices/schema generation decisions. Static
+verification observed: rustfmt check over the modified and untracked Rust files
+exited 0; ~openspec validate torcho-run-store-incremental-persistence --strict~
+printed Change is valid; git diff --check exited 0. A free shared window ran
+cargo check --locked -p herdr-core --all-targets to exit 0. No installation,
+production core, push, or merge was performed.
+**** [PASS] 2027-01-01T12:44:00.929Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 49373fd3-eb5e-4304-8b62-9a17955d7e1c
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: 39e1ddd45e4856602518a5d69ecbe25bcfbc8d6a7831c22b66d6f7b672ad228e
+:RECORDED_AT: 2027-01-01T12:44:00.929Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Standalone runs.json hc-runs-v2 format is superseded by core-state.json format_version 6 (docs/run-store.md states legacy runs.json is rejected fail-closed; run/file.rs is now a 10-line helper). Archived with --skip-specs to avoid injecting superseded v2 requirements into baseline run-lifecycle/spec.org. Docs/tspec-only; Cargo not re-run.
+** DONE Run the shared-Cargo tests and the schema/notices gates
+:PROPERTIES:
+:ID: 5ccf920b-cc82-4557-b680-77808653dcad
+:HANDLE: run-the-shared-cargo-tests-and-the-schema-notices-gates
+:DEPENDS_ON: 429bffd0-ee0c-45c8-b10f-76d5b479aae4
+:FILES: crates/herdr-core/** ,schema/hc.openrpc.json,distribution/notices/**
+:RESOURCES: shared-cargo
+:END:
+After item 106 releases the shared Cargo target directory, run the herdr-core
+suite serially, run a plain m0 schema and notices verification, and regenerate
+only if the API or dependency set changed. Record the observed commands and
+results. Do not install, push, merge, or touch production from this leaf.
+*** Criteria
+cargo fmt --all -- --check, cargo clippy --locked --all-targets -- -D warnings,
+and cargo test --locked -p herdr-core exit zero in the shared window; plain m0
+passes the OpenRPC and notices checks; just notices is run only after a
+dependency change; no production core, installation, push, or merge happens.
+*** Evidences
+**** [PARTIAL] 2026-12-20T04:52:00.000Z Shared window partial verification; full gates pending
+:PROPERTIES:
+:ID: 458bf15e-44f3-4af9-93d1-26a1213222e2
+:SLUG: shared-window-partial-verification
+:RESULT: partial
+:RECORDED_AT: 2026-12-20T04:52:00.000Z
+:END:
+A free window ran cargo check --locked -p herdr-core --all-targets to exit 0 and
+cargo test --locked -p herdr-core --lib to exit 0 with 627 passed and 1 ignored.
+A later lib run covering the unchanged-file writer test and the final fixture
+edits waited for a shared window held by another worktree and was stopped at
+handoff. Clippy, the full cargo test suite, the plain m0 schema/notices gate,
+and the integration binaries remain to run in the resumed shared window. No
+installation, production core, push, or merge was performed.
+**** [PASS] 2026-12-20T06:32:00.000Z Shared-Cargo verification and schema/notices gates complete
+:PROPERTIES:
+:ID: 7c0349ea-df0d-45c7-a15b-98a9e47e7b1d
+:SLUG: shared-cargo-schema-notices-verification
+:RESULT: pass
+:RECORDED_AT: 2026-12-20T06:32:00.000Z
+:END:
+Committed redundant-clone Clippy fixes and peer hello feature updates in
+9249ea2, and refreshed schema/hc.openrpc.json via HC_UPDATE_SCHEMA=1 in c076957
+for the required Machine/Terminal fields introduced by 0abcc41 and 1c38b57.
+Verified on c076957: cargo fmt --all -- --check (exit 0), cargo clippy --locked
+--all-targets -- -D warnings (exit 0), cargo deny check (exit 0), plain m0
+(13 passed, 0 failed; OpenRPC and notices checks both passed without
+regenerating notices), herdr-core --lib (628 passed, 0 failed, 1 ignored),
+scripts/docs.sh --check (exit 0), and all 16 orchestration_* integration test
+binaries plus 31 other Unix integration binaries and ghostty-vt (with
+distribution at --test-threads=4, role_cli under canonical TMPDIR, and exec
+with system python3 ahead of external-disk conda in PATH). Only text_sizes
+failed (supervision.md 34248 > 32768 bytes), which is pre-existing on both the
+branch base d4791e3~1 (34022 bytes) and master (34607 bytes). Full report
+written to /Volumes/LEGION_PSSD/tmp/item87-phase2-verify-report.md. No
+installation, production core, push, or merge was performed.
+**** [PASS] 2027-01-01T12:44:00.930Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 7ac0ccdb-08c1-4b19-b0f5-11aa5aa997e1
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: 01c7ac732db8f2606fc1b53fa8c5de8e176e35cbf325592d9fcc0cc9b2440c00
+:RECORDED_AT: 2027-01-01T12:44:00.930Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Superseded by core-state.json format_version 6; archived with --skip-specs without mutating baseline run-lifecycle/spec.org or distribution/release-channel/spec.org. Original verification evidence recorded on c076957 remains preserved above. Docs/tspec-only; Cargo not re-run.

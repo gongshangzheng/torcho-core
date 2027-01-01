@@ -523,3 +523,95 @@ Only ~torcho barrier clear --reason <reason>~ may request clearance through ~bar
 *** Scenario: Default outputs are compact and expand on explicit flags
 - *WHEN* a user runs ~torcho ls~, ~torcho read~, ~torcho doctor~, ~torcho authority list~ or ~torcho config list~ without expansion flags
 - *THEN* the output carries only attention items or one summary line, and ~--all~ or ~--full~ restores the expanded detail
+
+** Requirement: The run terminal commands use the terminal runtime
+~torcho read <run_id>~ 和 ~torcho send <run_id> <text>~ SHALL 各自调用一次 ~run.read~ 或 ~run.send~，支持 ~--attempt~（缺省 1）和 ~torcho~ 的结构化输出约定。新方法 SHALL 仅接受本地控制连接；发送 SHALL 在查找运行前要求协调器凭证，读取 SHALL 沿用本地终端读取权限。现有 ~terminal.read~、~terminal.send~ 及对应 ~hc~ 命令保持兼容。
+
+*** Scenario: Read screen or history by run identifier
+- *WHEN* 本地调用方读取存在有效绑定的运行，可选 ~--lines N~
+- *THEN* 返回该终端的屏幕或屏幕加历史，包含 ~text~、~complete~、~how~ 和适用的 ~why~，语义与 ~hc read~ 一致
+
+*** Scenario: Send reuses guarded terminal input and turn wait
+- *WHEN* 协调器使用运行 ID 发送文本，可选 ~--if idle|working~、~--force~、~--wait~ 和 ~--timeout~
+- *THEN* 终端保护人工草稿，仅在状态匹配时提交；阻塞对话框仅在显式 ~--force~ 时允许，并且返回实际的发送和回合等待结果
+- *AND* 调用方断开后的取消语义与 ~hc send~ 一致
+
+*** Scenario: Run addressing cannot elevate access
+- *WHEN* 调用方从远端线路请求读写，或本地发送者没有有效协调器凭证
+- *THEN* 返回权限拒绝且不读取目标输出或投递文本；~--force~ 和调用方地址不授予权限
+
+** Requirement: The supervised terminal commands ship with matching help and skill
+帮助、内置监督手册和全局安装的 skill SHALL 同步说明运行终端读写，并保留普通终端使用 ~hc~ 的指引。
+
+*** Scenario: Built-in and installed skill describe the same commands
+- *WHEN* 检查同一版本的帮助、~torcho --skill~ 和 ~torcho skill check --global~
+- *THEN* 示例使用运行 ID，解释实时输出与 ~torcho get~ 的区别，并且安装内容匹配内置源
+
+** Requirement: Existing delegate and wait methods carry chain inputs and progress
+~run.delegate~ SHALL accept an ordered ~steps~ array in its existing parameter
+type and ~run.get~, ~run.list~, and ~run.wait~ SHALL expose chain views using
+the existing methods; no new progression RPC SHALL be added. `torcho delegate
+--chain <path>` SHALL read a JSON array of step objects and make one
+~run.delegate~ call. The operation permission table SHALL remain unchanged and
+chain advancement SHALL be internal to the core.
+
+*** Scenario: One CLI chain delegation is one RPC call
+- *WHEN* a coordinator runs ~torcho delegate <checkout> --direct --chain chain.json -- sh -c script~
+- *THEN* the CLI reads the file, sends one ~run.delegate~ request with the ordered steps, and prints the returned run, terminal, workspace, and lease
+
+*** Scenario: Chain views are read from existing methods
+- *WHEN* a caller reads ~run.get~, ~run.list~, or ~run.wait~ for a chain run
+- *THEN* the result includes the chain view or chain progress fields, and single-task results omit them
+
+** Requirement: Chain fields preserve existing role and method contracts
+Chain delegation SHALL reuse the existing delegate permission and identity
+checks without adding an operation-table row or bypassing coordinator/worker
+boundaries. Existing terminal read/send permissions, planner/architect and
+planner-window work-item contracts, and role-profile tests SHALL continue to
+apply when those changes are merged before this chain change.
+
+*** Scenario: Worker cannot delegate a chain
+- *WHEN* a caller without coordinator credentials submits a valid chain to ~run.delegate~
+- *THEN* the call is refused with ~role_denied~ and no run is admitted
+
+*** Scenario: Swarm inventory is not regressed
+- *WHEN* the operation table and swarm methods are inspected after the chain change
+- *THEN* all prior swarm operations remain present and unchanged
+
+** Requirement: Delegate and role help describe the delegation matrix
+The ~torcho delegate --role~ help and ~torcho role~ help SHALL describe the delegation matrix: coordinator delegates all roles, architect delegates any role within its effective permission tier with guidance preferring a planner, planner delegates only subordinate roles, a lowered profile loses ~delegate~, and ~researcher~ is a read-only subagent. The published ~DelegateParams.role~ schema description SHALL match the help text, with no new RPC method or field.
+
+*** Scenario: Delegate help names the role delegation rules
+- *WHEN* ~torcho delegate --help~ is printed
+- *THEN* the ~--role~ description names coordinator, architect, and planner delegation, the lowered-profile rule, and researcher read-only status, and the schema description matches
+
+*** Scenario: Role help names delegation targets
+- *WHEN* ~torcho role --help~ is printed
+- *THEN* the description names permissions, lifecycle defaults, delegation targets, and profile, and keeps the all-ten listing hint
+
+** Requirement: Run-context CLI submits run capability and suppresses coordinator credentials
+Inside a run terminal (~TORCHO_RUN_ID~ or ~TORCHO_LEASE_TOKEN~ present), the torcho
+CLI SHALL submit hidden ~run_capability~ and ~run_generation~ fields from the run
+environment, keep target-bound capability fields for own release and report, and
+suppress ~coordinator_token~ without reading ~TORCHO_COORDINATOR_TOKEN~ or the token
+file. Outside a run context it SHALL retain environment-first then file precedence.
+
+*** Scenario: Planner terminal uses its own run capability
+- *WHEN* an agent inside an active planner run terminal runs ~torcho delegate~ to request a subordinate role helper without any coordinator token file
+- *THEN* the CLI sends the run capability and generation, the daemon evaluates the recorded planner role, and the helper is admitted without coordinator credentials
+
+*** Scenario: A coordinator token file is ignored inside a run
+- *WHEN* the persistent coordinator token file exists and a process inside an active planner, worker, or reviewer terminal runs a torcho CLI command with ~TORCHO_RUN_ID~ or ~TORCHO_LEASE_TOKEN~ present
+- *THEN* the CLI sends a null ~coordinator_token~ and the request never receives coordinator authority from that file or from ~TORCHO_COORDINATOR_TOKEN~
+
+*** Scenario: Ordinary coordinator terminal keeps environment and file precedence
+- *WHEN* ~torcho~ runs outside a run context with ~TORCHO_COORDINATOR_TOKEN~ set or with a valid 0600 coordinator token file
+- *THEN* the coordinator operations receive the same credential as before and succeed when authorized
+
+*** Scenario: Run capability fields never leak values
+- *WHEN* a run-context CLI request is serialized for RPC or a method result is read
+- *THEN* the request carries only the capability string and generation expected by the boundary, and no response, list, document, or error echoes the capability token value
+
+*** Scenario: Own report and lease release remain target-bound
+- *WHEN* a run inside its terminal reports its own attempt or releases its own lease using the existing capability fields
+- *THEN* the existing lease, generation, workspace, terminal, and run checks continue to authorize only the target-bound operation
