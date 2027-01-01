@@ -2274,6 +2274,67 @@
         ],
         "type": "object"
       },
+      "Counts": {
+        "properties": {
+          "admitted": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "blocked": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "held": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "leaves": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "out_of_scope": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parked": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ready": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "running": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "startable": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "leaves",
+          "startable",
+          "ready",
+          "admitted",
+          "held",
+          "blocked",
+          "running",
+          "parked",
+          "out_of_scope"
+        ],
+        "type": "object"
+      },
       "CredentialKind": {
         "enum": [
           "coordinator_token",
@@ -3108,6 +3169,9 @@
           "change": {
             "type": "string"
           },
+          "counts": {
+            "$ref": "#/components/schemas/Counts"
+          },
           "leaves": {
             "items": {
               "$ref": "#/components/schemas/GraphLeaf"
@@ -3135,12 +3199,20 @@
         "required": [
           "change",
           "ready",
-          "waves"
+          "waves",
+          "counts"
         ],
         "type": "object"
       },
       "GraphLeaf": {
         "properties": {
+          "claimable_by": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "conflict_holders": {
             "items": {
               "type": "string"
@@ -3155,6 +3227,12 @@
           },
           "id": {
             "type": "string"
+          },
+          "out_of_scope": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "resources": {
             "items": {
