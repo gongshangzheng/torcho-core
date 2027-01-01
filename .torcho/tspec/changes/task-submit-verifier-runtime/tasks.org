@@ -43,6 +43,18 @@ Audited 6fd5bd01 and d0673179 on origin/master@d0673179. verifier 13/13, core_st
 :RECORDED_AT: 2026-12-28T18:09:43.455Z
 :END:
 Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 13/13): verifier_assignment.rs validates immutable active/replaced assignments, rejects duplicate active verify Runs and reuse of closed verify Runs, and carries trusted snapshot/execution-Run/verify-Run bindings through dispatch; verify_state.rs covers independent signoff guards and clean-worktree checks. Observed gaps: script verdict meanings, invalid script output, all-machine success, mixed criteria reuse, busy-agent queue-once replay/restart, stale reservation, and declined dispatch still lack recorded tests.
+*** [PARTIAL] 2027-01-01T07:52:39.000Z 2996c392 verified replay, queue-once, stale-reservation, and declined-dispatch guards; tspec wire-contract scenarios remain open
+:PROPERTIES:
+:ID: 949c45e6-d982-41ed-b766-33e494c3d10d
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 55ed07c45982e378c471ef4e91195da84148c7630dc64af93c803d4ce0294756
+:RECORDED_AT: 2027-01-01T07:52:39.000Z
+:STAGE: independent
+:RECORDER: verifier-2996c392
+:VERIFICATION_MODE: manual
+:END:
+Audited d3012dc8, b07aadc2, and 2996c392 on origin/master (docs-only pass; no Rust edits or Cargo rerun here). Confirmed brill green run (0 warnings): lib filters orchestration::core_store and api::orchestration::batch_dispatch 129/0/0, orchestration_role_admission 8/0/0, and m0 13/0/0 on 52c539af/b07aadc2. Verified core-side fixes and test coverage: CoreStore::bind_verifier_assignment compares task_key on replay; verify_replay_verifier_bindings validates Hit and InProgress replays (returning idempotency_conflict on mismatch while accepting reordered criterion_ids); validate_target_write_domains allows a To target to queue behind its own active Run in its bound worktree; busy_agent_verifier_queues_once_across_replay_and_restart (aligned to CommitOutcome::InProgress), promote_queued_verifier_rejects_stale_reservations_and_advances_to_newer_work, and declined_verifier_dispatch_creates_no_resources_and_never_reroutes cover queue-once replay/restart, stale reservation, and declined dispatch. Also note handoff target.handle assertion in core_store/tests.rs updated to empty string and orchestration_role_admission.rs design.org fixture updated in 2996c392. Kept TODO/partial because cross-service tspec submit scenarios (script verdict meanings, invalid script output, all-machine success, mixed criteria reuse, pending criterion material lookup, plus tspec-side execution handoff and machine-failure settlement) remain unverified until the trusted tspec submit wire contract is finalized.
 * TODO Verify signoff and runtime isolation
 :PROPERTIES:
 :ID: c0f8ab03-0ef3-4b73-b1f7-3e32e0bcb7bf
