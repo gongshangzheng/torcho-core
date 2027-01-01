@@ -114,7 +114,7 @@ fn write_role_file(state: &Path, run_id: &str, profile: &RoleProfile, title: &st
     let path = role_file_path(state, run_id);
     let dir = path.parent().expect("role file path has a parent");
     crate::platform::private_dir(dir).map_err(|error| role_file_error(&path, error))?;
-    let text = role_config::render_description(profile, title, run_id);
+    let text = role_config::render_artifact(profile, title, run_id);
     crate::paths::write_secret(&path, text.as_bytes()).map_err(|error| {
         let _ = std::fs::remove_file(&path);
         role_file_error(&path, error)
@@ -216,5 +216,36 @@ mod tests {
         assert_eq!(env.get("TORCHO_PERM").map(String::as_str), Some("worker"));
         assert_eq!(env.get("TORCHO_TITLE").map(String::as_str), Some("Task title"));
         assert_eq!(env.get("TORCHO_SKILLS").map(String::as_str), Some("s1"));
+    }
+
+    #[test]
+    fn role_mount_writes_artifact_with_on_demand_pointers_and_minimal_first_message() {
+        let root = std::env::temp_dir().join(format!("hc-role-mount-{}", crate::platform::random_hex()));
+        let skill_dir = root.join("skills/s1");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"), "---\nname: s1\n---\nEXPANDED_SKILL_SENTINEL\n").unwrap();
+        let profile_path = root.join("roles/executor.md");
+        let profile = RoleProfile {
+            work_role: WorkRole::Executor,
+            permission: Role::Worker,
+            skills: vec![skill_dir.clone()],
+            skill_entries: vec!["s1".into()],
+            body: "Role contract summary.".into(),
+            source: Some(profile_path.clone()),
+        };
+        let state = root.join("state");
+        let mount = RoleMount::prepare(&state, "run-disclosure", &profile, "Task title", "leaf-1").unwrap();
+        let role_file = mount.role_file.as_deref().expect("role file");
+        let written = std::fs::read_to_string(role_file).unwrap();
+        assert!(written.contains("Role contract summary."), "{written}");
+        assert!(written.contains(&format!("- role_profile: {}", profile_path.display())), "{written}");
+        assert!(written.contains(&format!("- skill: {}", skill_dir.join("SKILL.md").display())), "{written}");
+        assert!(!written.contains("EXPANDED_SKILL_SENTINEL"), "{written}");
+
+        let prompt = first_message_role_body(&profile.body, Some(role_file));
+        assert!(prompt.contains(&role_file.display().to_string()), "{prompt}");
+        assert!(!prompt.contains("Role contract summary."), "{prompt}");
+        assert!(!prompt.contains("EXPANDED_SKILL_SENTINEL"), "{prompt}");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

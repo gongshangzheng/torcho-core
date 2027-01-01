@@ -198,11 +198,13 @@ pub fn first_message_with_role(t: &Template, role_body: &str, prompt: &str) -> S
 }
 
 pub fn first_message_parts(template_body: Option<&str>, role_body: &str, prompt: &str) -> String {
-    [template_body.unwrap_or_default().trim(), role_body.trim(), prompt.trim()]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    let mut parts: Vec<&str> = Vec::with_capacity(3);
+    for part in [template_body.unwrap_or_default().trim(), role_body.trim(), prompt.trim()] {
+        if !part.is_empty() && !parts.contains(&part) {
+            parts.push(part);
+        }
+    }
+    parts.join("\n\n")
 }
 
 #[cfg(test)]
@@ -228,6 +230,15 @@ mod tests {
             "Template body.\n\nRole body.\n\nTask text."
         );
         assert_eq!(first_message_with_role(&t, "  ", "Task text."), "Template body.\n\nTask text.");
+    }
+
+    #[test]
+    fn first_message_parts_deduplicates_exact_repeated_blocks_and_keeps_disclosure_pointer() {
+        let pointer = "Read /state/orchestration/roles/run-1.md for the role contract.";
+        assert_eq!(
+            first_message_parts(Some(pointer), pointer, "Task: verify scope and run checks."),
+            "Read /state/orchestration/roles/run-1.md for the role contract.\n\nTask: verify scope and run checks."
+        );
     }
 
     #[test]

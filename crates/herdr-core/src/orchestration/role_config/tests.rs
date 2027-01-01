@@ -279,6 +279,29 @@ fn role_description_rendering_includes_header_skills_and_body() {
 }
 
 #[test]
+fn role_artifact_adds_on_demand_pointers_without_copying_skill_body() {
+    let root = scratch();
+    let skill = skill_dir(&root, "checkout/.agents/skills", "verify-skill");
+    std::fs::write(skill.join("SKILL.md"), "---\nname: verify-skill\n---\nSKILL_BODY_SENTINEL\n").expect("skill");
+    let source = root.join("xdg/torcho-core/roles/executor.md");
+    let profile = RoleProfile {
+        work_role: WorkRole::Executor,
+        permission: Role::Worker,
+        skills: vec![skill.clone()],
+        skill_entries: vec!["verify-skill".into()],
+        body: "Duty and boundary.".into(),
+        source: Some(source.clone()),
+    };
+    let artifact = render_artifact(&profile, "Task", "run-1");
+    assert!(artifact.contains("Duty and boundary."), "{artifact}");
+    assert!(artifact.contains("Expand on demand:"), "{artifact}");
+    assert!(artifact.contains(&format!("- role_profile: {}", source.display())), "{artifact}");
+    assert!(artifact.contains(&format!("- skill: {}", skill.join("SKILL.md").display())), "{artifact}");
+    assert!(!artifact.contains("SKILL_BODY_SENTINEL"), "{artifact}");
+    std::fs::remove_dir_all(root).expect("clean up");
+}
+
+#[test]
 fn materialize_default_config_creates_torcho_core_dirs_planner_profile_and_preserves_user_edits() {
     let root = scratch();
     std::fs::create_dir_all(root.join("checkout")).expect("checkout");

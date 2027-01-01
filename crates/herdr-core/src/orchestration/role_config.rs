@@ -320,6 +320,26 @@ pub fn render_description(profile: &RoleProfile, title: &str, run_id: &str) -> S
     text
 }
 
+pub fn render_artifact(profile: &RoleProfile, title: &str, run_id: &str) -> String {
+    let mut text = render_description(profile, title, run_id);
+    let mut pointers = Vec::new();
+    if let Some(source) = &profile.source {
+        pointers.push(format!("- role_profile: {}", source.display()));
+    }
+    for skill in &profile.skills {
+        let target = if skill.is_dir() { skill.join("SKILL.md") } else { skill.clone() };
+        pointers.push(format!("- skill: {}", target.display()));
+    }
+    if !pointers.is_empty() {
+        text.push_str("\nExpand on demand:\n");
+        for pointer in pointers {
+            text.push_str(&pointer);
+            text.push('\n');
+        }
+    }
+    text
+}
+
 pub fn self_check_command(checkout: &Path) -> String {
     format!("torcho role self --checkout {}", single_quote(&checkout.display().to_string()))
 }

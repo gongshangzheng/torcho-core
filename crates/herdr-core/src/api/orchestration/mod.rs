@@ -41,13 +41,7 @@ pub(in crate::api) async fn barrier_clear(
             "run `torcho recover barrier clear --reason <reason>` from the operator shell",
         ));
     }
-    if !crate::orchestration::identity::coordinator(core.core, p.coordinator_token.as_deref()) {
-        return Err(RpcError::new(
-            "role_denied",
-            "clearing the recovery barrier requires valid coordinator.token credentials",
-            "configure TORCHO_COORDINATOR_TOKEN or coordinator.token before retrying",
-        ));
-    }
+    require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:barrier_clear")?;
     let dir = orch_dir(core.core);
     let b = crate::orchestration::barrier::Barrier::new(&dir);
     let audit = crate::orchestration::audit::Audit::new(&dir);
@@ -340,7 +334,11 @@ pub(super) fn run_view_in_state(st: Option<&crate::runtime::State>, record: &Run
         stderr_summary: deterministic.as_ref().and_then(|result| result.stderr_summary.clone()),
         stdout_truncated: deterministic.as_ref().and_then(|result| result.stdout_truncated),
         stderr_truncated: deterministic.as_ref().and_then(|result| result.stderr_truncated),
-        cwd: deterministic.as_ref().and_then(|result| result.cwd.clone()),
+        cwd: deterministic.as_ref().and_then(|result| result.cwd.clone()).or_else(|| {
+            let s = st?;
+            let ws_id = record.workspace_id.as_deref()?;
+            s.orchestration.workspaces.workspaces.get(ws_id).map(|ws| ws.path.clone())
+        }),
         env_keys: deterministic.as_ref().map(|result| result.env_keys.clone()).unwrap_or_default(),
     }
 }
@@ -409,6 +407,36 @@ fn gate(
     check_effective_authority(core, bound_run, coordinator_authorized, operation)
 }
 
+pub(super) fn check_coordinator_file_active(
+    file: &crate::orchestration::types::AuthorityFile,
+    now_ms: u64,
+) -> Result<Option<crate::orchestration::authority::AuthorityStore>, RpcError> {
+    let principal = crate::orchestration::authority::Principal::Human("coordinator".into());
+    if !file.grants.values().any(|grant| grant.grantee == principal) {
+        return Ok(None);
+    }
+    let store = authority_store_from_file(file)?;
+    if store.snapshot_for(&principal, now_ms).active_grant_ids.is_empty() {
+        return Err(crate::orchestration::authority::permission_denied_error(
+            "the coordinator's authority grant is revoked, expired, or inactive",
+        ));
+    }
+    Ok(Some(store))
+}
+
+pub(super) fn require_coordinator_active(core: &Core, token: Option<&str>) -> Result<(), RpcError> {
+    if !crate::orchestration::identity::coordinator(core, token) {
+        return Err(RpcError::new(
+            "role_denied",
+            "this orchestration method requires valid coordinator.token credentials",
+            "pass --coordinator-token or run with TORCHO_COORDINATOR_TOKEN matching coordinator.token",
+        ));
+    }
+    let file = crate::orchestration::persistence::load_authority(&orch_dir(core))?;
+    check_coordinator_file_active(&file, crate::runtime::now_ms())?;
+    Ok(())
+}
+
 fn require_coordinator_at(dir: &Path, authenticated: bool, action: &str, now_ms: u64) -> Result<(), RpcError> {
     if !authenticated {
         return Err(RpcError::new(
@@ -418,16 +446,10 @@ fn require_coordinator_at(dir: &Path, authenticated: bool, action: &str, now_ms:
         ));
     }
     let file = crate::orchestration::persistence::load_authority(dir)?;
-    let principal = crate::orchestration::authority::Principal::Human("coordinator".into());
-    if !file.grants.values().any(|grant| grant.grantee == principal) {
+    let Some(store) = check_coordinator_file_active(&file, now_ms)? else {
         return Ok(());
-    }
-    let store = authority_store_from_file(&file)?;
-    if store.snapshot_for(&principal, now_ms).active_grant_ids.is_empty() {
-        return Err(crate::orchestration::authority::permission_denied_error(
-            "the coordinator's authority grant is revoked, expired, or inactive",
-        ));
-    }
+    };
+    let principal = crate::orchestration::authority::Principal::Human("coordinator".into());
     match store.evaluate(
         &principal,
         action,
@@ -1674,5 +1696,47 @@ mod coordinator_authority_tests {
             "permission_denied"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn coordinator_active_check_preserves_bootstrap_and_fails_closed_on_revocation() {
+        let empty = AuthorityFile::default();
+        assert!(check_coordinator_file_active(&empty, 1_000).unwrap().is_none());
+
+        let active = AuthorityFile {
+            grants: BTreeMap::from([(
+                "g-verify".into(),
+                grant(
+                    "g-verify",
+                    Principal::Human("coordinator".into()),
+                    GrantStatus::Active,
+                    vec![PermissionRule::new(
+                        crate::orchestration::authority::ACTION_VERIFICATION_PASSED,
+                        "*",
+                        PermissionTier::Allow,
+                    )],
+                ),
+            )]),
+            ..AuthorityFile::default()
+        };
+        assert!(check_coordinator_file_active(&active, 1_000).unwrap().is_some());
+
+        let revoked = AuthorityFile {
+            grants: BTreeMap::from([(
+                "g-verify".into(),
+                grant(
+                    "g-verify",
+                    Principal::Human("coordinator".into()),
+                    GrantStatus::Revoked,
+                    vec![PermissionRule::new(
+                        crate::orchestration::authority::ACTION_VERIFICATION_PASSED,
+                        "*",
+                        PermissionTier::Allow,
+                    )],
+                ),
+            )]),
+            ..AuthorityFile::default()
+        };
+        assert_eq!(check_coordinator_file_active(&revoked, 1_000).unwrap_err().kind, "permission_denied");
     }
 }

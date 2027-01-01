@@ -411,6 +411,7 @@ fn workspace_caller_agent(
     }
     let auth = super::read_caller_auth(core, caller, coordinator_token, run_capability, run_generation)?;
     if auth.coordinator_authorized {
+        super::require_coordinator_active(core, coordinator_token)?;
         return Ok(None);
     }
     auth.bound_run

@@ -1054,7 +1054,7 @@ fn human_acceptance_summary_projects_existing_records_and_references_spec() {
         commit: Some("abc1234".into()),
         recorded_ms: Some(100),
     };
-    let summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&passed, "completed"));
+    let summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&passed, "completed", None));
     assert_eq!(summary.outcome, "passed");
     assert_eq!(summary.spec_ref.as_deref(), Some(".torcho/tspec/changes/torcho-human-attention/tasks.org#leaf-1"));
     assert_eq!(summary.criteria_commands, vec!["cargo test --lib"]);
@@ -1074,7 +1074,7 @@ fn human_acceptance_summary_projects_existing_records_and_references_spec() {
         commit: None,
         recorded_ms: Some(200),
     };
-    let failed_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&failed, "failed"));
+    let failed_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&failed, "failed", None));
     assert_eq!(failed_summary.outcome, "failed");
     assert_eq!(failed_summary.failed_items, vec!["exit_code=2", "acceptance_not_passed"]);
 
@@ -1082,7 +1082,7 @@ fn human_acceptance_summary_projects_existing_records_and_references_spec() {
     direct.run_id = "run-direct".into();
     direct.task = crate::orchestration::run::TaskRef::direct("direct-1", None);
     direct.acceptance.clear();
-    let direct_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&direct, "active"));
+    let direct_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&direct, "active", None));
     assert_eq!(direct_summary.outcome, "pending");
     assert!(direct_summary.spec_ref.is_none());
     assert_eq!(direct_summary.failed_items, vec!["no_acceptance_commands_declared"]);
@@ -1104,7 +1104,7 @@ fn human_acceptance_summary_references_spec_without_copying_spec_text_or_writing
     record.run_id = "run-summary".into();
     record.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-1");
     record.acceptance = vec!["cargo test --lib".into()];
-    let summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&record, "completed"));
+    let summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&record, "completed", None));
     let rendered = format_human_acceptance_summary(&summary);
     assert!(rendered.contains("spec_ref: .torcho/tspec/changes/torcho-human-attention/tasks.org#leaf-1"));
     assert!(!rendered.contains("SPEC_TEXT_SENTINEL"), "summary must not copy spec prose: {rendered}");
@@ -1124,7 +1124,7 @@ fn human_acceptance_facts_from_view_matches_run_record_projection() {
         crate::orchestration::run::Evidence { recorded: false, commit: Some("def5678".into()), recorded_ms: Some(300) };
     let view = serde_json::to_value(crate::api::orchestration::run_view_in_state(None, &record)).unwrap();
     let from_view_summary = project_human_acceptance_summary(&human_acceptance_facts_from_view(&view));
-    let from_run_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&record, "pending"));
+    let from_run_summary = project_human_acceptance_summary(&human_acceptance_facts_from_run(&record, "pending", None));
 
     assert_eq!(from_view_summary, from_run_summary);
     assert_eq!(from_view_summary.verification_commit.as_deref(), Some("def5678"));
@@ -1154,8 +1154,7 @@ fn human_acceptance_summary_projects_live_spec_scenarios_without_copying_prose()
     record.run_id = "run-live-spec".into();
     record.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-1");
     record.acceptance = vec!["cargo test --lib".into()];
-    let mut facts = human_acceptance_facts_from_run(&record, "completed");
-    facts.spec_root = Some(root.clone());
+    let facts = human_acceptance_facts_from_run(&record, "completed", Some(&root));
     let summary = project_human_acceptance_summary(&facts);
     let expected =
         ".torcho/tspec/changes/torcho-human-attention/specs/orchestration/human-attention/spec.org#Human acceptance summary is projected from existing records";
@@ -1303,6 +1302,133 @@ fn gate_enforces_coordinator_grant_revocation_and_corruption() {
         "recovery_required"
     );
 
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn run_view_resolves_spec_root_from_workspace_for_agent_runs() {
+    let (core, root) = read_core();
+    let workspace = root.join("workspace");
+    let change_dir = workspace.join(".torcho/tspec/changes/torcho-human-attention");
+    let spec_dir = change_dir.join("specs/orchestration/human-attention");
+    std::fs::create_dir_all(&spec_dir).unwrap();
+    std::fs::write(
+        change_dir.join("tasks.org"),
+        "* TODO Project summary\n:PROPERTIES:\n:HANDLE: leaf-ws\n:END:\n** Criteria\n对应 Human acceptance summary is projected from existing records。\n",
+    )
+    .unwrap();
+    std::fs::write(
+        spec_dir.join("spec.org"),
+        "* Requirement: Acceptance\n*** Scenario: Human acceptance summary is projected from existing records\n- *WHEN* WS_PROSE_SENTINEL\n- *THEN* WS_THEN_SENTINEL\n",
+    )
+    .unwrap();
+
+    let mut record = sample_record(NodeState::Completed);
+    record.run_id = "run-ws".into();
+    record.workspace_id = Some("wt-spec".into());
+    record.task = crate::orchestration::run::TaskRef::openspec("torcho-human-attention", "leaf-ws");
+    record.acceptance = vec!["cargo test --lib".into()];
+    record.evidence = crate::orchestration::run::Evidence {
+        recorded: true,
+        commit: Some("feed123".into()),
+        recorded_ms: Some(400),
+    };
+    let snapshot = {
+        let mut st = core.lock();
+        st.orchestration.workspaces.workspaces.insert(
+            "wt-spec".into(),
+            WorkspaceRecord {
+                workspace_id: "wt-spec".into(),
+                generation: 1,
+                repo_id: "repo-1".into(),
+                path: workspace.to_string_lossy().into_owned(),
+                branch: "main".into(),
+                created_ms: 1,
+                common_dir: workspace.join(".git").to_string_lossy().into_owned(),
+                name: "workspace".into(),
+            },
+        );
+        super::run_snapshot(&st, &record)
+    };
+    assert_eq!(snapshot.cwd.as_deref(), Some(workspace.to_string_lossy().as_ref()));
+    assert_eq!(snapshot.full.cwd.as_deref(), Some(workspace.to_string_lossy().as_ref()));
+
+    let full = serde_json::to_value(&snapshot.full).unwrap();
+    let summary = project_human_acceptance_summary(&human_acceptance_facts_from_view(&full));
+    let expected =
+        ".torcho/tspec/changes/torcho-human-attention/specs/orchestration/human-attention/spec.org#Human acceptance summary is projected from existing records";
+    assert_eq!(summary.spec_scenarios, vec![expected]);
+    let rendered = format_human_acceptance_summary(&summary);
+    assert!(!rendered.contains("WS_PROSE_SENTINEL"), "{rendered}");
+    assert!(!rendered.contains("WS_THEN_SENTINEL"), "{rendered}");
+
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn barrier_clear_fails_closed_when_coordinator_grant_is_revoked_or_corrupt() {
+    use crate::orchestration::authority::{
+        AuthorityDomain, GrantStatus, PermissionGrant, PermissionRule, PermissionTier, Principal,
+    };
+    use crate::orchestration::types::{AUTHORITY_FILE, AuthorityFile};
+
+    let (mut core, root) = read_core();
+    let token = "55".repeat(32);
+    std::sync::Arc::get_mut(&mut core).unwrap().coordinator_digest =
+        Some(crate::orchestration::identity::digest(&token).expect("digest"));
+    let dir = core.paths.state.join(crate::orchestration::DIR);
+    let persistence = crate::orchestration::persistence::AuthorityPersistence::new(&dir).unwrap();
+    persistence.save_deferred(AuthorityFile {
+        grants: BTreeMap::from([(
+            "g-coordinator".into(),
+            PermissionGrant {
+                grant_id: "g-coordinator".into(),
+                parent_grant_id: None,
+                issuer: Principal::Human("owner".into()),
+                grantee: Principal::Human("coordinator".into()),
+                domain: AuthorityDomain::ProjectAuthority,
+                rules: vec![PermissionRule::new("operation:barrier_clear", "*", PermissionTier::Allow)],
+                expires_at_ms: None,
+                budget_limit: None,
+                revocation_epoch: 0,
+                one_time: false,
+                consumed: false,
+                status: GrantStatus::Revoked,
+                bound_params_digest: None,
+                preset: None,
+                source: Some("test".into()),
+                content_digest: None,
+            },
+        )]),
+        ..AuthorityFile::default()
+    });
+    persistence.flush_blocking().unwrap();
+
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let params = crate::api::types::BarrierClearParams {
+        reason: "revoked-test".into(),
+        machine: None,
+        coordinator_token: Some(token.clone()),
+        caller: None,
+        run_capability: None,
+        run_generation: None,
+    };
+    assert_eq!(super::super::barrier_clear(&call, params).await.unwrap_err().kind, "permission_denied");
+
+    std::fs::write(dir.join(AUTHORITY_FILE), b"{broken").unwrap();
+    let params = crate::api::types::BarrierClearParams {
+        reason: "corrupt-test".into(),
+        machine: None,
+        coordinator_token: Some(token),
+        caller: None,
+        run_capability: None,
+        run_generation: None,
+    };
+    assert_eq!(super::super::barrier_clear(&call, params).await.unwrap_err().kind, "recovery_required");
+
+    drop(call);
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
 }
