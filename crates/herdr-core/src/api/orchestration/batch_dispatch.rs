@@ -479,6 +479,62 @@ fn resolve_cmd_principals(
     Ok((Principal::Agent(agent_uuid), parent))
 }
 
+fn verify_replay_verifier_bindings(
+    core: &CoreStore,
+    record: &BatchRecord,
+    verifier_bindings: &BTreeMap<String, crate::orchestration::verifier_assignment::VerifierDispatchBinding>,
+) -> Result<(), RpcError> {
+    if verifier_bindings.is_empty() {
+        return Ok(());
+    }
+    for (task_key, binding) in verifier_bindings {
+        binding.validate()?;
+        let assignment_key = binding.assignment_key.trim();
+        let binding_task_key = binding.task_key.trim();
+        let snapshot_sha256 = binding.snapshot_sha256.trim();
+        let execution_run_id = binding.execution_run_id.trim();
+        let mut criterion_ids: Vec<String> =
+            binding.criterion_ids.iter().map(|id| id.trim().to_string()).collect();
+        criterion_ids.sort();
+        criterion_ids.dedup();
+        let Some(existing) = core.verifier_assignments().get(assignment_key) else {
+            return Err(RpcError::new(
+                batch::KIND_IDEMPOTENCY_CONFLICT,
+                format!("request_id replay does not match committed verifier assignment {assignment_key}"),
+                "use a new request_id for a different verifier binding",
+            ));
+        };
+        let node_in_batch = record.items.iter().any(|item| {
+            item.node_uuid.as_deref() == Some(existing.verifier_node_uuid.as_str())
+                && item.task.as_ref().map(BatchTaskIdentity::display_key).as_deref() == Some(task_key.as_str())
+        });
+        let replacement_matches = match binding.replace_verify_run_id.as_deref().map(str::trim) {
+            Some(prior) => core.verifier_assignments().values().any(|row| {
+                row.verify_run_id == prior
+                    && row.replaced_by_verify_run_id.as_deref() == Some(existing.verify_run_id.as_str())
+            }),
+            None => !core
+                .verifier_assignments()
+                .values()
+                .any(|row| row.replaced_by_verify_run_id.as_deref() == Some(existing.verify_run_id.as_str())),
+        };
+        if !node_in_batch
+            || existing.task_key != binding_task_key
+            || existing.snapshot_sha256 != snapshot_sha256
+            || existing.execution_run_id != execution_run_id
+            || existing.criterion_ids != criterion_ids
+            || !replacement_matches
+        {
+            return Err(RpcError::new(
+                batch::KIND_IDEMPOTENCY_CONFLICT,
+                format!("request_id already belongs to different verifier binding for {task_key}"),
+                "use a new request_id for a different verifier binding",
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn dispatch_prepared_with_sample(
     core: Ctx<'_>,
     prepared: &mut PreparedBatch,
@@ -511,8 +567,14 @@ async fn dispatch_prepared_with_sample(
     let (facts, holdings) = {
         let st = core.lock();
         match st.orchestration.core.state().batches.lookup(&normalized.scope, normalized.content_fingerprint())? {
-            IdempotencyLookup::Hit(record) => return Ok(CommitOutcome::Replayed(record.clone())),
-            IdempotencyLookup::InProgress(record) => return Ok(CommitOutcome::InProgress(record.clone())),
+            IdempotencyLookup::Hit(record) => {
+                verify_replay_verifier_bindings(&st.orchestration.core, record, &request.verifier_bindings)?;
+                return Ok(CommitOutcome::Replayed(record.clone()));
+            }
+            IdempotencyLookup::InProgress(record) => {
+                verify_replay_verifier_bindings(&st.orchestration.core, record, &request.verifier_bindings)?;
+                return Ok(CommitOutcome::InProgress(record.clone()));
+            }
             IdempotencyLookup::Conflict { .. } => {
                 return Err(RpcError::new(
                     batch::KIND_IDEMPOTENCY_CONFLICT,

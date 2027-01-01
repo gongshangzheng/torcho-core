@@ -148,20 +148,21 @@ pub(super) fn validate_target_write_domains(
     let mut seen_claims: Vec<(String, ClaimSnapshot, Option<String>)> = Vec::new();
     for (index, item) in normalized.items.iter().enumerate() {
         let label = item.display_key(index);
-        let serial = match &item.target {
-            batch::BatchExecutionTarget::To { handle } => {
-                Some(format!("to:{}", super::super::handles::resolve_agent(&st.reg, &st.orchestration.core, handle)?))
-            }
-            _ => None,
-        };
-        let worktree = match &item.target {
+        let (to_agent_uuid, serial) = match &item.target {
             batch::BatchExecutionTarget::To { handle } => {
                 let agent_uuid = super::super::handles::resolve_agent(&st.reg, &st.orchestration.core, handle)?;
+                (Some(agent_uuid.clone()), Some(format!("to:{agent_uuid}")))
+            }
+            _ => (None, None),
+        };
+        let worktree = match &item.target {
+            batch::BatchExecutionTarget::To { .. } => {
+                let agent_uuid = to_agent_uuid.as_deref().expect("to target resolved agent");
                 st.orchestration
                     .core
                     .state()
                     .agents
-                    .get(&agent_uuid)
+                    .get(agent_uuid)
                     .and_then(|agent| agent.worktree_uuid.clone())
                     .or_else(|| item.effective.worktree_uuid.clone())
             }
@@ -203,6 +204,9 @@ pub(super) fn validate_target_write_domains(
         for run in
             st.orchestration.core.runs().values().filter(|run| !st.orchestration.core.run_state(run).is_terminal())
         {
+            if to_agent_uuid.as_deref() == Some(run.agent_uuid.as_str()) {
+                continue;
+            }
             if worktree.is_some() && worktree.as_deref() == run.workspace_id.as_deref() {
                 return Err(RpcError::new(
                     "precondition_unmet",
