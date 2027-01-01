@@ -268,6 +268,15 @@ Verified on origin/master 77d6b256 (0 warnings) and 41240228 int_all18 log: runt
 :VERIFICATION_MODE: manual
 :END:
 Verified directly in queenfish verify_d40eae18.log: m0 passed 13/0/0 with 0 warnings (alongside prior 41240228 runtime_node_graph 21/0/0). Kept TODO because Cancel before process start leaves no child and shell-reuse remain untested.
+*** [PARTIAL] 2027-01-01T06:45:04.000Z Code-only on 30a1a3a6: 0ca9c943 covers cancel-before-start; parent managed shell survival asserted on cmd cancel
+:PROPERTIES:
+:ID: 3fd51f41-776c-4046-899d-657b65a095e3
+:SLUG: record-11
+:RESULT: partial
+:CRITERIA_SHA256: c8bb30e5ac91588a6a0f0d700db1b10f466e685ecef5a3c0ab3732472e33ba32
+:RECORDED_AT: 2027-01-01T06:45:04.000Z
+:END:
+Code-only phase on origin/master 30a1a3a6; Cargo was not run. Confirmed commit 0ca9c943 is an ancestor of 30a1a3a6 and already tests Cancel before process start leaves no child in crates/herdr-core/src/api/orchestration/batch_dispatch/tests.rs (cancel_before_process_start_leaves_no_child_and_settles_failed_launch). Extended crates/herdr-core/tests/runtime_node_graph.rs::cmd_cancel_and_first_terminal_observation_win to dispatch req-cmd-cancel with HC_TERMINAL_ID pointing at a live --keep shell, then assert after active and repeated hc kill on the command terminal that the command terminal record is preserved (parent=shell, state=finished, reason=killed, keep=true) while the parent managed shell stays live with the same pid and evaluates a follow-up echo command. Scope note: each --cmd executes in its own sh -c terminal (batch_dispatch.rs:726-745) with keep=true and rm=false rather than sharing a single REPL shell across commands. Kept TODO pending serial Cargo execution of runtime_node_graph and batch_dispatch tests plus independent verifier review.
 * TODO Expose runtime graph and command view in RPC, CLI, manuals and schema
 :PROPERTIES:
 :ID: 2583492e-58c3-4f23-a3ae-756cf791ce54

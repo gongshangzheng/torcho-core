@@ -732,16 +732,31 @@ fn cmd_cancel_and_first_terminal_observation_win() {
     let repo = common::orchestration::scratch_repo_with_tspec(&s.root);
     let ws = workspace_create(&s, &repo, "cmd-cancel", "cmd/cancel");
     let ws_id = ws["workspace_id"].as_str().expect("workspace id");
+    let shell = common::run(&s, &["--keep"]);
+    let shell_before = common::get(&s, &shell);
+    assert_eq!(shell_before["state"], "live", "{shell_before}");
+    let shell_pid = shell_before["pid"].as_u64().expect("shell pid");
 
     let items = serde_json::to_string(&json!([{
         "cmd": "sleep 30",
         "overrides": {"worktree_uuid": ws_id}
     }]))
     .unwrap();
-    let dispatched = torcho_ok(
-        &s,
-        &["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel", "--input", &items],
+    let out = s
+        .program(torcho_bin())
+        .env("HC_TERMINAL_ID", &shell)
+        .args(["--json", "dispatch", &repo.display().to_string(), "req-cmd-cancel", "--input", &items])
+        .output()
+        .expect("torcho runs");
+    assert!(
+        out.status.success(),
+        "torcho dispatch failed ({:?}): stdout={} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
+    let dispatched: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|error| panic!("torcho dispatch bad JSON ({error}): {}", String::from_utf8_lossy(&out.stdout)));
     let node_uuid = dispatched["items"][0]["node_uuid"].as_str().expect("node uuid").to_string();
     wait_node_state(&s, &node_uuid, "active");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -786,6 +801,19 @@ fn cmd_cancel_and_first_terminal_observation_win() {
     s.json(&["kill", &terminal]);
     let after = std::fs::read(core_state_path(&s)).expect("core-state bytes");
     assert_eq!(after, before, "repeated cancel of an ended command must not rewrite core-state");
+
+    let cmd_term = common::get(&s, &terminal);
+    assert_eq!(cmd_term["parent"].as_str(), Some(shell.as_str()), "command terminal keeps parent shell: {cmd_term}");
+    assert_eq!(cmd_term["state"], "finished", "{cmd_term}");
+    assert_eq!(cmd_term["reason"], "killed", "{cmd_term}");
+    assert_eq!(cmd_term["keep"], true, "{cmd_term}");
+    let shell_after = common::get(&s, &shell);
+    assert_eq!(shell_after["state"], "live", "parent managed shell must stay live: {shell_after}");
+    assert_eq!(shell_after["pid"].as_u64(), Some(shell_pid), "parent managed shell must not be rebuilt: {shell_after}");
+    s.json(&["send", &shell, "echo shell-$((40+2))"]);
+    common::wait_until("parent managed shell answers after command cancel", || {
+        common::text(&s, &shell).contains("shell-42")
+    });
 
     // A command that already exited 0 and is verifying must keep succeeded on a late kill.
     let ws_race = workspace_create(&s, &repo, "cmd-cancel-race", "cmd/cancel-race");
