@@ -1067,6 +1067,9 @@ pub(in crate::api) async fn run_settle(core: Ctx<'_>, p: RunSettleParams) -> Res
     if token.is_none() || !crate::orchestration::identity::coordinator(core.core, token) {
         return Err(refuse(&audit, &mut ctx, role_denied("run.settle requires valid coordinator.token credentials")));
     }
+    if let Err(err) = super::require_coordinator_active(core.core, token) {
+        return Err(refuse(&audit, &mut ctx, err));
+    }
 
     let (run, node, agent, existing_settlement) = {
         let st = core.lock();
@@ -2059,6 +2062,35 @@ mod tests {
         let unknown = events.iter().find(|event| event.outcome == "commit_unknown").expect("commit_unknown");
         assert_eq!(unknown.operation, "run.settle");
         assert_eq!((unknown.run_before_revision, unknown.run_after_revision), (2, 3));
+        drop(call);
+        drop(h.core);
+        let _ = std::fs::remove_dir_all(h.root);
+    }
+
+    #[tokio::test]
+    async fn settle_fails_closed_when_coordinator_grant_is_revoked() {
+        let h = setup("settle-revoked", vec!["true".into()]);
+        let call = call(&h.core);
+        let accepted = run_accept(&call, accept_params(&h, 0)).await.expect("accept");
+        let acceptance_id = accepted.acceptance.as_ref().expect("acceptance").acceptance_id.clone();
+
+        let dir = orch_dir(h.core.as_ref());
+        let mut file = crate::orchestration::persistence::load_authority(&dir).expect("load authority");
+        for grant in file.grants.values_mut() {
+            if grant.grantee == Principal::Human("coordinator".into()) {
+                grant.status = GrantStatus::Revoked;
+            }
+        }
+        std::fs::write(dir.join(AUTHORITY_FILE), serde_json::to_vec_pretty(&file).expect("authority json"))
+            .expect("write revoked authority");
+
+        let err = run_settle(&call, settle_params(&h, 2, &acceptance_id)).await.expect_err("revoked settle");
+        assert_eq!(err.kind, "permission_denied", "{err:?}");
+        {
+            let st = h.core.lock();
+            assert!(st.orchestration.core.run_by_uuid(&h.run_id).expect("run").settlement.is_none());
+            assert_ne!(st.orchestration.core.state().nodes[&h.node_id].state, NodeState::Completed);
+        }
         drop(call);
         drop(h.core);
         let _ = std::fs::remove_dir_all(h.root);

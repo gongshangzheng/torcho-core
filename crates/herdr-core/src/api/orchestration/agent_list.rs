@@ -484,6 +484,9 @@ pub(in crate::api) async fn agent_list(core: Ctx<'_>, p: AgentListParams) -> Res
     let coordinator_ok = identity::coordinator(core.core, p.coordinator_token.as_deref());
     let authority = load_authority(&super::orch_dir(core.core))?;
     let now = crate::runtime::now_ms();
+    if coordinator_ok && p.run_capability.is_none() {
+        super::check_coordinator_file_active(&authority, now)?;
+    }
     let (mut prepared, hidden) = {
         let st = core.lock();
         let core_state = st.orchestration.core.state();

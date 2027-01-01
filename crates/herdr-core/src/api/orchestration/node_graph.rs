@@ -146,6 +146,28 @@ fn resolve_visible_node(
     ))
 }
 
+fn ensure_coordinator_active_if_used(
+    core: Ctx<'_>,
+    caller: Option<&str>,
+    run_capability: Option<&str>,
+    run_generation: Option<u64>,
+    coordinator_token: Option<&str>,
+) -> Result<(), RpcError> {
+    let uses_coordinator = {
+        let st = core.lock();
+        if st.orchestration.core_error().is_some() {
+            return Ok(());
+        }
+        super::invoking_run(&st, run_capability, run_generation).is_none()
+            && caller.is_none_or(|caller| roles::active_run_for_terminal(&st.orchestration.core, caller).is_none())
+            && identity::coordinator(core.core, coordinator_token)
+    };
+    if uses_coordinator {
+        super::require_coordinator_active(core.core, coordinator_token)?;
+    }
+    Ok(())
+}
+
 pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Result<NodeGraphResult, RpcError> {
     if core.peer.is_some() || crate::api::from_afar(core) {
         return Err(RpcError::new(
@@ -154,6 +176,13 @@ pub(in crate::api) async fn node_graph(core: Ctx<'_>, p: NodeGraphParams) -> Res
             "query node.graph locally with coordinator.token or a bound run capability",
         ));
     }
+    ensure_coordinator_active_if_used(
+        core,
+        p.caller.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.coordinator_token.as_deref(),
+    )?;
     let st = core.lock();
     let (coordinator, mut visible, caller_worktree) = authorized_node_scope(
         core,
@@ -270,6 +299,13 @@ pub(in crate::api) async fn node_get(core: Ctx<'_>, p: NodeGetParams) -> Result<
             "query node.get locally with coordinator.token or a bound run capability",
         ));
     }
+    ensure_coordinator_active_if_used(
+        core,
+        p.caller.as_deref(),
+        p.run_capability.as_deref(),
+        p.run_generation,
+        p.coordinator_token.as_deref(),
+    )?;
     let st = core.lock();
     let (_, visible, _) = authorized_node_scope(
         core,

@@ -565,7 +565,7 @@ fn run_snapshot(st: &State, record: &Run) -> RunSnapshot {
         stderr_summary: deterministic.as_ref().and_then(|r| r.stderr_summary.clone()),
         stdout_truncated: deterministic.as_ref().and_then(|r| r.stdout_truncated),
         stderr_truncated: deterministic.as_ref().and_then(|r| r.stderr_truncated),
-        cwd: deterministic.as_ref().and_then(|r| r.cwd.clone()),
+        cwd: full.cwd.clone(),
         env_keys: deterministic.as_ref().map(|r| r.env_keys.clone()).unwrap_or_default(),
         full,
     }
@@ -764,7 +764,11 @@ pub struct HumanAcceptanceSummary {
 }
 
 #[cfg(test)]
-pub(crate) fn human_acceptance_facts_from_run(record: &Run, node_state: &str) -> HumanAcceptanceFacts {
+pub(crate) fn human_acceptance_facts_from_run(
+    record: &Run,
+    node_state: &str,
+    spec_root: Option<&Path>,
+) -> HumanAcceptanceFacts {
     let change = (record.task.source == crate::orchestration::run::TaskSource::OpenSpec
         && !record.task.change.trim().is_empty())
     .then(|| record.task.change.trim().to_string());
@@ -781,7 +785,7 @@ pub(crate) fn human_acceptance_facts_from_run(record: &Run, node_state: &str) ->
         state: node_state.to_string(),
         change,
         leaf,
-        spec_root: None,
+        spec_root: spec_root.map(Path::to_path_buf),
         criteria_commands: record.acceptance.clone(),
         outcome: record.outcome.as_ref().map(|outcome| super::wire(outcome)),
         exit_code: record.last_exit.code,

@@ -41,6 +41,8 @@ fn resolve_caller(
     }
     let suppressed = caller_suppresses_coordinator(&st, caller)?;
     if !suppressed && crate::orchestration::identity::coordinator(core.core, coordinator_token) {
+        drop(st);
+        super::require_coordinator_active(core.core, coordinator_token)?;
         return Ok(Caller::Coordinator);
     }
     Err(RpcError::new(

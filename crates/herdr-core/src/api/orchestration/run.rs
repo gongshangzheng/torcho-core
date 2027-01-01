@@ -509,6 +509,32 @@ pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Res
             return Err(RpcError::invalid_params(format!("status {other:?} is not preserved or absent-confirmed")));
         }
     };
+    let (is_terminal, owns_attempt) = {
+        let st = core.lock();
+        let record = get_run(&st, &p.run_id, p.attempt)?;
+        (
+            st.orchestration.core.run_state(&record).is_terminal(),
+            crate::orchestration::identity::owns(&record, p.capability_token.as_deref(), p.generation),
+        )
+    };
+    if is_terminal {
+        return Err(RpcError::new(
+            "report_not_disposed",
+            "this execution has finished its report window",
+            "read the recorded disposition with torcho get",
+        ));
+    }
+    if !owns_attempt {
+        if !crate::orchestration::identity::coordinator(core.core, p.coordinator_token.as_deref()) {
+            return Err(crate::orchestration::roles::RoleRefusal {
+                caller_role: Role::Worker,
+                operation: Operation::ReportOwnAttempt.name(),
+                holding_role: None,
+            }
+            .error());
+        }
+        super::require_coordinator_active(core.core, p.coordinator_token.as_deref())?;
+    }
     let view = {
         let mut st = core.lock();
         let mut record = get_run(&st, &p.run_id, p.attempt)?;
@@ -518,16 +544,6 @@ pub(in crate::api) async fn run_report(core: Ctx<'_>, p: RunReportParams) -> Res
                 "this execution has finished its report window",
                 "read the recorded disposition with torcho get",
             ));
-        }
-        if !crate::orchestration::identity::coordinator(core, p.coordinator_token.as_deref())
-            && !crate::orchestration::identity::owns(&record, p.capability_token.as_deref(), p.generation)
-        {
-            return Err(crate::orchestration::roles::RoleRefusal {
-                caller_role: Role::Worker,
-                operation: Operation::ReportOwnAttempt.name(),
-                holding_role: None,
-            }
-            .error());
         }
         crate::orchestration::run::verdict::record_report(
             &mut record,
