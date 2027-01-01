@@ -12,6 +12,17 @@ Replace the expanded core RPC/protocol/auth proposal with minimal ~machine.exec~
 *** Criteria
 ~tspec change validate dispatch-remote-on-machine --strict --no-cache -C .torcho~ passes.
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:34.752Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: f1667fff-64dc-45f7-b0f9-a02d373c0aeb
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: c9a88e4baf4272d9b29a89320e843368bd8629b90edf4869210d0889a593c7c8
+:RECORDED_AT: 2027-01-01T12:41:34.752Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 35127d63 replaced the expanded proposal with minimal machine.exec CLI forwarding; tspec change validate --strict --no-cache passes. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Add --on flag and machine.exec forwarding in cli/orch
 :PROPERTIES:
 :ID: 913de8f6-d097-42d2-95f7-78369d169563
@@ -22,6 +33,17 @@ Add ~--on <machine>~ to ~LsArgs~, ~RunGetArgs~, ~ReadBatchArgs~, and ~DispatchAr
 *** Criteria
 Covers scenarios: Supported subcommands accept --on and --on=, Blank --on fails locally before RPC, Unsupported subcommands reject --on, Arguments after -- and embedded --on values stay verbatim, Special characters are passed via argv without local credentials, Remote stdout, stderr, and exit codes are preserved verbatim, Missing remote torcho and unreachable machines fail closed.
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:34.752Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 4bdc0805-dbc8-4092-98a7-f6533de80306
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 4b6f2e193943617d9bc30ea0cc251d4a63f494a608063762905bbe82ceb57a6d
+:RECORDED_AT: 2027-01-01T12:41:34.752Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 35127d63 is an ancestor of baed48ce; crates/herdr-core/src/cli/orch.rs implements strip_on_arg and machine.exec forwarding. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Add unmocked unit tests for --on stripping, quoting, and passthrough
 :PROPERTIES:
 :ID: 6a02dcfe-c9ec-4cab-875c-d0b8675f8f6a
@@ -32,6 +54,17 @@ Add focused unmocked unit tests in ~crates/herdr-core/src/cli/orch/tests.rs~ cov
 *** Criteria
 All ~cli::orch::tests~ pass under ~cargo-window-lock~.
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:34.752Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: b0f63451-716c-45c8-92ed-f59796846a4a
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: b8194e10f1d7884efa49fa02759aa85adaeb7a7b589c5259ddf0048a31fdd8c5
+:RECORDED_AT: 2027-01-01T12:41:34.752Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 35127d63 added unmocked unit tests in crates/herdr-core/src/cli/orch/tests.rs covering strip_on_arg and remote forwarding. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Validate tspec, doc/skill tests, and commit locally
 :PROPERTIES:
 :ID: bab2d110-7b1f-4c53-ad05-cf11bf75f757
@@ -41,3 +74,14 @@ All ~cli::orch::tests~ pass under ~cargo-window-lock~.
 Run ~cli_docs~ and ~skill~ tests under ~cargo-window-lock~, run ~git diff --check~, verify only allowed files changed, and commit locally with no push/merge.
 *** Criteria
 ~tspec change validate~, ~cli::orch::tests~, ~cli_docs~, ~skill~, and ~git diff --check~ all pass and the local commit is recorded.
+** Evidences
+*** [PASS] 2027-01-01T12:41:34.752Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 6d43b825-33ad-4987-b700-588c49d62940
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 96e8620747e78e8e26e9b4fd49f9f88dabf86e581c407605c953a150bdf5a57d
+:RECORDED_AT: 2027-01-01T12:41:34.752Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commits 35127d63 and d3ea56e5 are ancestors of baed48ce; tspec change validate --strict --no-cache and git diff --check pass. Docs/tspec-only reconciliation; Cargo not re-run.

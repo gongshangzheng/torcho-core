@@ -108,3 +108,13 @@ agent_ls 集成测试与 m0、cli_docs、skill、brand_surface 全部通过（�
 :RECORDED_AT: 2026-12-24T12:23:31.964Z
 :END:
 主线提交 ~a825bbc~。旧角色投影复现返回过期角色；修复后 ~agent_ls~ 10/10、~agent_list~ 8/8、~m0~ 13/13、~cli_docs~ 3/3、~skill~ 25/25、~brand_surface~ 6/6，包含 Failed 可见和授权文件只读断言；Change 严格校验无问题。
+*** [PASS] 2027-01-01T12:40:56.274Z Criteria SHA refreshed on origin/master@baed48ce
+:PROPERTIES:
+:ID: b15d9968-09bd-4b2f-a2da-fa85ba8eaf51
+:SLUG: refresh-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 895654e910fe16d28f84ee78e79fb1ac7b2699880f49d3dfb4726fffd088e168
+:RECORDED_AT: 2027-01-01T12:40:56.274Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled stale CRITERIA_SHA256 on origin/master@baed48ce. Commit 312ac4c6 only wrapped the validate command in Org markup without changing acceptance semantics. Prior mainline commits 3ec1f69 and a825bbc are ancestors of baed48ce; crates/herdr-core/src/api/orchestration/agent_list.rs and crates/herdr-core/tests/agent_ls.rs are present. Docs/tspec-only reconciliation; Cargo not re-run.

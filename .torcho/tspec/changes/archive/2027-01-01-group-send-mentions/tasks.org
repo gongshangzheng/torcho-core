@@ -59,3 +59,13 @@ cargo test -p herdr-core --test skill --test cli_docs passes; =TSPEC_DIR=.torcho
 :RECORDED_AT: 2026-12-24T12:18:56.490Z
 :END:
 主线 ~swarm.md~ 已含多目标、引用和 no-wake 示例。~skill~ 25/25、~cli_docs~ 3/3；Change 严格校验无问题。
+*** [PASS] 2027-01-01T12:40:55.783Z Criteria SHA refreshed on origin/master@baed48ce
+:PROPERTIES:
+:ID: ba85de92-f292-4b12-9554-343954758b5a
+:SLUG: refresh-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 7fdd77cfedba02da63774c1b79de4cf17d2446eb64fb330a98dd1155d2c3690e
+:RECORDED_AT: 2027-01-01T12:40:55.783Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled stale CRITERIA_SHA256 on origin/master@baed48ce. Commit 312ac4c6 only wrapped the validate command in Org markup without changing acceptance semantics. Prior mainline commits 1fa1b27, 02cfa07, and 3d879a5 are ancestors of baed48ce; crates/herdr-core/src/skill/swarm.md retains @all, quoted, and --no-wake examples. Docs/tspec-only reconciliation; Cargo not re-run.

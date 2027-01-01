@@ -61,3 +61,13 @@ terminal、仓库记录与 ~worktrees/~ 目录均零新增；~git diff --check~ 
 :RECORDED_AT: 2026-12-24T12:18:56.138Z
 :END:
 主线提交 ~fc4cef2~。隔离 ~orchestration_cli_convergence~ 21/21，含三种 bare checkout 拒绝；Change 严格校验无问题。
+*** [PASS] 2027-01-01T12:40:55.259Z Criteria SHA refreshed on origin/master@baed48ce
+:PROPERTIES:
+:ID: 33390ddf-0649-45c9-a943-160125a14a6a
+:SLUG: refresh-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 613d932f7f83a423772fbd9427b3b8c989c528443a60072a79f23818339294d2
+:RECORDED_AT: 2027-01-01T12:40:55.259Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled stale CRITERIA_SHA256 on origin/master@baed48ce. Commit 312ac4c6 only wrapped the validate command in Org markup and unwrapped one line without changing acceptance semantics. Prior mainline commits dabb6f5, 3ef2d9d, and fc4cef2 are ancestors of baed48ce; crates/herdr-core/tests/orchestration_cli_convergence.rs is present. Docs/tspec-only reconciliation; Cargo not re-run.

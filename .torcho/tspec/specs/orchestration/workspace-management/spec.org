@@ -26,23 +26,27 @@ next command to run.
 - *THEN* the refusal is typed, names the path, and suggests running the command from a checkout
 
 ** Requirement: One fixed worktree root
-工作区根目录 SHALL 只从配置 ~config.toml~ 的 ~worktree_root~ 或环境变量 ~TORCHO_WORKTREE_ROOT~ 解析，环境变量优先；两者都未设置时 ~workspace.create~ 与派发（~run.delegate~ / ~torcho dispatch~）SHALL 以 ~worktree_root_unconfigured~ 拒绝且不创建目录或记录，普通终端与只读操作继续可用。退役变量 ~HC_ORCH_WORKTREE_ROOT~ SHALL NOT 被读取为配置来源，也不提供兼容别名；仅设置旧变量时按未配置处理。
+Managed worktrees SHALL prefer ~TORCHO_WORKTREE_ROOT~ to ~config.toml~ ~worktree_root~ and, when shared roots are needed, ~TORCHO_SHARED_ROOT~ to ~shared_root~. Missing required roots and outside paths SHALL fail closed. Only host ~config.toml~ ~[provisioning.overrides]~ may override directories. New workspaces SHALL use ~<worktree_root>/<repository slot name>/<workspace name>~; existing records SHALL keep their paths.
+
+*** Scenario: Creation lands under the root
+- *WHEN* ~worktree_root~ is configured as ~/worktrees~ and a workspace is created for repository ~torcho-core~ with name ~mussel~
+- *THEN* its path is ~/worktrees/torcho-core/mussel~ inside the configured root, with no repeated repository segment
 
 *** Scenario: Environment override takes precedence over config
-- *WHEN* ~config.toml~ sets ~worktree_root~ and ~TORCHO_WORKTREE_ROOT~ is set to another absolute path
-- *THEN* ~workspace.create~ and dispatch resolve ~worktree_root~ from ~TORCHO_WORKTREE_ROOT~
+- *WHEN* ~config.toml~ sets ~worktree_root~ or ~shared_root~ and ~TORCHO_WORKTREE_ROOT~ or ~TORCHO_SHARED_ROOT~ is set to another absolute path
+- *THEN* workspace creation and provisioning resolve the roots from the environment variables first
 
 *** Scenario: Unconfigured root refuses fail-closed
 - *WHEN* neither ~TORCHO_WORKTREE_ROOT~ nor ~worktree_root~ in ~config.toml~ is configured
-- *THEN* ~workspace.create~ and dispatch refuse with ~worktree_root_unconfigured~ without creating directories or records
+- *THEN* ~workspace.create~ and ~run.delegate~ refuse with ~worktree_root_unconfigured~ without creating directories or records, while plain ~hc~ terminal commands and read operations succeed
 
 *** Scenario: The retired worktree-root variable is not consulted
 - *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
 - *THEN* workspace creation and dispatch refuse with ~worktree_root_unconfigured~
 
-*** Scenario: Creation lands under the root
-- *WHEN* ~worktree_root~ is configured as ~/worktrees~ and a workspace is created for repository ~torcho-core~ with name ~mussel~
-- *THEN* its path is ~/worktrees/torcho-core/mussel~ inside the configured root, with no repeated repository segment
+*** Scenario: Unconfigured shared root refuses when repo rules require shared root
+- *WHEN* repository provisioning rules reference the logical ~shared~ root and neither ~TORCHO_SHARED_ROOT~ nor ~shared_root~ in ~config.toml~ is configured
+- *THEN* provisioning planning refuses fail-closed with ~shared_root_unconfigured~ without creating the worktree or any links
 
 *** Scenario: Outside path refused
 - *WHEN* a requested path or ~root~ parameter resolves outside the configured ~worktree_root~
@@ -53,11 +57,11 @@ next command to run.
 - *THEN* the operation refuses with a typed refusal and creates no directories or records
 
 *** Scenario: Isolated tests configure the same root without a bypass
-- *WHEN* an integration test sets ~TORCHO_WORKTREE_ROOT~ or test ~config.toml~ ~worktree_root~ to a directory under its ~/var/tmp~ session root
-- *THEN* creation and containment checks execute through the exact production path without any production bypass switch
+- *WHEN* an integration test sets ~TORCHO_WORKTREE_ROOT~ and ~TORCHO_SHARED_ROOT~ (or test ~config.toml~) to directories under its ~/var/tmp~ session root
+- *THEN* creation, provisioning, and containment checks execute through the exact production path without any production bypass switch
 
 *** Scenario: The old worktree-root variable is not consulted
-- *WHEN* only the retired worktree-root environment variable is set and no config root exists
+- *WHEN* only ~HC_ORCH_WORKTREE_ROOT~ is set and no config root exists
 - *THEN* workspace creation refuses with ~worktree_root_unconfigured~ and no directory is created
 
 *** Scenario: Existing records keep their recorded paths
@@ -105,32 +109,31 @@ occupied target path, and SHALL NOT reset an existing branch.
 - *THEN* the branch is attached without being reset, or the call refuses and names the branch
 
 ** Requirement: Preflight reads six facts and writes nothing
-
-~workspace.preflight~ SHALL read in order: dirty or hidden index state, ignored-entry whitelist, unmerged commits, Git locks, authoritative occupancy including leases and retention holds, and the recovery barrier. It SHALL preserve verified external links in ~preserved~. Optional process scans remain advisory. Each mandatory item reports ~pass~ or ~blocked~ and its fact without writes.
+~workspace.preflight~ SHALL evaluate without writing disk: uncommitted and hidden index flags (~git status --porcelain~ and ~git ls-files -v -z~), ignored-entry whitelist against managed links (listing verified external targets in ~preserved~), unmerged commits, shared ~.git/*.lock~ and Git lock holders, authoritative occupancy/holding facts, and the recovery barrier, plus optional advisory diagnostics.
 
 *** Scenario: Clean workspace passes all six
-- *WHEN* the Worktree is clean, merged and unoccupied, its ignore entries are allowed, and there is no lease or recovery barrier
-- *THEN* six mandatory items pass, verified external link targets are listed in ~preserved~, and preflight reports removable subject to the operation's other guards
-
-*** Scenario: Each blocker names its fact
-- *WHEN* a mandatory item finds a known blocker and evaluation is not refused by the recovery gate
-- *THEN* the report names the item and its observed fact, and reports the remaining items
+- *WHEN* preflight runs on a clean, merged, unbound workspace whose only ignored entries are declared managed links pointing outside the worktree
+- *THEN* all preflight items pass, the report says removable, and ~preserved~ lists every verified external link target path
 
 *** Scenario: Undeclared ignored file or directory blocks preflight
-- *WHEN* the Worktree contains an ignored file or directory not allowed by its provisioning receipt
-- *THEN* the ignored-whitelist item blocks with ~undeclared_ignored_present~ and names the path
+- *WHEN* the worktree contains an ignored regular file or real directory not declared in the Worktree ~ProvisioningReceipt~
+- *THEN* the ignored-whitelist item blocks with ~undeclared_ignored_present~ naming the path, and removal is refused
 
 *** Scenario: Hidden skip-worktree or assume-unchanged index flag blocks preflight
-- *WHEN* index inspection finds a disallowed hidden flag for a tracked path
-- *THEN* the uncommitted item blocks and names the flagged path
+- *WHEN* ~git ls-files -v -z~ reports a tracked file marked ~skip-worktree~ or ~assume-unchanged~
+- *THEN* the uncommitted-changes item blocks with the flagged path, and removal is refused
 
 *** Scenario: Managed link pointing inside the worktree blocks preflight
-- *WHEN* a declared managed link resolves inside the Worktree instead of to its verified external target
-- *THEN* the ignored-whitelist item blocks with ~managed_link_target_invalid~ and the link is not reported as preserved
+- *WHEN* a declared managed link resolves canonically inside the worktree boundary instead of an external target
+- *THEN* the ignored-whitelist item blocks with ~managed_link_target_invalid~ and removal is refused
 
 *** Scenario: No checks does not launch
 - *WHEN* the mandatory result set is empty or lacks a required item
 - *THEN* return ~missing_preflight_checks~; the result cannot authorize launch, removal or another gated action
+
+*** Scenario: Each blocker names its fact
+- *WHEN* one item fails
+- *THEN* the report names that item and the fact behind it, and the other items still report
 
 ** Requirement: Preflight blocks on what it cannot evaluate
 
@@ -151,38 +154,6 @@ An unknown mandatory fact SHALL project as ~blocked~ with its cause. A set or un
 *** Scenario: Wrong machine is rejected
 - *WHEN* the verified machine binding does not match the requested space
 - *THEN* return ~space_mismatch~ before creating a Worktree or terminal; no default machine or alternate space is selected
-
-** Requirement: Occupancy comes from an external scanner or blocks
-The external-process item SHALL scan with ~lsof -w -F pcn -a -d cwd~ on Darwin
-and by reading ~/proc/<pid>/cwd~ on Linux, and SHALL report blocked on a platform
-with no scanner, because not inspected is not the same as not occupied.
-
-*** Scenario: A process in the worktree blocks
-- *WHEN* a process outside the daemon holds its working directory inside the worktree
-- *THEN* the occupancy item is blocked and names that pid
-
-*** Scenario: No scanner blocks
-- *WHEN* the platform has no occupancy scanner
-- *THEN* the item is blocked with that reason instead of passing
-
-** Requirement: An inconclusive scan blocks
-A scan that cannot be trusted SHALL block the item, never pass it: a non-zero
-scanner exit, a non-empty stderr warning, or output the parser cannot classify
-SHALL each report blocked with the scanner's own message. This is the missing
-platform rule applied to the scanner's own failures, because ~lsof~ run as a
-normal user omits processes it cannot read.
-
-*** Scenario: Permission-limited lsof blocks
-- *WHEN* ~lsof~ exits zero but prints a warning on stderr that some processes could not be inspected
-- *THEN* the occupancy item is blocked with that warning and removal is refused
-
-*** Scenario: Non-zero scanner exit blocks
-- *WHEN* the scanner exits non-zero
-- *THEN* the item is blocked with the exit code and the scanner's message
-
-*** Scenario: Unclassifiable output blocks
-- *WHEN* the scanner's output cannot be parsed into rows
-- *THEN* the item is blocked rather than read as no processes found
 
 ** Requirement: Merges are serialized per repository
 Merges SHALL be serialized per registered repository, so at most one merge runs
@@ -210,19 +181,27 @@ workspace record unchanged.
 - *THEN* the conflict is reported, no merge commit exists, and the record is unchanged
 
 ** Requirement: Removal requires a passing preflight in the same operation
-~workspace.remove~ SHALL run preflight itself and refuse unless every item
-passes, reporting the blocked items and changing nothing. There SHALL be no force
-path around the lease or barrier items. A passing removal SHALL delete the
-worktree directory and the record, and SHALL delete the branch only when
-preflight proved it merged.
+~workspace.remove~ SHALL run preflight and refuse unless every mandatory item passes. Physical deletion SHALL delegate strictly to ~git worktree remove~ (never custom recursive deletion) and preserve shared roots and external ~per-task~ outputs by default. Explicit ~per-task~ cleanup SHALL require zero ~EvidenceRecord~/~ArtifactRef~ holds, an explicit retention policy, and valid ~DiscardAuthorization~ (recording ~needs_authority~ when missing).
 
 *** Scenario: Leased workspace is not removable
-- *WHEN* removal names a workspace with an active write lease
-- *THEN* it refuses, reports the lease item, and deletes nothing (I20)
+- *WHEN* removal names a workspace with an active Agent binding, active write lease, pending retention intent, or recovery barrier
+- *THEN* it refuses, reports the blocked item, and deletes nothing
+
+*** Scenario: Removing a Worktree preserves shared roots and per-task outputs by default
+- *WHEN* preflight passes and ~workspace.remove~ runs ~git worktree remove~ on a Worktree linked to shared ~datasets~ and external ~results/<run-id>/~
+- *THEN* the Worktree directory and links inside it are removed while the external ~datasets~ directory and ~results/<run-id>/~ contents remain intact on disk
+
+*** Scenario: Explicit per-task output cleanup requires zero evidence references and valid DiscardAuthorization
+- *WHEN* explicit ~workspace cleanup-output~ runs for ~results/<run-id>/~ while an ~EvidenceRecord~ or ~ArtifactRef~ still references it or ~DiscardAuthorization~ is absent or expired
+- *THEN* cleanup refuses without deleting any output bytes, reports the blocking hold or missing authorization, and any waiting Node records ~waitReason = "needs_authority"~
+
+*** Scenario: Explicit per-task output cleanup succeeds when unreferenced and authorized
+- *WHEN* explicit ~workspace cleanup-output~ confirms zero ~EvidenceRecord~ and ~ArtifactRef~ references, a valid retention policy, and a signed unexpired ~DiscardAuthorization~
+- *THEN* the named ~results/<run-id>/~ directory is removed and the receipt is audited while sibling runs and shared roots remain untouched
 
 *** Scenario: Merged clean workspace is removed
 - *WHEN* preflight passes and the branch is merged
-- *THEN* the worktree and record are gone and the merged branch is deleted
+- *THEN* the worktree and record are gone, ~preserved~ external targets stay intact, and the merged branch is deleted
 
 *** Scenario: Unmerged branch is kept
 - *WHEN* the worktree is removed while its branch is not proven merged
@@ -273,3 +252,33 @@ SHALL re-check ~Core.state~ preconditions before committing.
 *** Scenario: Concurrent workspace change invalidates out-of-lock mutation
 - *WHEN* a workspace record is modified or leased while out-of-lock preflight I/O is running for removal
 - *THEN* the locked re-check refuses the mutation without deleting the worktree or corrupting state
+
+** Requirement: Provisioning integrates into Worktree creation and preserves bidirectional one-to-one exclusivity
+Worktree 创建 SHALL 在 ~Provisioning~ 阶段执行只读规划、检出裁剪与带 ~undo~ 回滚的物料供给，观测完成并持久化后台 ~ProvisioningReceipt~ 后经 ~ProvisionObserved~ 进入 ~Ready~。进入 ~Ready~/~Retained~ 后 MUST 严格遵守 Worktree 与 Agent 双向一对一独占约束（~Leased~ 拒绝第二 Agent 的 ~BindAgent~，须退出并经 ~ReleaseBinding~ 返回 ~Retained~ 后方可交接）。
+
+*** Scenario: Failed provisioning rolls back and never enters Ready
+- *WHEN* Worktree 在 ~Provisioning~ 阶段因路径冲突、lockfile 漂移或目录链接失败中止
+- *THEN* ~undo~ 栈逆序清理本次新建的链接与文件，Worktree 不进入 ~Ready~ 且后台记录失败证据
+
+*** Scenario: Provisioned Worktree rejects a second concurrent Agent binding
+- *WHEN* 已完成供给且处于 ~Leased~ 状态的 Worktree 收到第二个未退出 Agent 的 ~BindAgent~ 请求
+- *THEN* 状态机返回 ~invalid_transition~（持有者冲突，列明唯一持有者 ~(agentUUID, worktreeUUID, generation)~），原有供给环境与绑定保持不变
+
+** Requirement: Authoritative occupancy governs cross-platform removal while external process scans are advisory
+跨平台删除占用门禁 SHALL 由 ~torcho~ 后台权威事实裁决：任一未退出 Agent 绑定、Git 锁持有者 ~(agentUUID, worktreeUUID, generation)~ 或待决保留意图 ~(agentUUID, worktreeUUID)~ 均阻断删除。外部进程扫描（macOS ~lsof~ 或 Linux ~/proc~）SHALL 仅作为可选诊断证据附着于预检结果，其权限警告、超时或无扫描器平台 MUST NOT 阻断合规删除；而权威状态不可读或 Git 探测失败仍闭失败阻断。
+
+*** Scenario: Active Agent binding blocks removal on every platform
+- *WHEN* an unexited Agent holds the Worktree binding ~(agentUUID, worktreeUUID, generation)~ on macOS, Linux, or Windows
+- *THEN* the authoritative occupancy item blocks naming that holder and removal is refused
+
+*** Scenario: Platform without external process scanner still permits clean removal
+- *WHEN* preflight runs on Windows or a restricted environment without ~lsof~ and all authoritative binding, lock, retention, cleanliness, ignored-whitelist, and barrier checks pass
+- *THEN* preflight records the scanner unavailability as an advisory diagnostic note only and reports the workspace removable
+
+*** Scenario: Permission-limited lsof records diagnostic warning without hard blocking
+- *WHEN* optional ~lsof~ prints a stderr warning or times out while authoritative Agent binding, Git lock, retention intent, cleanliness, and ignored-whitelist checks all pass
+- *THEN* preflight records the ~lsof~ diagnostic warning in advisory output and does not block removal
+
+*** Scenario: Failed git ignore inspection blocks fail-closed
+- *WHEN* ~git ls-files --others --ignored --exclude-standard -z~ fails or times out
+- *THEN* the ignored-whitelist item blocks with the git error and removal is refused

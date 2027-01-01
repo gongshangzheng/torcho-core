@@ -40,18 +40,31 @@ transitioning it SHALL fail with ~member_killed~.
 - *THEN* each attempt is refused with ~member_killed~ and the member stays killed
 
 ** Requirement: Message append and mention extraction
-~torcho group send~（底层看板消息追加方法）SHALL 校验 author、非空 body、kind、worktree 与成员提及规则，追加一条带下一个 ~seq~ 的消息，并确定性计算提及：~@name~ 与 ~@all~ 只在合法边界识别，忽略邮件局部粘连、大写、过长 token 与重复项，保持首次出现顺序。已登记未 ~killed~ 的 author SHALL 记录 ~last_post_seq~。
+~swarm.post~ SHALL validate author, non-blank body, kind, worktree, and mention
+rules, append one message with the next ~seq~, and compute mentions
+deterministically: ~@name~ and ~@all~ only at valid boundaries, ignoring
+email-local glue, uppercase, over-long tokens, duplicates, backslash escapes,
+and quoted or code text. Names keep first-appearance order and the body is
+never rewritten. A registered non-killed author SHALL record ~last_post_seq~.
 
 *** Scenario: Deterministic mentions and append-only seq
 - *WHEN* messages are posted with email addresses, uppercase names, duplicates, self mentions, or multiple mentions
 - *THEN* only valid lowercase mentions are recorded, every message keeps its ordered ~seq~, and the body is never rewritten
 
+*** Scenario: Quoted and code text never triggers mentions
+- *WHEN* a message body contains ~@all~ or ~@verifier~ inside a ~>~ blockquote line, a fenced code block, an inline code span, a double-quoted span, or after a backslash escape, alongside a real ~@writer~ mention
+- *THEN* only the real ~@writer~ token is recorded and none of the quoted, code, or escaped tokens wake or broadcast
+
 ** Requirement: Persist before wake
-~torcho group send~ SHALL 先提交追加的消息，再为符合条件的成员生成投递意图并发送终端唤醒。提交失败 SHALL 返回 ~unavailable~ 且不发送唤醒；自动重试 MUST NOT 重放投递。~Group~ 处于 ~Waiting~ 时新消息只写入历史，不产生投递、不自动唤醒；~Active~ 组内 ~@all~ 展开为除作者外所有未 ~killed~ 且 ~joined_seq~ 小于该消息序号的成员，显式提及按首次出现顺序跳过作者与重复项。唤醒通过核心终端发送路径投递到成员终端地址。
+~swarm.post~ SHALL commit the appended message before sending terminal wakes.
+A failed commit SHALL return ~unavailable~ without a wake; automatic storage
+retry SHALL NOT replay delivery. ~--no-wake~ SHALL persist only. A wake notice
+SHALL be sent through the core's terminal send path to the member's terminal
+address.
 
 *** Scenario: Message lands before wake delivery
-- *WHEN* a message is posted while the terminal send fails
-- *THEN* the appended message remains in history and the failure is reported without fabricating delivery or replaying it later
+- *WHEN* a post mentions a target whose terminal delivery fails or is unreachable
+- *THEN* the appended message is already persisted on disk when delivery is attempted
 
 *** Scenario: Waiting group queues history without delivery
 - *WHEN* a message is posted to a ~Waiting~ group
@@ -62,23 +75,23 @@ transitioning it SHALL fail with ~member_killed~.
 - *THEN* the caller receives ~unavailable~ and the target terminal receives no wakeup from that call or from an automatic write retry
 
 ** Requirement: Unreachable wake targets are reported
-Missing, stopped, killed, terminal-less, or unreachable targets SHALL be
-reported as ~undelivered~ with a typed reason while the result keeps
-~persisted: true~ and the message ~seq~. Only an explicit target that is
-undelivered SHALL set ~needs_authority: true~; a broadcast target that is stopped
-is non-explicit and SHALL NOT set it.
+不可达的显式或广播投递目标 SHALL 报告为 ~undelivered~ 并附带类型化原因，同时保持 ~persisted: true~ 与消息序号 ~seq~。仅显式目标不可达需要权威介入时 SHALL 设置 ~needs_authority: true~ 并附带所需权限域（~deployment_admin~、~project_authority~ 或 ~scoped_grant~），不再设置或输出 ~needs_human~；广播目标处于停止或不可达属于非显式投递，SHALL NOT 设置 ~needs_authority: true~。
 
 *** Scenario: Explicit unreachable target keeps the message
-- *WHEN* a post mentions a registered member with no reachable terminal or an unknown name
-- *THEN* the message is persisted, the unreachable target is ~undelivered~ with its reason and ~explicit: true~, and ~needs_authority~ is true
+- *WHEN* 一条消息显式提及无可达终端的已注册成员或未知成员名
+- *THEN* 消息保持 ~persisted: true~，不可达目标标记 ~undelivered~ 且 ~explicit: true~，结果设置 ~needs_authority: true~ 与权限域（~deployment_admin~、~project_authority~ 或 ~scoped_grant~），不包含 ~needs_human~
 
 *** Scenario: @all excludes author and does not force needs_authority
-- *WHEN* a post mentions ~@all~ with an author and a stopped member on the roster
-- *THEN* the author and killed members are absent from targets, the stopped member is undelivered with ~explicit: false~, and ~needs_authority~ is false
+- *WHEN* ~Active~ 群广播面向全部非发信人成员（~@all~）且其中包含已停止成员
+- *THEN* 发信人与已退役/被移除成员不在目标列表，已停止成员标记 ~undelivered~ 且 ~explicit: false~，结果保持 ~needs_authority: false~ 且不包含 ~needs_human~
 
 *** Scenario: --no-wake persists only
-- *WHEN* ~swarm.post --no-wake~ is called
-- *THEN* the message is persisted with empty targets and deliveries and no terminal wake is attempted
+- *WHEN* 调用方以 ~--no-wake~ 仅持久化消息
+- *THEN* 消息写入不可变历史且 ~targets~ 与 ~deliveries~ 为空，不产生任何投递意图或唤醒，~needs_authority~ 为 ~false~ 且不包含 ~needs_human~
+
+*** Scenario: CLI examples for targeted sends
+- *WHEN* a caller uses ~torcho group send team --author writer --body '@verifier @reviewer please review'~, ~torcho group send team --author writer --body '@all sync status'~, or ~torcho group send team --author writer --body '> @all quoted; plain status' --no-wake~
+- *THEN* the first wakes only ~verifier~ and ~reviewer~, the second expands ~@all~ to current eligible members, and the third ignores the quoted mention and persists without waking
 
 ** Requirement: Event-driven wait
 ~torcho group wait~ SHALL 在第一次等待前记录有序写者的提交游标，然后阻塞等待新提交，不使用轮询。等待默认从成员的 ~joined_seq~ 水位起算；请求更早的 ~since~ 且没有审计过的 ~historical_read_grant~ 时 MUST 返回 ~historical_read_denied~。
@@ -266,3 +279,110 @@ read-only inspection SHALL write nothing.
 *** Scenario: Read-only monitor leaves cadence unchanged
 - *WHEN* a caller runs ~swarm.monitor~ without the cadence opt-in
 - *THEN* the report is returned and no cadence field is written
+
+** Requirement: Mention target resolution
+~torcho group send~ SHALL resolve mentions only against unique member handles on
+the same board by exact case-sensitive match, with ~all~ reserved for ~@all~;
+prefix, case-folded, and cross-board lookup MUST NOT occur. One body SHALL
+accept multiple handles and ~@all~ together, deduplicate targets per member,
+sort ~@all~ targets by name, keep explicit order, mark directly named members
+explicit, and exclude the author. A message with no valid mention SHALL persist
+without targets or deliveries.
+
+*** Scenario: Multiple explicit mentions and @all deduplicate targets
+- *WHEN* ~torcho group send team --author writer --body '@verifier @writer @verifier @all review'~ runs on a board with members ~writer~, ~verifier~, and ~idle~
+- *THEN* the message persists once, ~verifier~ appears once as an explicit target, ~writer~ is excluded as author, and any ~@all~-only members appear once as non-explicit targets in sorted order
+
+*** Scenario: Mentions never resolve across boards or by prefix
+- *WHEN* another board has a member named ~verifier~ but the message board does not, or a member is named ~verifier-two~ and the body writes ~@verifier~
+- *THEN* the other board is never read or woken, ~@verifier~ is reported ~undelivered/member_not_found~ with ~explicit: true~ and ~needs_authority: true~, and no prefix match is attempted
+
+*** Scenario: No valid mention persists without wake
+- *WHEN* ~torcho group send team --author writer --body 'plain status'~ runs
+- *THEN* the message is appended with empty mentions, targets, and deliveries, and no terminal is woken
+
+** Requirement: Mention failure and permission outcomes
+An unknown explicit handle SHALL be reported ~undelivered~ with
+~member_not_found~ and ~needs_authority: true~. ~group send~ SHALL remain a
+worker-tier operation; mentioning a member MUST NOT grant administrative
+permissions or bypass ~role_denied~ on administrative commands. Partial
+delivery failure SHALL report each target independently while keeping
+~persisted: true~ and the message ~seq~; only an explicit undelivered target
+SHALL set ~needs_authority~.
+
+*** Scenario: Mentioning does not expand permissions
+- *WHEN* a worker caller posts a message mentioning a coordinator-role member or an unknown handle, then attempts an administrative ~group join~ or ~group state~ command
+- *THEN* the post remains allowed with normal per-target delivery or ~needs_authority~ reporting, and the administrative command still fails with ~role_denied~ before any write
+
+*** Scenario: Partial delivery failure reports every target
+- *WHEN* one explicit target is reachable and another explicit target is missing, stopped, killed, or has no live terminal
+- *THEN* the reachable target receives its wake, every target has a delivery entry with its typed reason (including ~member_killed~ for a killed target), the unreachable target receives no terminal wake, the message stays persisted, and ~needs_authority~ is true because an explicit target was undelivered
+
+** Requirement: Mention wake gating
+A ~Waiting~ group SHALL persist mentions as history only, with empty targets,
+deliveries, and intents, no wake, and a warning; ~Archived~ groups SHALL reject
+writes. In an ~Active~ group, ~@all~ SHALL expand to non-killed members before
+the watermark, excluding the author; explicit mentions SHALL skip the author,
+duplicates, and the watermark. A killed explicit mention SHALL stay a target and
+report ~undelivered/member_killed~ with ~needs_authority: true~.
+
+*** Scenario: Waiting group mention stays history only
+- *WHEN* a member posts ~@all~ or explicit mentions to a ~Waiting~ group
+- *THEN* the message persists with its parsed mentions, targets and deliveries are empty, no delivery intent or terminal wake is produced, and the group remains ~Waiting~
+
+*** Scenario: @all broadcast excludes killed members
+- *WHEN* an ~Active~ group post mentions ~@all~ and the roster includes a killed member
+- *THEN* the killed member is absent from the broadcast targets and receives no delivery intent or wake
+
+*** Scenario: Explicit killed mention stays a target and reports undelivered
+- *WHEN* an ~Active~ group post explicitly mentions a killed member whose ~joined_seq~ is before the message ~seq~
+- *THEN* the killed member remains in targets with ~explicit: true~, receives no delivery intent or terminal wake, is reported ~undelivered/member_killed~, and the result sets ~needs_authority: true~
+
+*** Scenario: Watermark excludes members joined after the message
+- *WHEN* a member with ~joined_seq~ at or after the message ~seq~ is named explicitly or included in ~@all~
+- *THEN* that member is absent from targets and receives no delivery intent or wake
+
+** Requirement: Group requires one ownerAgentUUID, owner-coordinated Wake, and non-sender broadcast
+~change~ 或 ~task_set~ 关联的每个 ~Group~ SHALL 有且仅有一个 ~ownerAgentUUID~，禁止无群主 ~Group~ 或 ~Board~。~Waiting~ 时消息仅落不可变历史，不生成 ~DeliverMessage~ 意图，不进入 ~Agent.inbox~，也不自动唤醒。~Wake~ 仅允许 ~ownerAgentUUID~ 以单实体 ~Group.revisionCAS~ 提交；非群主或入站消息返回 ~invalid_transition~。~Active~ 广播以有序幂等 ~DeliverMessage~ 意图发给其他成员且排除 ~senderAgentUUID~；~AbandonWait~ 返回 ~Active~ 且不发投递意图。
+
+*** Scenario: Incoming message during Waiting stays history-only without auto-wake
+- *WHEN* ~Group~ 处于 ~Waiting~ 且收到一条 ACL 合法消息
+- *THEN* 消息仅持久化至不可变历史，~Group~ 维持 ~Waiting~，不产生 ~DeliverMessage~ 意图，没有任何 ~Agent.inbox~ 变化
+
+*** Scenario: Non-owner Wake is rejected and owner Wake uses single-entity CAS
+- *WHEN* 非群主成员或入站消息尝试触发 ~Wake~，随后由 ~ownerAgentUUID~ 触发 ~Wake~
+- *THEN* 非群主与入站消息请求均返回 ~invalid_transition~ 且 ~Group~ 维持 ~Waiting~；群主触发的 ~Wake~ 经单实体 ~Group.revisionCAS~ 提交为 ~Active~
+
+*** Scenario: Active broadcast excludes sender from DeliverMessage fan-out
+- *WHEN* 成员在 ~Active~ 状态的 ~Group~ 发送一条消息
+- *THEN* 其他每个成员按序收到键为 ~(groupUUID, messageId, recipientAgentUUID)~ 的幂等 ~DeliverMessage~ 意图，发信人自身的 ~Agent.inbox~ 不接收该消息
+
+** Requirement: Newly joined Group members cannot read pre-join message history
+~GroupMember~ SHALL 在入群提交的同一事务内原子捕获当前 ~Group~ 最新已提交消息序号作为不可变 ~joined_seq~ 水位。默认的历史读取、游标等待与消息同步查询 SHALL 将下界钳制为严格大于 ~joined_seq~（仅可见入群后提交的消息）。若调用方显式请求 ~seq <= joined_seq~ 的入群前范围且缺少独立有效、经审计的历史读取 ~PermissionGrant~，服务端 SHALL 返回类型化拒绝 ~historical_read_denied~。被移除成员重新入群时，~joined_seq~ SHALL 重置为新入群时的水位，不恢复此前历史消息访问权。
+
+*** Scenario: Default read and wait clamp to joined_seq
+- *WHEN* ~Group~ 已有序号 1 至 5 的消息，新成员入群后捕获 ~joined_seq = 5~ 并执行默认历史读取或等待
+- *THEN* 仅序号 6 及之后提交的消息可见，序号 1 至 5 不出现在返回结果中
+
+*** Scenario: Explicit pre-join query without historical-read grant fails closed
+- *WHEN* ~joined_seq = 5~ 的成员显式请求 ~seq = 3~ 至 ~5~ 的消息且不持有独立有效的历史读取 ~PermissionGrant~
+- *THEN* 服务端返回 ~historical_read_denied~ 且不返回任何入群前消息内容
+
+*** Scenario: Rejoined member resets joined_seq watermark
+- *WHEN* 曾入群的成员被移除后，在 ~Group~ 提交至序号 12 时重新入群
+- *THEN* 其 ~joined_seq~ 重置为 12；在无独立历史读取 ~PermissionGrant~ 前无法读取序号 1 至 12 的消息
+
+*** Scenario: Independent audited historical-read grant permits historical query
+- *WHEN* 成员持有作用域匹配且经审计的独立历史读取 ~PermissionGrant~ 并查询 ~seq <= joined_seq~
+- *THEN* 服务端按授权范围返回对应不可变历史消息并记录主体、范围与决策审计
+
+** Requirement: Group carries non-identity title and description metadata
+~Group~ 持久化记录 SHALL 携带 ~title~（必填非空 UTF-8 字符串）与 ~description~（可选 UTF-8 字符串，允许为空）。~title~ 与 ~description~ SHALL 属于非身份展示元数据，不作为主键或唯一引用，不参与任何状态机守卫、ACL 检查、消息路由或任务完成判定，且不得镜像任务状态、验收结论或运行事实。按 C9 默认值，仅 ~ownerAgentUUID~ 可在 ~Active~ 或 ~Waiting~ 状态更新 ~title~ 与 ~description~；~Archived~ 状态拒绝所有修改。具名读者为群创建/更新校验器、CLI/UI 展示投影与审计记录。
+
+*** Scenario: Creating a Group without title fails validation
+- *WHEN* 创建 ~Group~ 的请求省略 ~title~ 或传入纯空白字符串
+- *THEN* 校验拒绝请求且不创建 ~Group~ 记录；合法非空 ~title~ 与省略或空 ~description~ 可正常创建
+
+*** Scenario: Non-owner or Archived Group rejects metadata updates
+- *WHEN* 非群主成员尝试更新 ~Group~ 的 ~title~ 或 ~description~，或群主在 ~Archived~ 状态下尝试更新
+- *THEN* 请求返回类型化拒绝且原有 ~title~ 与 ~description~ 保持不变

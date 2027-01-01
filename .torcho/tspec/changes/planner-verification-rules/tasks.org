@@ -15,6 +15,17 @@ Evidence: 受管来源与本机物化文件已写入；~TSPEC_DIR=.torcho/tspec 
 *** Criteria
 ~skills/verification-rules/SKILL.md~ 仅含 frontmatter、核心原则与到三个 ~references/~ 文件的路由且不展开完整细节；~references/~ 覆盖不流于形式的验证设计、真机或端到端探针条件、引用 spec 场景而不复述正文与高风险变更独立复核；~skills/verification-rules/~ 与 ~roles/planner.md~ 不包含任何机器硬门禁条目；~roles/planner.md~ 与本机 ~$HOME/.config/torcho-core/roles/planner.md~ 一致；本机 ~$HOME/.agents/skills/verification-rules/~ 与仓库受管来源一致；~torcho config skill check --global~ 退出 0；~tspec change validate planner-verification-rules --strict --full~ 退出 0。
 
+** Evidences
+*** [PASS] 2027-01-01T12:40:56.787Z Managed sources and local materialization verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 97e1ff78-d9e8-466f-b3d5-41f8dbcb675b
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: ff89ae85fe4d688602ef14b14164d93cd72942ed11622f8e683438e54c3c918e
+:RECORDED_AT: 2027-01-01T12:40:56.787Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. diff -ru skills/verification-rules $HOME/.agents/skills/verification-rules and diff -u roles/planner.md $HOME/.config/torcho-core/roles/planner.md both exited 0; offline torcho config skill check --global returned ok torcho skill (global). Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Materialize default torcho-core config root and embed built-in planner profile
 :PROPERTIES:
 :ID: 45fe3521-38e5-4f62-aa08-387d3b85c3bf

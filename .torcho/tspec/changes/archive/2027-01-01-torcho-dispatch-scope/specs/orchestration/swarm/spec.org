@@ -63,3 +63,7 @@
 *** Scenario: --no-wake persists only
 - *WHEN* 调用方以 ~--no-wake~ 仅持久化消息
 - *THEN* 消息写入不可变历史且 ~targets~ 与 ~deliveries~ 为空，不产生任何投递意图或唤醒，~needs_authority~ 为 ~false~ 且不包含 ~needs_human~
+
+*** Scenario: CLI examples for targeted sends
+- *WHEN* a caller uses ~torcho group send team --author writer --body '@verifier @reviewer please review'~, ~torcho group send team --author writer --body '@all sync status'~, or ~torcho group send team --author writer --body '> @all quoted; plain status' --no-wake~
+- *THEN* the first wakes only ~verifier~ and ~reviewer~, the second expands ~@all~ to current eligible members, and the third ignores the quoted mention and persists without waking

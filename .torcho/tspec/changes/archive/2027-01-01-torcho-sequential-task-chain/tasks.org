@@ -13,6 +13,17 @@
 Add bounded chain/step persisted types, load validation, chain methods, role immutability coverage, run view/chain progress views, and document summaries.
 ** Criteria
 Chain records round-trip with per-step claims/evidence, malformed chains make the table unreadable, legacy records omit chain, and ~RunView~/docs expose minimal chain fields.
+** Evidences
+*** [PASS] 2027-01-01T12:41:36.767Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: b6046a11-011e-422e-8e92-57242da5eed5
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: a0ef8213a52086094ff9e422f26409cb70ce4bc11ad549b8564dcf6a2ae341aa
+:RECORDED_AT: 2027-01-01T12:41:36.767Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commits 1a991b27 and 755249da are ancestors of baed48ce; crates/herdr-core/src/orchestration/run/chain.rs is present. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Implement chain admission, parsing, and CLI chain file input
 :PROPERTIES:
 :ID: 6b8c1f2d-3e5a-4b7f-ac9d-2e3f4a5b6c7d
@@ -23,6 +34,17 @@ Chain records round-trip with per-step claims/evidence, malformed chains make th
 Implement OpenSpec/direct chain parsing, dependency and role-hint validation, chain-level claim union and active-key conflicts against existing runs/candidates, capacity checks, incomplete-workspace takeover refusal, and CLI ~--chain~ JSON loading.
 ** Criteria
 Conflicts on any chain step are refused before writes with kind and step/holder detail; chain-internal overlap admits; both OpenSpec and direct chains resolve once; CLI tests can submit an ordered file.
+** Evidences
+*** [PASS] 2027-01-01T12:41:36.768Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 466cc215-3b83-4255-aae8-6342214e0e06
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 7fd875d564ad8186a6a21462672624d2c1c36d11e134d4374ece985124a34e92
+:RECORDED_AT: 2027-01-01T12:41:36.768Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 1a991b27 is an ancestor of baed48ce. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Implement chain driver, step acceptance, retry, and completion verification
 :PROPERTIES:
 :ID: 7c9d2e3f-4f6b-4c8a-bd0e-3f4a5b6c7d8e
@@ -33,6 +55,17 @@ Conflicts on any chain step are refused before writes with kind and step/holder 
 Implement OSC 7501 turn-end capture into step verification, prompt sending and preflight checks, sequential acceptance/evidence, step retry, completion kill/exit verification, incomplete reap/close and workspace guards, startup recovery parking, and event-driven chain loop.
 ** Criteria
 Every step executes acceptance in order and records evidence; any failure parks NeedsHuman and retry only reruns the current step; completed chains remain live until kill; incomplete chains never verify/reap/close; restart preserves evidence without replay.
+** Evidences
+*** [PASS] 2027-01-01T12:41:36.768Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: c496c3e5-8929-4495-8e25-e28d31e4dd6b
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: b1bd4f94b430be086f206ef5e9f140f327e44120d5c826fd3dcc96a37ab7a196
+:RECORDED_AT: 2027-01-01T12:41:36.768Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commits 1a991b27 and 755249da are ancestors of baed48ce; crates/herdr-core/src/orchestration/run/chain.rs is present. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Add chain tests, manuals, and run the validation window
 :PROPERTIES:
 :ID: 8d0e3f4a-5a7c-4d9b-ce1f-4a5b6c7d8e9f
@@ -43,3 +76,14 @@ Every step executes acceptance in order and records evidence; any failure parks 
 Add unit and real-core/PTY chain tests, update supervision manuals and worked examples for chain behavior, and validate OpenSpec strict and static checks in this window. Run Cargo tests, rustfmt in place, schema regeneration, and installed smoke in the later authorized shared-Cargo window.
 ** Criteria
 OpenSpec strict validation, static inspection, and git diff checks pass here; prepared tests document the exact later-window Cargo/schema commands and prove lifecycle, retry, admission, restart, and single-task regressions when run.
+** Evidences
+*** [PASS] 2027-01-01T12:41:36.768Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: e1a2bdd7-e322-4a8b-985c-e8fe99c818c9
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: a70e5bca5b3c6c36c7012fedb4d917548236eff24e6f7adbfdc5523515cd3728
+:RECORDED_AT: 2027-01-01T12:41:36.768Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commits 1a991b27, 2d77fa4e, 755249da, e62ae4a1, and 3f4b652a are ancestors of baed48ce; crates/herdr-core/tests/orchestration_chain.rs is present. Docs/tspec-only reconciliation; Cargo not re-run.

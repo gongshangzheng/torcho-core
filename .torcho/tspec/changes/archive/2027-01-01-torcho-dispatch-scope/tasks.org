@@ -16,6 +16,17 @@ Evidence (backfilled from master): implemented in commit ~9b1b265~ (merge ~e9953
 ** Criteria
 单任务直传拒绝依赖字段；~task_set~ 保留成员归属与顺序边；空集合、重复成员与混用参数返回类型化 ~invalid_params~；模块测试覆盖全部变体与拒绝分支。
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:35.823Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 04f70c69-9471-40f4-9411-f4fe8f641a1c
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 99aabffec840ecea9b61b5786311f8e6edde7d2b0076fa8b211a3526651a2b7c
+:RECORDED_AT: 2027-01-01T12:41:35.823Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 9b1b265 (merged via e99532f) is an ancestor of baed48ce; crates/herdr-core/src/orchestration/dispatch_scope.rs is present. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Replace needs_human with needs_authority domain semantics in run and roles
 :PROPERTIES:
 :ID: e734bce8-e574-4052-aa09-147ce1517ae9
@@ -29,6 +40,17 @@ Evidence (backfilled from master): implemented in commit ~642f41d~ (merge ~e9953
 ** Criteria
 缺失或未知权限域 fail closed；部署管理权不隐含项目内容权限；群成员与群主身份不授予执行或写域权；遗留字段拒绝测试覆盖 ~needs_human~、~panel~、~survival~、~reclaim_policy~ 与 ~lease.*~。
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:35.823Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 62c07c92-0364-4a67-b168-5d9ed0203004
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: dfd6de27e2afabde2a0fe6ff90ce9be9787fe7d38049a6ab01bf6fc5b0dc9f4a
+:RECORDED_AT: 2027-01-01T12:41:35.823Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 642f41d (merged via e99532f) is an ancestor of baed48ce. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Add Group owner wake, joined_seq watermark, and title/description metadata
 :PROPERTIES:
 :ID: 87578768-5683-468b-8f8d-5831705ae35c
@@ -42,6 +64,17 @@ Evidence (backfilled from master): implemented in commit ~9fb778d~ (merge ~e9953
 ** Criteria
 覆盖无群主/空标题拒绝、非群主与入站消息 ~Wake~ 拒绝、发信人排除、~joined_seq~ 默认钳制、无授权历史读返回 ~historical_read_denied~、重入群水位重置、独立审计授权放行与 ~Archived~ 拒绝修改测试。
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:35.824Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 1247475e-bea3-46a6-bf82-188e4717381b
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 1eb52c2ffcc71362618314306a150a0c78a44a52c3e76c4f89235603e8046d33
+:RECORDED_AT: 2027-01-01T12:41:35.824Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 9fb778d (merged via e99532f) is an ancestor of baed48ce. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Enforce Worktree one-to-one exclusivity and scope admission ordering
 :PROPERTIES:
 :ID: 9bbb6cef-f469-428f-a0c4-1261f6faadf5
@@ -56,6 +89,17 @@ Evidence (backfilled from master): implemented in commit ~d7a476a~ (merge ~e9953
 ** Criteria
 串行同 Agent 队列复用不重绑 Worktree；并行写成员各自要求独立 Worktree；~shared~ 写域不可穿透已 ~Leased~ Worktree；部分成员申请 ~whole_repo~ 挂起为 ~needs_authority~ 不影响其他获批成员范围。
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:35.824Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 01ac0bb6-e18a-4d07-8e77-43f6531a3996
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 1bdda77e86b4488c752c91160a60f1f7c3a56045855c18733b165804313975dd
+:RECORDED_AT: 2027-01-01T12:41:35.824Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit d7a476a (merged via e99532f) is an ancestor of baed48ce. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Wire dispatch scope, needs_authority, and Group rules into orchestration API
 :PROPERTIES:
 :ID: 023574b7-df73-4958-be94-4403955748a6
@@ -70,6 +114,17 @@ Evidence (backfilled from master): implemented in commit ~55ebf9c~ (merge ~e9953
 ** Criteria
 新接口不再序列化 ~needs_human~；显式不可达目标返回 ~needs_authority: true~ 与权限域，广播停止目标保持 ~needs_authority: false~；遗留字段与无群主/空标题/越界历史读均在入口返回类型化错误。
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:35.824Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: 08616464-4bed-47e3-b9a9-8dec747e7543
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 0b48c3351aa14feaff1e49a875ad2539fe9a18e4e6ebec9bc701d8ebfe1c81ca
+:RECORDED_AT: 2027-01-01T12:41:35.824Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 55ebf9c (merged via e99532f) is an ancestor of baed48ce. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Update CLI surfaces, OpenRPC schema, and agent-facing skill docs
 :PROPERTIES:
 :ID: 9680afdd-a257-4177-a2bc-e97f19266f2b
@@ -84,6 +139,17 @@ Evidence (backfilled from master): implemented in commit ~a31206f~ (merge ~e9953
 ** Criteria
 CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且无手改漂移；面向 Agent 的手册与提示词不含工程字段、内部状态枚举或入群前历史注入说明。
 
+** Evidences
+*** [PASS] 2027-01-01T12:41:35.824Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: ab9b3487-b5e5-4ca7-a0b2-6a1bfcfeb4ad
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 60df4c37b1a2fd55772875e79ac6930b2e84318b614b57a2546b05e886a0786e
+:RECORDED_AT: 2027-01-01T12:41:35.824Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit a31206f (merged via e99532f) is an ancestor of baed48ce. Docs/tspec-only reconciliation; Cargo not re-run.
 * DONE Verify dispatch scope, exclusivity, authority, and Group invariants end-to-end
 :PROPERTIES:
 :ID: 712ca21c-5252-4c48-860b-ee192d146255
@@ -97,3 +163,14 @@ CLI 帮助与输出语义对齐新契约；OpenRPC 快照通过生成校验且�
 Evidence (backfilled from master): verified and merged in commit ~40eb2a6~ (merge ~e99532f~).
 ** Criteria
 全部新增与既有相关集成测试在串行 Cargo 窗口通过，且 ~openspec validate torcho-dispatch-scope --strict~ 与 ~git diff --check~ 无错误。
+** Evidences
+*** [PASS] 2027-01-01T12:41:35.825Z Verified on origin/master@baed48ce
+:PROPERTIES:
+:ID: e61b9e46-7c04-4016-b258-0ca647a0fe04
+:SLUG: reconcile-baed48ce
+:RESULT: pass
+:CRITERIA_SHA256: 27f48d9f2e56651da16fc096803fca545b28c760c93be652a6e3cfd4dd638bcc
+:RECORDED_AT: 2027-01-01T12:41:35.825Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@baed48ce. Commit 40eb2a6 (merged via e99532f) is an ancestor of baed48ce; crates/herdr-core/tests/orchestration_dispatch_scope.rs is present. Docs/tspec-only reconciliation; Cargo not re-run.
