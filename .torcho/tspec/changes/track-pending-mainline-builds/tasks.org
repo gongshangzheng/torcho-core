@@ -80,7 +80,7 @@ Accepted by verifier-77d6b256 after independent verification.
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
 :DRIVER: orca
 :END:
-Core ~gongshangzheng/handoff-research~（~f8e437d~）未合入 ~master~。最终 SHA 未执行测试，上一候选两套 managed E2E 未通过。按所有者决定保留，等主分支验收流程确定。
+Core ~master~ 已包含 ~5329a487~ 移植的交接凭据脱敏实现。原候选 ~gongshangzheng/handoff-research~（~f8e437d~）保留作历史对照；交接验收以主线实现和有来源记录的安装版为准。
 ** Criteria
 通过两套 managed handoff E2E，记录最终 SHA、独立复核、批准的合入及安装版合成交接结果。
 ** Evidences
@@ -96,16 +96,26 @@ Core ~gongshangzheng/handoff-research~（~f8e437d~）未合入 ~master~。最终
 :VERIFICATION_MODE: manual
 :END:
 2027-01-01 audit (torcho-core 8c21732a, installed baed48ce): gongshangzheng/handoff-research@f8e437df remains NOT_MERGED (origin/master...f8e437d = 794/2, adb14aa...f8e437d = 0/2). Mainline archived 2026-12-31-torcho-handoff (6/6) and 2027-01-01-torcho-handoff-portable (6/6, with synthetic fake-pi CLI E2E 6/6 in repo tests). Kept TODO: no live installed-binary synthetic agy-to-pi handoff or two real managed handoff E2Es recorded on baed48ce.
-* TODO Item 216：合入并验收 CLI 列表收敛
+*** [PARTIAL] 2027-01-01T15:56:42.342Z Installed synthetic managed and portable handoff suites passed
+:PROPERTIES:
+:ID: b478ee1f-7402-4cc3-9a2a-cdc155d58595
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 86cc60037a5a3fc98a38bc30216b768201d5d9164d2a1155d5c7bd98bfa15b07
+:RECORDED_AT: 2027-01-01T15:56:42.342Z
+:STAGE: manual
+:END:
+The original f8e437df remains outside master; the handoff credential redaction port in 5329a487 is in d0d05cc2 and installed build baed48ce. The isolated mainline test harness ran against the installed binaries: orchestration_handoff 7 passed and orchestration_handoff_portable 6 passed, with zero failures or skips. The cases exercised real PTYs and child-process handoff, including managed single-writer transfer and offline agy transcript delivery to a scripted Pi fixture. Real agy and Pi harness sessions were outside this synthetic run; obtain that evidence and independent acceptance before closure. See ~/var/tmp/torcho-vendace-installed-tests.log~.
+* VERIFY Item 216：合入并验收 CLI 列表收敛
 :PROPERTIES:
 :ID: 987fb7e3-41c4-4565-8538-b7e7ee23f336
 :HANDLE: item-216-cli
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
 :DRIVER: orca
 :END:
-Core ~gongshangzheng/agent-list-cli~（~a12d407~）未合入 ~master~。旧版 ~a825bbc~ 已安装；本候选删除顶层 ~torcho ls~，代理列表保留 ~torcho agent ls~，Run 列表与复用查询迁往 ~torcho run ls~。最后的文本和文档改动尚未复测。
+原候选 ~gongshangzheng/agent-list-cli~（~a12d407~）保留作历史对照。~88a0281a~ 按实体命令域收敛方案交付 ~torcho child list~ 和 ~torcho run list~；~e314656d~ 将 Child 句柄绑定到终端标签。验收以主线命令和对应授权为准。
 ** Criteria
-独立复核及主分支定向验证通过；安装版实测顶层 ls 不存在、agent ls 权限与直接子代理输出正确、run ls 保留 Run 查询合同。
+独立复核及主分支定向验证通过；安装版实测顶层 ~ls~、~agent ls~ 和 ~run ls~ 在连接 Core 前被拒绝，~child list~ 按凭据返回直属子代理，~run list~ 保留 Run 查询合同。
 ** Evidences
 *** [PARTIAL] 2027-01-01T12:55:00.000Z a12d407 NOT_MERGED (794/1); installed baed48ce removed torcho ls, agent, and run ls in favor of child list and run list
 :PROPERTIES:
@@ -119,6 +129,16 @@ Core ~gongshangzheng/agent-list-cli~（~a12d407~）未合入 ~master~。旧版 ~
 :VERIFICATION_MODE: manual
 :END:
 2027-01-01 audit (torcho-core 8c21732a, installed baed48ce): gongshangzheng/agent-list-cli@a12d4079 remains NOT_MERGED (origin/master...a12d407 = 794/1, adb14aa...a12d407 = 0/1, worktree clean). Mainline archived 2026-12-31-torcho-cli-convergence (5/5) and 2027-01-01-torcho-agent-ls (5/5). Live installed torcho 0.1.23 check: torcho ls rc=2 (removed); torcho agent --help rc=2 (removed); torcho run ls rc=2 (renamed); torcho child list --json rc=0 {agents:[]}; torcho run list --all --json rc=0 {runs:[]}. Kept TODO pending criterion reconciliation (agent ls/run ls vs child list/run list) and live permission/direct-child/run-query verification.
+*** [PASS] 2027-01-01T16:03:14.970Z Current child and Run list contracts pass on mainline and installed Core
+:PROPERTIES:
+:ID: e76b4a38-ddf0-466f-bbb7-0e107d71c6d4
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: cf2cf77b656763bec727e0971b8c6f4ff52f0b849faeea2a57a6077637bf031a
+:RECORDED_AT: 2027-01-01T16:03:14.970Z
+:STAGE: manual
+:END:
+Original a12d4079 is outside master (795/1 at d0d05cc2); 88a0281a delivers the entity-scoped list commands and e314656d makes bound terminal labels authoritative. The initial d0d05cc2 suite had 2 passes and 5 failures because the fixtures populated legacy AgentRow handles without owner-bound terminal labels. The corrected agent_ls suite passed 7/7 against built mainline and 7/7 with HC_TEST_BIN and HC_TEST_TORCHO selecting the installed baed48ce binaries, 0 failures or skips in either run. Cases cover retired spellings exiting 2 before Core starts, direct-child credential scope, terminal-less rows, --all boundary, current role projection, JSON and PTY output, and filtered Run list agreement with the RPC before and after child listing. See ~/var/tmp/torcho-vendace-child-list-verified.log~. Independent ledger acceptance remains pending.
 * TODO Items 210 / 213：验收侧边栏子代理状态与终端 ID
 :PROPERTIES:
 :ID: bec5cde7-b073-4960-8708-7f1fbfa9bb26
@@ -142,6 +162,16 @@ App ~gongshangzheng/sidebar-subagents~（~57c019f~）未合入 ~master~，两个
 :VERIFICATION_MODE: manual
 :END:
 2027-01-01 audit (torcho-app origin/master 2eaca29a, fetched head 6ee72b9b): sidebar-subagents@57c019f remains NOT_MERGED (origin/master...57c019f = 122/1; detached worktree /private/tmp/torcho-acceptance-830f4847 prunable). On origin/master, native-subagent-sidebar-visibility is 5/6 DONE (1 TODO: isolated real GUI and final installed sidebar acceptance) and sidebar-agent-terminal-id is 3/4 DONE (1 TODO: real GUI popover geometry, system clipboard, final installed acceptance). ~/Applications/Torcho.app is still Dec 21 2026 0.0.1 with no source provenance. Kept TODO; GUI/clipboard evidence not fabricated.
+*** [PARTIAL] 2027-01-01T16:00:12.842Z App mainline sidebar coverage and installed GUI gaps
+:PROPERTIES:
+:ID: b3531d83-c143-4377-8965-e514e9b0b6be
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 2212fefccf8f43775869c079b51cc88b0c915d1e3c999f2da6e6c83b86e82247
+:RECORDED_AT: 2027-01-01T16:00:12.842Z
+:STAGE: manual
+:END:
+App ~origin/master~ was 73f05641 (remote and local references match). The original candidate 57c019f remains outside master (128/1 from ~git rev-list --left-right --count origin/master...57c019f~). Mainline includes 4560cf1 for orphan and finished-terminal coverage. App change progress is 5/6 for ~native-subagent-sidebar-visibility~ and 3/4 for ~sidebar-agent-terminal-id~. The installed Torcho.app is version 0.0.1, build 1, while the master manifest is 0.1.21. The remaining scenarios require the final installed App, a real menu on a finished parent, a row without a terminal, and the system clipboard. No GUI was opened.
 * DONE Item 201：验收 tspec automation-v1 候选
 :PROPERTIES:
 :ID: 27a37368-b757-48ca-9fd3-2c19b50284bc
@@ -214,14 +244,14 @@ Audited 2027-01-01 against torcho-core origin/master 8c21732a (51 archived) and 
 :RECORDER: verifier-8c21732a-2027-01-01
 :END:
 Accepted by verifier-8c21732a-2027-01-01 after independent verification.
-* TODO Item 215：核验接续代理实现与独立结案设计
+* VERIFY Item 215：核验接续代理实现与独立结案设计
 :PROPERTIES:
 :ID: 3d5b2f27-e3bf-4ca1-b7bb-aad3a615af6b
 :HANDLE: item-215
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
 :DRIVER: orca
 :END:
-Core ~gongshangzheng/task-subagent-continuation~（~eb1a017~）未合入 ~master~，含 ~28fb226~ 的接续实现和单独的 live settle 草案。真实原生会话到候选排序验收待补；结案草案仍在独立复核，不授权实现。
+原候选 ~gongshangzheng/task-subagent-continuation~ 保留作历史对照。~6a57b05c~ 将 ~28fb226d~ 的候选排序实现移植至主线，通过 ~run.list~ 和 ~torcho run list~ 查询。~6997854e~ 单独移植结案设计；~settle-live-run-for-reuse~ 已独立复核并归档。
 ** Criteria
 分别记录接续实现的分支差异、结构化读取、鉴权与真实会话测试，以及结案草案复核结果与所有者决定。两者独立验收。
 ** Evidences
@@ -237,6 +267,16 @@ Core ~gongshangzheng/task-subagent-continuation~（~eb1a017~）未合入 ~master
 :VERIFICATION_MODE: manual
 :END:
 2027-01-01 audit (torcho-core 8c21732a): task-subagent-continuation@79a1ffa6 remains NOT_MERGED (origin/master...79a1ffa = 809/3, adb14aa...79a1ffa = 15/3, worktree clean). Settlement half (79a1ffa6/eb1a0176) is ported and archived 8/8 as 2026-12-31-settle-live-run-for-reuse. Continuation impl (28fb226d, recommend_idle) is absent from origin/master (git grep recommend_idle returned no matches) and lacks real native-session-to-candidate-ranking verification. Kept TODO.
+*** [PASS] 2027-01-01T16:00:13.171Z Native Pi transcript reaches continuation ranking on mainline and installed Core
+:PROPERTIES:
+:ID: d718ba9e-6c2c-49c4-a43e-c40f8b5d6825
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 0e6450363045e250fa6586997523652f0f5378096709f5b082a1fd8784db56c1
+:RECORDED_AT: 2027-01-01T16:00:13.171Z
+:STAGE: manual
+:END:
+The original continuation SHA 28fb226d is outside master. Its mainline port 6a57b05c, ranking coverage c65d84ef and isolated authorization/read scenarios are present on d0d05cc2. Pi 1.11.0 used its built-in Read tool in a scratch checkout against a loopback-only deterministic model; the model saw a successful Read result and Pi saved its native JSONL. The mainline orchestration_retarget_item215 test executable ran with --include-ignored: 11 passed, 0 failed, 0 ignored. Against installed Core baed48ce, captured_pi_read_round_trips_through_recommendations passed 1/1 with source=read, score=1 and representative path crates/a/src/lib.rs; the harness seeds an idle candidate, then feeds the native transcript through the production reader and recommendation API. The owner decision on context-full detection is recorded in 4e54cf11. The separate live-settle design is ported in 6997854e, independently reviewed at 5ca80291, completed by f0d2d8f9 and archived on master (8/8); see its task evidence for the distinct settlement tests. See ~/var/tmp/torcho-vendace-pi-capture.log~, ~/var/tmp/torcho-vendace-mainline-direct.log~ and ~/var/tmp/torcho-vendace-installed-tests.log~. Independent ledger acceptance remains pending.
 * TODO Item 209：等待任务图 WebView 上游裁决
 :PROPERTIES:
 :ID: 048dbcea-f7eb-45c5-9573-37fe8622f403
@@ -452,6 +492,16 @@ Core ~gongshangzheng/role-badge-authority~ 的 ~734bebd~ 已是 ~master~ 祖先�
 :VERIFICATION_MODE: manual
 :END:
 2027-01-01 audit (torcho-core 8c21732a, installed baed48ce): 2026-12-31-core-executable-self-autostart (2/2), 2026-12-31-workspace-empty-preflight-machine-guard (2/2, 20/20 local live checks recorded), and 2027-01-01-dispatch-remote-on-machine (4/4) are all archived. Kept TODO because remote-machine installed-binary new-terminal placement has not been executed on baed48ce (remote evidence not fabricated).
+*** [PARTIAL] 2027-01-01T16:00:13.503Z Installed local PTY and headless dispatch placement verified
+:PROPERTIES:
+:ID: 8d1e27b2-ffeb-4be3-b159-01efe7de973f
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 9b9df97339493369d02467bdd38d59101fe84eeea32bb1e3db3de9a7229caa54
+:RECORDED_AT: 2027-01-01T16:00:13.503Z
+:STAGE: manual
+:END:
+Mainline d0d05cc2 contains the executable-selection, machine guard and remote-dispatch changes. The targeted autostart integration test passed 1/1 on d0d05cc2 under the approved Cargo window. In an isolated installed Core baed48ce session, hc run --bg --cwd started t1 locally, hc get returned the scratch checkout, and hc read observed the PTY marker. Headless torcho dispatch started t2, reported the same checkout by its canonical path and returned the expected output with exit 0. The batch audit persisted unchanged after an isolated restart. No remote host was contacted; installed remote terminal placement still requires evidence. See ~/var/tmp/torcho-vendace-installed-local.log~.
 * DONE Item 203：补安装版组消息验收
 :PROPERTIES:
 :ID: 423d116f-4900-4726-b224-c1f7bc1f6878
@@ -859,6 +909,16 @@ torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho
 :VERIFICATION_MODE: manual
 :END:
 2027-01-01 audit (torcho-core 8c21732a, installed baed48ce): archived changes now include torcho-delegation-and-reuse (9/9), torcho-cli-convergence (5/5), reuse-and-retarget-subagent, unify-run-node-agent-state, batch-terminal-identity-binding, subagent-auto-return-and-wait, and torcho-run-store-incremental-persistence. Still active: run-recovery-acceptance-separation 1/2 (TODO: Add restart and exit integration tests). Live child-to-parent when_done callback has not been run on baed48ce. Kept TODO.
+*** [PARTIAL] 2027-01-01T16:00:13.821Z Installed callback and batch replay verified; recovery dependencies remain open
+:PROPERTIES:
+:ID: b6e93971-7d1c-4c08-83c9-a5444654a9c5
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: a3170680a5390c8a55d27198e1ac97207f23e2897e13717d6c2f2c0c0d0e384d
+:RECORDED_AT: 2027-01-01T16:00:13.821Z
+:STAGE: manual
+:END:
+For 187, the d0d05cc2 recommendation suite passed 11/11 including authorization filtering and explicit reuse. For 194, the installed baed48ce Core received a real PTY child turn and delivered its final text to the parent with when_done (1/1, scripted OSC child). For 196/197, batch_dispatch passed 8/8 on d0d05cc2, and the installed Core batch replay test passed 1/1 across restart without creating another terminal; an isolated installed headless dispatch batch audit also remained byte-identical across restart. For 199, d0d05cc2 recovery coverage passed 1/1 and core_sm_engine passed 7/7. The remaining run-recovery-acceptance-separation leaf is dependency-blocked by task-submit-verifier-runtime/501dbca2 and runtime-node-graph/4e19e209; the native child callback and stale-verdict/prompt restart matrix remain open. See ~/var/tmp/torcho-vendace-mainline-direct.log~ and ~/var/tmp/torcho-vendace-installed-tests.log~.
 
 * TODO Item 188：补双仓已安装品牌核验
 :PROPERTIES:
@@ -921,6 +981,16 @@ torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho
 :VERIFICATION_MODE: manual
 :END:
 2027-01-01 audit: Mac ~/.local/share/torcho-core/PROVENANCE.json and active/Torcho Core.app/Contents/Resources/PROVENANCE.json confirm sourceCommit=baed48ce303be5cc6102940395ac8d17ae28f02c, sourceDirty=false, version=0.1.23, matching binary SHA-256s (herdr-core fa799c73..., torcho 68f3e21a...). Mac ~/Applications/Torcho.app remains Dec 21 2026 version 0.0.1 (build 1, dev.torcho.app) vs torcho-app origin/master Cargo.toml 0.1.21, with no source commit provenance. App torcho-brand-surface-verification is 2/4 DONE (metadata/scripts and installed GUI/CLI walkthrough TODO). Kept TODO; GUI/Windows evidence not fabricated.
+*** [PARTIAL] 2027-01-01T16:00:14.173Z Installed Core provenance and HC protocol confirmed; App source unavailable
+:PROPERTIES:
+:ID: 2343f137-267c-44c5-9831-d7e1108d2dd1
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: 06d2a2d2860b90f4f5f3f383b98b7875da5827f111dd7a8307f015fa15a2a29b
+:RECORDED_AT: 2027-01-01T16:00:14.173Z
+:STAGE: manual
+:END:
+Core brand_surface passed 6/6 on d0d05cc2. The installed Torcho Core.app is dev.herdr.core 0.1.23, source baed48ce303be5cc6102940395ac8d17ae28f02c; both installed executable SHA-256 values match PROVENANCE.json. Installed hc schema reports herdr-core OpenRPC 1.3.2 with terminal.run; a local PTY produced the expected marker. Torcho.app identifies itself as dev.torcho.app 0.0.1, build 1, SHA-256 c630ee14fda407ae9d4996c0465357188cda2ed1af7e23048a082a26453d9950, with no source provenance; App master 73f05641 declares 0.1.21. Outstanding checks cover App source mapping, macOS window title/About/menu/icon and permissions, Windows installation and launch, Core tray/notifications, and cross-machine pairing. No GUI or Windows environment was used.
 
 * TODO Items 192 / 200：补安装版 tspec 行为验收
 :PROPERTIES:

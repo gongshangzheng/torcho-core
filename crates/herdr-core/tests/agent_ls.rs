@@ -10,7 +10,7 @@ use common::orchestration::{
     COORDINATOR, TOKEN, scratch_repo_with_tspec, session_stopped, session_stopped_without_coordinator, start,
     workspace_create,
 };
-use herdr_core::terminals::{NewTerminal, Registry};
+use herdr_core::terminals::{CHILD_LABEL_SPACE, LabelSource, NewTerminal, Registry, parse_id};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -109,24 +109,20 @@ fn rich_session() -> Rich {
     assert!(s.hc(&["server", "stop"]).status.success());
 
     let mut registry = Registry::default();
-    let labels: [&[(&str, &str)]; 11] =
-        [&[], &[("torcho.role", "planner")], &[], &[("torcho.role", "reviewer")], &[], &[], &[], &[], &[], &[], &[]];
-    for index in 1..=10u32 {
-        let role_labels: std::collections::BTreeMap<String, String> =
-            labels[index as usize].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    for index in 1..=16u32 {
+        let labels = match index {
+            1 => [("torcho.role".into(), "planner".into())].into(),
+            3 => [("torcho.role".into(), "reviewer".into())].into(),
+            _ => Default::default(),
+        };
         let id = registry
-            .create(
-                NewTerminal { argv: vec!["sh".into()], cwd: repo_s.clone(), labels: role_labels, ..Default::default() },
-                1000,
-            )
+            .create(NewTerminal { argv: vec!["sh".into()], cwd: repo_s.clone(), labels, ..Default::default() }, 1000)
             .unwrap();
         let terminal = registry.terminals.get_mut(&id).unwrap();
         terminal.pid = Some(std::process::id());
         terminal.program_started_ms = Some(1000);
         assert_eq!(terminal.address, format!("t{index}"));
     }
-    std::fs::write(state_file(&s, "terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
-
     let core_path = state_file(&s, "orchestration/core-state.json");
     let mut core_doc: Value = std::fs::read(&core_path)
         .ok()
@@ -174,27 +170,40 @@ fn rich_session() -> Rich {
             Some("t7"),
             Some("node-e-uuid"),
         ),
-        agent_row(G_UUID, "executor-grand", "active", Some(A_UUID), Some(&ws_alpha), None, None),
+        agent_row(G_UUID, "executor-grand", "active", Some(A_UUID), Some(&ws_alpha), Some("t13"), None),
         agent_row(Q_UUID, "planner-q", "active", None, None, Some("t8"), None),
-        agent_row(QC_UUID, "executor-qchild", "retired", Some(Q_UUID), None, None, None),
+        agent_row(QC_UUID, "executor-qchild", "retired", Some(Q_UUID), None, Some("t14"), None),
         agent_row(EMPTY_UUID, "planner-empty", "active", None, None, Some("t9"), None),
         agent_row("dfdfdfdf-7777-4777-8777-dfdfdfdfdfdf", "planner-noterminal", "idle", None, None, None, None),
         agent_row(PB_UUID, "planner-batch", "active", None, None, None, None),
-        agent_row(BATCH_CHILD_UUID, "executor-batchchild", "idle", Some(PB_UUID), None, None, None),
-        agent_row("decoy-under-runid", "executor-runid-decoy", "active", Some(RUN_P_ID), None, None, None),
+        agent_row(BATCH_CHILD_UUID, "executor-batchchild", "idle", Some(PB_UUID), None, Some("t16"), None),
+        agent_row("decoy-under-runid", "executor-runid-decoy", "active", Some(RUN_P_ID), None, Some("t15"), None),
         agent_row(
             "ffffffff-9999-4999-8999-ffffffffffff",
             "executor-missing",
             "idle",
             Some(P_UUID),
             Some("ws-synthetic-missing"),
-            None,
+            Some("t12"),
             None,
         ),
     ];
     for agent in &agents {
-        core_doc["agents"][agent["agent_uuid"].as_str().unwrap()] = agent.clone();
+        let owner = agent["agent_uuid"].as_str().unwrap();
+        if let Some(address) = agent["terminal_address"].as_str() {
+            registry
+                .assign_terminal_label(
+                    parse_id(address).unwrap(),
+                    CHILD_LABEL_SPACE,
+                    agent["display_name"].as_str(),
+                    LabelSource::Dispatch,
+                    Some(owner),
+                )
+                .unwrap();
+        }
+        core_doc["agents"][owner] = agent.clone();
     }
+    std::fs::write(state_file(&s, "terminals.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
     let nodes = [
         node_row("node-p-uuid", "node-planner-p", "active"),
         node_row("node-a-uuid", "node-alpha-handle", "active"),
@@ -385,8 +394,8 @@ fn direct_children_filter_all_boundary_and_caller_authorization() {
         rpc_ok(s, "agent.list", json!({"caller": null, "coordinator_token": COORDINATOR, "children": true}));
     assert_eq!(
         agent_handles(&root_resp),
-        vec!["planner-batch", "planner-empty", "planner-noterminal", "planner-p", "planner-q"],
-        "coordinator scope is every root agent, including agents without a terminal address"
+        vec!["", "", "planner-empty", "planner-p", "planner-q"],
+        "root agents without a terminal address remain visible without a child handle"
     );
     assert!(root_resp.get("hidden").is_none(), "hidden 0 omitted in RPC result");
     let root_with_parent =
@@ -479,7 +488,7 @@ fn batch_binding_resolves_run_capability_to_agent_and_lists_child_roles() {
         "agent.list",
         json!({"run_capability": TOKEN_BATCH, "run_generation": 3, "children": true, "parent": true}),
     );
-    assert_eq!(scoped_outside["agents"][0]["parent"], json!("planner-batch"));
+    assert_eq!(scoped_outside["agents"][0]["parent"], Value::Null, "no terminal label for the batch parent");
     assert!(
         !serde_json::to_string(&scoped_outside).unwrap().contains(BATCH_RUN_ID),
         "run ids stay out of the compact rows"
@@ -675,6 +684,14 @@ fn listing_has_zero_write_side_effects_and_preserves_run_list() {
         "paths": ["src/lib.rs"], "prompt": "src/lib.rs edit"
     });
     let run_list_before = rpc_ok(s, "run.list", run_list_params.clone());
+    let coordinator = [("TORCHO_COORDINATOR_TOKEN", COORDINATOR)];
+    let run_filter = ["run", "list", "--run-id", RUN_P_ID];
+    let compact_run = torcho_json_env(s, &coordinator, &run_filter);
+    assert_eq!(compact_run["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(compact_run["runs"][0]["run_id"], RUN_P_ID);
+    let matching_run =
+        run_list_before["runs"].as_array().unwrap().iter().find(|run| run["run_id"] == RUN_P_ID).unwrap();
+    assert_eq!(compact_run["runs"][0]["state"], matching_run["state"]);
 
     for extra in [
         &["--json"][..],
@@ -691,6 +708,7 @@ fn listing_has_zero_write_side_effects_and_preserves_run_list() {
     assert!(!ws_path.exists(), "legacy workspaces.json must not be created");
     let run_list_after = rpc_ok(s, "run.list", run_list_params);
     assert_eq!(run_list_after, run_list_before, "run.list / reuse candidates response unchanged");
+    assert_eq!(torcho_json_env(s, &coordinator, &run_filter), compact_run);
     assert_eq!(git(&f.path_alpha, &["status", "--porcelain"]), "", "HEAD observation does not touch index/worktree");
     assert!(f.ws_alpha.starts_with("ws-") || !f.ws_alpha.is_empty());
 }
