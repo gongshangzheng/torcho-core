@@ -583,6 +583,92 @@ async fn async_start_item_keeps_sibling_and_never_redispatches() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn record_failed_launch_audits_pending_keeps_sibling_and_preserves_unknown() {
+    let (prepared, mut snapshot, items, transactions, targets, facts, sample) = fixture();
+    let context = AdmissionContext {
+        targets: &targets,
+        facts: &facts,
+        holdings: &[],
+        scope: None,
+        sample: &sample,
+        items: &items,
+        transactions: &transactions,
+    };
+    with_lock(|| admit(&mut snapshot, &prepared, &context, |_| Ok(()))).unwrap();
+    let (core, root) = test_core();
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    {
+        let mut st = core.lock();
+        st.orchestration.core = snapshot.core.clone();
+        st.orchestration
+            .core
+            .tx_dispatch_start(DispatchStartTx {
+                node_uuid: "n1".into(),
+                expected_node_revision: 1,
+                agent_uuid: "a1".into(),
+                expected_agent_revision: 1,
+                admission_id: "adm1".into(),
+            })
+            .unwrap();
+        st.orchestration.core.tx_batch_launch_intent(&prepared.input.scope, "n1", Some("a1"), 1, "t100", 1001).unwrap();
+        st.orchestration
+            .core
+            .tx_batch_launch_finish(&prepared.input.scope, "n1", BatchItemState::Started, Some(1), None, 1002)
+            .unwrap();
+        st.orchestration.save_core_state().unwrap();
+    }
+
+    let record = record_failed_launch(&call, &prepared.input.scope, "n2", "launch_prepare", "role mount failed".into(), 1003)
+        .unwrap();
+    assert_eq!(record.status, BatchStatus::Partial);
+    assert_eq!(record.items[0].state, BatchItemState::Started);
+    assert_eq!(record.items[1].state, BatchItemState::Failed);
+    assert_eq!(record.items[1].stage.as_deref(), Some("launch_prepare"));
+    assert_eq!(record.items[1].reason.as_deref(), Some("role mount failed"));
+    assert_eq!(record.items[1].attempt, Some(0));
+    {
+        let st = core.lock();
+        let state = st.orchestration.core.state();
+        assert_eq!(state.worktree_bindings.get("w1").map(String::as_str), Some("a1"));
+        assert!(!state.worktree_bindings.contains_key("w2"));
+        assert!(state.nodes["n2"].queue_reservation.is_none());
+        assert!(state.agents["a2"].node_queue.is_empty());
+        assert!(state.agents["a2"].worktree_uuid.is_none());
+    }
+
+    // An unknown launch keeps its reservation and binding untouched.
+    let (prepared_u, mut snapshot_u, items_u, transactions_u, targets_u, facts_u, sample_u) = fixture();
+    let context_u = AdmissionContext {
+        targets: &targets_u,
+        facts: &facts_u,
+        holdings: &[],
+        scope: None,
+        sample: &sample_u,
+        items: &items_u,
+        transactions: &transactions_u,
+    };
+    with_lock(|| admit(&mut snapshot_u, &prepared_u, &context_u, |_| Ok(()))).unwrap();
+    {
+        let mut st = core.lock();
+        st.orchestration.core = snapshot_u.core.clone();
+        st.orchestration.core.tx_batch_launch_intent(&prepared_u.input.scope, "n1", Some("a1"), 1, "t101", 2001).unwrap();
+    }
+    assert!(record_failed_launch(&call, &prepared_u.input.scope, "n1", "launch_prepare", "late err".into(), 2002).is_err());
+    {
+        let st = core.lock();
+        let state = st.orchestration.core.state();
+        let rec = state.batches.get(&prepared_u.input.scope).unwrap();
+        assert_eq!(rec.items[0].state, BatchItemState::Unknown);
+        assert!(state.nodes["n1"].queue_reservation.is_some());
+        assert_eq!(state.worktree_bindings.get("w1").map(String::as_str), Some("a1"));
+    }
+
+    drop(call);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn processor_stages_entities_commits_once_and_replays_without_side_effects() {
     let (mut prepared, _snapshot, _items, _transactions, _targets, _facts, _sample) = fixture();

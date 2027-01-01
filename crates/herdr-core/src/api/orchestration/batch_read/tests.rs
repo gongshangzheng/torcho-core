@@ -150,6 +150,9 @@ fn batch_lookup_is_scoped_and_atomic() {
     let err = batch_get(&table, "other-core", "store", &ids).unwrap_err();
     assert_eq!(err.kind, "not_found");
     assert!(err.message.contains("first") && err.message.contains("second"));
+    let store_err = batch_get(&table, "core", "other-store", &ids).unwrap_err();
+    assert_eq!(store_err.kind, "not_found");
+    assert!(store_err.message.contains("first") && store_err.message.contains("second"));
     assert_eq!(serde_json::to_value(&table).unwrap(), before);
 }
 
@@ -181,21 +184,43 @@ fn graph_workspace_and_terminal_reads_preserve_order_and_limits() {
     assert_eq!(full_leaves[0].out_of_scope, None);
     let missing = graph_list(&graphs, &["x".into(), "a".into(), "y".into()], false).unwrap_err();
     assert!(missing.message.contains("x") && missing.message.contains("y"));
-    let worktrees = BTreeMap::from([(
-        "w".into(),
-        WorktreeSnapshot {
-            worktree_uuid: "w".into(),
-            handle: "amber-fox".into(),
-            state: "retained".into(),
-            retention_intents: vec!["agent".into()],
-            active_agents: vec!["agent".into()],
-            retention_intent_handles: vec!["agent-handle".into()],
-            active_agent_handles: vec!["agent-handle".into()],
-            preflight: vec![],
-        },
-    )]);
-    assert_eq!(workspace_preflight_batch(&worktrees, &["w".into()]).unwrap().items[0].active_agents, ["agent"]);
-    assert_eq!(workspace_preflight_batch(&worktrees, &["missing".into()]).unwrap_err().kind, "not_found");
+    let worktrees = BTreeMap::from([
+        (
+            "w1".into(),
+            WorktreeSnapshot {
+                worktree_uuid: "w1".into(),
+                handle: "amber-fox".into(),
+                state: "retained".into(),
+                retention_intents: vec!["agent".into()],
+                active_agents: vec!["agent".into()],
+                retention_intent_handles: vec!["agent-handle".into()],
+                active_agent_handles: vec!["agent-handle".into()],
+                preflight: vec![],
+            },
+        ),
+        (
+            "w2".into(),
+            WorktreeSnapshot {
+                worktree_uuid: "w2".into(),
+                handle: "blue-owl".into(),
+                state: "ready".into(),
+                retention_intents: vec![],
+                active_agents: vec![],
+                retention_intent_handles: vec![],
+                active_agent_handles: vec![],
+                preflight: vec![],
+            },
+        ),
+    ]);
+    let preflight = workspace_preflight_batch(&worktrees, &["w2".into(), "w1".into()]).unwrap();
+    assert_eq!(
+        preflight.items.iter().map(|item| item.worktree_uuid.as_str()).collect::<Vec<_>>(),
+        ["w2", "w1"]
+    );
+    assert_eq!(preflight.items[1].active_agents, ["agent"]);
+    let missing_wt = workspace_preflight_batch(&worktrees, &["missing-a".into(), "w1".into(), "missing-b".into()]).unwrap_err();
+    assert_eq!(missing_wt.kind, "not_found");
+    assert!(missing_wt.message.contains("missing-a") && missing_wt.message.contains("missing-b"));
     let outputs = BTreeMap::from([("a".into(), Ok(TerminalSnapshot { text: "aé🙂".into(), complete: true }))]);
     let reads = run_read_batch(
         &outputs,

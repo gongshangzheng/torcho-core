@@ -744,7 +744,7 @@ async fn dispatch_prepared_with_sample(
                 timeout: None,
                 caller: parent,
             };
-            let latest = launch_batch_item(
+            let latest = match launch_batch_item(
                 core,
                 BatchLaunchItem {
                     scope: prepared.input.scope.clone(),
@@ -759,7 +759,24 @@ async fn dispatch_prepared_with_sample(
                     reuse_terminal: None,
                 },
             )
-            .await?;
+            .await
+            {
+                Ok(latest) => latest,
+                Err(error) => {
+                    if let Ok(latest) = record_failed_launch(
+                        core,
+                        &prepared.input.scope,
+                        &node_uuid,
+                        "external_start",
+                        error.message.clone(),
+                        now,
+                    ) {
+                        current = latest;
+                        continue;
+                    }
+                    return Err(error);
+                }
+            };
             current = latest;
             if let Some(timeout_ms) = item.effective.timeout_ms {
                 let core_handle = core.core.clone();
@@ -815,17 +832,17 @@ async fn dispatch_prepared_with_sample(
         let (run_params, role, codex_session, mut guard) = match launch_for_item(core, prepared, item, request).await {
             Ok(launched) => launched,
             Err(error) => {
-                if close_verifier_assignments_for_node(core, &node_uuid, "verifier_launch_failed") > 0 {
-                    let mut st = core.lock();
-                    let _ = st.orchestration.core.tx_batch_launch_finish(
-                        &prepared.input.scope,
-                        &node_uuid,
-                        BatchItemState::Failed,
-                        Some(0),
-                        Some(error.message.clone()),
-                        now,
-                    );
-                    let _ = st.orchestration.save_core_state();
+                close_verifier_assignments_for_node(core, &node_uuid, "verifier_launch_failed");
+                if let Ok(latest) = record_failed_launch(
+                    core,
+                    &prepared.input.scope,
+                    &node_uuid,
+                    "launch_prepare",
+                    error.message.clone(),
+                    now,
+                ) {
+                    current = latest;
+                    continue;
                 }
                 return Err(error);
             }
@@ -845,6 +862,17 @@ async fn dispatch_prepared_with_sample(
             Ok(latest) => latest,
             Err(error) => {
                 close_verifier_assignments_for_node(core, &node_uuid, "verifier_start_failed");
+                if let Ok(latest) = record_failed_launch(
+                    core,
+                    &prepared.input.scope,
+                    &node_uuid,
+                    "dispatch_start",
+                    error.message.clone(),
+                    now,
+                ) {
+                    current = latest;
+                    continue;
+                }
                 return Err(error);
             }
         };
@@ -858,6 +886,45 @@ async fn dispatch_prepared_with_sample(
         current = latest;
     }
     Ok(CommitOutcome::Committed(current))
+}
+
+fn record_failed_launch(
+    core: Ctx<'_>,
+    scope: &BatchScopeKey,
+    node_uuid: &str,
+    stage: &str,
+    reason: String,
+    now_ms: u64,
+) -> Result<BatchRecord, RpcError> {
+    let mut st = core.lock();
+    let state = st
+        .orchestration
+        .core
+        .state()
+        .batches
+        .get(scope)?
+        .items
+        .iter()
+        .find(|item| item.node_uuid.as_deref() == Some(node_uuid))
+        .map(|item| item.state);
+    if state != Some(BatchItemState::Pending) {
+        return Err(RpcError::internal(format!("batch item {node_uuid} is not pending")));
+    }
+    let _ = st.orchestration.core.tx_batch_launch_finish(
+        scope,
+        node_uuid,
+        BatchItemState::Failed,
+        None,
+        Some(reason),
+        now_ms,
+    )?;
+    let stored = st.orchestration.core.state_mut().batches.get_mut(scope)?;
+    if let Some(target) = stored.items.iter_mut().find(|item| item.node_uuid.as_deref() == Some(node_uuid)) {
+        target.stage = Some(stage.to_string());
+    }
+    let record = stored.clone();
+    st.orchestration.save_core_state()?;
+    Ok(record)
 }
 
 fn close_verifier_assignments_for_node(core: Ctx<'_>, node_uuid: &str, reason: &str) -> usize {
