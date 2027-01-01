@@ -30,6 +30,30 @@ Wave 0/1 保留旧序号实现的验收记录。Wave 2–4 按 ~design.org~ 的 
 :RECORDED_AT: 2026-12-20T21:04:14.999Z
 :END:
 只读核对 decisions.rs(32-34,36-42,45-58)、core_sm_api.rs(48-56,71,84)、core_sm/mod.rs(136,423,595)、core_store/mod.rs(27,77-94,281-291,293)、platform/mod.rs(552 random_hex 32-hex)、delegate.rs(501,891-918)、collab/mod.rs(262-275)、api/types/orchestration.rs(1262,1277,1312,1370)、parking.rs(18) 与 batch-parallel-task-dispatch/tasks.org(b1260301,b1260401,b1260402)；修正 proposal.org 中 storage_key 行号(32-34)与 insert_node 结束行(291)，确认 FORMAT_VERSION=1，~tspec validate --strict~ 0 errors 0 warnings。
+**** [PASS] 2027-01-01T06:42:00.000Z Re-verified Wave 0 criteria after Org-markup commit 312ac4c6; strict validation 0 errors 0 warnings
+:PROPERTIES:
+:ID: 190fe234-3c53-4502-8e92-3661ebc71996
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 6778845d8ceec7a048e010a9cb4366b3ad58505b64ade07accf72885be95f633
+:RECORDED_AT: 2027-01-01T06:42:00.000Z
+:STAGE: independent
+:RECORDER: verifier-5bdcac50
+:VERIFICATION_MODE: manual
+:END:
+Verified commit 312ac4c6 only wrapped TSPEC_DIR=.torcho/tspec and tspec validate torcho-semantic-handles --strict in Org markup (=...= and ~...~), leaving anchor and item 126 boundary criteria unchanged from record-1 (which originally verified FORMAT_VERSION=1 and all code anchors prior to Wave 1-4 evolution to format_version=6). Re-ran tspec change validate torcho-semantic-handles --strict --no-cache --json on 5bdcac50: valid=true, issues=[], changedIssues=[], baselineWarnings=[]. Refreshes stale_evidence SHA-256 to 6778845d8ceec7a048e010a9cb4366b3ad58505b64ade07accf72885be95f633.
+**** [PASS] 2027-01-01T06:42:00.000Z Re-verified Wave 0 criteria after Org-markup commit 312ac4c6; strict validation 0 errors 0 warnings
+:PROPERTIES:
+:ID: e2112b09-a00e-46d8-9546-396a71df67f8
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 6778845d8ceec7a048e010a9cb4366b3ad58505b64ade07accf72885be95f633
+:RECORDED_AT: 2027-01-01T06:42:00.000Z
+:STAGE: independent
+:RECORDER: verifier-5bdcac50
+:VERIFICATION_MODE: manual
+:END:
+Verified commit 312ac4c6 only wrapped TSPEC_DIR=.torcho/tspec and tspec validate torcho-semantic-handles --strict in Org markup (=...= and ~...~), leaving anchor and item 126 boundary criteria unchanged from record-1 (which originally verified FORMAT_VERSION=1 and all code anchors prior to Wave 1-4 evolution to format_version=6). Re-ran tspec change validate torcho-semantic-handles --strict --no-cache --json on 5bdcac50: valid=true, issues=[], changedIssues=[], baselineWarnings=[]. Refreshes stale_evidence SHA-256 to 6778845d8ceec7a048e010a9cb4366b3ad58505b64ade07accf72885be95f633.
 * DONE Wave 1: 句柄生成与持久化底座（2 路文件互斥，可并行）
 :PROPERTIES:
 :ID: b7067eb1-b3b3-4d02-ab2e-2c08dc48bd28

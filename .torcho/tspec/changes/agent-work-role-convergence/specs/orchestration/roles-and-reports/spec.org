@@ -88,3 +88,11 @@ A verified coordinator credential or matching grant SHALL authorize the existing
 *** Scenario: No run is admitted as coordinator
 - *WHEN* a request selects coordinator as a work role
 - *THEN* a typed refusal lists current legal roles, without creating a Run
+
+*** Scenario: Planner delegating a Planner is denied by the grant key
+- *WHEN* planner 角色的运行以自身运行能力调用 ~torcho dispatch~ 并以 ~--role planner~ 为目标
+- *THEN* 请求以 ~permission_denied~ 拒绝，错误命名 ~can_grant_delegation~、调用方 planner 与目标 planner，不挂起任何 Node
+
+*** Scenario: Architect delegating a Planner passes both keys
+- *WHEN* architect 工作角色且 planner 档位的运行以 ~--role planner~ 为目标调用 ~torcho dispatch~
+- *THEN* 两键检查都通过，派发继续进入准入

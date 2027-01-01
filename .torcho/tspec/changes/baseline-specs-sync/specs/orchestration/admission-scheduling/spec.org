@@ -45,6 +45,10 @@
 - *WHEN* a declared ~:FILES:~ entry is absolute, leaves the repository root, or contains an exclusion marker
 - *THEN* the leaf's whole scope is reported as unprovable and it conflicts with every other leaf
 
+*** Scenario: Pattern-scoped agent cannot claim an unscoped leaf
+- *WHEN* 一个 ~write_scope~ 为 ~crates/herdr-core/src/api/**~ 的 Agent 的候选包含无 ~:FILES:~ 的叶子
+- *THEN* 该候选以 ~write_scope_out_of_scope~ 挂起，~detail~ 说明需要 ~whole_repository~ 授权
+
 ** Requirement: Admission uses frozen claims for both task sources
 每次派发 SHALL 将准入所用的写域类别、已验证文件模式和资源 token 固化到运行记录；共享计划 SHALL 从非终止运行记录获取持有者声明，并在同仓范围应用写域与资源冲突规则。缺少声明快照的记录 SHALL 在加载时作为不可读表拒绝，不进入准入计划；仓库无法证明时 SHALL 按可能同仓处理。程序 SHALL 不调用外部规格 CLI 来补读任何已有运行的声明。
 

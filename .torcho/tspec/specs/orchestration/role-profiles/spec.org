@@ -175,3 +175,25 @@
 *** Scenario: Missing profile still reports a full contract
 - *WHEN* 某工作角色没有用户级或项目级画像
 - *THEN* 输出显示内置契约正文、画像来源 ~none~ 与缺省权限封顶
+
+** Requirement: Adapter exposes fork and compact helpers per agent
+适配器 SHALL 提供两个纯函数：~fork_args(agent, launch)~ 按 agent 种类返回 fork 启动参数（Claude ~--resume <id> --fork-session~、Pi ~--fork <file>~；Codex、OpenCode 与 ACP 由适配层在启动前后发起各自协议调用），~compact_command(agent)~ 对 ~claude~、~codex~、~pi~、~opencode~ 返回 ~~/compact~，其余返回空。两者 MUST NOT 改写模型参数。
+
+*** Scenario: Fork args for pi keep the model untouched
+- *WHEN* ~fork_args("pi", launch)~ 被调用且源的模型为 ~gpt-5.5~
+- *THEN* 返回的参数仅含 ~--fork <session file>~，不含任何 ~--model~ 或 ~--provider~
+
+*** Scenario: Compact command for an unadapted agent is empty
+- *WHEN* ~compact_command("agy")~ 被调用
+- *THEN* 返回空，调用方进入预算摘要兜底
+
+** Requirement: Built-in presets carry two delegation keys and reject delegate:child
+五个内置预设 SHALL 以 ~can_delegate~ 与 ~can_grant_delegation~ 表达委派权：Architect 两者 ~Allow~；Planner ~can_delegate = Allow~、~can_grant_delegation = Deny~；Executor、Verifier、Researcher 两者 ~Deny~。模板编译期遇到规则键 ~delegate:child~ SHALL 以 ~invalid_params~ 报错并提示改用两键，MUST NOT 做别名映射。~torcho role~ 输出 SHALL 把 ~may_delegate~ 拆为 ~can_delegate~ 与 ~can_grant_delegation~ 两个字段，并分别列出无委派权目标与带委派权目标。
+
+*** Scenario: Legacy delegate:child key is refused at compile time
+- *WHEN* 仓库 ~roles.json~ 中某条目的 ~rules~ 含 ~"delegate:child": "allow"~
+- *THEN* 模板编译以 ~invalid_params~ 拒绝，错误提示 ~can_delegate~ 与 ~can_grant_delegation~，派发不发生
+
+*** Scenario: Role output splits delegation fields
+- *WHEN* 对 architect 工作角色执行 ~torcho role~
+- *THEN* 输出含 ~can_delegate: true~ 与 ~can_grant_delegation: true~，~targets~ 列出 executor、verifier、researcher 等无委派权目标，~delegation_targets~ 列出 planner

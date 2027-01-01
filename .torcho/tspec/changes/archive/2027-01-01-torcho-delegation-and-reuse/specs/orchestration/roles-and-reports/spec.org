@@ -2,16 +2,17 @@
 
 * MODIFIED Requirements
 
-** Requirement: Coordinators hold the full surface
-The coordinator role SHALL hold every orchestration operation, and the
-coordinator, planner, and reviewer roles SHALL be admitted with
-~reclaim_policy never~ and ~survival independent~. A refusal SHALL name the
-caller's role, the refused operation, and the role that would hold it.
+** Requirement: Coordinator capability holds the full surface
+校验过的 ~coordinator.token~ 凭证或匹配显式 ~PermissionGrant~ SHALL 持有全部编排操作，包括 ~workspace.merge~、~workspace.remove~、~decision.*~、~group.*~ 管理调用与授权操作。运行不得以 ~coordinator~ 角色或档位准入，只能携带八个工作角色之一与三档权限之一。拒绝 SHALL 命名调用方档位、被拒操作与持有者（~planner~、~reviewer~、~worker~ 或 ~coordinator.token~）。
 委派 SHALL 按 ~can_delegate~ 与 ~can_grant_delegation~ 两键二维判定：调用方缺少 ~can_delegate~ 时任何目标都被拒绝；目标工作角色预设含 ~can_delegate = Allow~ 时还要求调用方 ~can_grant_delegation~。拒绝 SHALL 直接返回 ~permission_denied~，MUST NOT 挂起为 ~needs_authority~。
 
-*** Scenario: Refusal explains itself
-- *WHEN* a worker attempts a coordinator operation
-- *THEN* the error names the worker role, the operation, and the coordinator role
+*** Scenario: Refusal names the holder capability
+- *WHEN* a worker-tier caller attempts a merge, delegate, or group administrative operation
+- *THEN* the error names the worker tier, the operation, and ~coordinator.token~ or the higher tier that holds it
+
+*** Scenario: No run is admitted as coordinator
+- *WHEN* an admission request names ~coordinator~ as its role
+- *THEN* the typed refusal lists the eight legal work role words and creates no run
 
 *** Scenario: Planner delegating a Planner is denied by the grant key
 - *WHEN* planner 角色的运行以自身运行能力调用 ~torcho dispatch~ 并以 ~--role planner~ 为目标
