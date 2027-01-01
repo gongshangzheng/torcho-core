@@ -440,7 +440,7 @@ Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f770
 :END:
 Accepted by verifier-0541d28a after independent verification.
 
-* TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
+* DONE Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:
 :ID: d160c5d6-174e-4e1c-84d5-ba215b34e430
 :HANDLE: verify-delegation-admission-fork-compact-and-handoff-invariants-end-to-end
@@ -478,3 +478,25 @@ Independent verification on torcho-core origin/master 0c18376b. Commit a50b694c 
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0541d28a (docs/tspec-only). DEPENDS_ON ca9c4949 is now accepted DONE, unlocking this leaf. Prior 0c18376b logs passed orchestration_delegation_and_reuse 5/0/0 and orchestration_delegate 9/0/0, and brill verified m0 13/13 and orchestration_handoff 7/7 on 0541d28a. Kept TODO because commits a4474dd8 (core_store/handoff.rs, delegate/placement.rs), 937e771a (api/orchestration/mod.rs, role_mount.rs, templates.rs), and 0541d28a (schema/hc.openrpc.json) landed after 0c18376b and neither orchestration_delegation_and_reuse nor orchestration_delegate was in the 0541d28a test list.
+*** [PASS] 2027-01-01T06:40:00.000Z 0568761e: orchestration_delegation_and_reuse 5/5 and orchestration_delegate 9/9 green (0 warnings)
+:PROPERTIES:
+:ID: a41de2f5-14da-4e95-b8f7-060334065cf8
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: f99beb5244c576620c2662a0a0d08d4148362fd136cac2aaf46117b5143afe45
+:RECORDED_AT: 2027-01-01T06:40:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0568761e
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0568761eada1de8f4d388d215569823d67555d4c (incorporating 978fb6d8 atomic marker writes). DEPENDS_ON ca9c4949 is DONE. Matches brill 0568761e green pass (0 warnings): orchestration_delegation_and_reuse 5/5 (12.92s) and orchestration_delegate 9/9 (18.92s), alongside prior 0541d28a m0 13/13, batch_dispatch 7/7, orchestration_handoff 7/7, skill 25/25, and cli_docs 4/4. All end-to-end delegation, admission, fork, compact, handoff, experimental switch, and schema parity criteria are satisfied.
+*** [PASS] 2027-01-01T06:40:00.000Z Accepted by verifier-0568761e
+:PROPERTIES:
+:ID: 93dea9ca-8467-4a1f-992c-955cbef20257
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: f99beb5244c576620c2662a0a0d08d4148362fd136cac2aaf46117b5143afe45
+:RECORDED_AT: 2027-01-01T06:40:00.000Z
+:RECORDER: verifier-0568761e
+:END:
+Accepted by verifier-0568761e after independent verification.

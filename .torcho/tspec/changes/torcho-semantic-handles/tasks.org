@@ -276,7 +276,7 @@ Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f770
 :RECORDER: verifier-0541d28a
 :END:
 Accepted by verifier-0541d28a after independent verification.
-* DOING Wave 4: CLI 输出、文档与隔离端到端验收（3 路文件互斥，可并行）
+* DONE Wave 4: CLI 输出、文档与隔离端到端验收（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: 6a4d429d-8d8a-4d42-bcb3-4aae83764b86
 :HANDLE: wave-4-cli-3
@@ -326,7 +326,7 @@ Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f770
 :RECORDER: verifier-0541d28a
 :END:
 Accepted by verifier-0541d28a after independent verification.
-** TODO 更新监督手册与技能文档示例并校验文档测试
+** DONE 更新监督手册与技能文档示例并校验文档测试
 :PROPERTIES:
 :ID: 2f0c5c41-e52f-4e08-9a7f-5751068acbc3
 :HANDLE: 2f0c5c41-e52f-4e08-9a7f-5751068acbc3
@@ -360,6 +360,28 @@ Code-only edit (no Cargo run): ~crates/herdr-core/src/skill/supervision.md~ lack
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0541d28a (docs/tspec-only). DEPENDS_ON b97aa876 is now accepted DONE, unlocking this leaf. brill verified cli_docs 4/4 and skill 25/25 on 0541d28a. Kept TODO because crates/herdr-core/src/skill/supervision.md:19 still uses the legacy <role>-<seq> (worker-1) agent handle example rather than a bound terminal word-pair label and omits the terminal-label space scope vs non-terminal entity handle boundary.
+**** [PASS] 2027-01-01T06:40:00.000Z 0568761e: 6b17caae updated supervision.md to amber-otter/torcho.children (11423 bytes), skill 25/25 green
+:PROPERTIES:
+:ID: 0bf2466e-6621-4390-b622-2a63a2ae6054
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 1288e8260c9b36626c425970f698e83b39d46bfbfb741cf210643cd0e34fc985
+:RECORDED_AT: 2027-01-01T06:40:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0568761e
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0568761eada1de8f4d388d215569823d67555d4c (incorporating 6b17caae). DEPENDS_ON b97aa876 is DONE. Verified crates/herdr-core/src/skill/supervision.md lines 22-26 document <adjective>-<noun> agent labels (amber-otter) scoped to torcho.children on the current core (bound live terminals only) vs non-terminal node-<seq> (node-1) and canonical 32-hex IDs (format_version = 6), measuring 185 lines / 11423 bytes (below 220-line and 12000-byte caps). Verified crates/herdr-core/tests/skill.rs:227-228 asserts amber-otter and torcho.children. Matches brill 0568761e green pass (0 warnings): skill 25/25 (1.11s), prior cli_docs 4/4.
+**** [PASS] 2027-01-01T06:40:00.000Z Accepted by verifier-0568761e
+:PROPERTIES:
+:ID: 48a4ee53-6cc1-4027-9ec4-ecde2c6e014a
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 1288e8260c9b36626c425970f698e83b39d46bfbfb741cf210643cd0e34fc985
+:RECORDED_AT: 2027-01-01T06:40:00.000Z
+:RECORDER: verifier-0568761e
+:END:
+Accepted by verifier-0568761e after independent verification.
 ** DONE 验证 HC 终端标签与非终端句柄的隔离 Core 行为
 :PROPERTIES:
 :ID: 015d1998-baba-4e1e-96c9-0eb7b47f5b74
