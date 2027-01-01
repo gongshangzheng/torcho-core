@@ -2,11 +2,14 @@
 
 mod common;
 
-use common::orchestration::{COORDINATOR, session_stopped, start};
+use common::orchestration::{COORDINATOR, scratch_repo_with_tspec, session_stopped, start, torcho_bin};
 use herdr_core::orchestration::core_sm::{AgentRow, AgentState, AgentWindowMode, NodeRow, NodeState};
 use herdr_core::orchestration::core_store::{CoreStateFile, CoreStore};
+use herdr_core::orchestration::handles::{is_semantic_word_pair, semantic_word_pair};
 use herdr_core::orchestration::sandbox::EnforcementState;
-use serde_json::json;
+use herdr_core::terminals::CHILD_LABEL_SPACE;
+use serde_json::{Value, json};
+use std::time::Duration;
 
 const PARENT: &str = "11111111-1111-4111-8111-111111111111";
 const CHILD: &str = "22222222-2222-4222-8222-222222222222";
@@ -39,13 +42,9 @@ fn handles_resolve_and_survive_restart() {
     let dir = s.root.join("state/herdr-core/test/orchestration");
     std::fs::create_dir_all(&dir).unwrap();
     let mut store = CoreStore::empty();
-    let parent = store.allocate_agent_handle("planner").unwrap();
-    let child = store.allocate_agent_handle("worker").unwrap();
-    let retired = store.allocate_agent_handle("worker").unwrap();
-    assert_eq!((&*parent, &*child, &*retired), ("planner-1", "worker-1", "worker-2"));
-    store.insert_agent(agent(PARENT, parent, None, AgentState::Ready)).unwrap();
-    store.insert_agent(agent(CHILD, child, Some(PARENT), AgentState::Active)).unwrap();
-    store.insert_agent(agent(MISSING, retired, Some(PARENT), AgentState::Failed)).unwrap();
+    store.insert_agent(agent(PARENT, String::new(), None, AgentState::Ready)).unwrap();
+    store.insert_agent(agent(CHILD, String::new(), Some(PARENT), AgentState::Active)).unwrap();
+    store.insert_agent(agent(MISSING, String::new(), Some(PARENT), AgentState::Failed)).unwrap();
     let node = store.allocate_node_handle();
     assert_eq!(node, "node-1");
     store
@@ -68,8 +67,6 @@ fn handles_resolve_and_survive_restart() {
         .unwrap();
     store.save(&dir).unwrap();
     let mut reloaded = CoreStore::load(&dir).unwrap();
-    assert_eq!(reloaded.allocate_agent_handle("worker").unwrap(), "worker-3");
-    assert_eq!(reloaded.allocate_agent_handle("planner").unwrap(), "planner-2");
     assert_eq!(reloaded.allocate_node_handle(), "node-2");
     start(&s);
     let mut conn = s.connect();
@@ -100,11 +97,189 @@ fn handles_resolve_and_survive_restart() {
             .starts_with("decision pending: triage/q1 (1/1) | Proceed? | options: unknown, yes | expires_at="),
         "{started}"
     );
+
+    let t1 = s.json(&["run", "--bg", "--", "sh", "-c", "sleep 60"])["address"]
+        .as_str()
+        .expect("t1 address")
+        .to_string();
+    let t2 = s.json(&["run", "--bg", "--", "sh", "-c", "sleep 60"])["address"]
+        .as_str()
+        .expect("t2 address")
+        .to_string();
+    let semantic = semantic_word_pair(CHILD, 0);
+    let assigned = conn.call(
+        10,
+        "terminal.label_assign",
+        json!({
+            "terminal": t1,
+            "space": CHILD_LABEL_SPACE,
+            "label": semantic,
+            "source": "dispatch",
+            "owner": CHILD
+        }),
+    );
+    assert_eq!(assigned["result"]["terminal_id"], t1, "{assigned}");
+    assert_eq!(assigned["result"]["label"], semantic, "{assigned}");
+    assert_eq!(assigned["result"]["space"], CHILD_LABEL_SPACE, "{assigned}");
+    assert_eq!(assigned["result"]["source"], "dispatch", "{assigned}");
+    assert_eq!(assigned["result"]["owner"], CHILD, "{assigned}");
+    let expected_t1 = assigned["result"].clone();
+
+    let collision = conn.call(
+        11,
+        "terminal.label_assign",
+        json!({
+            "terminal": t2,
+            "space": CHILD_LABEL_SPACE,
+            "label": semantic,
+            "source": "dispatch",
+            "owner": MISSING
+        }),
+    );
+    assert_eq!(collision["error"]["data"]["kind"], "label_taken", "{collision}");
+    assert!(collision["error"]["message"].as_str().is_some_and(|m| m.contains(&t1)), "{collision}");
+    assert!(s.json(&["get", &t2]).get("terminal_label").is_none(), "collision must leave t2 unlabeled");
+    let after_collision = conn.call(
+        12,
+        "terminal.label_resolve",
+        json!({"space": CHILD_LABEL_SPACE, "label": semantic}),
+    );
+    assert_eq!(after_collision["result"], expected_t1, "{after_collision}");
+
+    let renamed = conn.call(
+        13,
+        "terminal.label",
+        json!({"terminal": t1, "labels": {"role": "reviewer", "name": "renamed"}}),
+    );
+    assert!(renamed.get("result").is_some(), "{renamed}");
+    let after_rename = conn.call(
+        14,
+        "terminal.label_resolve",
+        json!({"space": CHILD_LABEL_SPACE, "label": semantic}),
+    );
+    assert_eq!(after_rename["result"], expected_t1, "{after_rename}");
+    assert_eq!(s.json(&["get", &t1])["terminal_label"], expected_t1);
+
+    let _ = s.json(&["kill", "--force", &t1]);
+    common::wait_until_for("t1 finishes", Duration::from_secs(10), || {
+        s.json(&["get", &t1])["state"] == "finished"
+    });
+    let retired_resolve = conn.call(
+        15,
+        "terminal.label_resolve",
+        json!({"space": CHILD_LABEL_SPACE, "label": semantic}),
+    );
+    assert_eq!(retired_resolve["error"]["data"]["kind"], "not_found", "{retired_resolve}");
+    let reuse_before_restart = conn.call(
+        16,
+        "terminal.label_assign",
+        json!({
+            "terminal": t2,
+            "space": CHILD_LABEL_SPACE,
+            "label": semantic,
+            "source": "dispatch",
+            "owner": MISSING
+        }),
+    );
+    assert_eq!(reuse_before_restart["error"]["data"]["kind"], "label_taken", "{reuse_before_restart}");
+    assert!(
+        reuse_before_restart["error"]["message"].as_str().is_some_and(|m| m.contains("retired")),
+        "{reuse_before_restart}"
+    );
+    assert!(s.json(&["get", &t2]).get("terminal_label").is_none(), "retired refusal must leave t2 unlabeled");
+    let _ = s.json(&["kill", "--force", &t2]);
+
     drop(conn);
     s.json(&["server", "stop"]);
     start(&s);
-    let status = s.connect().call(7, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
+    let mut restarted = s.connect();
+    let status = restarted.call(7, "decision.status", json!({"node_uuid": "node-1", "coordinator_token": COORDINATOR}));
     assert_eq!(status["result"]["cursor"]["current_question_id"], "q1", "{status}");
+
+    let t3 = s.json(&["run", "--bg", "--", "sh", "-c", "sleep 60"])["address"]
+        .as_str()
+        .expect("t3 address")
+        .to_string();
+    let reuse_after_restart = restarted.call(
+        17,
+        "terminal.label_assign",
+        json!({
+            "terminal": t3,
+            "space": CHILD_LABEL_SPACE,
+            "label": semantic,
+            "source": "dispatch",
+            "owner": MISSING
+        }),
+    );
+    assert_eq!(reuse_after_restart["error"]["data"]["kind"], "label_taken", "{reuse_after_restart}");
+    assert!(
+        reuse_after_restart["error"]["message"].as_str().is_some_and(|m| m.contains("retired")),
+        "{reuse_after_restart}"
+    );
+    assert!(s.json(&["get", &t3]).get("terminal_label").is_none(), "retired refusal must leave t3 unlabeled");
+    let _ = s.json(&["kill", "--force", &t3]);
+}
+
+#[test]
+fn three_surface_parity_uses_same_bound_terminal_label() {
+    let s = session_stopped();
+    let repo = scratch_repo_with_tspec(&s.root);
+    start(&s);
+    let repo_s = repo.display().to_string();
+
+    let items = json!([{
+        "task": {"source": "direct", "task_key": "parity-task"},
+        "claim": {"scope": "proven", "files": ["parity.txt"], "resources": []},
+        "overrides": {"program": "sh -c 'sleep 60'"}
+    }])
+    .to_string();
+    let dispatched = s
+        .program(torcho_bin())
+        .args(["--json", "dispatch", &repo_s, "req-semantic-parity", "--input", &items])
+        .output()
+        .expect("torcho dispatch runs");
+    assert_eq!(
+        dispatched.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&dispatched.stdout),
+        String::from_utf8_lossy(&dispatched.stderr)
+    );
+    let dispatch_json: Value = serde_json::from_slice(&dispatched.stdout).expect("dispatch json");
+    let item = &dispatch_json["items"][0];
+    let dt = item["terminal"].as_str().expect("dispatched terminal");
+    let agent_uuid = item["agent_uuid"].as_str().expect("agent_uuid");
+    let d_label = &item["terminal_label"];
+    let label_str = d_label["label"].as_str().expect("terminal_label.label");
+    assert!(is_semantic_word_pair(label_str), "{item}");
+    assert_eq!(d_label["terminal_id"], dt, "{item}");
+    assert_eq!(d_label["space"], CHILD_LABEL_SPACE, "{item}");
+    assert_eq!(d_label["source"], "dispatch", "{item}");
+    assert_eq!(d_label["owner"], agent_uuid, "{item}");
+
+    let mut conn = s.connect();
+    let summary = conn.call(
+        1,
+        "agent.list",
+        json!({"caller": null, "coordinator_token": COORDINATOR, "children": true}),
+    );
+    let summary_handles: Vec<&str> = summary["result"]["agents"]
+        .as_array()
+        .expect("agent.list agents array")
+        .iter()
+        .filter_map(|row| row["handle"].as_str())
+        .collect();
+    assert!(summary_handles.contains(&label_str), "child summary missing {label_str}: {summary}");
+
+    let resolved = conn.call(
+        2,
+        "terminal.label_resolve",
+        json!({"space": CHILD_LABEL_SPACE, "label": label_str}),
+    );
+    assert_eq!(resolved["result"], *d_label, "{resolved}");
+    assert_eq!(s.json(&["get", dt])["terminal_label"], *d_label);
+
+    let _ = s.json(&["kill", "--force", dt]);
 }
 
 #[test]

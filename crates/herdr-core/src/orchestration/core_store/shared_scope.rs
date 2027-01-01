@@ -52,6 +52,7 @@ pub struct SharedAdmissionItem {
     pub scopes: Vec<ScopeEntry>,
     pub force: bool,
     pub upstream_can_manage: bool,
+    pub visible_handle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +103,7 @@ pub struct ApproveWriteScopeRequestTx {
     pub approver: String,
     pub force: bool,
     pub upstream_can_manage: bool,
+    pub requester_handle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +173,15 @@ fn push_unique_overlap(target: &mut Vec<ApprovedOverlapRecord>, record: Approved
     if !target.iter().any(|existing| existing.pair == record.pair) {
         target.push(record);
     }
+}
+
+fn resolve_visible_handle(bound_handle: Option<&str>, existing: Option<&str>, agent_uuid: &str) -> String {
+    bound_handle
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .or_else(|| existing.map(str::trim).filter(|h| !h.is_empty()))
+        .map(str::to_string)
+        .unwrap_or_else(|| agent_uuid.to_string())
 }
 
 impl CoreStore {
@@ -259,7 +270,7 @@ impl CoreStore {
 
             incoming_participants.push(ClaimParticipant {
                 task_id: node.node_uuid.clone(),
-                visible_handle: agent.handle.clone(),
+                visible_handle: resolve_visible_handle(item.visible_handle.as_deref(), None, &agent.agent_uuid),
                 worktree_uuid: req.worktree_uuid.clone(),
                 generation: req.worktree_generation,
                 scopes: item.scopes.clone(),
@@ -324,7 +335,7 @@ impl CoreStore {
                 TaskWriteClaim {
                     node_uuid: node.node_uuid.clone(),
                     agent_uuid: agent.agent_uuid.clone(),
-                    visible_handle: agent.handle.clone(),
+                    visible_handle: resolve_visible_handle(item.visible_handle.as_deref(), None, &agent.agent_uuid),
                     worktree_uuid: req.worktree_uuid.clone(),
                     worktree_generation: req.worktree_generation,
                     scope_version: 1,
@@ -721,7 +732,11 @@ impl CoreStore {
             .collect();
         let incoming = [ClaimParticipant {
             task_id: req.node_uuid.clone(),
-            visible_handle: agent.handle.clone(),
+            visible_handle: resolve_visible_handle(
+                tx.requester_handle.as_deref(),
+                self.state.task_write_claims.get(&req.node_uuid).map(|c| c.visible_handle.as_str()),
+                &agent.agent_uuid,
+            ),
             worktree_uuid: req.worktree_uuid.clone(),
             generation: req.worktree_generation,
             scopes: req.requested_scopes.clone(),
@@ -773,6 +788,7 @@ impl CoreStore {
         request_id: &str,
         expected_revision: u64,
         sandbox_confirmed_and_current: bool,
+        requester_handle: Option<&str>,
     ) -> Result<(super::session_scope::WriteScopeRequestRecord, Vec<OverlapNotification>), RpcError> {
         let mut req = self
             .state
@@ -790,12 +806,7 @@ impl CoreStore {
         )?;
         req.revision = req.revision.saturating_add(1);
 
-        let agent_handle = self
-            .state
-            .agents
-            .get(&req.requester_agent_uuid)
-            .map(|a| a.handle.clone())
-            .unwrap_or_else(|| req.requester_agent_uuid.clone());
+        let agent_handle = resolve_visible_handle(requester_handle, None, &req.requester_agent_uuid);
         let claim = self.state.task_write_claims.entry(req.node_uuid.clone()).or_insert_with(|| TaskWriteClaim {
             node_uuid: req.node_uuid.clone(),
             agent_uuid: req.requester_agent_uuid.clone(),

@@ -109,6 +109,13 @@ pub(in crate::api) async fn dispatch_shared_admit(
     for item in p.items {
         let node_uuid = resolve_node(&st.orchestration.core, &item.node_uuid)?;
         let agent_uuid = resolve_agent(&st.reg, &st.orchestration.core, &item.agent_uuid)?;
+        let visible_handle = st
+            .orchestration
+            .core
+            .state()
+            .agents
+            .get(&agent_uuid)
+            .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent));
         items.push(SharedAdmissionItem {
             node_uuid,
             expected_node_revision: item.expected_node_revision,
@@ -118,6 +125,7 @@ pub(in crate::api) async fn dispatch_shared_admit(
             scopes: item.scopes,
             force: item.force,
             upstream_can_manage: item.upstream_can_manage,
+            visible_handle,
         });
     }
     let receipt = st.orchestration.core.tx_shared_admission(SharedAdmissionTx {
@@ -195,12 +203,19 @@ pub(in crate::api) async fn authority_write_scope_approve(
     super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:authority_write_scope_approve")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
+    let requester_handle = st
+        .orchestration
+        .core
+        .write_scope_request(&p.request_id)
+        .and_then(|req| st.orchestration.core.state().agents.get(&req.requester_agent_uuid))
+        .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent));
     let receipt = st.orchestration.core.tx_approve_write_scope_request(ApproveWriteScopeRequestTx {
         request_id: p.request_id,
         expected_revision: p.expected_revision,
         approver: p.approver,
         force: p.force,
         upstream_can_manage: p.upstream_can_manage,
+        requester_handle,
     })?;
     st.orchestration.save_core_state()?;
     Ok(WriteScopeRequestApproveResult { record: receipt.record, approved_overlaps: receipt.approved_overlaps })
@@ -213,10 +228,17 @@ pub(in crate::api) async fn authority_write_scope_confirm(
     super::require_coordinator(core.core, p.coordinator_token.as_deref(), "operation:authority_write_scope_confirm")?;
     let mut st = core.lock();
     check_core_ready(&st)?;
+    let requester_handle = st
+        .orchestration
+        .core
+        .write_scope_request(&p.request_id)
+        .and_then(|req| st.orchestration.core.state().agents.get(&req.requester_agent_uuid))
+        .and_then(|agent| super::handles::bound_agent_label(&st.reg.terminals, agent));
     let (record, steer_notifications) = st.orchestration.core.tx_confirm_write_scope_request(
         &p.request_id,
         p.expected_revision,
         p.sandbox_confirmed_and_current,
+        requester_handle.as_deref(),
     )?;
     st.orchestration.save_core_state()?;
     Ok(WriteScopeRequestConfirmResult { record, steer_notifications })
@@ -472,6 +494,8 @@ mod tests {
         .await
         .unwrap();
         assert!(admitted.approved_overlaps.is_empty());
+        assert_eq!(core.lock().orchestration.core.task_write_claim("n1").unwrap().visible_handle, "amber-owl");
+        assert_eq!(core.lock().orchestration.core.task_write_claim("n2").unwrap().visible_handle, "cobalt-fox");
 
         {
             let mut st = core.lock();

@@ -311,6 +311,7 @@ mod tests {
                     scopes: scopes_from_claim(&claim(&["src/"])).unwrap(),
                     force: false,
                     upstream_can_manage: true,
+                    visible_handle: Some("amber-owl".into()),
                 }],
             })
             .unwrap();
@@ -343,6 +344,7 @@ mod tests {
                     scopes: scopes_from_claim(&claim(&["src/a"])).unwrap(),
                     force: false,
                     upstream_can_manage: true,
+                    visible_handle: Some("silver-jay".into()),
                 }],
             })
             .unwrap();
@@ -362,6 +364,7 @@ mod tests {
                     scopes: scopes_from_claim(&claim(&["src/a"])).unwrap(),
                     force: true,
                     upstream_can_manage: true,
+                    visible_handle: Some("cobalt-fox".into()),
                 }],
             })
             .unwrap();
