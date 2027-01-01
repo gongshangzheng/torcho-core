@@ -383,7 +383,7 @@ fn delegate_opt_in_default_enforced_and_failed_closed_lifecycle() {
 
     if cfg!(target_os = "macos") {
         let res = enforced_reply.get("result").unwrap_or_else(|| panic!("enforced delegate failed: {enforced_reply}"));
-        let run_id = res["run"]["run_id"].as_str().expect("enforced run id").to_string();
+        let agent_uuid = res["run"]["agent_uuid"].as_str().expect("enforced agent uuid").to_string();
         let term = res["terminal"].as_str().expect("enforced terminal").to_string();
         let waited = conn.call(21, "terminal.wait", json!({"terminal": term, "timeout": 15.0}));
         assert_eq!(waited["result"]["exit_code"], 0, "enforced run wait: {waited}");
@@ -403,7 +403,7 @@ fn delegate_opt_in_default_enforced_and_failed_closed_lifecycle() {
         assert_eq!(fs::read_to_string(&outside_canary).unwrap(), "intact\n");
 
         let states = read_sandbox_states(&s.root);
-        let entry = &states[format!("{run_id}:1")];
+        let entry = &states[format!("{agent_uuid}:1")];
         assert_eq!(entry["state"], "enforced", "{states}");
         assert_eq!(entry["backend"], "macos-seatbelt", "{states}");
         assert!(entry["max_revocation_epoch"].is_u64(), "{states}");

@@ -141,7 +141,8 @@ mod tests {
         assert!(sbpl.contains("(subpath \"/Library/Developer/CommandLineTools\")"));
         assert!(sbpl.contains("(allow file-write* (regex #\"^/dev/(tty|ttys[0-9]+|ptmx)$\"))"));
         assert!(sbpl.contains("(allow file-ioctl  (regex #\"^/dev/(tty|ttys[0-9]+|ptmx)$\"))"));
-        assert!(!sbpl.contains("mach-lookup"));
+        assert!(sbpl.contains("(deny mach-lookup (with no-report))"));
+        assert!(!sbpl.contains("(allow mach-lookup"));
         assert!(!sbpl.contains("network-outbound"));
         assert!(sbpl.contains("(subpath \"/Volumes/LEGION_PSSD/toolchain/registry\")"));
         assert!(sbpl.contains("(literal \"/Volumes/LEGION_PSSD/toolchain/cargo/window/cargo-window.lock\")"));

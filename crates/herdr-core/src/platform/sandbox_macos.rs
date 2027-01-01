@@ -61,6 +61,8 @@ pub fn render_sbpl(plan: &SandboxPlan) -> Result<String, RpcError> {
     let mut out = String::with_capacity(2048);
     let _ = writeln!(out, "(version 1)");
     let _ = writeln!(out, "(deny default)");
+    // Explicit no-report deny prevents macOS logd/bootstrap IPC stalls during libcurl/CFPrefs init.
+    let _ = writeln!(out, "(deny mach-lookup (with no-report))");
     let _ = writeln!(out);
     let _ = writeln!(out, "(allow process-exec process-fork)");
     let _ = writeln!(out, "(allow signal (target self))");
