@@ -161,11 +161,24 @@ fn graph_workspace_and_terminal_reads_preserve_order_and_limits() {
             change: "a".into(),
             ready: 1,
             waves: vec![vec!["leaf".into()]],
-            leaves: vec![GraphLeaf { id: "leaf".into(), files: vec![], resources: vec![], conflict_holders: vec![] }],
+            counts: graph::Counts { ready: 1, out_of_scope: 2, ..Default::default() },
+            leaves: vec![GraphLeaf {
+                id: "leaf".into(),
+                files: vec![],
+                resources: vec![],
+                conflict_holders: vec![],
+                claimable_by: vec!["agent-1".into()],
+                out_of_scope: None,
+            }],
         },
     )]);
-    assert!(graph_list(&graphs, &["a".into()], false).unwrap().items[0].leaves.is_none());
-    assert!(graph_list(&graphs, &["a".into()], true).unwrap().items[0].leaves.is_some());
+    let min = graph_list(&graphs, &["a".into()], false).unwrap();
+    assert!(min.items[0].leaves.is_none());
+    assert_eq!(min.items[0].counts.out_of_scope, 2);
+    let full = graph_list(&graphs, &["a".into()], true).unwrap();
+    let full_leaves = full.items[0].leaves.as_ref().unwrap();
+    assert_eq!(full_leaves[0].claimable_by, ["agent-1"]);
+    assert_eq!(full_leaves[0].out_of_scope, None);
     let missing = graph_list(&graphs, &["x".into(), "a".into(), "y".into()], false).unwrap_err();
     assert!(missing.message.contains("x") && missing.message.contains("y"));
     let worktrees = BTreeMap::from([(
@@ -371,6 +384,65 @@ fn graph_snapshots_layer_runnable_waves_and_name_conflict_holders() {
     assert_eq!(snapshot.leaves[0].id, "a");
     assert!(snapshot.leaves[0].conflict_holders.is_empty());
     assert_eq!(snapshot.leaves[1].conflict_holders, ["holder-run"]);
+}
+
+#[test]
+fn graph_snapshots_and_list_expose_claimable_by_out_of_scope_and_counts() {
+    let leaves = vec![
+        graph::Leaf {
+            id: "in-scope".into(),
+            position: "1.1".into(),
+            state: "TODO".into(),
+            files: vec!["crates/a.rs".into()],
+            entry: graph::Entry { ready: true, blocked_by: Vec::new() },
+            ..Default::default()
+        },
+        graph::Leaf {
+            id: "out-scope".into(),
+            position: "1.2".into(),
+            state: "TODO".into(),
+            files: vec!["docs/a.md".into()],
+            entry: graph::Entry { ready: true, blocked_by: Vec::new() },
+            ..Default::default()
+        },
+    ];
+    let source = Ok(graph::GraphFacts { leaves: leaves.clone(), accepted: Ok(()) });
+    let result = crate::orchestration::admission::TargetResult {
+        repo_id: "repo1".into(),
+        change: "demo".into(),
+        agent_scopes: BTreeMap::from([(
+            "agent-1".to_string(),
+            crate::orchestration::authority::WriteScope::Patterns(vec!["crates/**".into()]),
+        )]),
+        ..Default::default()
+    };
+    let report = graph::report("demo", "repo1", &source, &result, &[], 1_000);
+    let snapshot = graph_snapshot("demo", &leaves, &report);
+    assert_eq!(snapshot.ready, 1);
+    assert_eq!(snapshot.counts.ready, 1);
+    assert_eq!(snapshot.counts.out_of_scope, 1);
+    assert_eq!(snapshot.leaves[0].claimable_by, vec!["agent-1".to_string()]);
+    assert_eq!(snapshot.leaves[0].out_of_scope, None);
+    assert!(snapshot.leaves[1].claimable_by.is_empty());
+    assert!(snapshot.leaves[1].out_of_scope.as_deref().is_some_and(|reason| reason.contains("docs/a.md")));
+
+    let graphs = BTreeMap::from([("demo".into(), snapshot)]);
+    let min_json = serde_json::to_value(graph_list(&graphs, &["demo".into()], false).unwrap()).unwrap();
+    let min_item = &min_json["items"][0];
+    assert_eq!(min_item["ready"], 1);
+    assert_eq!(min_item["counts"]["ready"], 1);
+    assert_eq!(min_item["counts"]["out_of_scope"], 1);
+    assert!(min_item.get("leaves").is_none());
+
+    let full_json = serde_json::to_value(graph_list(&graphs, &["demo".into()], true).unwrap()).unwrap();
+    let full_item = &full_json["items"][0];
+    assert_eq!(full_item["counts"]["out_of_scope"], 1);
+    let in_scope = &full_item["leaves"][0];
+    assert_eq!(in_scope["claimable_by"], serde_json::json!(["agent-1"]));
+    assert!(in_scope.get("out_of_scope").is_none());
+    let out_scope = &full_item["leaves"][1];
+    assert_eq!(out_scope["claimable_by"], serde_json::json!([]));
+    assert!(out_scope["out_of_scope"].as_str().is_some_and(|reason| reason.contains("docs/a.md")));
 }
 
 fn okay_leaf(id: &str, position: &str) -> graph::Leaf {
