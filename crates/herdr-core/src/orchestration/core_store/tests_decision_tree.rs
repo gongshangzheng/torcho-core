@@ -1403,3 +1403,82 @@ fn to_reuse_allows_started_same_agent_terminal_and_preserves_address_on_failure(
         KIND_RESERVATION_CONFLICT
     );
 }
+
+#[test]
+fn decision_owner_seq_tracks_per_owner_dec_handles_across_forward_claim_and_reload() {
+    let dir = scratch("decision-owner-seq");
+    let mut store = CoreStore::empty();
+    store.insert_agent(agent("lead", AgentState::Active, None, None)).unwrap();
+    store.insert_agent(agent("child", AgentState::Active, Some("lead"), None)).unwrap();
+    store.insert_agent(agent("peer", AgentState::Ready, Some("lead"), None)).unwrap();
+    store.insert_group(active_group("g1", "lead", &["child", "peer"])).unwrap();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_node(node("n2", NodeState::Active)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+
+    store.start_decision("n1", "triage", &Principal::Agent("child".into()), 1_000, 30_000).unwrap();
+    store.start_decision("n2", "triage", &Principal::Agent("child".into()), 1_000, 30_000).unwrap();
+    assert_eq!(store.decision_handle_for("n1").as_deref(), Some("dec-1"));
+    assert_eq!(store.decision_qualified_handle_for("n1").as_deref(), Some("worker-child/dec-1"));
+    assert_eq!(store.decision_handle_for("n2").as_deref(), Some("dec-2"));
+    assert_eq!(store.node_uuid_by_decision_handle("agent:child", "dec-2").unwrap().as_deref(), Some("n2"));
+    assert_eq!(store.node_uuid_by_decision_handle("agent:lead", "dec-1").unwrap(), None);
+
+    store.answer_decision("n1", OPTION_UNKNOWN, None, 2_000).unwrap();
+    store.answer_decision("n1", OPTION_POST_GROUP, None, 3_000).unwrap();
+    assert_eq!(store.decision_handle_for("n1").as_deref(), Some("dec-1"));
+    assert_eq!(store.decision_qualified_handle_for("n1").as_deref(), Some("worker-lead/dec-1"));
+
+    let rev = store.state().nodes["n1"].revision;
+    store.claim_group_decision("n1", "peer", rev).unwrap();
+    assert_eq!(store.decision_qualified_handle_for("n1").as_deref(), Some("worker-peer/dec-1"));
+
+    store.save(&dir).unwrap();
+    let mut loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.decision_qualified_handle_for("n1").as_deref(), Some("worker-peer/dec-1"));
+    assert_eq!(loaded.decision_qualified_handle_for("n2").as_deref(), Some("worker-child/dec-2"));
+    assert_eq!(loaded.node_uuid_by_decision_handle("agent:peer", "dec-1").unwrap().as_deref(), Some("n1"));
+    loaded.answer_decision("n1", "finish_here", None, 4_000).unwrap();
+    assert!(loaded.decision_handle_for("n1").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn persisted_decision_owner_seq_fails_closed_when_inconsistent() {
+    let dir = scratch("decision-owner-seq-invalid");
+    let mut store = CoreStore::empty();
+    store.insert_agent(agent("child", AgentState::Active, None, None)).unwrap();
+    store.insert_node(node("n1", NodeState::Active)).unwrap();
+    store.insert_node(node("n2", NodeState::Active)).unwrap();
+    store.put_decision_tree(decision_tree_fixture()).unwrap();
+    store.start_decision("n1", "triage", &Principal::Agent("child".into()), 1_000, 30_000).unwrap();
+    store.start_decision("n2", "triage", &Principal::Agent("child".into()), 1_000, 30_000).unwrap();
+    store.save(&dir).unwrap();
+
+    for mutated in [
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["decision_routing"]["n1"].as_object_mut().unwrap().remove("owner_seq");
+            raw
+        },
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["decision_routing"]["n1"]["owner_seq"] = serde_json::json!(99);
+            raw
+        },
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["decision_routing"]["n2"]["owner_seq"] = serde_json::json!(1);
+            raw
+        },
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["decision_routing"]["n1"]["owner_key"] = serde_json::json!("agent:other");
+            raw
+        },
+    ] {
+        std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&mutated).unwrap()).unwrap();
+        assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
