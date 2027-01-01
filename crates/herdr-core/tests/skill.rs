@@ -224,7 +224,8 @@ fn supervision_manual_documents_minimal_state_machine_actions() {
         "Uncovered:",
         "node.graph",
         "format_version = 6",
-        "worker-1",
+        "amber-otter",
+        "torcho.children",
         "node-1",
         "0123456789abcdef0123456789abcdef",
     ] {
