@@ -109,6 +109,18 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). WakeEventKind (crates/herdr-core/src/orchestration/types.rs:257-262) defines Decision, Authority, Info, and Signoff with WakePayload carrying all five fields (types.rs:335-345). Kept VERIFY: design.org still lists wake-payload persistence location as a pending owner decision with a no-merge gate, and recorded suite evidence exercises only the NeedsAuthority wake class.
+*** [PARTIAL] 2027-01-01T12:40:00.000Z Added unmocked 4-class wake matrix, decision-tree wake, non-waking skip, and view projection tests (no Cargo)
+:PROPERTIES:
+:ID: 8c5d9a12-4e7b-4f3a-9c61-2d8e4a7f1b01
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 9ebd0adbb9372b3814ce6954b7892077b48484c343468611b9e4eaec569c6f06
+:RECORDED_AT: 2027-01-01T12:40:00.000Z
+:STAGE: implementation
+:RECORDER: worker-pleco
+:VERIFICATION_MODE: manual
+:END:
+Code/test-only pass on origin/master baed48ce (no Cargo run, no push/merge). Added ~wake_payloads_cover_all_four_classes_and_skip_non_waking_waits~ in ~crates/herdr-core/src/orchestration/core_store/tests_human_attention.rs~ covering all four ~WakeEventKind~ classes (~Decision~, ~Authority~, ~Info~, ~Signoff~), ~start_decision~ default 5-field wake payload, non-waking ~PausedByHuman~ and ~OrphanedObserved~ waits producing no wake payload, incomplete/duplicate-option ~WakeDraft~ rejection, and single-snapshot round-trip. Added ~node_run_snapshot_and_run_view_project_wake_and_release_records~ in ~crates/herdr-core/src/api/orchestration/batch_read/tests.rs~ asserting ~run_view_in_state~ and ~node_run_snapshot~ project ~CoreStore~ wake payloads and release records without a second source. ~VERIFY~ remains open pending serial Cargo execution (~core_store::tests_human_attention~, ~api::orchestration::batch_read::tests~) and owner decision on wake-payload persistence location in ~design.org~.
 * DONE Pause affected nodes on requirement change and redo only invalidated parts
 :PROPERTIES:
 :ID: 1c7c2e11-5c36-4d2e-bb1d-713f025fc573
@@ -442,6 +454,18 @@ Independent verification on 2d992576 (incorporating 99f6b4f2). Inspected core_st
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). core_store/mod.rs:1557 resume_paused_node enforces scope version, acceptance dependencies, active grant, invalidation consistency, and confirmation expiry. Kept TODO: design.org still lists 3 pending owner decisions (history retention bound, expired-confirmation determination, expired-confirmation handling) with a no-merge gate on this task, and DEPENDS_ON 1c7c2e11 remains VERIFY.
+*** [PARTIAL] 2027-01-01T12:40:00.000Z Strengthened expired-confirmation test to exercise all four preceding checks (no Cargo); DEPENDS_ON 1c7c2e11 now DONE
+:PROPERTIES:
+:ID: 8c5d9a12-4e7b-4f3a-9c61-2d8e4a7f1b02
+:SLUG: record-8
+:RESULT: partial
+:CRITERIA_SHA256: ce307593e2dfc3d311c5c042bc0e213f52cbfb890a3896f9db7b31794eec5b97
+:RECORDED_AT: 2027-01-01T12:40:00.000Z
+:STAGE: implementation
+:RECORDER: worker-pleco
+:VERIFICATION_MODE: manual
+:END:
+Code/test-only pass on origin/master baed48ce (no Cargo run). ~DEPENDS_ON: 1c7c2e11~ is now ~DONE~ (note: ~1c7c2e11~ contains duplicated identical PASS entries ~record-5~ and ~record-6~, preserved append-only). Strengthened ~expired_confirmation_blocks_resume_after_valid_scope_and_invalidation_checks~ in ~crates/herdr-core/src/orchestration/core_store/tests_human_attention.rs~ with a matching ~TaskWriteClaim~ (~scope_version: 2~) and a ~Completed~ ~DependsOn~ edge so scope-version, acceptance-dependency, active-grant, and invalidation-set checks all genuinely execute and pass before expiry rejects with ~KIND_CONFIRMATION_EXPIRED~ while keeping the node ~Waiting~, preserving ~Run~ evidence, and appending no release record. ~TODO~ remains open pending serial Cargo execution and the 3 owner decisions in ~design.org~ (retention bound, expired-confirmation determination, expired-confirmation handling).
 * DONE Project human acceptance summary from spec scenarios and run records
 :PROPERTIES:
 :ID: e04b8774-e590-4c1d-93f3-865999dc474c
@@ -617,6 +641,18 @@ Code-only pass on 2026-12-29. A core_store human-attention test records InfoSupp
 :VERIFICATION_MODE: manual
 :END:
 Verified on torcho-core HEAD b37aade9 (docs/tspec-only; no Cargo). ReleaseKind (types.rs:350-358) and ReleaseRecord (types.rs:362-367) exist with 32-record per-node bound. Kept TODO: design.org still lists release-record retention bound as a pending owner decision with a no-merge gate on this task, and DEPENDS_ON dcf86067 remains VERIFY.
+*** [PARTIAL] 2027-01-01T12:40:00.000Z Added sign-off missing-record, rewrite-rejection, and cancel-exit tests (no Cargo); noted NODE_RECORD_LIMIT=32 vs design default
+:PROPERTIES:
+:ID: 8c5d9a12-4e7b-4f3a-9c61-2d8e4a7f1b03
+:SLUG: record-6
+:RESULT: partial
+:CRITERIA_SHA256: 862e65e228a05638f3256af0f2ba3f74981da73f46903ec36be59649c09ec984
+:RECORDED_AT: 2027-01-01T12:40:00.000Z
+:STAGE: implementation
+:RECORDER: worker-pleco
+:VERIFICATION_MODE: manual
+:END:
+Code/test-only pass on origin/master baed48ce (no Cargo run). Added ~signoff_wait_requires_release_record_rejects_rewrites_and_allows_cancel~ in ~crates/herdr-core/src/orchestration/core_store/tests_human_attention.rs~ asserting ~NeedsSignoff~ without a release record rejects ~SignalReady~ even when revalidated, ~SignoffGranted~ and ~SignoffRejected~ reject rewrites by a different principal with ~invalid_params~ while remaining idempotent for the wait owner, stored records carry event/principal/wait_id/recorded_ms, and ~SignoffRejected~ releases to ~Verifying~ then closes via ~Cancel~ without ~VerificationFailed~. Note for owner decision: ~core_store/mod.rs:53~ currently enforces ~NODE_RECORD_LIMIT = 32~ (covered by ~release_records_are_bounded_at_thirty_two_per_node~), whereas this task's owner-decision note and ~design.org~ state the default proposal is no extra truncation; left unchanged pending owner ratification. ~TODO~ remains open pending serial Cargo execution, ~DEPENDS_ON: dcf86067~, and the retention owner decision.
 * DONE Keep agent-facing prompts at minimum needed information with progressive disclosure
 :PROPERTIES:
 :ID: 1fcb4cd4-a573-4f43-9444-972d2e0d589d

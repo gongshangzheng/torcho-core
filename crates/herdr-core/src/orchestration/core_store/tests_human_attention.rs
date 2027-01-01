@@ -8,7 +8,7 @@ use crate::orchestration::core_sm::{
 };
 use crate::orchestration::types::{
     ConfirmationStatus, PauseKind, RecoveryOwner, ReleaseKind, ReleaseRecord, ScopeConfirmation, WaitOwner, WaitReason,
-    WakeDraft, WakeOption,
+    WakeDraft, WakeEventKind, WakeOption,
 };
 
 fn wait(cause: WaitReason, owner: WaitOwner, resume_state: ResumeState, detail: &str) -> NodeWaitInfo {
@@ -366,15 +366,28 @@ fn persisted_scope_invalidations_fail_closed_when_inconsistent() {
 fn expired_confirmation_blocks_resume_after_valid_scope_and_invalidation_checks() {
     let mut store = CoreStore::empty();
     let authority = authority_with_grant("agent-1");
-    crate::orchestration::run::test_add_run(
-        &mut store,
-        run_for_node("n1", &["cargo test a", "cargo test b"]),
-        NodeState::Active,
+    let run = run_for_node("n1", &["cargo test a", "cargo test b"]);
+    crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
+    store.insert_node(node("dep", NodeState::Completed)).unwrap();
+    store.append_typed_edge(RuntimeEdgeKind::DependsOn, "n1", "dep", "test:dep").unwrap();
+    store.state_mut().task_write_claims.insert(
+        "n1".into(),
+        TaskWriteClaim {
+            node_uuid: "n1".into(),
+            agent_uuid: "agent-1".into(),
+            visible_handle: "agent-1".into(),
+            worktree_uuid: "wt-1".into(),
+            worktree_generation: 1,
+            scope_version: 2,
+            scopes: Vec::new(),
+            upstream_can_manage: false,
+            scope_state_unknown: false,
+        },
     );
     store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope narrowed", 1_000).unwrap();
     store
         .record_scope_confirmation_with_invalidations(
-            confirmation("c-expired", "n1", "v2", 2_000),
+            confirmation("c-expired", "n1", "2", 2_000),
             vec!["cargo test b".into()],
         )
         .unwrap();
@@ -385,7 +398,10 @@ fn expired_confirmation_blocks_resume_after_valid_scope_and_invalidation_checks(
     assert_eq!(store.state().nodes["n1"].state, NodeState::Waiting);
     assert_eq!(store.state().nodes["n1"].wait.as_ref().unwrap().resume_state, ResumeState::Active);
     assert_eq!(store.scope_confirmation("c-expired").unwrap().status, ConfirmationStatus::Expired);
+    assert_eq!(store.scope_confirmation("c-expired").unwrap().expired_ms, Some(2_000));
     assert_eq!(store.scope_invalidations_for("c-expired"), vec!["cargo test b".to_string()]);
+    assert!(store.release_records_for("n1").is_empty());
+    assert_eq!(store.state().runs.get(&run.run_id), Some(&run));
 }
 
 #[test]
@@ -1168,4 +1184,208 @@ fn replace_cancelled_node_rejects_non_cancelled_duplicate_and_invalid_specs() {
         .unwrap_err();
     assert_eq!(dup.kind, KIND_INVALID_TRANSITION);
     assert!(!store.state().nodes.contains_key("n-new-2"));
+}
+
+#[test]
+fn wake_payloads_cover_all_four_classes_and_skip_non_waking_waits() {
+    let dir = scratch("human-attention-wake-matrix");
+    let mut store = CoreStore::empty();
+    let owner = WaitOwner::Human("alice".into());
+    let cases = [
+        ("n-decision", WaitReason::DecisionPending, WakeEventKind::Decision, "choose_path", "decision"),
+        ("n-authority", WaitReason::NeedsAuthority, WakeEventKind::Authority, "approve", "authority"),
+        ("n-info", WaitReason::NeedsInfo, WakeEventKind::Info, "supply_info", "info"),
+        ("n-signoff", WaitReason::NeedsSignoff, WakeEventKind::Signoff, "grant_signoff", "signoff"),
+    ];
+    for (idx, (node_uuid, cause, expected_kind, option_id, label)) in cases.iter().enumerate() {
+        store.insert_node(node(node_uuid, NodeState::Active)).unwrap();
+        let draft = WakeDraft {
+            question: format!("Question for {label}?"),
+            basis: format!("basis recorded for {label}"),
+            options: vec![
+                WakeOption {
+                    id: (*option_id).into(),
+                    label: format!("Accept {label}"),
+                    impact: format!("{label} proceeds"),
+                },
+                WakeOption { id: "cancel".into(), label: "Cancel".into(), impact: format!("{label} stops") },
+            ],
+            recommendation: format!("pick {option_id}"),
+            impact: format!("{label} updates the waiting node"),
+        };
+        store
+            .apply_block(
+                node_uuid,
+                *cause,
+                &owner,
+                &format!("wait {label}"),
+                "execute",
+                Some(draft.clone()),
+                1_000 + idx as u64,
+            )
+            .unwrap();
+        let payloads = store.wake_payloads_for(node_uuid);
+        assert_eq!(payloads.len(), 1, "{node_uuid}");
+        let payload = &payloads[0];
+        assert_eq!(payload.kind, *expected_kind);
+        assert_eq!(payload.question, draft.question);
+        assert_eq!(payload.basis, draft.basis);
+        assert_eq!(payload.options, draft.options);
+        assert_eq!(payload.recommendation, draft.recommendation);
+        assert_eq!(payload.impact, draft.impact);
+        assert_eq!(payload.recorded_ms, 1_000 + idx as u64);
+    }
+
+    store.insert_node(node("n-tree", NodeState::Active)).unwrap();
+    store
+        .put_decision_tree(crate::orchestration::decision_tree::DecisionTree {
+            tree_id: "wake-tree".into(),
+            root_id: "q1".into(),
+            max_depth: 2,
+            timeout_action: crate::orchestration::decision_tree::LeafAction::Escalate,
+            questions: BTreeMap::from([(
+                "q1".into(),
+                crate::orchestration::decision_tree::QuestionNode {
+                    id: "q1".into(),
+                    prompt: "Proceed with the plan?".into(),
+                    options: BTreeMap::from([(
+                        "yes".into(),
+                        crate::orchestration::decision_tree::NextTarget::Leaf {
+                            action: crate::orchestration::decision_tree::LeafAction::Continue,
+                        },
+                    )]),
+                },
+            )]),
+        })
+        .unwrap();
+    store.start_decision("n-tree", "wake-tree", &Principal::Human("alice".into()), 2_000, 30_000).unwrap();
+    let tree_wakes = store.wake_payloads_for("n-tree");
+    assert_eq!(tree_wakes.len(), 1);
+    assert_eq!(tree_wakes[0].kind, WakeEventKind::Decision);
+    assert!(!tree_wakes[0].question.trim().is_empty());
+    assert!(!tree_wakes[0].basis.trim().is_empty());
+    assert!(!tree_wakes[0].options.is_empty());
+    assert!(!tree_wakes[0].recommendation.trim().is_empty());
+    assert!(!tree_wakes[0].impact.trim().is_empty());
+
+    store.insert_node(node("n-paused", NodeState::Active)).unwrap();
+    store.apply_human_pause("n-paused", &owner, "pause without wake", 3_000).unwrap();
+    assert!(store.wake_payloads_for("n-paused").is_empty());
+
+    store.insert_node(node("n-orphan", NodeState::Active)).unwrap();
+    store
+        .apply_block(
+            "n-orphan",
+            WaitReason::OrphanedObserved,
+            &WaitOwner::RecoveryOwner(RecoveryOwner::Parent),
+            "parent exited",
+            "orphan",
+            None,
+            4_000,
+        )
+        .unwrap();
+    assert!(store.wake_payloads_for("n-orphan").is_empty());
+
+    store.insert_node(node("n-bad-wake", NodeState::Active)).unwrap();
+    for bad in [
+        WakeDraft {
+            question: "Valid?".into(),
+            basis: "basis".into(),
+            options: vec![WakeOption { id: "a".into(), label: "A".into(), impact: "i".into() }],
+            recommendation: "   ".into(),
+            impact: "impact".into(),
+        },
+        WakeDraft {
+            question: "Valid?".into(),
+            basis: "basis".into(),
+            options: vec![
+                WakeOption { id: "dup".into(), label: "A".into(), impact: "i".into() },
+                WakeOption { id: "dup".into(), label: "B".into(), impact: "j".into() },
+            ],
+            recommendation: "pick a".into(),
+            impact: "impact".into(),
+        },
+    ] {
+        let err = store
+            .apply_block("n-bad-wake", WaitReason::NeedsInfo, &owner, "detail", "execute", Some(bad), 5_000)
+            .unwrap_err();
+        assert_eq!(err.kind, "invalid_params");
+        assert_eq!(store.state().nodes["n-bad-wake"].state, NodeState::Active);
+        assert!(store.wake_payloads_for("n-bad-wake").is_empty());
+    }
+
+    store.save(&dir).unwrap();
+    let loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.state().wake_payloads.len(), 5);
+    for (node_uuid, _, expected_kind, _, _) in cases {
+        let payloads = loaded.wake_payloads_for(node_uuid);
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0].kind, expected_kind);
+    }
+    assert_eq!(loaded.wake_payloads_for("n-tree").len(), 1);
+    assert!(loaded.wake_payloads_for("n-paused").is_empty());
+    assert!(loaded.wake_payloads_for("n-orphan").is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn signoff_wait_requires_release_record_rejects_rewrites_and_allows_cancel() {
+    let mut store = CoreStore::empty();
+    let reviewer = WaitOwner::Human("reviewer".into());
+    let intruder = WaitOwner::Human("bob".into());
+    store.insert_node(node("n-grant", NodeState::Verifying)).unwrap();
+    store
+        .apply_block("n-grant", WaitReason::NeedsSignoff, &reviewer, "approve delivery", "verify", None, 1_000)
+        .unwrap();
+    let missing = store
+        .tx_node_event(
+            "n-grant",
+            NodeEvent::SignalReady,
+            &NodeTransitionContext { release_condition_revalidated: true, ..Default::default() },
+        )
+        .unwrap_err();
+    assert_eq!(missing.kind, KIND_INVALID_TRANSITION);
+    assert_eq!(store.state().nodes["n-grant"].state, NodeState::Waiting);
+
+    store.record_release_event("n-grant", ReleaseKind::SignoffGranted, &reviewer, 2_000).unwrap();
+    let original = store.release_records_for("n-grant");
+    assert_eq!(original.len(), 1);
+    assert_eq!(original[0].event, ReleaseKind::SignoffGranted);
+    assert_eq!(original[0].principal, reviewer);
+    assert!(!original[0].wait_id.trim().is_empty());
+    assert_eq!(original[0].recorded_ms, 2_000);
+    assert_eq!(
+        store.record_release_event("n-grant", ReleaseKind::SignoffGranted, &intruder, 3_000).unwrap_err().kind,
+        "invalid_params"
+    );
+    assert_eq!(store.release_records_for("n-grant"), original);
+    store.record_release_event("n-grant", ReleaseKind::SignoffGranted, &reviewer, 4_000).unwrap();
+    assert_eq!(store.release_records_for("n-grant"), original);
+
+    store.insert_node(node("n-reject", NodeState::Verifying)).unwrap();
+    store
+        .apply_block("n-reject", WaitReason::NeedsSignoff, &reviewer, "reject delivery", "verify", None, 1_000)
+        .unwrap();
+    store.record_release_event("n-reject", ReleaseKind::SignoffRejected, &reviewer, 2_000).unwrap();
+    let rejected = store.release_records_for("n-reject");
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].event, ReleaseKind::SignoffRejected);
+    assert_eq!(
+        store.record_release_event("n-reject", ReleaseKind::SignoffRejected, &intruder, 3_000).unwrap_err().kind,
+        "invalid_params"
+    );
+    assert_eq!(store.release_records_for("n-reject"), rejected);
+    store.record_release_event("n-reject", ReleaseKind::SignoffRejected, &reviewer, 4_000).unwrap();
+    assert_eq!(store.release_records_for("n-reject"), rejected);
+
+    let verifying = store
+        .tx_node_event(
+            "n-reject",
+            NodeEvent::SignalReady,
+            &NodeTransitionContext { release_condition_revalidated: true, ..Default::default() },
+        )
+        .unwrap();
+    assert_eq!(verifying.state, NodeState::Verifying);
+    let cancelled = store.tx_node_event("n-reject", NodeEvent::Cancel, &NodeTransitionContext::default()).unwrap();
+    assert_eq!(cancelled.state, NodeState::Cancelled);
 }

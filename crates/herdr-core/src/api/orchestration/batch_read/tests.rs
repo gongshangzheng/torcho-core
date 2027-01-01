@@ -1457,3 +1457,49 @@ async fn barrier_clear_fails_closed_when_coordinator_grant_is_revoked_or_corrupt
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn node_run_snapshot_and_run_view_project_wake_and_release_records() {
+    use crate::orchestration::types::{ReleaseKind, WaitOwner, WaitReason, WakeEventKind};
+
+    let (core, root) = read_core();
+    let run = bound_run("wake-proj", "t1", None, Some(1_000));
+    let node_uuid = run.node_uuid.clone();
+    {
+        let mut st = core.lock();
+        crate::orchestration::run::test_add_run(&mut st.orchestration.core, run.clone(), NodeState::Active);
+        st.orchestration
+            .core
+            .apply_block(
+                &node_uuid,
+                WaitReason::NeedsInfo,
+                &WaitOwner::Human("alice".into()),
+                "missing API token scope",
+                "execute",
+                None,
+                2_000,
+            )
+            .unwrap();
+        st.orchestration
+            .core
+            .record_release_event(&node_uuid, ReleaseKind::InfoSupplied, &WaitOwner::Human("alice".into()), 3_000)
+            .unwrap();
+        let expected_wakes = st.orchestration.core.wake_payloads_for(&node_uuid);
+        let expected_releases = st.orchestration.core.release_records_for(&node_uuid);
+        assert_eq!(expected_wakes.len(), 1);
+        assert_eq!(expected_wakes[0].kind, WakeEventKind::Info);
+        assert_eq!(expected_releases.len(), 1);
+        assert_eq!(expected_releases[0].event, ReleaseKind::InfoSupplied);
+
+        let view = super::super::run_view_in_state(Some(&st), &run);
+        assert_eq!(view.wake_payloads, expected_wakes);
+        assert_eq!(view.release_records, expected_releases);
+
+        let node = st.orchestration.core.state().nodes.get(&node_uuid).unwrap();
+        let snapshot = node_run_snapshot(&st, node);
+        assert_eq!(snapshot.full.wake_payloads, expected_wakes);
+        assert_eq!(snapshot.full.release_records, expected_releases);
+    }
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}

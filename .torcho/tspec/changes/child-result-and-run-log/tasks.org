@@ -142,3 +142,15 @@ Code-only advance on f5cd2324 (no Cargo, no OpenRPC schema change). Wired ~route
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0c18376b. Commit 0173e153 wired route_remote_result in api/orchestration/run_log.rs, machine-scoped run.log auth, truncated incomplete markers in report.rs/result_log.rs, and CLI describe tests. Directly inspected queenfish logs: verify_b4b43d07.log (orchestration::report::result_log 5/0/0, report::tests 8/0/0, api::orchestration::run_log 5/0/0, cli::orch::run_log 2/0/0, cli_output_slimming 6/0/0, orchestration_cli_convergence 21/0/0); verify_b4b43d07_fix.log (skill 25/0/0); verify_b4b43d07_fix3.log (cli_docs 4/0/0). Kept TODO because: (1) proposal.org numerical thresholds (directory quota, remote segment size, concurrent read limit, cross-machine temp lifecycle) await owner ratification; (2) paid real-agent smoke has not run; (3) post-sync 235 CLI composition remains open.
+*** [PARTIAL] 2027-01-01T12:40:00.000Z Audited baed48ce: no remaining unblocked code/test gaps; external and owner gates remain open
+:PROPERTIES:
+:ID: 8c5d9a12-4e7b-4f3a-9c61-2d8e4a7f1b04
+:SLUG: record-8
+:RESULT: partial
+:CRITERIA_SHA256: 3b0390658bf0b21c82e199eba2d9bb977082c5b7e0654d2df7b038ff0ea3b412
+:RECORDED_AT: 2027-01-01T12:40:00.000Z
+:STAGE: audit
+:RECORDER: worker-pleco
+:VERIFICATION_MODE: manual
+:END:
+Code-only audit on origin/master baed48ce (no Cargo run, no Rust edits). Confirmed ~publish_long_result~, ~revoke_result_files_for_scopes~, ~sweep_expired_result_files~, ~mark_result_delivered~, ~route_remote_result~, truncated ~incomplete~ markers, ~run.log~ RPC, ~torcho run log~ CLI (no ~--full~), 48-col Agent HEAD bound, and 2-line/120-col redacted CMD tail are all wired and match ~fsms/result-file.mmd~ (including rejecting unlisted ~AuthorityRevoked~ from ~Incomplete~) and exact-action matching in ~authority.rs:809~. No speculative changes made. Remaining open gates are strictly external/owner-blocked: (1) owner ratification of numerical thresholds in ~proposal.org~/~design.org~; (2) paid real-agent smoke with installed binary version/SHA evidence; (3) post-sync Core 235 (~torcho-cli-entity-discovery~) CLI delta composition on ~host-bridge~.
