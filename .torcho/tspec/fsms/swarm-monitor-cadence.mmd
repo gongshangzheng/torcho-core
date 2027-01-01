@@ -1,0 +1,20 @@
+%% tspec-fsm: mode=full slug=swarm-monitor-cadence lifecycle=persistent
+stateDiagram-v2
+    direction TB
+    state "Cadence: Clear" as C_Clear
+    state "Cadence: Quiet" as C_Quiet
+    state "Cadence: Alerted" as C_Alerted
+    state "Cadence: Capped" as C_Capped
+    [*] --> C_Clear : BoardObserved [no actionable stall]
+    C_Clear --> C_Quiet : StallObserved [actionable verdict and suggested target] / set quiet_since_ms
+    C_Quiet --> C_Quiet : StillQuiet [quiet interval not elapsed] / hold
+    C_Quiet --> C_Alerted : AlertEligible [quiet and repeat intervals elapsed and count below max] / append reminder record last_alert_ms count+1
+    C_Alerted --> C_Alerted : RepeatDue [repeat interval elapsed and count below max] / append reminder record last_alert_ms count+1
+    C_Alerted --> C_Capped : CapReached [alert_count equals max_alerts] / hold until reset
+    C_Capped --> C_Capped : StillQuiet [no work and no reset] / suppress alert
+    C_Quiet --> C_Clear : WorkObserved [active members or empty roster] / clear quiet_since_ms and alert_count
+    C_Alerted --> C_Clear : WorkObserved [active members or empty roster] / clear quiet_since_ms and alert_count
+    C_Capped --> C_Clear : WorkObserved [active members or empty roster] / clear quiet_since_ms and alert_count
+    note right of C_Alerted
+        Cadence state is per board in swarm.json and is advanced only by explicit monitor calls. Delivery and commit failures record an attempt without incrementing the alert count.
+    end note

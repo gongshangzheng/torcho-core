@@ -20,21 +20,6 @@ requirements below name them rather than repeat them.
 
 * Requirements
 
-** Requirement: The run file holds one record per attempt
-守护进程 SHALL 把运行记录持久化在单一写者存储 ~core-state.json~（~format_version = 5~）的 ~runs~ 映射中，每次派发尝试一条记录，以 ~run_id~ 为键并携带 ~attempt~ 号（已移除的 ~executions~ 镜像字段以 ~format_version_mismatch~ 拒绝）。持久化 SHALL 通过核心单写者 CAS 路径在状态锁外排队与刷新，不在持有状态锁时做磁盘 IO。基线的旧 ~orchestration/runs.json~ 表文件 SHALL 退役，不再作为运行记录的事实来源。
-
-*** Scenario: The record lives in the single core state
-- *WHEN* a run is admitted and the daemon saves
-- *THEN* ~core-state.json~ contains the record in its ~runs~ map and no separate ~runs.json~ table is written as the source of truth
-
-*** Scenario: One attempt is one record
-- *WHEN* a run is retried after a park
-- *THEN* the new attempt is a record of its own with its own ~attempt~ number, and the earlier attempt's record is not rewritten
-
-*** Scenario: The record lives in its own file
-- *WHEN* a run is admitted and the daemon saves
-- *THEN* ~core-state.json~ contains the record in its ~runs~ map and no separate run table write is required
-
 ** Requirement: The record stores no capability and no duplicated terminal fact
 The record SHALL hold no lease token and no capability digest, and no terminal
 fact the terminal record already holds: no exit code, no signal, no pid, no
@@ -792,3 +777,14 @@ Acceptance and settlement SHALL use a synchronous Core snapshot commit rather th
 *** Scenario: Output summary is bounded and never leaks credentials
 - *WHEN* 长输出或包含凭证文本的 ~cmd~ 运行结束后读取其详情视图
 - *THEN* ~output_summary~ 只含有限截断的脱敏尾部，不包含协调者令牌、租约令牌或超过上限的原始输出
+
+** Requirement: The run table holds one record per attempt
+The daemon SHALL persist each dispatch attempt as one record in the ~runs~ table of ~core-state.json~, keyed by an independent ~run_uuid~ and carrying explicit ~node_uuid~ and ~agent_uuid~ references plus its ~attempt~ number. The snapshot SHALL be written through the ordered writer pattern under the state lock, with no disk IO while that lock is held.
+
+*** Scenario: The record lives in the core-state snapshot
+- *WHEN* a run is admitted and the daemon saves
+- *THEN* ~core-state.json~ contains the record under ~runs~ and no separate run file is written
+
+*** Scenario: One attempt is one record
+- *WHEN* a run is retried after a park
+- *THEN* the new attempt is a record of its own with its own ~run_uuid~ and ~attempt~ number, and the earlier attempt's record is not rewritten

@@ -1,0 +1,148 @@
+#+TITLE: orchestration/human-attention-node-fsm Specification
+
+* Purpose
+
+定义 ~Node~ 状态机在人机协作场景下的可组合最小差量：强类型等待原因与 ~WaitOwner~ 所有者域、~ResumeState~ 与既有 ~return_point~ 字符串协议复用、~HumanPause~ 与 ~RequirementsChanged~ 事件、~Block~ 入口域扩展、~SignalReady~ 按返回状态与释放记录重验、暂停幂等与取消优先级，以及与 ~unify-run-node-agent-state~ 清理组合后的闭合拒绝结果。
+
+* Requirements
+
+** Requirement: Wait cause is one typed closed domain on NodeWaitInfo
+~NodeWaitInfo~ 的等待原因 SHALL 使用强类型闭合域 ~WaitReason~，取值为 ~needs_authority~、~decision_pending~、~needs_info~、~needs_signoff~、~paused_by_human~、~orphaned_observed~。自由文本 SHALL 存入独立字段 ~wait_detail~；~WaitReason~ 的字符串前缀解析 MUST NOT 继续存在，同一类型 SHALL 同时服务 ~NodeWaitInfo~、~AuthorityWait~ 与清理等待原因。~wait_owner~、~release_event~、~return_point~ 与 ~resume_state~ 字段 MUST 存在并满足各自取值规则；缺失、空白或非法字段 MUST 拒绝写入，载入时 MUST fail closed 并报 ~recovery_required~。
+
+*** Scenario: Unknown wait cause or missing owner is rejected
+- *WHEN* 写入等待记录时 ~wait_cause~ 不在闭合集合内，或 ~wait_owner~ 缺失
+- *THEN* 写入以类型化错误拒绝，~Node~ 不进入 ~Waiting~
+
+*** Scenario: Malformed persisted wait fails closed on load
+- *WHEN* 载入的等待记录缺少 ~resume_state~、~release_event~ 非法或 ~wait_owner~ 无法解析为 ~WaitOwner~
+- *THEN* 该记录按缺字段 fail closed 报 ~recovery_required~，不默认填充、不自动恢复执行
+
+** Requirement: Wait owner is a closed typed domain with boundary-only wire strings
+~NodeWaitInfo.wait_owner~ SHALL 使用闭合类型 ~WaitOwner~，内部取值只有 ~Human(id)~、~Agent(uuid)~ 与 ~RecoveryOwner(parent|authority)~。线格式字符串 ~human:<id>~、~agent:<uuid>~、~parent~、~authority~ SHALL 只出现在 API/CLI 输入与序列化边界；边界解析为 ~WaitOwner~ 后 MUST 以类型化值传入核心，Node 状态机、恢复校验与投影 MUST NOT 重新解析任意字符串。~WaitOwner~ MUST NOT 保留第二份字符串副本。~RecoveryOwner~ MUST NOT 转换为可裁决的 ~Principal~。
+
+*** Scenario: Wire owner parsed once at the boundary
+- *WHEN* 暂停或决策 API 收到 ~human:<id>~ 或 ~agent:<uuid>~
+- *THEN* 入口解析为 ~WaitOwner::Human~ 或 ~WaitOwner::Agent~ 并传入核心，后续等待记录、恢复校验与投影都读取类型化 owner，不再解析字符串
+
+*** Scenario: Unknown wire owner is rejected at deserialization
+- *WHEN* 持久化等待记录中的 owner 线格式不属于 ~human:<id>~、~agent:<uuid>~、~parent~、~authority~
+- *THEN* 反序列化以类型化错误拒绝，载入 fail closed 报 ~recovery_required~
+
+** Requirement: Wait owners and default adjudicators follow the cause
+~wait_owner~ SHALL 按等待原因取值：~needs_authority~、~decision_pending~、~needs_info~、~needs_signoff~ MUST 使用 ~WaitOwner::Human~ 或 ~WaitOwner::Agent~；~paused_by_human~ MUST 使用 ~WaitOwner::Human~；~orphaned_observed~ MUST 使用 ~WaitOwner::RecoveryOwner~。~Principal~ 在门禁边界解析后 MUST 转换为对应的 ~WaitOwner~ 再写入等待。~AuthorityStore~ 解析不到具名裁决人时 MUST 直接拒绝动作并返回 ~permission_denied~，MUST NOT 把 ~None~、~RecoveryOwner~ 或未解析字符串写入 ~Node.wait~。
+
+*** Scenario: Ask without a named adjudicator is denied instead of parked
+- *WHEN* 动作命中 ~ask~ 且 ~AuthorityStore~ 找不到持有匹配活跃授权的具名裁决人
+- *THEN* 门禁返回 ~permission_denied~ 且不创建 ~Waiting~ 记录
+
+*** Scenario: Paused wait records a typed human owner
+- *WHEN* 人以 ~human:<id>~ 发起 ~HumanPause~ 或 ~RequirementsChanged~
+- *THEN* ~wait_owner~ 为 ~WaitOwner::Human(id)~，~wait_cause~ 为 ~paused_by_human~
+
+*** Scenario: Recovery owner is not accepted for a wake cause
+- *WHEN* ~needs_authority~、~decision_pending~、~needs_info~ 或 ~needs_signoff~ 的等待记录使用 ~WaitOwner::RecoveryOwner~
+- *THEN* 写入以类型化错误拒绝，~Node~ 不进入 ~Waiting~
+
+** Requirement: Resume state is a typed domain separate from the return point protocol
+~NodeWaitInfo~ SHALL 包含强类型 ~resume_state~，取值为 ~pending~、~ready~、~active~、~verifying~，在进入等待时由原 ~Node.state~ 唯一确定；~Waiting~ 与三个终态 MUST NOT 作为进入等待的来源。既有 ~return_point~ 字符串 SHALL 保持既有阶段返回标签协议，被停放调用方写入并由对应阶段解释，Node 机器 MUST NOT 解析或约束其为状态值。~SignalReady~ MUST 按 ~resume_state~ 决定下一状态；既有等待写入点 MUST 明确设置 ~resume_state~，缺失时 MUST NOT 默认补值。
+
+*** Scenario: Existing Active waits resume to Active with unchanged return point
+- *WHEN* 既有从 ~Active~ 进入的授权或决策等待写出等待记录
+- *THEN* ~resume_state~ 为 ~active~，~return_point~ 保持调用方原有的阶段标签（如 ~"merge_step"~ 或 ~"decision_tree:<tree_id>:<chosen_path>"~）不变
+
+*** Scenario: Paused Verifying node resumes to Verifying
+- *WHEN* 处于 ~Waiting(paused_by_human, resume_state=verifying)~ 的 ~Node~ 收到通过重验的 ~SignalReady~
+- *THEN* ~Node~ 回到 ~Verifying~ 并清除等待记录
+
+** Requirement: Human pause and requirement change events park non-terminal nodes
+~HumanPause~ 与 ~RequirementsChanged~ SHALL 是唯一的暂停类 Node 事件，所有者均为 ~Node~。两者 SHALL 把 ~Pending~、~Ready~、~Active~、~Verifying~ 的 ~Node~ 转入 ~Waiting(paused_by_human)~ 并记录 ~resume_state~ 等于原状态，不增加 ~attempt~、不清除进度与证据。~RequirementsChanged~ 的需求变更记录归属父 Change ~orchestration/human-attention~ 的只追加契约。~Waiting~ 上的重复暂停类事件 SHALL 幂等成功且不改变状态或新增重复记录；三个终态 MUST 显式拒绝。
+
+*** Scenario: Pending node pauses before dependencies are satisfied
+- *WHEN* 人对处于 ~Pending~ 的 ~Node~ 发起 ~HumanPause~
+- *THEN* ~Node~ 进入 ~Waiting(paused_by_human, resume_state=pending)~，依赖满足事件不生效直到释放回 ~Pending~ 后由调度重新评估
+
+*** Scenario: Repeated pause on a waiting node is idempotent
+- *WHEN* 对已处于 ~Waiting~ 的 ~Node~ 再次发起 ~HumanPause~ 或 ~RequirementsChanged~
+- *THEN* 状态、~revision~ 与等待字段保持不变且不新增重复暂停记录；~RequirementsChanged~ 只追加需求变更记录
+
+*** Scenario: Pause on a terminal node is rejected
+- *WHEN* 对 ~Completed~、~Failed~ 或 ~Cancelled~ 的 ~Node~ 发起 ~HumanPause~ 或 ~RequirementsChanged~
+- *THEN* 转换以类型化错误显式拒绝，状态与证据保持不变
+
+** Requirement: Block can park Ready, Active, and Verifying nodes with a typed wait record
+~Block~ 事件 SHALL 允许从 ~Ready~、~Active~ 与 ~Verifying~ 进入 ~Waiting~；guard MUST 要求等待记录的字段全部合法、~WaitOwner~ 与原因匹配且 ~resume_state~ 等于进入前状态。~Pending~ 与三个终态的 ~Block~ MUST 被显式拒绝。
+
+*** Scenario: Ready node parks on authorization loss
+- *WHEN* 排队中的 ~Ready~ 节点在启动前发现依赖授权被撤销且存在具名裁决人
+- *THEN* ~Node~ 经 ~Block~ 进入 ~Waiting(needs_authority, resume_state=ready)~
+
+*** Scenario: Verifying node parks on sign-off requirement
+- *WHEN* 处于 ~Verifying~ 的 ~Node~ 需要人签核且签核主体存在
+- *THEN* ~Node~ 经 ~Block~ 进入 ~Waiting(needs_signoff, resume_state=verifying)~
+
+** Requirement: SignalReady resumes to the recorded resume state after release record revalidation
+~SignalReady~ 释放 ~Waiting~ 时 SHALL 重新校验释放条件并回到记录的 ~resume_state~（~Pending~、~Ready~、~Active~ 或 ~Verifying~），同时清除等待记录。释放条件 MUST 包含与 ~wait_cause~ 匹配的只追加释放记录：~needs_info~ MUST 有 ~InfoSupplied~ 记录，~needs_signoff~ MUST 有 ~SignoffGranted~ 或 ~SignoffRejected~ 记录，~needs_authority~ MUST 有一次性授权消费记录，~paused_by_human~ MUST 有通过校验的范围确认或恢复记录。缺少匹配记录或记录未通过重验时 MUST 拒绝释放并使 ~Node~ 保持 ~Waiting~。
+
+*** Scenario: Failed revalidation keeps the node waiting
+- *WHEN* ~SignalReady~ 到达但释放条件重验失败，或缺少与 ~wait_cause~ 匹配的只追加释放记录
+- *THEN* 转换被拒绝，~Node~ 保持 ~Waiting~ 与原有等待记录
+
+*** Scenario: Missing info record blocks release
+- *WHEN* ~needs_info~ 等待收到 ~SignalReady~ 但没有合法的 ~InfoSupplied~ 只追加记录
+- *THEN* 释放被拒绝，~Node~ 保持 ~Waiting~
+
+*** Scenario: Sign-off rejection releases to verifying then fails or cancels
+- *WHEN* ~needs_signoff~ 等待收到合法的 ~SignoffRejected~ 记录与通过重验的 ~SignalReady~
+- *THEN* ~Node~ 回到 ~Verifying~，随后由 ~Fail~ 或 ~Cancel~ 结束；MUST NOT 经由 ~VerificationFailed~
+
+*** Scenario: Paused Ready node returns to Ready
+- *WHEN* 处于 ~Waiting(paused_by_human, resume_state=ready)~ 的 ~Node~ 收到通过重验的 ~SignalReady~
+- *THEN* ~Node~ 回到 ~Ready~ 并清除等待记录，等待下一次 ~Activate~
+
+** Requirement: Cancellation wins over pause and resume, and paused state persists
+~Cancel~ SHALL 在所有非终态均可结束任务，~Fail~ SHALL 只在 ~Active~ 与 ~Verifying~ 可用；~Waiting~ 上的 ~Fail~ MUST 被显式拒绝。二者 MUST NOT 被暂停类事件阻塞。单写者事务内已含 ~Cancel~ 或 ~Fail~ 时 ~SignalReady~ MUST 被拒绝。等待中的 ~Node~ MUST NOT 被 ~Activate~ 激活。等待状态与等待记录 MUST 跨重启保留，重启后 MUST NOT 自动恢复执行。
+
+*** Scenario: Cancel releases a paused node
+- *WHEN* 对处于 ~Waiting(paused_by_human)~ 的 ~Node~ 发起 ~Cancel~
+- *THEN* ~Node~ 进入 ~Cancelled~ 并清除等待记录，已有证据保留可读
+
+*** Scenario: Fail on a waiting node is rejected
+- *WHEN* 对处于 ~Waiting~ 的 ~Node~ 提交 ~Fail~
+- *THEN* 转换以 ~invalid_transition~ 拒绝且状态与证据保持不变
+
+*** Scenario: Restart keeps a paused node paused
+- *WHEN* 核心重启时存在 ~Waiting(paused_by_human)~ 的 ~Node~
+- *THEN* 重启后该 ~Node~ 保持 ~Waiting~ 且不自动恢复执行，等待记录原样保留
+
+** Requirement: Deleted baseline transitions stay rejected when composed
+本子 Change 的目标机 SHALL 以 ~unify-run-node-agent-state~ 清理后的机器为基线。~VerificationFailed~ 事件、~Verifying --> Ready~ 转换与 ~Waiting --> Fail~ 转换 MUST NOT 出现在本子 Change 的 spec、FSM 或实现中；对它们提交事件 MUST 以 ~invalid_transition~ 拒绝且不改变记录。实施顺序 SHALL 为先应用该清理，或在同一实施波次中先应用该清理，再应用本子 Change。
+
+*** Scenario: VerificationFailed stays rejected under composition
+- *WHEN* 对任意状态提交 ~VerificationFailed~
+- *THEN* 状态机以 ~invalid_transition~ 拒绝，不改变记录
+
+*** Scenario: Waiting Fail stays rejected under composition
+- *WHEN* 对 ~Waiting~ 提交 ~Fail~
+- *THEN* 状态机以 ~invalid_transition~ 拒绝，不改变记录
+
+** Requirement: Every state-event pair has one outcome or explicit rejection
+~Node~ 转换表 SHALL 对 14 个事件与 8 个状态的每个组合给出唯一结果或显式拒绝；事件集包含 ~unify-run-node-agent-state~ 清理后保留的 ~ClaimBoardClaim~ 与 ~HandoffRelease~，以及本子 Change 新增的 ~HumanPause~ 与 ~RequirementsChanged~。未列出的组合 MUST 返回 ~invalid_transition~；未被该清理删除的非等待相关转移 MUST 保持现有语义；三个终态 MUST 拒绝一切事件。
+
+*** Scenario: Unlisted combination is rejected
+- *WHEN* 对 ~Pending~ 提交 ~Block~ 或对终态提交任意事件
+- *THEN* 转换以 ~invalid_transition~ 拒绝，状态与证据保持不变
+
+*** Scenario: ClaimBoardClaim and HandoffRelease survive composition
+- *WHEN* 对无队列预留的 ~Ready~ 节点提交满足 CAS 与看板条件的 ~ClaimBoardClaim~，或对 ~Active~ 节点提交 ~HandoffRelease~
+- *THEN* ~ClaimBoardClaim~ 保持 ~Ready~ 并写入队列预留、worktree 绑定且 revision 加一，~HandoffRelease~ 回到 ~Ready~ 且 ~attempt~ 不变
+
+*** Scenario: Decision cursor invariant remains in force
+- *WHEN* ~Node~ 持有未解决的 ~DecisionCursor~ 且收到除 ~Cancel~ 与 ~Fail~ 之外的事件
+- *THEN* 事件以 ~decision_pending~ 拒绝，暂停式等待不绕过该约束
+
+** Requirement: Terminal states preserve evidence and have no ordinary exit
+~Completed~、~Failed~ 与 ~Cancelled~ SHALL 为终态，只能进入终止；进入终态 MUST 保留已有证据与历史，不因取消或失败删除或改写。
+
+*** Scenario: Cancelled node keeps its evidence
+- *WHEN* ~Node~ 从 ~Waiting~ 或 ~Verifying~ 经 ~Cancel~ 进入 ~Cancelled~
+- *THEN* 等待记录被清除且已有运行证据与历史保持可读
