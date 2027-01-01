@@ -337,14 +337,14 @@ Independent verification on torcho-core origin/master 6367c831b42b4276c398e292fc
 :END:
 Accepted by verifier-6367c831 after independent verification.
 
-* TODO Wave 2：批量读写与派发处理器并行实施（2 路文件互斥）
+* DONE Wave 2：批量读写与派发处理器并行实施（2 路文件互斥）
 :PROPERTIES:
 :ID: b1260200-0000-4000-8000-000000000200
 :HANDLE: wave-2-2
 :END:
 并行实现独立的批量读取与批量派发 API 处理器模块，不触碰共享接线文件。
 
-** TODO 实现批量读取处理器模块（get/batch/graph/read/preflight）
+** DONE 实现批量读取处理器模块（get/batch/graph/read/preflight）
 :PROPERTIES:
 :ID: b1260201-0000-4000-8000-000000000201
 :HANDLE: get-batch-graph-read-preflight
@@ -357,8 +357,43 @@ Accepted by verifier-6367c831 after independent verification.
 实现 ~run.get_batch~（默认最小载荷、~--full~ 展开）、多键 ~batch.get~、多 ~change~ ~graph.list~、~run.read_batch~（每项独立长度上限）与多 ~worktreeUUID~ ~workspace.preflight_batch~（读取 ~Worktree~ 状态、retention 意图与活跃绑定）；按输入顺序返回，任一 ID 缺失时整批原子报错并列出全部缺失 ID，零副作用、无令牌泄露。
 *** Criteria
 隔离测试验证保序、最小与 ~--full~ 载荷差异、缺失 ID 原子报错、跨 Core ~batch.get~ 隔离与零副作用。
+*** Evidences
+**** [PASS] 2027-01-01T07:24:00.000Z 2362a40e: d7ebe8ca expanded batch_read isolation/order tests; lib filters 55/0/0 and batch_dispatch 7/0/0 green
+:PROPERTIES:
+:ID: 45b6d9eb-c45a-4356-83c5-5d7c914064b3
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: a28f4e397ca6dd47d46a1acb65b6772778d27ed781080bae4c33a4a0338fb17b
+:RECORDED_AT: 2027-01-01T07:24:00.000Z
+:STAGE: independent
+:RECORDER: verifier-2362a40e
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 2362a40ecac3d95e4483119bc977c577c0525146 (incorporating d7ebe8ca; docs/tspec-only, no Cargo). DEPENDS_ON b1260101 and b1260102 are DONE. Verified api/orchestration/batch_read/tests.rs covers ordered run.get_batch, cross-core and cross-store batch.get isolation (listing all missing IDs with zero mutation), ordered graph.list minimal vs --full (with claimable_by, out_of_scope, counts), run.read_batch per-item UTF-8 bounds, and ordered workspace.preflight_batch with atomic missing-ID refusal. Matches brill 2362a40e green pass (0 warnings): lib filters (api::orchestration::batch_read, api::orchestration::batch_dispatch) 55/0/0 (1.37s), batch_dispatch 7/0/0 (21.51s).
+**** [PASS] 2027-01-01T07:24:00.000Z 2362a40e: d7ebe8ca expanded batch_read isolation/order tests; lib filters 55/0/0 and batch_dispatch 7/0/0 green
+:PROPERTIES:
+:ID: aaa19ba3-ec98-4ffa-b058-75ce6a160709
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: a28f4e397ca6dd47d46a1acb65b6772778d27ed781080bae4c33a4a0338fb17b
+:RECORDED_AT: 2027-01-01T07:24:00.000Z
+:STAGE: independent
+:RECORDER: verifier-2362a40e
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 2362a40ecac3d95e4483119bc977c577c0525146 (incorporating d7ebe8ca; docs/tspec-only, no Cargo). DEPENDS_ON b1260101 and b1260102 are DONE. Verified api/orchestration/batch_read/tests.rs covers ordered run.get_batch, cross-core and cross-store batch.get isolation (listing all missing IDs with zero mutation), ordered graph.list minimal vs --full (with claimable_by, out_of_scope, counts), run.read_batch per-item UTF-8 bounds, and ordered workspace.preflight_batch with atomic missing-ID refusal. Matches brill 2362a40e green pass (0 warnings): lib filters (api::orchestration::batch_read, api::orchestration::batch_dispatch) 55/0/0 (1.37s), batch_dispatch 7/0/0 (21.51s).
+**** [PASS] 2027-01-01T07:24:00.000Z Accepted by verifier-2362a40e
+:PROPERTIES:
+:ID: 656648fe-0900-4fd4-84f3-0b10a4578422
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: a28f4e397ca6dd47d46a1acb65b6772778d27ed781080bae4c33a4a0338fb17b
+:RECORDED_AT: 2027-01-01T07:24:00.000Z
+:RECORDER: verifier-2362a40e
+:END:
+Accepted by verifier-2362a40e after independent verification.
 
-** TODO 实现批量派发处理器与提交后 DispatchStart 故障隔离
+** DONE 实现批量派发处理器与提交后 DispatchStart 故障隔离
 :PROPERTIES:
 :ID: b1260202-0000-4000-8000-000000000202
 :HANDLE: dispatch-start
@@ -371,6 +406,41 @@ Accepted by verifier-6367c831 after independent verification.
 串联阶段 0（图快照、角色上限、~item 128~ 范围包含检查、重复/非法/跨仓选择器整批拒绝、SHA-256 指纹）、阶段 1（锁内幂等判定、~Worktree.BindAgent~ / sole-holder 门禁、~core-engine~ 单快照原子提交屏障）与阶段 2（逐项 ~DispatchStart~ 事务与外部启动、兄弟项保留、失败审计、~unknown~ 占用保留、不自动重派）；遵循 ~Group~ 唯一群主与非发信人广播边界。
 *** Criteria
 隔离测试验证提交前拒绝零记录零副作用、同键并发仅一次提交、~in_progress~ 状态、提交后单项失败保留兄弟项并记录审计、无 ~unknown~ 自动重派。
+*** Evidences
+**** [PASS] 2027-01-01T07:24:00.000Z 2362a40e: d7ebe8ca isolated post-commit pending launch failures and preserved Unknown intents; 55/0/0 + 7/0/0 green
+:PROPERTIES:
+:ID: e09f35d2-3b43-4829-8f79-18a60ccd994d
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 92c10318d3a830610e97bb09d9dbff31250e20228efe33e1e1e6f41677f64b5b
+:RECORDED_AT: 2027-01-01T07:24:00.000Z
+:STAGE: independent
+:RECORDER: verifier-2362a40e
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 2362a40ecac3d95e4483119bc977c577c0525146 (incorporating d7ebe8ca; docs/tspec-only, no Cargo). DEPENDS_ON b1260101, b1260102, and b1260103 are DONE. Verified d7ebe8ca updated api/orchestration/batch_dispatch.rs to route external_start and launch_prepare errors through record_failed_launch so sibling items continue, while preserving BatchItemState::Unknown intents with queue_reservation and worktree_bindings intact without auto-re-dispatch; verified new regression tests in batch_dispatch/tests.rs. Matches brill 2362a40e green pass (0 warnings): lib filters (api::orchestration::batch_read, api::orchestration::batch_dispatch) 55/0/0 (1.37s), batch_dispatch 7/0/0 (21.51s).
+**** [PASS] 2027-01-01T07:24:00.000Z 2362a40e: d7ebe8ca isolated post-commit pending launch failures and preserved Unknown intents; 55/0/0 + 7/0/0 green
+:PROPERTIES:
+:ID: 4f499fe8-d544-4101-893d-e70a159279d9
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 92c10318d3a830610e97bb09d9dbff31250e20228efe33e1e1e6f41677f64b5b
+:RECORDED_AT: 2027-01-01T07:24:00.000Z
+:STAGE: independent
+:RECORDER: verifier-2362a40e
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 2362a40ecac3d95e4483119bc977c577c0525146 (incorporating d7ebe8ca; docs/tspec-only, no Cargo). DEPENDS_ON b1260101, b1260102, and b1260103 are DONE. Verified d7ebe8ca updated api/orchestration/batch_dispatch.rs to route external_start and launch_prepare errors through record_failed_launch so sibling items continue, while preserving BatchItemState::Unknown intents with queue_reservation and worktree_bindings intact without auto-re-dispatch; verified new regression tests in batch_dispatch/tests.rs. Matches brill 2362a40e green pass (0 warnings): lib filters (api::orchestration::batch_read, api::orchestration::batch_dispatch) 55/0/0 (1.37s), batch_dispatch 7/0/0 (21.51s).
+**** [PASS] 2027-01-01T07:24:00.000Z Accepted by verifier-2362a40e
+:PROPERTIES:
+:ID: eb412432-9b4c-47e7-b590-b0fe9cfb9eb2
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 92c10318d3a830610e97bb09d9dbff31250e20228efe33e1e1e6f41677f64b5b
+:RECORDED_AT: 2027-01-01T07:24:00.000Z
+:RECORDER: verifier-2362a40e
+:END:
+Accepted by verifier-2362a40e after independent verification.
 
 * TODO Wave 3：共享 API 接线与 Schema 再生
 :PROPERTIES:
