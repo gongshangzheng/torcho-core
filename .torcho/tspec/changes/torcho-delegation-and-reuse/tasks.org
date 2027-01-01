@@ -331,7 +331,7 @@ Re-verified on HEAD 1462102e (zero crates/schema diff from 4b741c8c: cargo check
 :END:
 Accepted by final-verifier-1462102e after independent verification.
 
-* TODO Expose CLI subcommands, refresh OpenRPC schema, and update supervision docs
+* DONE Expose CLI subcommands, refresh OpenRPC schema, and update supervision docs
 :PROPERTIES:
 :ID: ca9c4949-f924-400e-a599-7efb19994864
 :HANDLE: expose-cli-subcommands-refresh-open-rpc-schema-and-update-supervision-docs
@@ -417,6 +417,28 @@ Independent verification on torcho-core origin/master 0c18376b. DEPENDS_ON 74f80
 :VERIFICATION_MODE: manual
 :END:
 Docs/tspec-only update on top of origin/master 1fe94f28 (no Cargo run). Restored the daily compaction note ~(daily: send "/compact")~ in crates/herdr-core/src/skill/supervision.md lines 56-57 (under skill.rs 12000-byte and 220-line caps; no backtick torcho command added, no internal enum or retired verb leaked). Updated ca9c4949 :FILES:, :ACCEPTANCE:, and summary prose to match origin/master 1fe94f28: docs/commands.md stays hc-only per crates/herdr-core/tests/cli_docs.rs:675-677, retired torcho delegate and torcho graph verbs are replaced by torcho dispatch --fork / run.delegate (fork, fork_through) and graph.list (claimable_by, out_of_scope, counts.out_of_scope) / torcho get --graph (node.graph), torcho handoff request documents --mode full_session|compact|portable and --source-session, and torcho role show prints can_delegate and can_grant_delegation rule tiers via authority.roles_list (with authority.self exposing can_delegate, can_grant_delegation, targets, and delegation_targets). Kept TODO pending a serial Cargo rerun of skill and cli_docs tests after editing supervision.md (and independent acceptance), which will unlock d160c5d6.
+*** [PASS] 2027-01-01T06:15:00.000Z 0541d28a: graph.list claimable_by/out_of_scope/counts (21aedbc0), schema regenerated, send /compact restored, all suites green
+:PROPERTIES:
+:ID: f9d45eda-7c07-4861-9c4c-c09444805ad7
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: 30f8cba8d8aae9f8df96a980fe577b3b4ccc1140c8e6073cba66db4fbed68db7
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0541d28a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f7704c93d00c940617 (PROVENANCE.json matches 0541d28a, version 0.1.23, sourceDirty=false; docs/tspec-only pass, no Rust edits, no Cargo). DEPENDS_ON 74f80aa0, afb0684f, and 605d79a4 are all DONE. Verified 21aedbc0 exposes claimable_by, out_of_scope, and counts on GraphSnapshot/GraphItem in api/orchestration/batch_read.rs (tested in tests/batch_dispatch.rs). Verified schema/hc.openrpc.json regenerated in 0541d28a (includes claimable_by, out_of_scope, fork_through; zero compact methods). Verified crates/herdr-core/src/skill/supervision.md (183 lines) restores (daily: send "/compact") at line 57, documents can_delegate and can_grant_delegation, and points to references/admission-and-graph.md (lines 66-69 cover claimable_by, out_of_scope, reuse_idle_agent_by_write_scope). Verified skills/torcho/SKILL.md (23 lines) points to torcho --skill and notes retired delegate/batch/graph. Verified cli/orch.rs (--fork, --source-session) and cli/orch/role_cmd.rs (authority.roles_list prints all rule tiers). Matches brill 0541d28a green pass: 0 warnings, m0 13/13, batch_dispatch 7/7, skill 25/25, cli_docs 4/4, orchestration_handoff 7/7, 165/165 lib.
+*** [PASS] 2027-01-01T06:15:00.000Z Accepted by verifier-0541d28a
+:PROPERTIES:
+:ID: 92ec27fa-2b0a-4b58-91e1-55fd13ab67e7
+:SLUG: record-8
+:RESULT: pass
+:CRITERIA_SHA256: 30f8cba8d8aae9f8df96a980fe577b3b4ccc1140c8e6073cba66db4fbed68db7
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:RECORDER: verifier-0541d28a
+:END:
+Accepted by verifier-0541d28a after independent verification.
 
 * TODO Verify delegation, admission, fork, compact, and handoff invariants end-to-end
 :PROPERTIES:
@@ -444,3 +466,15 @@ Docs/tspec-only update on top of origin/master 1fe94f28 (no Cargo run). Restored
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0c18376b. Commit a50b694c added crates/herdr-core/tests/orchestration_delegation_and_reuse.rs covering openrpc_exposes_no_compact_method_and_matches_committed_schema, delegation_matrix_denies_planner_to_planner_without_suspension_and_allows_architect_to_planner, mode_b_native_compact_uses_scripted_pty_and_omits_session_from_target_env, mode_b_offline_fallback_bounds_summary_strips_reasoning_and_fails_when_empty, and mode_b_compacting_restart_with_live_source_recovers_without_second_writer. Directly inspected queenfish logs: verify_b4b43d07_fix3.log (orchestration_delegation_and_reuse 5/0/0), verify_b4b43d07.log (orchestration_delegate 9/0/0, orchestration_handoff 7/0/0). Kept TODO solely because DEPENDS_ON ca9c4949 remains TODO.
+*** [PARTIAL] 2027-01-01T06:15:00.000Z 0541d28a: unblocked by ca9c4949 DONE; needs rerun of orchestration_delegation_and_reuse and orchestration_delegate after a4474dd8/0541d28a
+:PROPERTIES:
+:ID: ca213d50-b757-488e-8ced-82d03d4f5600
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: f99beb5244c576620c2662a0a0d08d4148362fd136cac2aaf46117b5143afe45
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0541d28a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0541d28a (docs/tspec-only). DEPENDS_ON ca9c4949 is now accepted DONE, unlocking this leaf. Prior 0c18376b logs passed orchestration_delegation_and_reuse 5/0/0 and orchestration_delegate 9/0/0, and brill verified m0 13/13 and orchestration_handoff 7/7 on 0541d28a. Kept TODO because commits a4474dd8 (core_store/handoff.rs, delegate/placement.rs), 937e771a (api/orchestration/mod.rs, role_mount.rs, templates.rs), and 0541d28a (schema/hc.openrpc.json) landed after 0c18376b and neither orchestration_delegation_and_reuse nor orchestration_delegate was in the 0541d28a test list.

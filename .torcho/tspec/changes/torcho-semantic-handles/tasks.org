@@ -96,13 +96,13 @@ Recorder: core-audit-verifier. Verified commits 02e72d82 and 3183eaec are ancest
 :RECORDER: core-audit-verifier
 :END:
 Accepted by core-audit-verifier after independent verification.
-* TODO Wave 2: 终端标签接线与摘要投影
+* DONE Wave 2: 终端标签接线与摘要投影
 :PROPERTIES:
 :ID: b50be345-ab33-4db1-b893-cf3ffd8b280f
 :HANDLE: wave-2-2
 :END:
 3.1 从终端标签投影 CompactAgentSummary；3.2 接通 HC 标签分配与解析并清理旧 Agent 句柄路径。两叶子均不触碰 item 126 的 API 类型或 schema。
-** TODO 在 CompactAgentSummary 并列输出 handle
+** DONE 在 CompactAgentSummary 并列输出 handle
 :PROPERTIES:
 :ID: 9623381e-a491-44ff-8032-56b5b5f78583
 :HANDLE: compact-agent-summary-handle
@@ -148,7 +148,29 @@ Verified on origin/master 77d6b256 (incorporating b7713742 and 2e08e413). Compac
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0c18376b (zero diff in agent_list.rs, batch_read.rs, collab/mod.rs since d40eae18). Directly inspected queenfish verify_b4b43d07.log: orchestration_semantic_handles 2/0/0, api::orchestration::agent_list 11/0/0, api::orchestration::batch_read 12/0/0. Kept TODO because agent_list.rs:323 and batch_read.rs:1621 still fall back to agent.handle when no terminal label is bound.
-** TODO 接通 HC 标签分配与解析并移除重复 Agent 句柄路径
+**** [PASS] 2027-01-01T06:15:00.000Z 0541d28a: agent.handle fallbacks removed, 3-surface parity test added (a4474dd8), orchestration_semantic_handles 3/3 green
+:PROPERTIES:
+:ID: adeca5db-0ea9-4fb5-922f-a72ff31c6a02
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 032bff3343c5426e9fa8a89774df89d7ed3aa5d4a30201703145276de29ef121
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0541d28a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f7704c93d00c940617 (PROVENANCE.json matches 0541d28a, sourceDirty=false; docs/tspec-only pass, no Cargo). DEPENDS_ON d2a409cf is DONE. Verified orchestration/collab/mod.rs:274-284 projects CompactAgentSummary.handle strictly from bound CHILD_LABEL_SPACE TerminalLabel matching terminal_address and owner (Option<String>, None when unbound). Verified prior agent.handle fallbacks are removed: api/orchestration/agent_list.rs:312-314 (projected_agent_handle) and api/orchestration/batch_read.rs:1628-1635 call super::handles::bound_agent_label only (agent_list.rs:356 uses handle only as a sort key tie-broken by agent_uuid). Verified a4474dd8 added tests/orchestration_semantic_handles.rs::three_surface_parity_uses_same_bound_terminal_label asserting dispatch receipt terminal_label, agent.list handle, terminal.label_resolve, and get terminal_label match identically. Matches brill 0541d28a green pass: 0 warnings, orchestration_semantic_handles 3/3, 165/165 lib.
+**** [PASS] 2027-01-01T06:15:00.000Z Accepted by verifier-0541d28a
+:PROPERTIES:
+:ID: 96e2a8d7-e0a0-40e0-91d2-d37b1eaa519a
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 032bff3343c5426e9fa8a89774df89d7ed3aa5d4a30201703145276de29ef121
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:RECORDER: verifier-0541d28a
+:END:
+Accepted by verifier-0541d28a after independent verification.
+** DONE 接通 HC 标签分配与解析并移除重复 Agent 句柄路径
 :PROPERTIES:
 :ID: 52939722-58a7-4807-be31-9393ec9a9cd9
 :HANDLE: api-delegate-rs
@@ -182,13 +204,35 @@ Code-only audit (no Cargo run): ~crates/herdr-core/src/api/orchestration/handles
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 0c18376b. Commit 7ca8082e tightened terminal label mismatch repair and error handling in api/orchestration/handles.rs and terminals.rs. Directly inspected queenfish verify_b4b43d07.log: api::orchestration::handles 2/0/0, terminals::tests 13/0/0, orchestration_semantic_handles 2/0/0. Kept TODO because delegate/run_delegate.rs:699 and batch_dispatch/stage.rs:565,664 still call allocate_agent_handle for terminal-backed agents.
-* TODO Wave 3: 共享 API 接线与 OpenRPC 再生（单叶子）
+**** [PASS] 2027-01-01T06:15:00.000Z 0541d28a: allocate_agent_handle/shared_scope production callers removed (a4474dd8), orchestration_semantic_handles 3/3 green
+:PROPERTIES:
+:ID: a1fa6602-8dcd-4ca7-b3a0-33fcab2d5ed0
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: c74d517895854365888dfe87cbfa16d7e41f0bf3da15f54d3628042804fe8e95
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0541d28a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f7704c93d00c940617 (PROVENANCE.json matches 0541d28a, sourceDirty=false; docs/tspec-only pass, no Cargo). DEPENDS_ON 01a9e265 and d2a409cf are DONE. Verified zero production callers of allocate_agent_handle or agent_uuid_by_handle remain in crates/herdr-core/src (only definitions in core_store/mod.rs and unit tests/import uniqueness check). Verified a4474dd8 removed the last allocate_agent_handle call in core_store/handoff.rs (writes handle: String::new()), replaced agent.handle reads in core_store/shared_scope.rs with resolve_visible_handle fed by api/orchestration/shared_scope.rs, and propagated bound labels in delegate/placement.rs. Verified api/orchestration/handles.rs:22-52 resolves agents strictly via CHILD_LABEL_SPACE TerminalLabel owner/terminal checks (retired labels return not_found; canonical IDs use primary-key lookup; non-terminal nodes resolve from CoreStore). Verified tests/orchestration_semantic_handles.rs::handles_resolve_and_survive_restart covers collision label_taken, rename/role invariance, and retired non-reuse before and after restart. Matches brill 0541d28a green pass: 0 warnings, orchestration_semantic_handles 3/3, 165/165 lib.
+**** [PASS] 2027-01-01T06:15:00.000Z Accepted by verifier-0541d28a
+:PROPERTIES:
+:ID: ee6bb1c7-90d6-43e4-955f-f8b3b8e57310
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: c74d517895854365888dfe87cbfa16d7e41f0bf3da15f54d3628042804fe8e95
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:RECORDER: verifier-0541d28a
+:END:
+Accepted by verifier-0541d28a after independent verification.
+* DONE Wave 3: 共享 API 接线与 OpenRPC 再生（单叶子）
 :PROPERTIES:
 :ID: 1136432c-b6c8-4176-8659-9870106aed99
 :HANDLE: wave-3-api-open-rpc
 :END:
 本变更唯一触碰 item 126 API/类型/Schema 共享写域的叶子；api.rs 与 cli/orch.rs 保持零改动。
-** TODO 接线 api/orchestration/handles.rs、core_sm_api.rs 与再生 OpenRPC Schema
+** DONE 接线 api/orchestration/handles.rs、core_sm_api.rs 与再生 OpenRPC Schema
 :PROPERTIES:
 :ID: b97aa876-231b-40a0-8b30-9a6c76bdc55c
 :HANDLE: api-orchestration-handles-rs-core-sm-api-rs-open-rpc-schema
@@ -210,6 +254,28 @@ Independent verification on torcho-core origin/master 0c18376b. Commit 7ca8082e 
 :RECORDED_AT: 2026-12-29T09:43:51.000Z
 :END:
 Code-only audit (no Cargo run): ~api/orchestration/mod.rs:406~ exports ~pub(in crate::api) mod handles;~, and ~api/orchestration/core_sm_api.rs~ (plus ~batch_dispatch/stage.rs~, ~delegate/fork.rs~, ~delegate/retarget.rs~, ~node_graph.rs~, and ~shared_scope.rs~) calls ~resolve_agent~ / ~resolve_node~. ~DecisionView~, ~DecisionSubmitResult~, and ~owner_handle~ are absent from ~api/types/orchestration.rs~ because ~torcho-decision-tree~ replaced that API with ~decision.start~ / ~answer~ / ~escalate~ / ~tick~ / ~status~; obsolete types were not resurrected. Pending serial Cargo verification: ~cargo test -p herdr-core --lib api::orchestration::handles~ and ~cargo test -p herdr-core --test m0~.
+**** [PASS] 2027-01-01T06:15:00.000Z 0541d28a: unblocked by 9623381e/52939722 DONE; core_sm_api resolves handles, schema has no handle.* RPCs, m0 13/13 green
+:PROPERTIES:
+:ID: 0f5b6c3b-f0d4-42cf-a045-50ea9d42b1bf
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 50f9719c2309de638dc13f5cb3a02dcfbf7a37eff577cc7ab5e57ce2899fe076
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0541d28a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0541d28ab9ee00c8b5b3c1f7704c93d00c940617 (PROVENANCE.json matches 0541d28a, sourceDirty=false; docs/tspec-only pass, no Cargo). DEPENDS_ON 9623381e and 52939722 are now accepted DONE. Verified api/orchestration/core_sm_api.rs resolves node and agent inputs once at every boundary via super::handles::{resolve_agent, resolve_node} before delegating to internal UUID paths. Verified schema/hc.openrpc.json (regenerated in 0541d28a) contains zero handle.* RPC entries and does not resurrect DecisionView or DecisionSubmitResult. Matches brill 0541d28a green pass: 0 warnings, m0 13/13, orchestration_semantic_handles 3/3, 165/165 lib.
+**** [PASS] 2027-01-01T06:15:00.000Z Accepted by verifier-0541d28a
+:PROPERTIES:
+:ID: 7067f6ab-65bc-47a4-bb9d-77a126a58a23
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 50f9719c2309de638dc13f5cb3a02dcfbf7a37eff577cc7ab5e57ce2899fe076
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:RECORDER: verifier-0541d28a
+:END:
+Accepted by verifier-0541d28a after independent verification.
 * TODO Wave 4: CLI 输出、文档与隔离端到端验收（3 路文件互斥，可并行）
 :PROPERTIES:
 :ID: 6a4d429d-8d8a-4d42-bcb3-4aae83764b86
@@ -260,6 +326,18 @@ cargo test -p herdr-core --test cli_docs --test skill 全部通过；模型指�
 :RECORDED_AT: 2026-12-29T09:43:51.000Z
 :END:
 Code-only edit (no Cargo run): ~crates/herdr-core/src/skill/supervision.md~ lacked ~<role>-<seq>~ / ~node-<seq>~ examples, a canonical 32-hex ID example, and core-local handle scope text; added one bullet under ~## State machine~ citing ~worker-1~, ~node-1~, ~0123456789abcdef0123456789abcdef~, and ~core-state.json~ ~format_version = 6~ (no auto-migration). Added matching assertions in ~crates/herdr-core/tests/skill.rs~ (~supervision_manual_documents_minimal_state_machine_actions~). ~skills/torcho/SKILL.md~ was left as the short install stub per repo convention. Pending serial Cargo verification: ~cargo test -p herdr-core --test cli_docs --test skill~.
+**** [PARTIAL] 2027-01-01T06:15:00.000Z 0541d28a: unblocked by b97aa876 DONE; cli_docs 4/4 and skill 25/25 green; supervision.md:19 still cites legacy worker-1 example
+:PROPERTIES:
+:ID: df48d7f0-4ec3-4e76-bb2b-85fcf7f972be
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 1288e8260c9b36626c425970f698e83b39d46bfbfb741cf210643cd0e34fc985
+:RECORDED_AT: 2027-01-01T06:15:00.000Z
+:STAGE: independent
+:RECORDER: verifier-0541d28a
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 0541d28a (docs/tspec-only). DEPENDS_ON b97aa876 is now accepted DONE, unlocking this leaf. brill verified cli_docs 4/4 and skill 25/25 on 0541d28a. Kept TODO because crates/herdr-core/src/skill/supervision.md:19 still uses the legacy <role>-<seq> (worker-1) agent handle example rather than a bound terminal word-pair label and omits the terminal-label space scope vs non-terminal entity handle boundary.
 ** TODO 验证 HC 终端标签与非终端句柄的隔离 Core 行为
 :PROPERTIES:
 :ID: 015d1998-baba-4e1e-96c9-0eb7b47f5b74
