@@ -37,6 +37,14 @@ Core SHALL record ~preserved~ for a durably stored nonempty body attributable to
 - *WHEN* an absent-confirmed record has a reason reference but lacks a confirmation basis
 - *THEN* it counts as unknown and blocks reclamation
 
+*** Scenario: Orphan stale location is not promoted to preserved
+- *WHEN* an orphaned record has ~status = unknown~ with a non-null ~location~ and capture is unavailable
+- *THEN* orphan convergence still handles handover and cancellation but leaves report ~unknown~
+
+*** Scenario: Repeated settle is idempotent
+- *WHEN* ~preserved~ or ~absent-confirmed~ is already recorded and a duplicate settle or queued job arrives
+- *THEN* the record and any stored body file remain unchanged
+
 ** Requirement: Reporting changes no state
 
 Core SHALL determine disposition automatically for the attempt's report gate only. Disposition MUST NOT change Run state or bypass exit, settlement or independent acceptance. ~run.report~ SHALL retain its released wire contract, coordinator and own-attempt authorization (~Operation::ReportOwnAttempt~), and attempt checks. It SHALL use the same evidence rules. CLI exposure belongs to ~orchestration/host-bridge~.
@@ -48,3 +56,11 @@ Core SHALL determine disposition automatically for the attempt's report gate onl
 *** Scenario: Report RPC cannot write another attempt
 - *WHEN* a caller uses ~run.report~ with foreign authorization or a superseded attempt
 - *THEN* the existing authorization and attempt gate refuses with no disposition change
+
+*** Scenario: Automatic disposition satisfies only the report gate
+- *WHEN* Core records ~preserved~ or ~absent-confirmed~ at settle
+- *THEN* ~report_not_disposed~ no longer blocks reclamation while exit proof, workspace settlement and independent acceptance gates are still required
+
+*** Scenario: run.report RPC auth and attempt binding are unchanged
+- *WHEN* ~run.report~ RPC is called with a missing or foreign token, wrong generation, mismatched attempt, or out-of-window state
+- *THEN* the RPC refuses with its existing typed error and leaves the report unchanged

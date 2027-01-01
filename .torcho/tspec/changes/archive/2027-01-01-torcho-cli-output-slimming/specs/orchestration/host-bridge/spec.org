@@ -1,9 +1,9 @@
 #+TITLE: orchestration/host-bridge Spec Delta
 
-* MODIFIED Requirements
+* ADDED Requirements
 
-** Requirement: The flat and grouped verb surface
-~torcho~ SHALL provide current flat verbs and command groups plus offline ~skill install|check~ with optional ~--global~. ~delegate~, top-level ~batch~ and ~graph~ SHALL NOT be commands or aliases; ~graph.list~ SHALL remain an RPC method consumed by ~torcho-viewer~ and admission scheduling. ~dispatch~ SHALL be the only way to create a run. ~ls~, ~read~, ~doctor~, ~authority~ and ~config~ SHALL default to compact output and expand detail only on ~--all~, ~--full~ or explicit override flags.
+** Requirement: Compact default CLI output expands on explicit flags
+~dispatch~ SHALL be the only way to create a run. ~run list~, ~read~, ~doctor~, ~authority~ and ~config~ SHALL default to compact output and expand detail only on ~--all~, ~--full~ or explicit override flags. ~delegate~, top-level ~batch~ and ~graph~ SHALL NOT be commands or aliases; ~graph.list~ SHALL remain an RPC method consumed by ~torcho-viewer~ and admission scheduling.
 
 *** Scenario: Lease group has no acquire
 - *WHEN* a user runs ~torcho lease acquire~

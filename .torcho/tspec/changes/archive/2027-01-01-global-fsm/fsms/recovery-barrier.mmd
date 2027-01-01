@@ -5,8 +5,8 @@ stateDiagram-v2
     state "RecoveryBarrier: Clear" as B_Clear
     state "RecoveryBarrier: Set" as B_Set
 
-    [*] --> B_Clear : InitBarrier / no .recovery-barrier.json
-    B_Clear --> B_Set : RaiseBarrier [authority or recovery audit scan fails at startup] / write .recovery-barrier.json atomically
+    [*] --> B_Clear : InitBarrier / no barrier file
+    B_Clear --> B_Set : RaiseBarrier [authority or recovery audit scan fails at startup] / write barrier file atomically
     B_Set --> B_Set : RaiseBarrier [another cause] / append unique detail preserving prior entries
     B_Set --> B_Clear : ClearBarrier [human operator nonempty reason coordinator credential and audit append succeeds] / delete barrier file
 

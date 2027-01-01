@@ -116,31 +116,38 @@ naming the command. An empty or omitted set SHALL NOT pass.
 - *THEN* the acceptance run fails naming the second command and its exit code
 
 ** Requirement: Report disposition is a fact, never an inference
-A report disposition SHALL be ~preserved~ when a non-empty tail was captured
-and stored, or ~absent-confirmed~ when no tail exists and a non-empty reason
-reference and confirmation basis explain why. A phase transition SHALL NOT imply
-a disposition, and a disposition missing either part of ~absent-confirmed~
-SHALL count as unknown at the gate.
+A report SHALL be ~preserved~ only with a stored non-empty body location, or ~absent-confirmed~ only with non-empty reason and Core basis. A phase transition or bare ~location~ string SHALL NOT imply disposition; incomplete absent facts SHALL count as unknown at the gate. Recorded dispositions SHALL NOT be overwritten by later settle sightings or late jobs.
 
 *** Scenario: Settled is not preserved
-- *WHEN* a run settles and no tail has been captured
-- *THEN* its report state is unknown, and reclamation reports ~report_not_disposed~
+- *WHEN* a run settles and Core has not yet recorded a disposition (or the read failed), leaving status ~unknown~
+- *THEN* its report state is unknown and reclamation reports ~report_not_disposed~
 
 *** Scenario: Absent report needs both reasons
-- *WHEN* a disposition of ~absent-confirmed~ carries a reason reference but no confirmation basis
+- *WHEN* an ~absent-confirmed~ disposition carries a reason reference but no confirmation basis
 - *THEN* the disposition is treated as unknown and blocks reclamation
 
+*** Scenario: Orphan stale location is not promoted to preserved
+- *WHEN* an orphaned record has ~status = unknown~ with a non-null ~location~ and capture is unavailable
+- *THEN* orphan convergence still handles handover and cancellation but leaves report ~unknown~
+
+*** Scenario: Repeated settle is idempotent
+- *WHEN* ~preserved~ or ~absent-confirmed~ is already recorded and a duplicate settle or queued job arrives
+- *THEN* the record and any stored body file remain unchanged
+
 ** Requirement: Reporting changes no state
-Core SHALL determine report disposition automatically for the named attempt's
-report gate. Recording or observing a disposition SHALL change no run state and
-SHALL NOT move a run to ~Verified~. The released ~run.report~ RPC SHALL retain
-coordinator and own-attempt authorization and attempt checks, and the CLI SHALL
-NOT expose a ~torcho report~ command. Capture SHALL happen without any reporting
-command.
+Recording a report disposition SHALL change no run state, SHALL NOT move a run to ~Verified~, and SHALL satisfy the gate only for its own attempt. Core SHALL settle dispositions automatically without a ~torcho report~ CLI command. The ~run.report~ RPC, schema, and ~run.report (own attempt)~ permission SHALL remain with existing auth and attempt checks.
 
 *** Scenario: Reporting cannot verify a settled run
-- *WHEN* a caller records a preserved report through ~run.report~ for a settled run whose acceptance commands have not passed
+- *WHEN* a disposition is recorded for a settled run whose acceptance commands have not passed
 - *THEN* the run stays out of ~Verified~ and the acceptance blocker is still reported
+
+*** Scenario: Automatic disposition satisfies only the report gate
+- *WHEN* Core records ~preserved~ or ~absent-confirmed~ at settle
+- *THEN* ~report_not_disposed~ no longer blocks reclamation while exit proof, workspace settlement and independent acceptance gates are still required
+
+*** Scenario: run.report RPC auth and attempt binding are unchanged
+- *WHEN* ~run.report~ RPC is called with a missing or foreign token, wrong generation, mismatched attempt, or out-of-window state
+- *THEN* the RPC refuses with its existing typed error and leaves the report unchanged
 
 ** Requirement: A report is bound to a run and attempt
 A report SHALL be stored against the run id and the attempt number it was
@@ -284,19 +291,27 @@ A verified coordinator credential or matching grant SHALL authorize the existing
 - *THEN* no method except ~run.delegate~ and ~batch.dispatch~ reads a ~role~ request field, and the caller resolves as the caller-address rules above state
 
 ** Requirement: Report body is captured from trailing output into the core state
-报告正文 SHALL 在运行结算时由编排层按 ~terminal.read~ 语义从工作终端尾部输出捕获，不要求 Worker 调用任何报告命令。正文按大小上限完整存入单一写者核心状态中运行记录旁，核心状态只为报告处置携带处置字段；达到上限截断时记录实际上限。旧 ~runs.json~ 表已退役，不得用于报告存储。
+Core SHALL capture the report from the settling worker terminal without a reporting command. Non-empty trailing text SHALL be stored under ~reports/<run_id>-<attempt>.txt~ (within the byte cap) and recorded as ~preserved~. Only a successful read of whitespace-only text SHALL be recorded as ~absent-confirmed~ with Core's reason and basis. Read failures or ambiguous ownership SHALL stay ~unknown~.
 
 *** Scenario: Report is captured without a reporting command
-- *WHEN* a worker finishes without calling any reporting command
-- *THEN* the run stores the trailing output as its report body in the core state and the gate sees the report as preserved
+- *WHEN* a worker finishes with non-empty final output and calls no reporting command
+- *THEN* Core stores the trailing body beside the record and ~report_disposed~ sees it as preserved
 
 *** Scenario: Tail is taken at settle time
 - *WHEN* the run settles
-- *THEN* the captured tail is the terminal output after its last turn ended, not an earlier read
+- *THEN* the captured tail is read from the terminal at settle time, not an earlier read
 
 *** Scenario: Silence after the last turn is an absent report
-- *WHEN* the worker printed nothing after its last turn ended and the run settles
-- *THEN* no body is stored, and the disposition stays unknown until an ~absent-confirmed~ disposition records why
+- *WHEN* Core's settle-time screen read succeeds and the screen contains only whitespace, with no reporting call by the worker
+- *THEN* no body file is written and Core records ~absent-confirmed~ with ~EMPTY_REASON~ and a confirmation basis naming the screen source and terminal address
+
+*** Scenario: Unreadable screen or missing snapshot stays unknown
+- *WHEN* the live screen is absent and the snapshot is missing or undecodable, or the terminal address has no local id
+- *THEN* Core writes no body file or basis and leaves report status ~unknown~ so ~report_disposed~ is false
+
+*** Scenario: Ambiguous terminal attribution writes no disposition
+- *WHEN* multiple non-terminal runs share the settling terminal address
+- *THEN* Core records a diagnostic and disposes none of their reports
 
 ** Requirement: Coordinator credentials never reach child environments
 守护进程 SHALL 在启动时把协调者凭证约简为内存中的摘要。终端与 exec 环境构造器 SHALL 在合并所有显式覆盖后按平台键比较移除 ~TORCHO_COORDINATOR_TOKEN~，并防御性清除退役旧名 ~HC_ORCH_COORDINATOR_TOKEN~ 而不把它写成任何契约；不得把摘要加入子进程环境或输出，也不得多线程修改全局进程环境。

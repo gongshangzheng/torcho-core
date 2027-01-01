@@ -2,7 +2,7 @@
 
 * MODIFIED Requirements
 
-** Requirement: The report is the worker's trailing output captured at settle
+** Requirement: Report body is captured from trailing output into the core state
 Core SHALL capture the report from the settling worker terminal without a reporting command. Non-empty trailing text SHALL be stored under ~reports/<run_id>-<attempt>.txt~ (within the byte cap) and recorded as ~preserved~. Only a successful read of whitespace-only text SHALL be recorded as ~absent-confirmed~ with Core's reason and basis. Read failures or ambiguous ownership SHALL stay ~unknown~.
 
 *** Scenario: Report is captured without a reporting command
