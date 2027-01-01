@@ -38,8 +38,10 @@ terminals.
   request. Exclusive inputs: single-task flags (`--to`, `--fork`, `--cmd <shell>`,
   `--independent-acceptance`, `--harness <codex|pi>`, `--model`, `--effort`, argv
   after `--`), `--input '<json>'`, or `--input-file <path|->`. Optional
-  `--scope`/`--scope-file` attaches a frozen scope. Invalid mixes refuse pre-RPC
-  (exit `12`). Retired `--items`, `--items-file`, `--store-id`, `--batch-id`,
+  `--scope`/`--scope-file` attaches a frozen scope (never grants dispatch
+  authority; one out-of-scope item refuses the whole batch). Server computes an
+  unoverridable SHA-256 `fingerprint` per `(core_id, store_id, request_id)`.
+  Invalid mixes refuse pre-RPC (exit `12`). Retired `--items`, `--items-file`, `--store-id`, `--batch-id`,
   `--change`, `--default-role`, `--default-accept`, `--default-prompt`/`--prompt`,
   and `--full` fail locally (exit `2`, no RPC). `--harness codex` emits
   `-c model_reasoning_effort=<level>`; `pi` emits `--thinking <level>`.
@@ -48,7 +50,10 @@ terminals.
   or pi session with an attenuated grant; `cmd` (`--cmd <shell>`) runs a
   command terminal (exit `0` moves `active` to `verifying`; nonzero/timeout/loss
   fails). Durable results (`ended`, `outcome`, `exit_code`, `duration_ms`,
-  `output_summary`, `failure_reason`) stay on `torcho get`. Exits: `0` started,
+  `output_summary`, `failure_reason`) stay on `torcho get`. Parallel writers
+  enforce one-to-one bidirectional worktree-agent exclusivity (distinct
+  `worktree_uuid` each); `unknown` items keep reservations with no
+  auto-redispatch. Exits: `0` started,
   `12` pre-commit refusal, `13` post-commit partial or total failure,
   `14` in-progress duplicate.
 - `torcho handoff request <handoff_id> <source> <target> <node> <worktree>
@@ -74,7 +79,9 @@ terminals.
   batch records via `torcho get --batch <batch_id> [--store-id <store>]`
   (repeatable `--batch`; `batch.get`; unknown ids return `not_found`). `torcho get --graph [<node>]`
   reads the read-only `node.graph` runtime causal graph, optionally rooted at
-  one node id or handle.
+  one node id or handle. Prefer batch reads (`tspec task show <id...> [--full]`
+  for tasks; `torcho get`, `torcho read`, `torcho worktree preflight` for runs
+  and worktrees).
 - `torcho run log <run-handle>` reads bounded settled result logs (default
   tail 20 lines, 64 KiB; no `--full`; `--tail`, `--head`, and `--lines`).
 - `torcho child list` lists direct children via `agent.list` (`--all` adds
@@ -174,6 +181,7 @@ terminals.
   never bypass the state machine with raw worktree changes.
 - Long-lived planner rounds keep one run, terminal, workspace, and role;
   finish all steps before killing.
+- No bundled MCP server: integrate via CLI or OpenRPC JSON-RPC.
 - Expand details on demand under `references/`:
   `references/admission-and-graph.md` (resource window, `reuse_idle_agent_by_write_scope`, chains),
   `references/roles-and-profiles.md` (contracts, profiles, templates),

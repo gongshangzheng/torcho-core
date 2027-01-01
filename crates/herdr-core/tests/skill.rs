@@ -377,6 +377,10 @@ fn supervision_manual_documents_batch_reads_dispatch_and_exit_codes() {
         "`12` pre-commit refusal",
         "`13` post-commit partial or total failure",
         "`14` in-progress duplicate",
+        "SHA-256 `fingerprint`",
+        "one-to-one bidirectional worktree-agent exclusivity",
+        "tspec task show <id...> [--full]",
+        "No bundled MCP server",
     ] {
         assert!(SKILL.contains(needle), "model-facing manual misses batch text {needle:?}");
     }
