@@ -1117,7 +1117,8 @@ fn live_settled_candidate_respects_reuse_gates_without_auto_dispatch() {
     let run = wait_stored_run(&s, &run_id);
     let node_uuid = run["node_uuid"].as_str().expect("node uuid").to_string();
     let agent_uuid = run["agent_uuid"].as_str().expect("agent uuid").to_string();
-    let agent_handle = core_state(&s)["agents"][&agent_uuid]["handle"].as_str().expect("agent handle").to_string();
+    let agent_handle = delegated["agent_handle"].as_str().expect("delegated agent handle");
+    assert!(!agent_handle.is_empty(), "no terminal-bound handle: {delegated}");
     let mut conn = long_conn(&s);
     issue_grant_actions(
         &mut conn,
@@ -1177,7 +1178,7 @@ fn live_settled_candidate_respects_reuse_gates_without_auto_dispatch() {
             .is_none_or(|rows| rows.iter().all(|row| row["agent_uuid"] != agent_uuid)),
         "dirty candidate must be excluded: {dirty_list}"
     );
-    let refused = retarget_direct(&mut conn, 7, &repo, &agent_handle, json!({}));
+    let refused = retarget_direct(&mut conn, 7, &repo, agent_handle, json!({}));
     assert_eq!(refused["error"]["data"]["kind"], "worktree_dirty", "{refused}");
     let after = core_state(&s);
     assert_eq!(
@@ -1290,7 +1291,8 @@ fn live_settled_candidate_with_residual_queue_is_not_reusable() {
     let run = wait_stored_run(&s, &run_id);
     let node_uuid = run["node_uuid"].as_str().expect("node uuid").to_string();
     let agent_uuid = run["agent_uuid"].as_str().expect("agent uuid").to_string();
-    let agent_handle = core_state(&s)["agents"][&agent_uuid]["handle"].as_str().expect("agent handle").to_string();
+    let agent_handle = delegated["agent_handle"].as_str().expect("delegated agent handle");
+    assert!(!agent_handle.is_empty(), "no terminal-bound handle: {delegated}");
     wait_until("candidate run is active", || {
         let state = core_state(&s);
         state["nodes"][&node_uuid]["state"] == "active" && state["agents"][&agent_uuid]["state"] == "active"
@@ -1406,7 +1408,7 @@ fn live_settled_candidate_with_residual_queue_is_not_reusable() {
         "settled candidate with a residual queue must be excluded: {listed}"
     );
     let before_retarget = core_state(&s);
-    let refused = retarget_direct(&mut conn, 8, &repo, &agent_handle, json!({}));
+    let refused = retarget_direct(&mut conn, 8, &repo, agent_handle, json!({}));
     assert_eq!(refused["error"]["data"]["kind"], "precondition_unmet", "{refused}");
     assert!(
         refused["error"]["message"].as_str().is_some_and(|message| message.contains("still has queued nodes")),

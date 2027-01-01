@@ -311,6 +311,15 @@ The original continuation SHA 28fb226d is outside master. Its mainline port 6a57
 :VERIFICATION_MODE: manual
 :END:
 Core 3ecf7290: git rev-list --left-right --count HEAD...28fb226d returned 811/1 and HEAD...79a1ffa6 returned 811/3. Confirmed 6a57b05c and c65d84ef on mainline. Independently captured 8 native JSONL entries using Pi 1.11.0 and its Read tool against a deterministic loopback model; a successful Read of crates/a/src/lib.rs produced source=read and score=1. With ITEM215_PI_SESSION set, orchestration_retarget_item215 --test-threads=1 --include-ignored passed 11/11 on freshly built 3ecf7290 and 11/11 on installed 0.1.23 (baed48ce), covering structured reads, authorization, and explicit retarget. Owner decision 4e54cf11 excludes context-full detection from scope. Separately reviewed settlement port 6997854e, review 5ca80291, acceptance f0d2d8f9, and archive 8/8. The live orchestration_settle_live rerun passed 9/11 on both binaries: live_settled_candidate_respects_reuse_gates_without_auto_dispatch saw a terminal label where the fixture expected an empty handle; live_settled_candidate_with_residual_queue_is_not_reusable passed the empty handle back and got not_found instead of precondition_unmet. The initial batched mainline run aborted after several failures; a direct isolated rerun completed all 11. Kept VERIFY pending corrected settlement coverage. Logs: /var/tmp/siren-accept.TDvMFU/core-mainline.log, core-mainline-settle-rerun.log, and core-installed-node.log.
+*** [PARTIAL] 2027-01-01T16:42:01.303Z Both settlement reuse cases pass with terminal-bound labels
+:PROPERTIES:
+:ID: 78334237-caee-4b73-a18c-8eb9176e9ccd
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 0e6450363045e250fa6586997523652f0f5378096709f5b082a1fd8784db56c1
+:RECORDED_AT: 2027-01-01T16:42:01.303Z
+:END:
+The two reuse fixtures now select the terminal-bound agent label returned by run.delegate rather than the retired persisted AgentRow handle. Both cases passed against freshly built Core f3d24428 and installed Core 0.1.23 baed48ce. They cover dirty-worktree refusal and residual-queue refusal without auto-dispatch. The full orchestration_settle_live suite passed 9/11 on each binary in this run: the two unchanged credential cases timed out waiting for the Run capability fixture. Item 215 remains VERIFY. Logs: /var/tmp/torcho-vendace-settlement-followup.log and /var/tmp/torcho-vendace-settlement-exact-env.log.
 * TODO Item 209：等待任务图 WebView 上游裁决
 :PROPERTIES:
 :ID: 048dbcea-f7eb-45c5-9573-37fe8622f403

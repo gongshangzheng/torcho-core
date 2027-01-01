@@ -67,6 +67,15 @@ Audited d3012dc8, b07aadc2, and 2996c392 on origin/master (docs-only pass; no Ru
 :VERIFICATION_MODE: manual
 :END:
 On Core origin/master 3ecf7290, cargo test --locked --offline -j 1 -p herdr-core --lib -- --test-threads=1 orchestration::verifier_assignment orchestration::verify_state orchestration::core_store api::orchestration::batch_dispatch passed 147/147 under env -i and cargo-window-lock, including busy-agent replay/restart, stale reservations, declined dispatch, and assignment bindings. Live orchestration_role_admission passed 8/8 against freshly built and installed Core 0.1.23 baed48ce. Installed tspec e39a4acd submit moved an Org fixture from DOING to VERIFY; installed hc schema has no task submit, verifier work-item, or signoff RPC. No cross-service dispatch was observed for the fixture. The trusted submit-to-Core handoff, interpreter verdict/invalid output handling, all-machine completion, mixed pending criteria and authenticated material lookup remain unverified. Logs: /var/tmp/siren-accept.TDvMFU/core-mainline.log, core-installed-node.log, core-capabilities.log and tspec-installed.log.
+*** [PARTIAL] 2027-01-01T16:37:42.687Z Core–tspec authenticated handoff contract requires a decision
+:PROPERTIES:
+:ID: fc29e02f-2261-4128-8b84-33f201056d91
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 55ed07c45982e378c471ef4e91195da84148c7630dc64af93c803d4ce0294756
+:RECORDED_AT: 2027-01-01T16:37:42.687Z
+:END:
+The Core proposal requires confirmation of the versioned trusted connection before implementation. The tspec task-criterion-evidence-contract archive leaves the authentication schema, trusted credentials and material query contract unresolved. The existing Core assignment bindings and the standalone tspec handoff helpers do not define a production service interface. The prior 147/147 Core guard cases and 8/8 live role-admission cases remain scoped to Core. Decision required: choose the authenticated, versioned Core–tspec interface for the frozen submission and material queries, and specify the conditional-write contract that orders replacement and verdicts.
 * TODO Verify signoff and runtime isolation
 :PROPERTIES:
 :ID: c0f8ab03-0ef3-4b73-b1f7-3e32e0bcb7bf
@@ -118,3 +127,12 @@ Verified on origin/master@89d1952a with the serial green run (160/160 tests, m0 
 :VERIFICATION_MODE: manual
 :END:
 Installed Core 0.1.23 (baed48ce) and freshly built Core 3ecf7290 both passed 9/11 isolated orchestration_settle_live cases on complete runs, including independent Run acceptance and bad-credential/self-verification refusals. Two reuse follow-up assertions failed on both: observed authoritative terminal label versus empty legacy handle; not_found for the empty handle versus expected precondition_unmet. Mainline verifier_assignment and verify_state passed 8/8 each within the 147-test lib run; live role admission passed 8/8 on both binaries. run.accept verifies frozen Run commands; the public schema has no task signoff/work-item RPC. The assigned-verifier snapshot and authorization path, read-only boundaries across its entry points, replay/late replacement, report/receipt attribution, and unsigned-criterion behavior still require end-to-end verification. Logs: /var/tmp/siren-accept.TDvMFU/core-mainline-settle-rerun.log, core-installed-node.log, core-mainline.log and core-capabilities.log.
+*** [PARTIAL] 2027-01-01T16:37:42.969Z Task signoff requires a conditional-write contract
+:PROPERTIES:
+:ID: 37c50185-0186-463a-a7b9-881b355456f1
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 360698e5e7769b332caa70aed0d880580bc8b87d278fa6168815bbf885962ed1
+:RECORDED_AT: 2027-01-01T16:37:42.969Z
+:END:
+The Core design requires a linearizable order between verifier replacement and verdict writes, and closes the write entry point if that order cannot be enforced. The existing Run acceptance API and task signoff guards do not implement that cross-service task write. The prior 8/8 assignment tests, 8/8 verify-state tests and 8/8 live role-admission tests do not exercise the missing path. Decision required: specify how tspec conditionally writes a verdict against the current frozen snapshot and active Core assignment, including how the operation is ordered against replacement. The authenticated signoff implementation and real-process acceptance remain pending.
