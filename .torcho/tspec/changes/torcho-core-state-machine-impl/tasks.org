@@ -478,7 +478,7 @@ Independent verification on torcho-core origin/master 6eed981a327f19bf7e7f9b48d7
 :END:
 Accepted by verifier-6eed981a after independent verification.
 
-* TODO Run isolated end-to-end acceptance and crash-recovery verification
+* DONE Run isolated end-to-end acceptance and crash-recovery verification
 :PROPERTIES:
 :ID: 54c21b5f-3bc1-4e5f-a91d-86d6a54f7167
 :HANDLE: run-isolated-end-to-end-acceptance-and-crash-recovery-verification
@@ -552,3 +552,37 @@ Independent verification on torcho-core origin/master 6eed981a. DEPENDS_ON 41638
 :VERIFICATION_MODE: manual
 :END:
 Independent verification on torcho-core origin/master 6eed981a. DEPENDS_ON 4163898c and 24d2db70 are now accepted DONE. brill verified 0 warnings, orchestration_core_sm_e2e 7/0/0, m0 13/0/0, orchestration_decision_tree 7/0/0, orchestration_unified_state 4/0/0 (plus prior orchestration_authority 5/0/0, skill 25/25, cli_docs 4/4). Kept TODO solely because orchestration_sandbox (explicitly required by 54c21b5f Criteria) has not been run on recent master.
+*** [PASS] 2027-01-01T07:11:00.000Z 420cc312: orchestration_sandbox 3/3 and platform::sandbox 4/4 green (0 warnings); all E2E/regression gates met
+:PROPERTIES:
+:ID: 99e9a65b-8015-4164-8a20-095f4888a71f
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: c2a97aa477b95c68ff577a2316f36b10eead57ffc4116090678138bd417c7b32
+:RECORDED_AT: 2027-01-01T07:11:00.000Z
+:STAGE: independent
+:RECORDER: verifier-420cc312
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 420cc312d48b13626b3850a85cd1ebbf71d18b87 (no Rust edits, no Cargo, no local target/). DEPENDS_ON 4163898c and 24d2db70 are DONE. Verified 420cc312 added (deny mach-lookup (with no-report)) in platform/sandbox_macos.rs (preventing macOS logd/bootstrap IPC stalls) with matching assertions in platform/sandbox.rs and aligned orchestration_sandbox.rs to res.run.agent_uuid. Matches brill 420cc312 green pass (0 warnings): platform::sandbox 4/4 (0.01s), orchestration_sandbox 3/3 (16.88s), alongside prior 6eed981a orchestration_core_sm_e2e 7/0/0, m0 13/0/0, orchestration_decision_tree 7/0/0, orchestration_unified_state 4/0/0, 0c18376b orchestration_authority 5/0/0, 0568761e skill 25/25, and 0541d28a cli_docs 4/4.
+*** [PASS] 2027-01-01T07:11:00.000Z 420cc312: orchestration_sandbox 3/3 and platform::sandbox 4/4 green (0 warnings); all E2E/regression gates met
+:PROPERTIES:
+:ID: 72c9e011-73de-4479-9454-93070df03180
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: c2a97aa477b95c68ff577a2316f36b10eead57ffc4116090678138bd417c7b32
+:RECORDED_AT: 2027-01-01T07:11:00.000Z
+:STAGE: independent
+:RECORDER: verifier-420cc312
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 420cc312d48b13626b3850a85cd1ebbf71d18b87 (no Rust edits, no Cargo, no local target/). DEPENDS_ON 4163898c and 24d2db70 are DONE. Verified 420cc312 added (deny mach-lookup (with no-report)) in platform/sandbox_macos.rs (preventing macOS logd/bootstrap IPC stalls) with matching assertions in platform/sandbox.rs and aligned orchestration_sandbox.rs to res.run.agent_uuid. Matches brill 420cc312 green pass (0 warnings): platform::sandbox 4/4 (0.01s), orchestration_sandbox 3/3 (16.88s), alongside prior 6eed981a orchestration_core_sm_e2e 7/0/0, m0 13/0/0, orchestration_decision_tree 7/0/0, orchestration_unified_state 4/0/0, 0c18376b orchestration_authority 5/0/0, 0568761e skill 25/25, and 0541d28a cli_docs 4/4.
+*** [PASS] 2027-01-01T07:11:00.000Z Accepted by verifier-420cc312
+:PROPERTIES:
+:ID: 65c7c62b-7163-4917-b5b8-14a60e93c44f
+:SLUG: record-8
+:RESULT: pass
+:CRITERIA_SHA256: c2a97aa477b95c68ff577a2316f36b10eead57ffc4116090678138bd417c7b32
+:RECORDED_AT: 2027-01-01T07:11:00.000Z
+:RECORDER: verifier-420cc312
+:END:
+Accepted by verifier-420cc312 after independent verification.
