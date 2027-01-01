@@ -442,14 +442,14 @@ Independent verification on torcho-core origin/master 2362a40ecac3d95e4483119bc9
 :END:
 Accepted by verifier-2362a40e after independent verification.
 
-* TODO Wave 3：共享 API 接线与 Schema 再生
+* DONE Wave 3：共享 API 接线与 Schema 再生
 :PROPERTIES:
 :ID: b1260300-0000-4000-8000-000000000300
 :HANDLE: wave-3-api-schema
 :END:
 单叶子集中修改共享模块导出、方法表、类型定义与 OpenRPC Schema，避免并行冲突。
 
-** TODO 接线批量 RPC 方法表并重新生成 OpenRPC Schema
+** DONE 接线批量 RPC 方法表并重新生成 OpenRPC Schema
 :PROPERTIES:
 :ID: b1260301-0000-4000-8000-000000000301
 :HANDLE: rpc-open-rpc-schema
@@ -462,6 +462,41 @@ Accepted by verifier-2362a40e after independent verification.
 导出 ~batch~、~batch_read~、~batch_dispatch~ 模块与类型，注册批量 RPC 方法并保持既有单项接口兼容；使用 ~HC_UPDATE_SCHEMA=1~ 重新生成 ~schema/hc.openrpc.json~。
 *** Criteria
 方法表与 ~schema/hc.openrpc.json~ 一致，~m0~ 校验通过且既有单项接口无回归。
+*** Evidences
+**** [PASS] 2027-01-01T07:25:00.000Z 74e4ff81: all 6 batch RPCs registered, 130/130 OpenRPC parity, m0/cli_docs/cli_manifest/skill 45/0/0 green
+:PROPERTIES:
+:ID: 7c6c1b24-a50d-4d96-9c20-e9868d75b6d6
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 50ac5b4a0f954e6d74deb24797bc0bd5aa0f95dfd7781a1646a1baebabd9eacf
+:RECORDED_AT: 2027-01-01T07:25:00.000Z
+:STAGE: independent
+:RECORDER: verifier-74e4ff81
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 74e4ff8153d0d57366379629ea14be002884e674 (docs/tspec-only, no Cargo). DEPENDS_ON b1260201 and b1260202 are DONE. Verified orchestration/mod.rs exports pub mod batch and crates/herdr-core/src/api.rs registers all 6 batch RPCs (batch.dispatch, batch.get, run.get_batch, run.read_batch, graph.list, workspace.preflight_batch). conch audited 130/130 exact api.rs vs schema/hc.openrpc.json method parity with 459/459 resolved refs; brill verified m0 13/0/0 (13.08s), cli_docs 4/0/0 (6.18s), cli_manifest 3/0/0 (0.90s), and skill 25/0/0 (1.12s) — total 45/0/0.
+**** [PASS] 2027-01-01T07:25:00.000Z 74e4ff81: all 6 batch RPCs registered, 130/130 OpenRPC parity, m0/cli_docs/cli_manifest/skill 45/0/0 green
+:PROPERTIES:
+:ID: e92e9cc0-2ffc-4dd2-a53c-8792bce96bc6
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 50ac5b4a0f954e6d74deb24797bc0bd5aa0f95dfd7781a1646a1baebabd9eacf
+:RECORDED_AT: 2027-01-01T07:25:00.000Z
+:STAGE: independent
+:RECORDER: verifier-74e4ff81
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 74e4ff8153d0d57366379629ea14be002884e674 (docs/tspec-only, no Cargo). DEPENDS_ON b1260201 and b1260202 are DONE. Verified orchestration/mod.rs exports pub mod batch and crates/herdr-core/src/api.rs registers all 6 batch RPCs (batch.dispatch, batch.get, run.get_batch, run.read_batch, graph.list, workspace.preflight_batch). conch audited 130/130 exact api.rs vs schema/hc.openrpc.json method parity with 459/459 resolved refs; brill verified m0 13/0/0 (13.08s), cli_docs 4/0/0 (6.18s), cli_manifest 3/0/0 (0.90s), and skill 25/0/0 (1.12s) — total 45/0/0.
+**** [PASS] 2027-01-01T07:25:00.000Z Accepted by verifier-74e4ff81
+:PROPERTIES:
+:ID: 1cca78f8-ca19-49c3-8648-2ac5ffb58ab2
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 50ac5b4a0f954e6d74deb24797bc0bd5aa0f95dfd7781a1646a1baebabd9eacf
+:RECORDED_AT: 2027-01-01T07:25:00.000Z
+:RECORDER: verifier-74e4ff81
+:END:
+Accepted by verifier-74e4ff81 after independent verification.
 
 * TODO Wave 4：CLI、文档与技能并行同步（2 路文件互斥）
 :PROPERTIES:
