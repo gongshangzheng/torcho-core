@@ -72,9 +72,9 @@ fn handoff_record(s: &Session, id: &str) -> Value {
 fn write_target_script(s: &Session, marker: &Path) -> String {
     let bin = s.root.join("bin");
     std::fs::create_dir_all(&bin).expect("bin dir");
+    let marker_path = marker.display();
     let body = format!(
-        "#!/bin/sh\nprintf '%s|%s|%s' \"$TORCHO_HANDOFF_MODE\" \"${{TORCHO_HANDOFF_SESSION-unset}}\" \"$TORCHO_HANDOFF_SUMMARY\" > '{}'\nsleep 120\n",
-        marker.display()
+        "#!/bin/sh\nprintf '%s|%s|%s' \"$TORCHO_HANDOFF_MODE\" \"${{TORCHO_HANDOFF_SESSION-unset}}\" \"$TORCHO_HANDOFF_SUMMARY\" > '{marker_path}.tmp' && mv -f '{marker_path}.tmp' '{marker_path}'\nsleep 120\n"
     );
     let path = bin.join("claude");
     std::fs::write(&path, body).expect("target script");
@@ -364,9 +364,9 @@ fn mode_b_native_compact_uses_scripted_pty_and_omits_session_from_target_env() {
     let s = isolated_session();
     let source = prepare_workspace(&s);
     let compact_log = s.root.join("compact-received");
+    let compact_path = compact_log.display();
     let peer = format!(
-        "r() {{ printf '\\033]7501;%s\\033\\\\' \"$1\"; }}; stty -echo; r state=idle; read -r line; printf '%s\\n' \"$line\" > '{}'; r state=working; sleep 0.05; r state=idle; trap 'exit 0' TERM INT; sleep 120",
-        compact_log.display()
+        "r() {{ printf '\\033]7501;%s\\033\\\\' \"$1\"; }}; stty -echo; r state=idle; read -r line; printf '%s\\n' \"$line\" > '{compact_path}.tmp' && mv -f '{compact_path}.tmp' '{compact_path}'; r state=working; sleep 0.05; r state=idle; trap 'exit 0' TERM INT; sleep 120"
     );
     let started =
         s.json(&["run", "--bg", "--keep", "--cwd", source.workspace_path.to_str().unwrap(), "sh", "-c", &peer]);

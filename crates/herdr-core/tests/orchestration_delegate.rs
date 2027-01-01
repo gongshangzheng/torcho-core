@@ -269,9 +269,9 @@ fn delegate_creates_an_executing_run_with_a_bound_write_lease() {
     let repo = scratch_repo_with_tspec(&s.root);
     let mut conn = long_conn(&s);
     let lease_env = s.root.join("lease-environment");
+    let lease_env_path = lease_env.display();
     let program = format!(
-        "printf '%s|%s|%s|%s' \"${{TORCHO_LEASE_TOKEN-unset}}\" \"${{TORCHO_LEASE_GENERATION-unset}}\" \"${{HC_ORCH_LEASE_TOKEN-unset}}\" \"${{HC_ORCH_LEASE_GENERATION-unset}}\" > '{}'; sleep 30",
-        lease_env.display()
+        "printf '%s|%s|%s|%s' \"${{TORCHO_LEASE_TOKEN-unset}}\" \"${{TORCHO_LEASE_GENERATION-unset}}\" \"${{HC_ORCH_LEASE_TOKEN-unset}}\" \"${{HC_ORCH_LEASE_GENERATION-unset}}\" > '{lease_env_path}.tmp' && mv -f '{lease_env_path}.tmp' '{lease_env_path}'; sleep 30"
     );
     let reply =
         common::orchestration::delegate_call(&mut conn, 1, delegate_params(&repo, json!(["sh", "-c", program])));
