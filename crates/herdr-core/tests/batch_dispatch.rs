@@ -614,6 +614,8 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     assert_eq!(graph_min["change"], "demo", "{graph_min_reply}");
     assert!(graph_min["ready"].is_number(), "{graph_min_reply}");
     assert!(graph_min["waves"].is_array(), "{graph_min_reply}");
+    assert_eq!(graph_min["counts"]["ready"], graph_min["ready"], "{graph_min_reply}");
+    assert!(graph_min["counts"]["out_of_scope"].is_number(), "{graph_min_reply}");
     assert!(graph_min.get("leaves").is_none(), "default graph stays minimal: {graph_min_reply}");
     outputs.push(graph_min.to_string());
     let graph_full_reply = conn.call(
@@ -624,10 +626,14 @@ fn batch_reads_are_ordered_isolated_and_do_not_leak_tokens() {
     let graph_full = graph_full_reply["result"].clone();
     let graph_items = graph_full.as_array().expect("multi-change graph array");
     assert_eq!(graph_items.len(), 2, "{graph_full}");
+    assert_eq!(graph_items[0]["counts"]["ready"], graph_items[0]["ready"], "{graph_full}");
+    assert!(graph_items[0]["counts"]["out_of_scope"].is_number(), "{graph_full}");
     assert_eq!(graph_items[0]["leaves"].as_array().unwrap().len(), 3, "{graph_full}");
     assert!(graph_items[0]["leaves"][0]["files"].is_array(), "{graph_full}");
     assert!(graph_items[0]["leaves"][0]["resources"].is_array(), "{graph_full}");
     assert!(graph_items[0]["leaves"][0]["conflict_holders"].is_array(), "{graph_full}");
+    assert!(graph_items[0]["leaves"][0]["claimable_by"].is_array(), "{graph_full}");
+    assert!(graph_items[0]["leaves"][0].get("out_of_scope").is_none_or(Value::is_string), "{graph_full}");
     outputs.push(graph_full.to_string());
 
     let preflight_one = torcho_ok(&s, &["--json", "worktree", "preflight", &w1]);

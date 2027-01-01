@@ -307,6 +307,10 @@ pub struct GraphLeaf {
     pub files: Vec<String>,
     pub resources: Vec<String>,
     pub conflict_holders: Vec<String>,
+    #[serde(default)]
+    pub claimable_by: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_of_scope: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -314,6 +318,7 @@ pub struct GraphSnapshot {
     pub change: String,
     pub ready: usize,
     pub waves: Vec<Vec<String>>,
+    pub counts: graph::Counts,
     pub leaves: Vec<GraphLeaf>,
 }
 
@@ -322,6 +327,7 @@ pub struct GraphItem {
     pub change: String,
     pub ready: usize,
     pub waves: Vec<Vec<String>>,
+    pub counts: graph::Counts,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leaves: Option<Vec<GraphLeaf>>,
 }
@@ -338,6 +344,7 @@ pub fn graph_list(
                 change: g.change.clone(),
                 ready: g.ready,
                 waves: g.waves.clone(),
+                counts: g.counts.clone(),
                 leaves: full.then(|| g.leaves.clone()),
             })
             .collect(),
@@ -1164,17 +1171,24 @@ fn wave_depth<'a>(
 
 fn graph_snapshot(change: &str, leaves: &[graph::Leaf], report: &graph::Report) -> GraphSnapshot {
     let holders = conflict_holders(report);
+    let rows: BTreeMap<&str, &graph::LeafReport> = report.leaves.iter().map(|row| (row.id.as_str(), row)).collect();
     GraphSnapshot {
         change: change.to_string(),
         ready: report.counts.ready,
         waves: runnable_waves(leaves),
+        counts: report.counts.clone(),
         leaves: leaves
             .iter()
-            .map(|leaf| GraphLeaf {
-                id: leaf.id.clone(),
-                files: leaf.files.clone(),
-                resources: leaf.resources.clone(),
-                conflict_holders: holders.get(&leaf.id).cloned().unwrap_or_default(),
+            .map(|leaf| {
+                let row = rows.get(leaf.id.as_str()).copied();
+                GraphLeaf {
+                    id: leaf.id.clone(),
+                    files: leaf.files.clone(),
+                    resources: leaf.resources.clone(),
+                    conflict_holders: holders.get(&leaf.id).cloned().unwrap_or_default(),
+                    claimable_by: row.map(|row| row.claimable_by.clone()).unwrap_or_default(),
+                    out_of_scope: row.and_then(|row| row.out_of_scope.clone()),
+                }
             })
             .collect(),
     }
