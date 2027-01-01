@@ -83,6 +83,19 @@ Accepted by verifier-77d6b256 after independent verification.
 Core ~gongshangzheng/handoff-research~（~f8e437d~）未合入 ~master~。最终 SHA 未执行测试，上一候选两套 managed E2E 未通过。按所有者决定保留，等主分支验收流程确定。
 ** Criteria
 通过两套 managed handoff E2E，记录最终 SHA、独立复核、批准的合入及安装版合成交接结果。
+** Evidences
+*** [PARTIAL] 2027-01-01T12:55:00.000Z f8e437d still NOT_MERGED (794/2); torcho-handoff and torcho-handoff-portable archived, live installed agy-to-pi E2E still unverified
+:PROPERTIES:
+:ID: 2b28c809-6349-4a62-8ad8-c99efea5ceb2
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 86cc60037a5a3fc98a38bc30216b768201d5d9164d2a1155d5c7bd98bfa15b07
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit (torcho-core 8c21732a, installed baed48ce): gongshangzheng/handoff-research@f8e437df remains NOT_MERGED (origin/master...f8e437d = 794/2, adb14aa...f8e437d = 0/2). Mainline archived 2026-12-31-torcho-handoff (6/6) and 2027-01-01-torcho-handoff-portable (6/6, with synthetic fake-pi CLI E2E 6/6 in repo tests). Kept TODO: no live installed-binary synthetic agy-to-pi handoff or two real managed handoff E2Es recorded on baed48ce.
 * TODO Item 216：合入并验收 CLI 列表收敛
 :PROPERTIES:
 :ID: 987fb7e3-41c4-4565-8538-b7e7ee23f336
@@ -93,6 +106,19 @@ Core ~gongshangzheng/handoff-research~（~f8e437d~）未合入 ~master~。最终
 Core ~gongshangzheng/agent-list-cli~（~a12d407~）未合入 ~master~。旧版 ~a825bbc~ 已安装；本候选删除顶层 ~torcho ls~，代理列表保留 ~torcho agent ls~，Run 列表与复用查询迁往 ~torcho run ls~。最后的文本和文档改动尚未复测。
 ** Criteria
 独立复核及主分支定向验证通过；安装版实测顶层 ls 不存在、agent ls 权限与直接子代理输出正确、run ls 保留 Run 查询合同。
+** Evidences
+*** [PARTIAL] 2027-01-01T12:55:00.000Z a12d407 NOT_MERGED (794/1); installed baed48ce removed torcho ls, agent, and run ls in favor of child list and run list
+:PROPERTIES:
+:ID: 5a02a5b2-adc7-437c-877f-74269c824d68
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 23aaff51bb5341c538b0bfb61518bec7a0e009e73cc514aeb00322c984cabdb4
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit (torcho-core 8c21732a, installed baed48ce): gongshangzheng/agent-list-cli@a12d4079 remains NOT_MERGED (origin/master...a12d407 = 794/1, adb14aa...a12d407 = 0/1, worktree clean). Mainline archived 2026-12-31-torcho-cli-convergence (5/5) and 2027-01-01-torcho-agent-ls (5/5). Live installed torcho 0.1.23 check: torcho ls rc=2 (removed); torcho agent --help rc=2 (removed); torcho run ls rc=2 (renamed); torcho child list --json rc=0 {agents:[]}; torcho run list --all --json rc=0 {runs:[]}. Kept TODO pending criterion reconciliation (agent ls/run ls vs child list/run list) and live permission/direct-child/run-query verification.
 * TODO Items 210 / 213：验收侧边栏子代理状态与终端 ID
 :PROPERTIES:
 :ID: bec5cde7-b073-4960-8708-7f1fbfa9bb26
@@ -103,7 +129,20 @@ Core ~gongshangzheng/agent-list-cli~（~a12d407~）未合入 ~master~。旧版 ~
 App ~gongshangzheng/sidebar-subagents~（~57c019f~）未合入 ~master~，两个事项共用一次构建。隔离 GUI 已见父、活子与结束子代理的正确 ID；待修已结束父代理的菜单回归及运行计数，补真实剪贴板和无终端行验证。
 ** Criteria
 复核旁路回归修复，记录批准的 App 主分支构建与安装；在安装版验收父子归属、结束状态、无父不提级、无 ID 或有 ID 的复制行为。
-* TODO Item 201：验收 tspec automation-v1 候选
+** Evidences
+*** [PARTIAL] 2027-01-01T12:55:00.000Z torcho-app 2eaca29a still has open GUI/clipboard/installed-App tasks; ~/Applications/Torcho.app remains stale 0.0.1
+:PROPERTIES:
+:ID: bdffebd8-a515-4cf1-bc33-f63db4f2d784
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 2212fefccf8f43775869c079b51cc88b0c915d1e3c999f2da6e6c83b86e82247
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit (torcho-app origin/master 2eaca29a, fetched head 6ee72b9b): sidebar-subagents@57c019f remains NOT_MERGED (origin/master...57c019f = 122/1; detached worktree /private/tmp/torcho-acceptance-830f4847 prunable). On origin/master, native-subagent-sidebar-visibility is 5/6 DONE (1 TODO: isolated real GUI and final installed sidebar acceptance) and sidebar-agent-terminal-id is 3/4 DONE (1 TODO: real GUI popover geometry, system clipboard, final installed acceptance). ~/Applications/Torcho.app is still Dec 21 2026 0.0.1 with no source provenance. Kept TODO; GUI/clipboard evidence not fabricated.
+* DONE Item 201：验收 tspec automation-v1 候选
 :PROPERTIES:
 :ID: 27a37368-b757-48ca-9fd3-2c19b50284bc
 :DEPENDS_ON: 120344b5-83fd-42d6-93fe-a79ccd5aed26
@@ -113,7 +152,30 @@ App ~gongshangzheng/sidebar-subagents~（~57c019f~）未合入 ~master~，两个
 tspec ~gongshangzheng/tspec-automation-v1~（~6aaa5198~）未合入 ~main~。与 Core 运行时分开核对和验收。
 ** Criteria
 核对候选与当前主分支差异，验证 CLI 的 schema 与只读查询合同；记录获准合入后的正式构建及目标 CLI 实跑。
-* TODO Item 201：完成 Core automation-v1 运行时接管
+** Evidences
+*** [PASS] 2027-01-01T12:55:00.000Z Installed tspec 0.1.0-d32ff49c (origin/main d32ff49c) satisfies automation-v1 read-only CLI contract; 6aaa5198 superseded
+:PROPERTIES:
+:ID: e3d2a501-846f-49ba-a9d2-ab1da88cac24
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: b97349cd62c566bcb8d1fd89f3deeab52f2e7d73b89e591af9106806abc6471a
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+Audited 2027-01-01 against torcho-spec origin/main d32ff49c and installed /opt/homebrew/bin/tspec -> 0.1.0-d32ff49c (PROVENANCE.json sourceCommit d32ff49c9dcd71bae952459f44d556c8e47c0a88). Candidate gongshangzheng/tspec-automation-v1@6aaa5198 remains NOT_MERGED (origin/main...6aaa5198 = 724/5, 094182b1...6aaa5198 = 21/5), superseded by merged origin/main commits 5af47e27, 08ce4726, 8fc38783, and b1ef5408 (src/core/automation.ts uses lstat, isSymbolicLink, isDirectory, and 'unexpected entry'; -C replaces --cwd). Isolated scratch CLI checks on installed tspec 0.1.0-d32ff49c (cleaned): empty list --json rc=0 []; valid auto.org (:TRIGGER: event manual.demo, :ENABLED: true, child :KIND: command) list -C and show -C rc=0; missing auto.org rc=1 automation_error; missing :TRIGGER: rc=1 auto.org:2; invalid :TRIGGER: 'every day' rc=1 auto.org:4; stray non-directory file rc=1 unexpected entry; dangling symlink rc=1 unexpected entry; path traversal show ../escape rc=1 Invalid automation id. All criteria met.
+*** [PASS] 2027-01-01T12:55:00.000Z Accepted by verifier-8c21732a-2027-01-01
+:PROPERTIES:
+:ID: bee8deb3-34a9-4a81-850a-298702d9a92f
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: b97349cd62c566bcb8d1fd89f3deeab52f2e7d73b89e591af9106806abc6471a
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:RECORDER: verifier-8c21732a-2027-01-01
+:END:
+Accepted by verifier-8c21732a-2027-01-01 after independent verification.
+* DONE Item 201：完成 Core automation-v1 运行时接管
 :PROPERTIES:
 :ID: 30d17fb1-53a7-46e1-9dd0-cf1438485437
 :HANDLE: item-201-core-automation-v1
@@ -130,6 +192,28 @@ Core ~gongshangzheng/impl-automation-v1-runtime~ 的 ~734bebd~ 已是 ~master~ �
 :SLUG: ledger-sync-20261227-01
 :END:
 ~automation-trigger-runtime~ is now 2/2 DONE (~078081c7~, ~state: completed~ in ~1645d7c6~). Kept TODO because installed-binary schedule/trigger smoke remains unverified.
+*** [PASS] 2027-01-01T12:55:00.000Z Core automation-trigger-runtime archived 2/2, source worktree clean, and installed baed48ce live smoke passed
+:PROPERTIES:
+:ID: f226aadb-d1cf-46af-8f8d-90c5e8a8f089
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: d874a792559ad35cc27abf332f48610dba968fd9e8c352d2a89285482fa1e169
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+Audited 2027-01-01 against torcho-core origin/master 8c21732a (51 archived) and installed Mac Torcho Core.app from baed48ce (PROVENANCE.json sourceDirty=false, herdr-core sha256 fa799c73..., torcho sha256 68f3e21a...; diff baed48ce..8c21732a touches only tests and .torcho/tspec docs, zero runtime binary changes). Original /Volumes/LEGION_PSSD/code/torcho-core worktree (gongshangzheng/impl-automation-v1-runtime@734bebd3) is now clean (tracked=0 untracked=0; 734bebd3 is ancestor of origin/master). Change 2027-01-01-automation-trigger-runtime is archived 2/2 DONE (prior Cargo tests automation_v1 15/15 and orchestration::automation 12/12 recorded in archive). Fresh isolated HC_SESSION live smoke on installed torcho 0.1.23 (baed48ce, /var/tmp scratch cleaned): register rc=0 registered=true; list rc=0; show demo-auto rc=0; tick rc=0 issues=[]; emit manual.ev rc=0 matched=true duplicate=false exit_code=0 output_summary=ev-ok; duplicate emit with same payload event_id=dup-1 rc=0 duplicate=true matched=false runs=[]; disabled :ENABLED: false emit manual.off rc=0 matched=true runs=[]; missing TORCHO_COORDINATOR_TOKEN emit rc=1 permission_denied. All criteria met.
+*** [PASS] 2027-01-01T12:55:00.000Z Accepted by verifier-8c21732a-2027-01-01
+:PROPERTIES:
+:ID: 231ad09e-61d6-48ae-ad7a-f1924d33ec63
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: d874a792559ad35cc27abf332f48610dba968fd9e8c352d2a89285482fa1e169
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:RECORDER: verifier-8c21732a-2027-01-01
+:END:
+Accepted by verifier-8c21732a-2027-01-01 after independent verification.
 * TODO Item 215：核验接续代理实现与独立结案设计
 :PROPERTIES:
 :ID: 3d5b2f27-e3bf-4ca1-b7bb-aad3a615af6b
@@ -140,6 +224,19 @@ Core ~gongshangzheng/impl-automation-v1-runtime~ 的 ~734bebd~ 已是 ~master~ �
 Core ~gongshangzheng/task-subagent-continuation~（~eb1a017~）未合入 ~master~，含 ~28fb226~ 的接续实现和单独的 live settle 草案。真实原生会话到候选排序验收待补；结案草案仍在独立复核，不授权实现。
 ** Criteria
 分别记录接续实现的分支差异、结构化读取、鉴权与真实会话测试，以及结案草案复核结果与所有者决定。两者独立验收。
+** Evidences
+*** [PARTIAL] 2027-01-01T12:55:00.000Z settle-live-run-for-reuse archived 8/8; continuation impl 28fb226d (recommend_idle) still NOT_MERGED and unverified
+:PROPERTIES:
+:ID: 89e50770-0b1a-43b1-a28d-b39feea8bfd4
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: 0e6450363045e250fa6586997523652f0f5378096709f5b082a1fd8784db56c1
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit (torcho-core 8c21732a): task-subagent-continuation@79a1ffa6 remains NOT_MERGED (origin/master...79a1ffa = 809/3, adb14aa...79a1ffa = 15/3, worktree clean). Settlement half (79a1ffa6/eb1a0176) is ported and archived 8/8 as 2026-12-31-settle-live-run-for-reuse. Continuation impl (28fb226d, recommend_idle) is absent from origin/master (git grep recommend_idle returned no matches) and lacks real native-session-to-candidate-ranking verification. Kept TODO.
 * TODO Item 209：等待任务图 WebView 上游裁决
 :PROPERTIES:
 :ID: 048dbcea-f7eb-45c5-9573-37fe8622f403
@@ -177,6 +274,18 @@ App ~gongshangzheng/webview-react-flow~（~82ba530~）指向 ~master~，tspec ~g
 :VERIFICATION_MODE: manual
 :END:
 App gongshangzheng/webview-react-flow@82ba530 不是 cccb0c8 的祖先，tspec gongshangzheng/spec-viz-webview-bundle@173f2f4e 不是 29f18dda 的祖先，两项 ~git merge-base --is-ancestor~ 均返回 1。App cccb0c8 的 Change ~torcho-workspace-task-graph~ 有 1 个 DONE 和 8 个 TODO，DONE 项是上游契约与 Can 宿主兼容审批，实现、macOS GUI、Windows WebView2 与安装版结清任务仍未完成；tspec ~browser-task-graph-compute~ 为 active 0/3。未取得最终上游裁决和 macOS/Windows 安装版验收，事项保留。
+*** [PARTIAL] 2027-01-01T12:55:00.000Z App task-graph code landed with 2/9 tasks DONE; browser-task-graph-compute 0/3, macOS GUI and Windows WebView2 still open
+:PROPERTIES:
+:ID: 4d76ad67-7b50-4491-b59e-9c0102361574
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: 04b4bd78b8954008d1e11462db05183945fe1e3e9c06eb3fae0f1748ff0501b8
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit: torcho-app origin/master 2eaca29a (fetched head 6ee72b9b) now contains src/extensions/task_graph*.rs, assets/task-graph/*, defaults/mods/task-graph/*, and torcho-workspace-task-graph is 2/9 DONE (7 TODO including mod block, isolated session, restricted root watch, offline bundle, macOS GUI, Windows WebView2, installed App acceptance). webview-react-flow@82ba530 remains NOT_MERGED (122/5). torcho-spec origin/main d32ff49c still has browser-task-graph-compute active 0/3, and 173f2f4e remains NOT_MERGED (722/5). Kept TODO; macOS/Windows GUI evidence not fabricated.
 * DONE Item 204：复核人类决策与唤醒实施计划
 :PROPERTIES:
 :ID: 2eac68c8-b645-41b6-a97c-480c89941d59
@@ -301,6 +410,19 @@ Accepted by verifier-mainline-2026-12-30 after independent verification.
 Core ~gongshangzheng/role-badge-authority~ 的 ~734bebd~ 已是 ~master~ 祖先，另有未提交草稿。当前没有可排构建的候选。
 ** Criteria
 记录经独立复核的候选与角色拒绝路径；按批准流程验证，不重排旧的非主分支构建。
+** Evidences
+*** [PARTIAL] 2027-01-01T12:55:00.000Z Core role/authority archived and live role list/show pass on baed48ce; App sidebar-permission-role-badge native bridge still TODO
+:PROPERTIES:
+:ID: 8bb8fe17-1403-4509-a263-1df6ada5d1c8
+:SLUG: record-1
+:RESULT: partial
+:CRITERIA_SHA256: c2aecfefc2970a3b4197fe23ce42d72a05cfac43755c96c57aa179fa9b91b929
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit: Core 734bebd is ancestor of origin/master 8c21732a; 2027-01-01-torcho-authority-and-permissions (8/8) and 2027-01-01-torcho-role-calibration are archived. Live isolated baed48ce check: torcho role list --checkout rc=0 (Architect etc.); torcho role show Architect Executor rc=0; lowercase 'architect' rc=3 not_found; torcho authority reject no-such-req test rc=3 not_found. App origin/master sidebar-permission-role-badge is 3/4 DONE (TODO: native host bridge wired to sidebar permission role/menu). Kept TODO pending full role-denial runtime fixture and App bridge wiring.
 * TODO Item 222：跟踪新终端代码阶段
 :PROPERTIES:
 :ID: 79bda23e-c0f1-4253-a9bf-c37d3c067e34
@@ -318,6 +440,18 @@ Core ~gongshangzheng/role-badge-authority~ 的 ~734bebd~ 已是 ~master~ 祖先�
 :SLUG: ledger-sync-20261227-03
 :END:
 ~core-executable-self-autostart~ is now 2/2 DONE (~8f3e48d4~/~d471cd5e~, ~state: completed~ in ~1645d7c6~); ~workspace-empty-preflight-machine-guard~ is 1/2 (~wpg00002~ open). Kept TODO because installed-binary local/remote placement gate remains open.
+*** [PARTIAL] 2027-01-01T12:55:00.000Z autostart, preflight-guard, and dispatch-remote-on-machine archived; remote installed-binary placement still unverified
+:PROPERTIES:
+:ID: afa35852-7196-42fc-a5b2-935a83756e52
+:SLUG: record-2
+:RESULT: partial
+:CRITERIA_SHA256: 9b9df97339493369d02467bdd38d59101fe84eeea32bb1e3db3de9a7229caa54
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit (torcho-core 8c21732a, installed baed48ce): 2026-12-31-core-executable-self-autostart (2/2), 2026-12-31-workspace-empty-preflight-machine-guard (2/2, 20/20 local live checks recorded), and 2027-01-01-dispatch-remote-on-machine (4/4) are all archived. Kept TODO because remote-machine installed-binary new-terminal placement has not been executed on baed48ce (remote evidence not fabricated).
 * DONE Item 203：补安装版组消息验收
 :PROPERTIES:
 :ID: 423d116f-4900-4726-b224-c1f7bc1f6878
@@ -406,6 +540,18 @@ tspec ~094182b1~ 已合入冻结设计；Orca ~ctx_366e907c039e~ 核验真实 Ap
 :VERIFICATION_MODE: manual
 :END:
 App cccb0c8 的 Change ~torcho-viewer-wiki-entry~ 有 1 个 DONE 和 5 个 TODO，DONE 项只记录冻结 Wiki 上游与原生宿主裁决，app-active-core、react-flow-wiki、宿主只读与回收、隔离 WKWebView GUI、最终安装版联动仍 TODO。App 树中只有通用 ~src/extensions/webview.rs~，defaults 与 src 未发现 Wiki 承载页或 ~GET /api/wiki~ 的实现；wiki 相关路径仅存在于 ~tspec/changes/torcho-viewer-wiki-entry~ 文档。目标版本页面不可达，事项保留。
+*** [PARTIAL] 2027-01-01T12:55:00.000Z tspec task-graph-design-wiki 4/12 and App torcho-viewer-wiki-entry 2/6; browser, WKWebView, and installed Wiki pages still open
+:PROPERTIES:
+:ID: f2c96b1f-56cd-4a2c-a4f3-ff285e014ad5
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: 1475bc617c7636ce343028efe9e587c26af54b34c4899a3fdac782c8e4bb47d7
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit: torcho-spec origin/main d32ff49c task-graph-design-wiki is 4/12 DONE (8 TODO: Core/App child headings, installed browser acceptance, Torcho app WKWebView acceptance). torcho-app origin/master 2eaca29a (fetched head 6ee72b9b) torcho-viewer-wiki-entry is 2/6 DONE (4 TODO: multi-view/React Flow/menu routing, host read-only guard, isolated WKWebView 3-entry GUI, final installed App acceptance). Kept TODO; Wiki page reachability and GUI evidence not fabricated.
 * DONE Item 208：补安装版首次派发验收
 :PROPERTIES:
 :ID: 6bba371a-e81c-42b5-a14b-bd1efde8b347
@@ -701,6 +847,18 @@ torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho
 :VERIFICATION_MODE: manual
 :END:
 2026-12-31 重查 HEAD f201fb94 与安装版 torcho/hc 0.1.23。Change 状态：torcho-delegation-and-reuse active 6/9，torcho-cli-convergence active 2/5，run-recovery-acceptance-separation active 0/2，task-submit-verifier-runtime active 0/2；reuse-and-retarget-subagent 5/5、subagent-auto-return-and-wait 3/3、batch-terminal-identity-binding 2/2、unify-run-node-agent-state 7/7 均为 completed，torcho-run-store-incremental-persistence 的两个叶子为 DONE。安装版隔离实跑：torcho role catalog --checkout 临时仓库 rc 0，Architect 的 can_delegate=allow，Executor 的 can_delegate=deny；torcho dispatch 临时仓库请求 req-tmbrv-1 返回 outcome committed、terminal t1，torcho get --batch req-tmbrv-1 rc 0 返回批次 batch-9de8592b67f1517957ac7027ff979692；命令 Run b4811f5f591edba3761a52fe8c2c2cfb 在 hc server restart 前后 torcho get 均为 completed、revision 3、输出 ok；torcho send --help 暴露 --parent。未验：实时子代理到父代理的 when_done 回传未启动真实会话，run recovery 分类与重启退出集成仍 0/2，完整委派复用与 CLI 收敛仍各缺 3 个 TODO。事项保留。
+*** [PARTIAL] 2027-01-01T12:55:00.000Z Most underlying Core changes now archived; run-recovery-acceptance-separation 1/2 and live when_done callback still open
+:PROPERTIES:
+:ID: dc258014-a144-4832-9a48-f9ed7b0db5e2
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: a3170680a5390c8a55d27198e1ac97207f23e2897e13717d6c2f2c0c0d0e384d
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit (torcho-core 8c21732a, installed baed48ce): archived changes now include torcho-delegation-and-reuse (9/9), torcho-cli-convergence (5/5), reuse-and-retarget-subagent, unify-run-node-agent-state, batch-terminal-identity-binding, subagent-auto-return-and-wait, and torcho-run-store-incremental-persistence. Still active: run-recovery-acceptance-separation 1/2 (TODO: Add restart and exit integration tests). Live child-to-parent when_done callback has not been run on baed48ce. Kept TODO.
 
 * TODO Item 188：补双仓已安装品牌核验
 :PROPERTIES:
@@ -751,6 +909,18 @@ torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho
 :VERIFICATION_MODE: manual
 :END:
 2026-12-31 重查双仓安装物。Mac Core：~/.local/share/torcho-core/current -> active/Torcho Core.app，CFBundleDisplayName/Name Torcho Core，id dev.herdr.core，version 0.1.23，executable herdr-core；~/.local/bin/hc 与 torcho 均 0.1.23。Mac App：~/Applications/Torcho.app，CFBundleDisplayName/Name Torcho，id dev.torcho.app，version 0.0.1，CFBundleVersion 1，executable torcho-app，安装时间 Dec 21 16:43；App 源 cccb0c8 的 Cargo.toml 为 torcho-app 0.1.21，scripts/package 生成 Torcho.app 且 id dev.torcho.app，安装包版本与当前源版本不一致，App 包内也未嵌入源提交，cccb0c8 到安装包的映射未建立。用户可见品牌：两个 Mac 包显示 Torcho 与 Torcho Core；HC 协议入口仍为 hc 与 herdr-core，hc --help 与 torcho --skill 正常。App cccb0c8 的 torcho-brand-surface-verification 中 allowlist 与静态审计 2 项 DONE，app-core 安装元数据与 gui-cli 双仓安装产物走查仍 TODO。尚需 GUI/系统实测：窗口标题、About、菜单与图标，Mac 权限说明，Windows 安装/卸载 UI、开始菜单启动与 HKCU Uninstall，Core 托盘/通知，跨机配对；另需建立 App 安装包到源提交的映射。事项保留。
+*** [PARTIAL] 2027-01-01T12:55:00.000Z Mac Core PROVENANCE.json now maps to baed48ce; Mac Torcho.app remains stale 0.0.1 without provenance and GUI/Windows checks open
+:PROPERTIES:
+:ID: 84d8b403-6de6-4d1a-a8a2-356689796806
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: 06d2a2d2860b90f4f5f3f383b98b7875da5827f111dd7a8307f015fa15a2a29b
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit: Mac ~/.local/share/torcho-core/PROVENANCE.json and active/Torcho Core.app/Contents/Resources/PROVENANCE.json confirm sourceCommit=baed48ce303be5cc6102940395ac8d17ae28f02c, sourceDirty=false, version=0.1.23, matching binary SHA-256s (herdr-core fa799c73..., torcho 68f3e21a...). Mac ~/Applications/Torcho.app remains Dec 21 2026 version 0.0.1 (build 1, dev.torcho.app) vs torcho-app origin/master Cargo.toml 0.1.21, with no source commit provenance. App torcho-brand-surface-verification is 2/4 DONE (metadata/scripts and installed GUI/CLI walkthrough TODO). Kept TODO; GUI/Windows evidence not fabricated.
 
 * TODO Items 192 / 200：补安装版 tspec 行为验收
 :PROPERTIES:
@@ -795,6 +965,18 @@ torcho-core origin/master@35a4318c completed agent-work-role-convergence, torcho
 :VERIFICATION_MODE: manual
 :END:
 2026-12-31 用安装版 tspec 29f18dda 在 /var/tmp/tmb-reverify-20261231.kIZLRg/project 实跑。独立验收：demo 叶 verify-deployment-prerequisites 设 driver=orca，task start rc 0，submit 后 task accept --recorder orca rc 1 recorder_matches_driver，tasks.org 保持 SHA-256 8e8fed90ffc5310034a8b34af48f3e983024d4b8f5006b2b4a5a31d03146b940；task reject --recorder verifier-mainline-2026-12-31 rc 0 回到 DOING 并写 RESULT=fail，task evidence --result pass --stage independent --recorder verifier-mainline-2026-12-31 rc 0，再次 submit 后 accept rc 0 到 DONE。quick：q1 create rc 0 skipSpecs=true，q1 --apply rc 0 归档为 2026-12-31-q1；q2 在未跟踪 src/guard.ts 下 --apply rc 1 quick_boundary_violation，violations 为 forbidden_path src/guard.ts，q2 仍 planning，q2/.tspec.yaml 保持 d3d1a265f9f1fc0a3cee4f8caac158ffe4ed9efc0f7f4b4d575c9c11fd2f08ae，archive 文件数保持 3，specs/fsms 无写入。Core 门禁：task-submit-verifier-runtime active 0/2，两个叶子仍 TODO；安装版 tspec 的 submit 与 accept 只完成本地 Org 校验，没有到 installed torcho run.accept 的运行期主体强制或自验拒绝证据，因此 Core 门禁未验。事项保留。
+*** [PARTIAL] 2027-01-01T12:55:00.000Z tspec task-verify-state 10/15 (all 9 tspec tasks DONE); Core task-submit-verifier-runtime still active 0/2
+:PROPERTIES:
+:ID: 4c57a5fe-ebec-47f7-897c-2b1e99a25aae
+:SLUG: record-4
+:RESULT: partial
+:CRITERIA_SHA256: e9e02f78e5a6ca40922bf8643e445af026b42439543446452bf57857c9bd4172
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit: torcho-spec origin/main d32ff49c task-verify-state has all 9 tspec-side tasks DONE and all 4 torcho-core-side tasks TODO. torcho-core origin/master 8c21732a task-submit-verifier-runtime remains active 0/2 (Connect submit to guarded dispatch and queue; Verify signoff and runtime isolation). Installed tspec 0.1.0-d32ff49c is live. Kept TODO until Core runtime gate lands and is verified.
 * TODO Recheck Core branch candidates f8e437d and a12d407
 :PROPERTIES:
 :ID: tmb00002-0000-4000-8000-000000000002
@@ -818,8 +1000,20 @@ Neither ~f8e437d~ (Item 202) nor ~a12d407~ (Item 216) is an ancestor of ~56db91e
 :SLUG: 2026-12-31-ledger-sync-torcho-core-d40eae18
 :END:
 Unblocked after 120344b5 DONE (d40eae18). Both candidates remain NOT_MERGED: f8e437df (gongshangzheng/handoff-research) is origin/master...f8e437d = 710/2 and adb14aa...f8e437d = 0/2 (no mounted worktree); a12d4079 (gongshangzheng/agent-list-cli at worktree agent-list-cli, clean dirty_count=0) is origin/master...a12d407 = 710/1 and adb14aa...a12d407 = 0/1. Kept TODO pending review, mainline batch merge, and installed verification.
+*** [PARTIAL] 2027-01-01T12:55:00.000Z Rechecked f8e437d (794/2) and a12d407 (794/1, clean); both still lack installed-binary acceptance runs
+:PROPERTIES:
+:ID: 265d5680-3aae-4031-a282-4ea5e46d10f4
+:SLUG: record-3
+:RESULT: partial
+:CRITERIA_SHA256: ed86f8b778cbf48684d2f92ca7e2e7ec02ccc867ece6258c0f1a1d260512fb4a
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit (torcho-core origin/master 8c21732a, adb14aa): gongshangzheng/handoff-research@f8e437df is NOT_MERGED (origin/master...f8e437d = 794/2, adb14aa...f8e437d = 0/2, no mounted worktree). gongshangzheng/agent-list-cli@a12d4079 is NOT_MERGED (origin/master...a12d407 = 794/1, adb14aa...a12d407 = 0/1, worktree clean). Both superseded by mainline archived changes while item-202 and item-216 remain TODO pending installed-binary verification. Kept TODO.
 
-* TODO Recheck Core design branches 204, 214 and 215
+* DONE Recheck Core design branches 204, 214 and 215
 :PROPERTIES:
 :ID: tmb00003-0000-4000-8000-000000000003
 :HANDLE: recheck-core-design-branches-204-214-and-215
@@ -842,6 +1036,28 @@ Unblocked after 120344b5 DONE (d40eae18). Both candidates remain NOT_MERGED: f8e
 :SLUG: 2026-12-31-ledger-sync-torcho-core-d40eae18
 :END:
 Unblocked after 120344b5 DONE (d40eae18). Counts relative to adb14aa and origin/master=d40eae18: (1) Item 204 b2abd963 (worktree staghorn, clean dirty_count=0): adb14aa...b2abd96 = 15/8, origin/master...b2abd96 = 725/8, NOT_MERGED; Item 204 DONE (design review recorded). (2) Item 214 da74b607 (worktree conversation-search-change, clean dirty_count=0): adb14aa...da74b60 = 15/5, origin/master...da74b60 = 725/5, NOT_MERGED; Item 214 DONE (D1/D2 confirmed, explicit design-freeze marker still absent). (3) Item 215 79a1ffa6 (worktree task-subagent-continuation, clean dirty_count=0): adb14aa...79a1ffa = 15/3, origin/master...79a1ffa = 725/3, NOT_MERGED (eb1a017 = 15/2 & 725/2, 28fb226 = 15/1 & 725/1); Item 215 remains TODO. 734bebd3 is MERGED (adb14aa...734bebd = 15/0, origin/master...734bebd = 725/0). Kept TODO pending Item 215 split review/acceptance.
+*** [PASS] 2027-01-01T12:55:00.000Z Freshly rechecked Core design branches 204, 214, and 215 vs adb14aa and 8c21732a; 215 settlement and continuation kept separate
+:PROPERTIES:
+:ID: 6f933683-527f-40a1-851f-3b463bf325ff
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 878fbaba35a7e31630ebf72a35ab1ee9d25797bdf2b28c005b35867150336166
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+Audited 2027-01-01 against torcho-core origin/master 8c21732a and baseline adb14aa (all 3 worktrees clean, tracked=0 untracked=0, 734bebd3 ancestor of origin/master; no unauthorized build scheduled): (1) Item 204 staghorn gongshangzheng/docs-update-design-principles@b2abd963: adb14aa...b2abd96 = 15/8, origin/master...b2abd96 = 809/8, NOT_MERGED; item-204 DONE; torcho-human-attention active 5/8 on origin/master with owner freeze recorded at design.org:170-176 (baseline 5571fe4). (2) Item 214 conversation-search-change@da74b607: adb14aa...da74b60 = 15/5, origin/master...da74b60 = 809/5, NOT_MERGED; item-214 DONE; torcho-conversation-search active 6/12 on origin/master with D1/D2 owner-confirmed at design.org:171-183 (no explicit design-freeze marker). (3) Item 215 task-subagent-continuation@79a1ffa6: adb14aa...79a1ffa = 15/3 (eb1a017 15/2, 28fb226 15/1), origin/master...79a1ffa = 809/3, NOT_MERGED. Split cleanly: settlement design (79a1ffa6/eb1a0176) was ported as settle-live-run-for-reuse and archived 8/8 (2026-12-31-settle-live-run-for-reuse); continuation implementation (28fb226d, recommend_idle absent from origin/master) remains unmerged and unverified, so item-215 stays TODO. All criteria met.
+*** [PASS] 2027-01-01T12:55:00.000Z Accepted by verifier-8c21732a-2027-01-01
+:PROPERTIES:
+:ID: 6a00fcd3-314d-450d-bd48-4e7d0e5c0126
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 878fbaba35a7e31630ebf72a35ab1ee9d25797bdf2b28c005b35867150336166
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:RECORDER: verifier-8c21732a-2027-01-01
+:END:
+Accepted by verifier-8c21732a-2027-01-01 after independent verification.
 
 * TODO Recheck App worktrees and design packages
 :PROPERTIES:
@@ -878,8 +1094,20 @@ torcho-app master@b855e96: sheet-side welcome icon switched from herdr.png to to
 :SLUG: 2026-12-31-ledger-sync-torcho-app-d92434e
 :END:
 Unblocked after 120344b5 DONE (d40eae18). torcho-app origin/master is d92434e5 (master clean). Relative to origin/master: sidebar-subagents 57c019f is NOT_MERGED (112/1; detached worktree /private/tmp/torcho-acceptance-830f4847 marked prunable); webview-react-flow 82ba530 is NOT_MERGED (112/5); e80f974 is MERGED (112/0). Kept TODO pending per-worktree dirty-file inventory, App mainline build, and installed GUI acceptance.
+*** [PARTIAL] 2027-01-01T12:55:00.000Z Rechecked torcho-app 2eaca29a (fetched 6ee72b9b) and 5 dirty worktrees (M bun.lock); App mainline build and GUI acceptance still open
+:PROPERTIES:
+:ID: bfa58636-4b20-452a-9a31-a635e986fd00
+:SLUG: record-5
+:RESULT: partial
+:CRITERIA_SHA256: e73351fee3ab91ff8ff025fe4540f3f08a31b45ccdb540449f5e0f1625509b74
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+2027-01-01 audit: torcho-app master clean at 2eaca29a (origin/master fetched at 6ee72b9b: fix(uninstall): read staging marker as utf-8 and audit app-core brand evidence). Candidate ancestry vs 2eaca29a (vs fetched 6ee72b9b: 123/1, 123/5, 123/0): sidebar-subagents@57c019f NOT_MERGED (122/1; /private/tmp/torcho-acceptance-830f4847 prunable), webview-react-flow@82ba530 NOT_MERGED (122/5), e80f974 MERGED (122/0). Sampled active worktrees (prawn@d2a5017, boxfish@d160a6d, skimmer@1adedff, tope@aa9d606, steelhead@93d43ab) each have 1 tracked dirty file (M bun.lock). Kept TODO pending approved App mainline build and installed GUI/sidebar/clipboard/role-badge acceptance (also gates tmb00008).
 
-* TODO Recheck tspec main, design and research worktrees
+* DONE Recheck tspec main, design and research worktrees
 :PROPERTIES:
 :ID: tmb00005-0000-4000-8000-000000000005
 :HANDLE: recheck-tspec-main-design-and-research-worktrees
@@ -914,8 +1142,30 @@ torcho-spec origin/main@72d9169c: task batch retired, change archive moved, chan
 :SLUG: 2026-12-31-ledger-sync-torcho-spec-fb842bed
 :END:
 Unblocked after 120344b5 DONE (d40eae18). torcho-spec origin/main and main worktree are fb842bed (clean dirty_count=0). Relative to origin/main: gongshangzheng/tspec-automation-v1 6aaa5198 is NOT_MERGED (714/5); spec-viz-webview-bundle 173f2f4e is NOT_MERGED (712/5); rabbitfish (tspec-audit-proposal 7c12feb6, clean) is NOT_MERGED (714/7); cowfish (feat-tspec-cli-entity 197a4c13, clean) is behind (7/0); 217fed0a (714/0) and 094182b1 (693/0) are MERGED. Kept TODO pending design-233 tree audit and target CLI verification.
+*** [PASS] 2027-01-01T12:55:00.000Z Freshly rechecked torcho-spec main, worktrees, Research archive, candidates, Core baseline, and installed 0.1.0-d32ff49c CLI; 201 and 206 kept separate
+:PROPERTIES:
+:ID: b8b69b17-7eb0-4d16-a0ca-bc3626ec7695
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: e6b9e92b5d437907544502de3b90dd7b0b815d7374f386a93417f170809dc980
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+Audited 2027-01-01 against torcho-spec origin/main d32ff49c (23 archived, 9 active) and installed /opt/homebrew/bin/tspec 0.1.0-d32ff49c (PROVENANCE.json verified). Worktrees (git status --porcelain=v1 -uall): main checkout /Volumes/LEGION_PSSD/code/torcho-spec main@fb842bed (origin/main...HEAD = 10/0, clean); bluegill gongshangzheng/bluegill@d32ff49c (0/0, clean); rabbitfish gongshangzheng/tspec-audit-proposal@7c12feb6 (724/7, clean); sandlance gongshangzheng/docs-openspec-task-kinds-rebased@3847aee6 (724/5, clean); fix-stale-cli-tests@aaa4b4a2 (93/0, 1 untracked: node_modules). Former design-233-spec and design-233-research worktrees are no longer mounted. Research root and packages: 2027-01-01-torcho-research, 2027-01-01-lean-inference-kernel, 2027-01-01-specviz-research-graphs, and 2026-12-31-research-* (6 changes) are all archived on origin/main. Candidates vs origin/main d32ff49c: 6aaa5198 (tspec-automation-v1, 724/5 NOT_MERGED, superseded by merged automation-v1); 173f2f4e (spec-viz-webview-bundle, 722/5 NOT_MERGED); 7c12feb6 (tspec-audit-proposal, 724/7 NOT_MERGED, historical draft). Core merged baseline: 734bebd3 ancestor of origin/master; 2027-01-01-automation-trigger-runtime archived 2/2. Target CLI 0.1.0-d32ff49c live smoke passed (init, automation list/show/missing/invalid-trigger/stray-file/dangling-symlink/traversal). Item 201 (automation-v1, DONE) and Item 206 (audit-branch review only, DONE) remain strictly separated. All criteria met.
+*** [PASS] 2027-01-01T12:55:00.000Z Accepted by verifier-8c21732a-2027-01-01
+:PROPERTIES:
+:ID: 8e5007ca-97f8-4a21-bc35-c865038ba7ad
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: e6b9e92b5d437907544502de3b90dd7b0b815d7374f386a93417f170809dc980
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:RECORDER: verifier-8c21732a-2027-01-01
+:END:
+Accepted by verifier-8c21732a-2027-01-01 after independent verification.
 
-* TODO Separate merged code from unimplemented design gaps
+* DONE Separate merged code from unimplemented design gaps
 :PROPERTIES:
 :ID: tmb00006-0000-4000-8000-000000000006
 :HANDLE: separate-merged-code-from-unimplemented-design-gaps
@@ -956,8 +1206,30 @@ torcho-core origin/master@35a4318c reaches 34/65 completed (27 active, 4 plannin
 :SLUG: 2026-12-31-ledger-sync-torcho-core-d40eae18
 :END:
 Unblocked after 120344b5 DONE (d40eae18). Ancestry on origin/master: fd88cfb, d094180, 734bebd, fc4cef2, 20aef68, 3d879a5, and adb14aa are all MERGED. Change directory state on d40eae18: ARCHIVED (2026-12-31-*): core-executable-self-autostart, hc-command-reuse-and-read-batch, dispatch-harness-options, batch-terminal-identity-binding, reuse-and-retarget-subagent, workspace-empty-preflight-machine-guard, wiki-core-boundary. Still ACTIVE: automation-trigger-runtime, torcho-report-auto-disposition, unify-run-node-agent-state, run-recovery-acceptance-separation, torcho-delegation-and-reuse, torcho-cli-convergence, subagent-auto-return-and-wait, task-submit-verifier-runtime. Kept TODO pending unverified installed-binary and active design/impl gates.
+*** [PASS] 2027-01-01T12:55:00.000Z Separated merged SHAs, archived changes, active implementation/design gaps, and unmerged branches across all three repos
+:PROPERTIES:
+:ID: e4d5e416-4552-4eb5-aa84-748dd140b14e
+:SLUG: record-6
+:RESULT: pass
+:CRITERIA_SHA256: 79831c6e05ad4164c6d95924fd0618837b6ecf279f2c7de90af2f0c7ca324b65
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+Audited 2027-01-01 across torcho-core origin/master 8c21732a (51 archived, 12 active), torcho-spec origin/main d32ff49c (23 archived, 9 active), and torcho-app origin/master 2eaca29a (fetched head 6ee72b9b, 10 active). Core merged ancestors of origin/master: 734bebd, fd88cfb, d094180, fc4cef2, 20aef68, 3d879a5, adb14aa, baed48ce (all anc=True). Key archived Core changes (51 total): automation-trigger-runtime, core-executable-self-autostart, hc-command-reuse-and-read-batch, dispatch-harness-options, batch-terminal-identity-binding, reuse-and-retarget-subagent, settle-live-run-for-reuse, torcho-cli-convergence, torcho-debrand-herdr, torcho-handoff, torcho-handoff-portable, wiki-core-boundary, workspace-empty-preflight-machine-guard, dispatch-first-repo, dispatch-remote-on-machine, group-send-mentions, subagent-auto-return-and-wait, torcho-agent-ls, torcho-authority-and-permissions, torcho-delegation-and-reuse, torcho-report-auto-disposition, torcho-role-calibration, torcho-run-store-incremental-persistence, unify-run-node-agent-state. Active Core gaps (12): run-recovery-acceptance-separation (1/2), task-submit-verifier-runtime (0/2), session-worktree-execution-root (0/2), child-result-and-run-log (1/2), torcho-human-attention (5/8), torcho-conversation-search (6/12), torcho-cli-entity-discovery (0/10), torcho-app-fork (5/8), runtime-node-graph (4/5), gpui-native-diagram-panel (3/7), design-principles-runtime-boundary (0/2), track-pending-mainline-builds. Active tspec gaps (9): browser-task-graph-compute (0/3), task-graph-design-wiki (4/12), task-verify-state (10/15, 4 Core tasks TODO), personaplex-duplex-migration (1/2), task-split-and-dynamic-dependencies (3/5), torcho-spec-release-contract (4/7), tspec-baseline-specs-and-fsm (2/8), tspec-cli-entity-discovery (0/14), tspec-go-migration-evaluation (0/2). Active App gaps (10): native-subagent-sidebar-visibility (5/6), sidebar-agent-states-and-kill (0/3 planning), sidebar-agent-terminal-id (3/4), sidebar-permission-role-badge (3/4), terminal-launch-app-acceptance (4/5), torcho-brand-surface-verification (2/4), torcho-session-execution-graph (4/6), torcho-viewer-wiki-entry (2/6), torcho-windows-install-lifecycle (1/6), torcho-workspace-task-graph (2/9). Unmerged branches kept separate from merged baseline: Core f8e437d, a12d407, b2abd96, da74b60, 79a1ffa; App 57c019f, 82ba530; tspec 6aaa5198, 173f2f4e, 7c12feb6. Unverified installed gates stay TODO (never marked done from design packages or merges). All criteria met.
+*** [PASS] 2027-01-01T12:55:00.000Z Accepted by verifier-8c21732a-2027-01-01
+:PROPERTIES:
+:ID: 143a8112-ab53-4a34-bf00-bc6bd094722c
+:SLUG: record-7
+:RESULT: pass
+:CRITERIA_SHA256: 79831c6e05ad4164c6d95924fd0618837b6ecf279f2c7de90af2f0c7ca324b65
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:RECORDER: verifier-8c21732a-2027-01-01
+:END:
+Accepted by verifier-8c21732a-2027-01-01 after independent verification.
 
-* TODO Reconcile uncommitted evidence for 222/224/229/231
+* DONE Reconcile uncommitted evidence for 222/224/229/231
 :PROPERTIES:
 :ID: tmb00007-0000-4000-8000-000000000007
 :HANDLE: reconcile-uncommitted-evidence-for-222-224-229-231
@@ -986,6 +1258,28 @@ Item 231 ~dispatch-harness-options~ is now 3/4 DONE (~dho00001~ accepted in ~1b1
 :SLUG: 2026-12-31-ledger-sync-torcho-core-d40eae18
 :END:
 Unblocked after 120344b5 DONE (d40eae18). Updated change archive status: 222 core-executable-self-autostart, 224 hc-command-reuse-and-read-batch, and 231 dispatch-harness-options are now archived under .torcho/tspec/changes/archive/2026-12-31-*, while 229 torcho-report-auto-disposition remains ACTIVE. Kept TODO pending installed-binary verification gates and original dirty-worktree reconciliation.
+*** [PASS] 2027-01-01T12:55:00.000Z Reconciled historical 222/224/229/231 dirty-worktree observations against unmounted state and archived mainline changes
+:PROPERTIES:
+:ID: 6028688c-1017-4c68-ab52-50da1002dfdd
+:SLUG: record-4
+:RESULT: pass
+:CRITERIA_SHA256: 4a8f3a26fec9b1d9eacc86914d676c16d73a5ed24a5f0b2f8a9e93a0b4985739
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:STAGE: independent
+:RECORDER: verifier-8c21732a-2027-01-01
+:VERIFICATION_MODE: manual
+:END:
+Audited 2027-01-01 against torcho-core origin/master 8c21732a. Historical 2026-12-23 observations remain preserved as provenance: core-exe-autostart@adb14aa (1 dirty: macos_bundle.rs), torcho-hc-reuse@adb14aa (4 tracked, 0 untracked; saved diff matched live tracked diff), torcho-output-budget@adb14aa (16 tracked, 8 untracked; historical report was not a full diff), dispatch-harness-options@adb14aa (7 tracked, 4 untracked; saved patch code matched live tracked diff; shared CLI/skill files converged with cli-json-diagnostic-convergence). Current 2027-01-01 state: none of those four dirty worktrees remain in git worktree list. The corresponding four changes are archived on origin/master via mainline commits (not by merging uncommitted snapshots directly): 222 core-executable-self-autostart (3e9f3d61), 224 hc-command-reuse-and-read-batch (3e9f3d61), 231 dispatch-harness-options (3e9f3d61), and 229 torcho-report-auto-disposition (1beb4b6f). Installed remote new-terminal placement for item-222 remains open (item-222 stays TODO). All ledger reconciliation criteria met without fabricating uncommitted-to-merged or installed-remote claims.
+*** [PASS] 2027-01-01T12:55:00.000Z Accepted by verifier-8c21732a-2027-01-01
+:PROPERTIES:
+:ID: 2b74244f-039e-4edd-ad91-7661e88fd3f5
+:SLUG: record-5
+:RESULT: pass
+:CRITERIA_SHA256: 4a8f3a26fec9b1d9eacc86914d676c16d73a5ed24a5f0b2f8a9e93a0b4985739
+:RECORDED_AT: 2027-01-01T12:55:00.000Z
+:RECORDER: verifier-8c21732a-2027-01-01
+:END:
+Accepted by verifier-8c21732a-2027-01-01 after independent verification.
 
 * TODO Lock the revision snapshot after author delivery
 :PROPERTIES:
