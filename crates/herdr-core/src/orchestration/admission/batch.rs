@@ -72,17 +72,40 @@ fn batch_held(
     Held { key: key.clone(), leaf: leaf.to_string(), position: position.to_string(), reason, detail, conflict }
 }
 
-fn batch_scope_violation(item: &BatchItem, scope: Option<&BatchScope<'_>>) -> Option<String> {
+fn batch_scope_violation(
+    item: &BatchItem,
+    actual_claim: Option<&ClaimSnapshot>,
+    scope: Option<&BatchScope<'_>>,
+) -> Option<String> {
     let scope = scope?;
-    let inside = match scope.scope {
-        DispatchScope::Task(member) => member.key == item.key,
-        DispatchScope::TaskSet { members, .. } => members.iter().any(|member| member.key == item.key),
-        DispatchScope::Change { change, .. } => {
-            matches!(&item.key, TaskKey::OpenSpec(item_change, _) if item_change == change)
-                && scope.change_members.contains(&item.key)
+    let matched_claim = match scope.scope {
+        DispatchScope::Task(member) if member.key == item.key => member.claim.as_ref(),
+        DispatchScope::TaskSet { members, .. } => match members.iter().find(|member| member.key == item.key) {
+            Some(member) => member.claim.as_ref(),
+            None => return Some(format!("task {:?} is outside the frozen dispatch scope", item.key)),
+        },
+        DispatchScope::Change { change, .. }
+            if matches!(&item.key, TaskKey::OpenSpec(item_change, _) if item_change == change)
+                && scope.change_members.contains(&item.key) =>
+        {
+            None
         }
+        _ => return Some(format!("task {:?} is outside the frozen dispatch scope", item.key)),
     };
-    (!inside).then(|| format!("task {:?} is outside the frozen dispatch scope", item.key))
+    let Some(frozen) = matched_claim else {
+        return None;
+    };
+    let Some(actual) = actual_claim else {
+        return Some(format!("task {:?} carries no claim to check against frozen dispatch scope", item.key));
+    };
+    match frozen.scope {
+        ClaimScope::WholeRepository => None,
+        ClaimScope::Proven => write_scope_covers(&WriteScope::Patterns(frozen.files.clone()), actual)
+            .err()
+            .map(|violation| format!("task {:?} exceeds frozen dispatch scope: {violation}", item.key)),
+        ClaimScope::Unscoped if actual.scope == ClaimScope::Unscoped => None,
+        ClaimScope::Unscoped => Some(format!("task {:?} exceeds frozen unscoped dispatch scope", item.key)),
+    }
 }
 
 /// Decide one batch of explicitly selected items. Runs under the core state
@@ -205,7 +228,10 @@ pub fn plan_batch(
             }
         };
         let leaf_id = leaf.as_ref().map(|leaf| leaf.id.clone()).unwrap_or_else(|| position.clone());
-        if let Some(detail) = batch_scope_violation(item, scope) {
+        let leaf_claim = leaf.as_ref().map(Claim::of);
+        let leaf_snapshot = leaf_claim.as_ref().map(ClaimSnapshot::from_graph);
+        let actual_claim = leaf_snapshot.as_ref().or(item.claim.as_ref());
+        if let Some(detail) = batch_scope_violation(item, actual_claim, scope) {
             plan.held.push(batch_held(&item.key, &leaf_id, &position, HeldReason::ScopeViolation, detail, None));
             continue;
         }
@@ -243,13 +269,9 @@ pub fn plan_batch(
                 continue;
             }
         }
-        let (claim, snapshot) = match &leaf {
-            Some(leaf) => {
-                let claim = Claim::of(leaf);
-                let snapshot = ClaimSnapshot::from_graph(&claim);
-                (claim, snapshot)
-            }
-            None => {
+        let (claim, snapshot) = match (leaf_claim, leaf_snapshot) {
+            (Some(claim), Some(snapshot)) => (claim, snapshot),
+            _ => {
                 let Some(snapshot) = &item.claim else {
                     plan.held.push(batch_held(
                         &item.key,

@@ -369,6 +369,74 @@ fn a_frozen_scope_refuses_every_item_outside_it() {
 }
 
 #[test]
+fn a_frozen_member_claim_refuses_wider_batch_item_claims() {
+    use crate::orchestration::dispatch_scope::{DispatchScope, DispatchTopology, ResolvedMember};
+    let key = TaskKey::Direct("scoped-direct".into());
+    let scope = DispatchScope::TaskSet {
+        topology: DispatchTopology::ParallelDisjointWorktrees,
+        members: vec![ResolvedMember {
+            key: key.clone(),
+            title: None,
+            claim: Some(frozen(&["crates/a/**"], &[], "scoped-direct")),
+            topology: DispatchTopology::ParallelDisjointWorktrees,
+        }],
+        edges: Vec::new(),
+    };
+    let batch_scope = BatchScope { scope: &scope, change_members: BTreeSet::new() };
+    let empty_graphs = BTreeMap::new();
+
+    let mut narrow = direct_item("scoped-direct", "agent-a", "wt-a");
+    narrow.claim = Some(frozen(&["crates/a/lib.rs"], &[], "scoped-direct"));
+    let plan = with_lock(|| {
+        plan_batch(&[narrow], &[target("c")], &facts_of(Vec::new()), &empty_graphs, &[], Some(&batch_scope), &roomy())
+    });
+    assert!(plan.admitted(), "{plan:?}");
+
+    let mut wider = direct_item("scoped-direct", "agent-a", "wt-a");
+    wider.claim = Some(frozen(&["crates/b/lib.rs"], &[], "scoped-direct"));
+    let plan = with_lock(|| {
+        plan_batch(&[wider], &[target("c")], &facts_of(Vec::new()), &empty_graphs, &[], Some(&batch_scope), &roomy())
+    });
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    assert_eq!(plan.held[0].reason, HeldReason::ScopeViolation);
+    assert!(plan.held[0].detail.contains("crates/b/lib.rs"), "{}", plan.held[0].detail);
+
+    let mut whole = direct_item("scoped-direct", "agent-a", "wt-a");
+    whole.claim = Some(ClaimSnapshot::whole_repository(Vec::new(), Vec::new()));
+    let plan = with_lock(|| {
+        plan_batch(&[whole], &[target("c")], &facts_of(Vec::new()), &empty_graphs, &[], Some(&batch_scope), &roomy())
+    });
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    assert_eq!(plan.held[0].reason, HeldReason::ScopeViolation);
+
+    let unscoped_scope = DispatchScope::Task(ResolvedMember {
+        key,
+        title: None,
+        claim: Some(ClaimSnapshot { scope: ClaimScope::Unscoped, files: Vec::new(), resources: Vec::new(), position: None }),
+        topology: DispatchTopology::ParallelDisjointWorktrees,
+    });
+    let unscoped_batch_scope = BatchScope { scope: &unscoped_scope, change_members: BTreeSet::new() };
+    let mut proven = direct_item("scoped-direct", "agent-a", "wt-a");
+    proven.claim = Some(frozen(&["crates/a/lib.rs"], &[], "scoped-direct"));
+    let plan = with_lock(|| {
+        plan_batch(
+            &[proven],
+            &[target("c")],
+            &facts_of(Vec::new()),
+            &empty_graphs,
+            &[],
+            Some(&unscoped_batch_scope),
+            &roomy(),
+        )
+    });
+    assert!(!plan.admitted());
+    assert!(plan.admitted.is_empty());
+    assert_eq!(plan.held[0].reason, HeldReason::ScopeViolation);
+}
+
+#[test]
 fn a_planner_takes_no_slot_but_its_write_domain_still_arbitrates() {
     let graphs = batch_homes();
     let mut planner = direct_item("plan-docs", "agent-planner", "wt-plan");

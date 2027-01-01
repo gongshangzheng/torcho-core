@@ -77,14 +77,18 @@ async function main() {
       state: node.state,
       ...(task?.role !== undefined ? { taskRole: task.role } : {}),
       ...(node.driver !== undefined ? { driver: node.driver } : {}),
-      files: node.files ?? [],
-      resources: node.resources ?? [],
+      ...(node.files !== undefined ? { files: node.files } : {}),
+      ...(node.resources !== undefined ? { resources: node.resources } : {}),
       dependencies: node.dependencies,
       entry: { ready: node.entry.ready, blockedBy: node.entry.blockedBy },
       delivery: {
         delivered: node.delivery.delivered,
         closed: node.delivery.closed,
         cancelled: node.delivery.cancelled,
+      },
+      properties: {
+        ...(task?.files !== undefined ? { FILES: task.files } : {}),
+        ...(task?.resources !== undefined ? { RESOURCES: task.resources } : {}),
       },
     };
   });

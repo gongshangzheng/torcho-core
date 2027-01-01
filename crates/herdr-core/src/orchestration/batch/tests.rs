@@ -246,9 +246,23 @@ fn pre_commit_refusals_leave_no_record_and_allow_retry() {
     assert!(table.commit(&bad_direct).is_err());
     assert!(table.is_empty());
 
-    // Retrying with the same request_id once valid succeeds cleanly.
-    let valid = sample_commit_input("b1", "core-1", "store-1", "req-1");
-    assert!(matches!(table.commit(&valid).unwrap(), CommitOutcome::Committed(_)));
+    let mut bad_wt = sample_commit_input("b1", "core-1", "store-1", "req-1");
+    bad_wt.items[0].worktree_uuid = Some("   ".into());
+    assert!(table.commit(&bad_wt).is_err());
+    assert!(table.is_empty());
+
+    let mut ctrl_wt = sample_commit_input("b1", "core-1", "store-1", "req-1");
+    ctrl_wt.items[0].worktree_uuid = Some("wt\0bad".into());
+    assert!(table.commit(&ctrl_wt).is_err());
+    assert!(table.is_empty());
+
+    // Retrying with the same request_id once valid succeeds cleanly and trims binding worktree_uuid.
+    let mut valid = sample_commit_input("b1", "core-1", "store-1", "req-1");
+    valid.items[0].worktree_uuid = Some("  wt-1  ".into());
+    let CommitOutcome::Committed(rec) = table.commit(&valid).unwrap() else {
+        panic!("expected committed");
+    };
+    assert_eq!(rec.items[0].worktree_uuid.as_deref(), Some("wt-1"));
     assert_eq!(table.records.len(), 1);
     assert_eq!(table.idempotency.len(), 1);
 }

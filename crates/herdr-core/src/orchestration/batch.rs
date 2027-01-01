@@ -1000,6 +1000,7 @@ impl BatchTable {
             bindings.push((
                 normalize_opt("node_uuid", item.node_uuid.as_deref())?,
                 normalize_opt("agent_uuid", item.agent_uuid.as_deref())?,
+                normalize_opt("worktree_uuid", item.worktree_uuid.as_deref())?,
                 item.attempt,
             ));
         }
@@ -1009,17 +1010,14 @@ impl BatchTable {
             .iter()
             .enumerate()
             .map(|(index, item)| {
-                let (node_uuid, agent_uuid, attempt) = bindings[index].clone();
+                let (node_uuid, agent_uuid, worktree_uuid, attempt) = bindings[index].clone();
                 BatchItem {
                     task: item.task.clone(),
                     target: item.target.clone(),
                     effective: item.effective.clone(),
                     node_uuid,
                     agent_uuid,
-                    worktree_uuid: input.items[index]
-                        .worktree_uuid
-                        .clone()
-                        .or_else(|| item.effective.worktree_uuid.clone()),
+                    worktree_uuid: worktree_uuid.or_else(|| item.effective.worktree_uuid.clone()),
                     attempt,
                     reserved_terminal_id: None,
                     state: BatchItemState::Pending,
