@@ -498,14 +498,14 @@ Independent verification on torcho-core origin/master 74e4ff8153d0d57366379629ea
 :END:
 Accepted by verifier-74e4ff81 after independent verification.
 
-* TODO Wave 4：CLI、文档与技能并行同步（2 路文件互斥）
+* DONE Wave 4：CLI、文档与技能并行同步（2 路文件互斥）
 :PROPERTIES:
 :ID: b1260400-0000-4000-8000-000000000400
 :HANDLE: wave-4-cli-2
 :END:
 并行更新 CLI 批量参数与退出码以及监督手册和技能文档测试。
 
-** TODO 接入批量读取/控制/派发 CLI 与退出码 0/12/13/14
+** DONE 接入批量读取/控制/派发 CLI 与退出码 0/12/13/14
 :PROPERTIES:
 :ID: b1260401-0000-4000-8000-000000000401
 :HANDLE: cli-0-12-13-14
@@ -524,8 +524,43 @@ CLI 测试通过，验证参数解析、保序输出、退出码分类与一次�
 - 本轮代码补齐（未运行 Cargo）：~torcho get --batch~ 改为可重复参数以支持多 ~request_id~ 调用 ~batch.get~ 并拒绝与 run id/~--full~/~--graph~ 混用（及禁止无 ~--batch~ 使用 ~--store-id~），提取 ~get_request~ 便于无 mock 单测；~torcho dispatch~ 新增 ~--scope <JSON>~ 与 ~--scope-file <PATH|->~，复用 ~api::batch::batch_dispatch_scope~ 做提交前校验；~describe_dispatch_result~ 修复无 ~task~ 运行时项显示 ~null~ 的问题并输出 ~stage=~。
 - 尚未实现（本轮不伪造客户端循环或虚构 RPC）：~api.rs~ 中仅有单项 ~run.kill~/~run.send~/~run.wait~/~run.recover~，尚无 ~run.kill_batch~/~close~/~reap~/~send_batch~ RPC；~verifier_bindings~ 按 ~api/types/orchestration.rs~ 约定保持 RPC-only。
 - 验收状态：CODE-ONLY 阶段未执行 Cargo 编译/测试，本项仍保持 TODO 待 Cargo 与隔离 E2E 验证。
+*** Evidences
+**** [PASS] 2027-01-01T07:31:00.000Z 4827f94f: cli::orch::tests 33/0/0, cli_docs 4/0/0, batch_dispatch 7/0/0 green (0 warnings)
+:PROPERTIES:
+:ID: 5bbf58b6-6bb9-49f4-8e18-7de632dc827f
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: ac7b05ea029b639b517c023c81045bbb6f75896c14eef211d03bdcf698ecfd0d
+:RECORDED_AT: 2027-01-01T07:31:00.000Z
+:STAGE: independent
+:RECORDER: verifier-4827f94f
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 4827f94f5991a6c1cd39788a45fe97753e0b8598 (docs/tspec-only, no Cargo). DEPENDS_ON b1260301 is DONE. Batch forms for get, get --batch, read, worktree preflight, and dispatch (with --scope/--scope-file and exit codes 0/12/13/14) are wired one-call-per-command without registering retired batch/graph/kill/close/reap/send verbs. Matches brill 4827f94f green pass (0 warnings): cli::orch::tests 33/0/0, cli_docs 4/0/0, skill 25/0/0, batch_dispatch 7/0/0.
+**** [PASS] 2027-01-01T07:31:00.000Z 4827f94f: cli::orch::tests 33/0/0, cli_docs 4/0/0, batch_dispatch 7/0/0 green (0 warnings)
+:PROPERTIES:
+:ID: ff5c7fa9-99e6-4a42-a700-807aafd5f4b3
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: ac7b05ea029b639b517c023c81045bbb6f75896c14eef211d03bdcf698ecfd0d
+:RECORDED_AT: 2027-01-01T07:31:00.000Z
+:STAGE: independent
+:RECORDER: verifier-4827f94f
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 4827f94f5991a6c1cd39788a45fe97753e0b8598 (docs/tspec-only, no Cargo). DEPENDS_ON b1260301 is DONE. Batch forms for get, get --batch, read, worktree preflight, and dispatch (with --scope/--scope-file and exit codes 0/12/13/14) are wired one-call-per-command without registering retired batch/graph/kill/close/reap/send verbs. Matches brill 4827f94f green pass (0 warnings): cli::orch::tests 33/0/0, cli_docs 4/0/0, skill 25/0/0, batch_dispatch 7/0/0.
+**** [PASS] 2027-01-01T07:31:00.000Z Accepted by verifier-4827f94f
+:PROPERTIES:
+:ID: a620c695-806a-4fa8-b6ec-a9f56e9717a3
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: ac7b05ea029b639b517c023c81045bbb6f75896c14eef211d03bdcf698ecfd0d
+:RECORDED_AT: 2027-01-01T07:31:00.000Z
+:RECORDER: verifier-4827f94f
+:END:
+Accepted by verifier-4827f94f after independent verification.
 
-** TODO 同步监督手册、技能入口与契约文档测试
+** DONE 同步监督手册、技能入口与契约文档测试
 :PROPERTIES:
 :ID: b1260402-0000-4000-8000-000000000402
 :HANDLE: b1260402-0000-4000-8000-000000000402
@@ -541,6 +576,41 @@ CLI 测试通过，验证参数解析、保序输出、退出码分类与一次�
 *** Code-only audit (2026-12-29, master 3350573f)
 - 已同步 ~crates/herdr-core/src/skill/supervision.md~ 中 ~torcho dispatch~ 的 ~--scope~/~--scope-file~ 与 ~torcho get --batch~ 可重复说明，保留 ~torcho get --graph~ 与原有长度/关键字断言兼容；~design.org~/~spec.org~ 中旧称 ~torcho graph~ 与 ~torcho batch~ 已与 master（~d93a85d6~）存在文档差异。
 - 验收状态：CODE-ONLY 阶段未执行 ~cli_docs~ 与 ~skill~ Cargo 测试，保持 TODO。
+*** Evidences
+**** [PASS] 2027-01-01T07:31:00.000Z 4827f94f: c4b00c59 updated supervision.md (11993 bytes) and skill.rs; skill 25/0/0 and cli_docs 4/0/0 green
+:PROPERTIES:
+:ID: 24ae250a-2e93-403b-87d5-69e7eb7b1269
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 27b549f5dba2d462dfbbf7e2ea1ed95036e04bbdb6c4cfe901095a0c4821da4c
+:RECORDED_AT: 2027-01-01T07:31:00.000Z
+:STAGE: independent
+:RECORDER: verifier-4827f94f
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 4827f94f5991a6c1cd39788a45fe97753e0b8598 (incorporating c4b00c59; docs/tspec-only, no Cargo). DEPENDS_ON b1260301 is DONE. Verified crates/herdr-core/src/skill/supervision.md (193 lines / 11993 bytes, below 220-line and 12000-byte caps) documents --scope/--scope-file, unoverridable SHA-256 fingerprint, one-to-one bidirectional worktree-agent exclusivity, unknown reservation retention, exits 0/12/13/14, batch reads (tspec task show <id...> [--full], torcho get/read/worktree preflight), and no bundled MCP server, pinned in crates/herdr-core/tests/skill.rs:377-385. Matches brill 4827f94f green pass (0 warnings): skill 25/0/0, cli_docs 4/0/0, cli::orch::tests 33/0/0, batch_dispatch 7/0/0.
+**** [PASS] 2027-01-01T07:31:00.000Z 4827f94f: c4b00c59 updated supervision.md (11993 bytes) and skill.rs; skill 25/0/0 and cli_docs 4/0/0 green
+:PROPERTIES:
+:ID: 1570fa7e-4565-4091-ac4e-371b512d0e21
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 27b549f5dba2d462dfbbf7e2ea1ed95036e04bbdb6c4cfe901095a0c4821da4c
+:RECORDED_AT: 2027-01-01T07:31:00.000Z
+:STAGE: independent
+:RECORDER: verifier-4827f94f
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 4827f94f5991a6c1cd39788a45fe97753e0b8598 (incorporating c4b00c59; docs/tspec-only, no Cargo). DEPENDS_ON b1260301 is DONE. Verified crates/herdr-core/src/skill/supervision.md (193 lines / 11993 bytes, below 220-line and 12000-byte caps) documents --scope/--scope-file, unoverridable SHA-256 fingerprint, one-to-one bidirectional worktree-agent exclusivity, unknown reservation retention, exits 0/12/13/14, batch reads (tspec task show <id...> [--full], torcho get/read/worktree preflight), and no bundled MCP server, pinned in crates/herdr-core/tests/skill.rs:377-385. Matches brill 4827f94f green pass (0 warnings): skill 25/0/0, cli_docs 4/0/0, cli::orch::tests 33/0/0, batch_dispatch 7/0/0.
+**** [PASS] 2027-01-01T07:31:00.000Z Accepted by verifier-4827f94f
+:PROPERTIES:
+:ID: 1cfdbac8-6941-4ce5-bb1c-c1bf04da7b0f
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 27b549f5dba2d462dfbbf7e2ea1ed95036e04bbdb6c4cfe901095a0c4821da4c
+:RECORDED_AT: 2027-01-01T07:31:00.000Z
+:RECORDER: verifier-4827f94f
+:END:
+Accepted by verifier-4827f94f after independent verification.
 
 * TODO Wave 5：隔离真实 Core 与 PTY 端到端验收
 :PROPERTIES:
