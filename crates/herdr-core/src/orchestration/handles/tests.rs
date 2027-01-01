@@ -104,6 +104,25 @@ fn needs_you_id_validates_strictly_and_stays_disjoint_from_other_namespaces() {
 }
 
 #[test]
+fn decision_handle_validates_strictly_and_stays_disjoint_from_other_namespaces() {
+    let mut seq = HandleSeq::new();
+    let owner_a = decision_category("agent:a");
+    let owner_b = decision_category("agent:b");
+    assert_eq!(owner_a, "decision:agent:a");
+    assert_eq!(seq.next(&owner_a), 1);
+    assert_eq!(seq.next(&owner_a), 2);
+    assert_eq!(seq.next(&owner_b), 1);
+    assert_eq!(seq.next(NEEDS_YOU_CATEGORY), 1);
+    assert_eq!(decision_handle(1), "dec-1");
+    assert_eq!(decision_handle(12), "dec-12");
+    assert_eq!(parse_decision_handle("dec-1").unwrap(), 1);
+    assert_eq!(parse_decision_handle("dec-42").unwrap(), 42);
+    for invalid in ["", "dec-", "dec-0", "dec-01", "dec-a", "needs-you-1", "DEC-1"] {
+        assert_eq!(parse_decision_handle(invalid).unwrap_err().kind, "invalid_params", "{invalid:?}");
+    }
+}
+
+#[test]
 fn is_canonical_id_distinguishes_uuids_random_hex_and_handles() {
     assert!(is_canonical_id("550e8400-e29b-41d4-a716-446655440000"));
     assert!(is_canonical_id("550E8400-E29B-41D4-A716-446655440000"));

@@ -36,6 +36,10 @@ pub struct DecisionAnswerReceipt {
 pub struct DecisionRoutingRecord {
     pub tree_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winner_agent_uuid: Option<String>,
@@ -148,6 +152,41 @@ pub(crate) fn pending_hint_for_state(
 }
 
 impl CoreStore {
+    pub fn allocate_decision_seq(&mut self, owner_key: &str) -> u64 {
+        self.next_handle_seq(&crate::orchestration::handles::decision_category(owner_key))
+    }
+
+    pub fn decision_handle_for(&self, node_uuid: &str) -> Option<String> {
+        self.state
+            .decision_routing
+            .get(node_uuid)
+            .and_then(|record| record.owner_seq)
+            .map(crate::orchestration::handles::decision_handle)
+    }
+
+    pub fn decision_qualified_handle_for(&self, node_uuid: &str) -> Option<String> {
+        let record = self.state.decision_routing.get(node_uuid)?;
+        let owner_key = record.owner_key.as_deref()?;
+        let seq = record.owner_seq?;
+        let short_owner = owner_key
+            .strip_prefix("agent:")
+            .and_then(|agent_uuid| self.state.agents.get(agent_uuid))
+            .filter(|agent| !agent.handle.trim().is_empty())
+            .map(|agent| agent.handle.as_str())
+            .unwrap_or(owner_key);
+        Some(format!("{short_owner}/{}", crate::orchestration::handles::decision_handle(seq)))
+    }
+
+    pub fn node_uuid_by_decision_handle(&self, owner_key: &str, raw: &str) -> Result<Option<String>, RpcError> {
+        let seq = crate::orchestration::handles::parse_decision_handle(raw)?;
+        Ok(self
+            .state
+            .decision_routing
+            .iter()
+            .find(|(_, record)| record.owner_key.as_deref() == Some(owner_key) && record.owner_seq == Some(seq))
+            .map(|(node_uuid, _)| node_uuid.clone()))
+    }
+
     pub fn put_decision_tree(&mut self, tree: DecisionTree) -> Result<(), RpcError> {
         tree.validate()?;
         self.state.decision_trees.insert(tree.tree_id.clone(), tree);
@@ -219,6 +258,19 @@ impl CoreStore {
                 let pending_hint = Some(tree.pending_hint(&cursor));
                 node.decision_cursor = Some(cursor.clone());
                 if let Some(wait) = node.wait.as_ref() {
+                    let owner_key = wait.wait_owner.as_wire();
+                    let owner_seq = self.allocate_decision_seq(&owner_key);
+                    self.state.decision_routing.insert(
+                        node.node_uuid.clone(),
+                        DecisionRoutingRecord {
+                            tree_id: cursor.tree_id.clone(),
+                            owner_key: Some(owner_key),
+                            owner_seq: Some(owner_seq),
+                            group_uuid: None,
+                            winner_agent_uuid: None,
+                            reason: None,
+                        },
+                    );
                     self.record_wake(&node, wait, None, now_ms)?;
                 }
                 DecisionAnswerReceipt { cursor: Some(cursor), chosen_path, leaf_action: None, pending_hint }
@@ -354,6 +406,8 @@ impl CoreStore {
                     chosen_path: Vec::new(),
                     expires_at: cursor.expires_at,
                 };
+                let parent_owner_key = format!("agent:{parent}");
+                let parent_owner_seq = self.allocate_decision_seq(&parent_owner_key);
                 let wait = require_decision_pending_wait(&node.node_uuid, node.wait.as_mut())?;
                 wait.wait_owner = WaitOwner::Agent(parent);
                 wait.wait_detail = pending_reason(&next_cursor.tree_id, &next_cursor.current_question_id);
@@ -369,6 +423,8 @@ impl CoreStore {
                     node.node_uuid.clone(),
                     DecisionRoutingRecord {
                         tree_id: next_cursor.tree_id.clone(),
+                        owner_key: Some(parent_owner_key),
+                        owner_seq: Some(parent_owner_seq),
                         group_uuid: None,
                         winner_agent_uuid: None,
                         reason: routing_reason(reason),
@@ -407,6 +463,8 @@ impl CoreStore {
                     chosen_path: Vec::new(),
                     expires_at: cursor.expires_at,
                 };
+                let group_owner_key = format!("agent:{}", group.owner_agent_uuid);
+                let group_owner_seq = self.allocate_decision_seq(&group_owner_key);
                 let wait = require_decision_pending_wait(&node.node_uuid, node.wait.as_mut())?;
                 wait.wait_owner = WaitOwner::Agent(group.owner_agent_uuid.clone());
                 wait.wait_detail = pending_reason(&next_cursor.tree_id, &next_cursor.current_question_id);
@@ -422,6 +480,8 @@ impl CoreStore {
                     node.node_uuid.clone(),
                     DecisionRoutingRecord {
                         tree_id: next_cursor.tree_id.clone(),
+                        owner_key: Some(group_owner_key),
+                        owner_seq: Some(group_owner_seq),
                         group_uuid: Some(group_uuid.clone()),
                         winner_agent_uuid: None,
                         reason: routing_reason(reason),
@@ -512,6 +572,8 @@ impl CoreStore {
         }
         let wait = require_decision_pending_wait(node_uuid, node.wait.as_mut())?;
         let needs_you_id = self.allocate_needs_you_id();
+        let winner_owner_key = format!("agent:{claimant_agent_uuid}");
+        let winner_owner_seq = self.allocate_decision_seq(&winner_owner_key);
         wait.wait_owner = WaitOwner::Agent(claimant_agent_uuid.to_string());
         wait.needs_you_id = Some(needs_you_id.clone());
         node.revision = node.revision.saturating_add(1);
@@ -519,6 +581,8 @@ impl CoreStore {
             self.record_wake(&node, wait, None, crate::runtime::now_ms())?;
         }
         let mut claimed = record;
+        claimed.owner_key = Some(winner_owner_key);
+        claimed.owner_seq = Some(winner_owner_seq);
         claimed.winner_agent_uuid = Some(claimant_agent_uuid.to_string());
         self.state.decision_routing.insert(node_uuid.to_string(), claimed);
         self.state.nodes.insert(node_uuid.to_string(), node.clone());
@@ -659,6 +723,7 @@ impl CoreStore {
                 )));
             }
         }
+        let mut seen_owner_seqs: std::collections::BTreeSet<(&str, u64)> = std::collections::BTreeSet::new();
         for (node_uuid, record) in &self.state.decision_routing {
             let node = self.state.nodes.get(node_uuid).ok_or_else(|| {
                 decision_recovery(format!("decision routing record references missing node {node_uuid}"))
@@ -671,6 +736,44 @@ impl CoreStore {
                     "node {node_uuid} routing record tree {:?} does not match cursor tree {:?}",
                     record.tree_id, cursor.tree_id
                 )));
+            }
+            match (record.owner_key.as_deref(), record.owner_seq) {
+                (Some(owner_key), Some(owner_seq)) => {
+                    if owner_seq == 0 {
+                        return Err(decision_recovery(format!(
+                            "node {node_uuid} decision routing owner_seq must be >= 1"
+                        )));
+                    }
+                    let current_seq = self
+                        .state
+                        .handle_seq
+                        .get(&crate::orchestration::handles::decision_category(owner_key))
+                        .copied()
+                        .unwrap_or(0);
+                    if owner_seq > current_seq {
+                        return Err(decision_recovery(format!(
+                            "node {node_uuid} decision {owner_key}/dec-{owner_seq} exceeds handle_seq[{}] = {current_seq}",
+                            crate::orchestration::handles::decision_category(owner_key)
+                        )));
+                    }
+                    if !seen_owner_seqs.insert((owner_key, owner_seq)) {
+                        return Err(decision_recovery(format!(
+                            "duplicate decision handle {owner_key}/dec-{owner_seq} on node {node_uuid}"
+                        )));
+                    }
+                    let actual_owner = node.wait.as_ref().map(|wait| wait.wait_owner.as_wire());
+                    if actual_owner.as_deref() != Some(owner_key) {
+                        return Err(decision_recovery(format!(
+                            "node {node_uuid} decision owner_key {owner_key} does not match wait_owner {actual_owner:?}"
+                        )));
+                    }
+                }
+                (None, None) => {}
+                _ => {
+                    return Err(decision_recovery(format!(
+                        "node {node_uuid} decision routing record must store both owner_key and owner_seq or neither"
+                    )));
+                }
             }
             let Some(group_uuid) = record.group_uuid.as_deref() else { continue };
             let group = self.state.groups.get(group_uuid).ok_or_else(|| {

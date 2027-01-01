@@ -922,3 +922,250 @@ fn release_records_cannot_be_rewritten_or_replaced_by_a_different_principal() {
     store.record_release_event("n1", ReleaseKind::InfoSupplied, &WaitOwner::Human("alice".into()), 4_000).unwrap();
     assert_eq!(store.release_records_for("n1"), original);
 }
+
+#[test]
+fn partial_invalidation_schedules_selective_redo_persists_and_clears_on_completion() {
+    let dir = scratch("human-attention-selective-redo");
+    let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
+    let run = run_for_node("n1", &["cargo test a", "cargo test b", "cargo test c"]);
+    crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope narrowed", 1_000).unwrap();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c-redo", "n1", "v2", 9_000),
+            vec!["cargo test c".into(), "cargo test b".into()],
+        )
+        .unwrap();
+    let resumed = store.resume_paused_node("n1", Some("c-redo"), &authority, 2_000).unwrap();
+    assert_eq!(resumed.state, NodeState::Active);
+    let plan = store.selective_redo_for("n1").unwrap();
+    assert_eq!(
+        plan,
+        SelectiveRedoPlan {
+            node_uuid: "n1".into(),
+            confirmation_token: "c-redo".into(),
+            scope_version: "v2".into(),
+            invalidated_items: vec!["cargo test b".into(), "cargo test c".into()],
+            preserved_items: vec!["cargo test a".into()],
+        }
+    );
+
+    store.save(&dir).unwrap();
+    let mut loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.selective_redo_for("n1"), Some(plan));
+    assert_eq!(loaded.complete_selective_redo_item("n1", "cargo test a").unwrap_err().kind, "invalid_params");
+    assert_eq!(loaded.complete_selective_redo_item("n1", " ").unwrap_err().kind, "invalid_params");
+    assert_eq!(
+        loaded.complete_selective_redo_item("n1", "cargo test b").unwrap(),
+        vec!["cargo test c".to_string()]
+    );
+    assert_eq!(
+        loaded.selective_redo_for("n1").unwrap().invalidated_items,
+        vec!["cargo test c".to_string()]
+    );
+    assert!(loaded.complete_selective_redo_item("n1", "cargo test c").unwrap().is_empty());
+    assert!(loaded.selective_redo_for("n1").is_none());
+    assert_eq!(loaded.state().runs.get(&run.run_id), Some(&run));
+    loaded.save(&dir).unwrap();
+    assert!(CoreStore::load(&dir).unwrap().selective_redo_for("n1").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn selective_redo_clears_on_full_valid_resume_and_on_terminal_transition() {
+    let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
+    crate::orchestration::run::test_add_run(
+        &mut store,
+        run_for_node("n1", &["cargo test a", "cargo test b"]),
+        NodeState::Active,
+    );
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "change 1", 1_000).unwrap();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c-partial-1", "n1", "v2", 9_000),
+            vec!["cargo test b".into()],
+        )
+        .unwrap();
+    store.resume_paused_node("n1", Some("c-partial-1"), &authority, 2_000).unwrap();
+    assert!(store.selective_redo_for("n1").is_some());
+
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "change 2", 3_000).unwrap();
+    store.record_scope_confirmation(confirmation("c-valid-2", "n1", "v3", 9_000)).unwrap();
+    store.resume_paused_node("n1", Some("c-valid-2"), &authority, 4_000).unwrap();
+    assert!(store.selective_redo_for("n1").is_none());
+
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "change 3", 5_000).unwrap();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c-partial-3", "n1", "v4", 9_000),
+            vec!["cargo test b".into()],
+        )
+        .unwrap();
+    store.resume_paused_node("n1", Some("c-partial-3"), &authority, 6_000).unwrap();
+    assert!(store.selective_redo_for("n1").is_some());
+    store.tx_node_event_at("n1", NodeEvent::Cancel, &NodeTransitionContext::default(), 7_000).unwrap();
+    assert!(store.selective_redo_for("n1").is_none());
+}
+
+#[test]
+fn persisted_pending_selective_redos_fail_closed_when_inconsistent() {
+    let dir = scratch("human-attention-invalid-redo");
+    let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
+    crate::orchestration::run::test_add_run(
+        &mut store,
+        run_for_node("n1", &["cargo test a", "cargo test b"]),
+        NodeState::Active,
+    );
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope narrowed", 1_000).unwrap();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c-redo-load", "n1", "v2", 9_000),
+            vec!["cargo test b".into()],
+        )
+        .unwrap();
+    store.resume_paused_node("n1", Some("c-redo-load"), &authority, 2_000).unwrap();
+    store.save(&dir).unwrap();
+
+    for mutated in [
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["pending_selective_redos"]["n1"] = serde_json::json!([]);
+            raw
+        },
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["pending_selective_redos"]["n1"] = serde_json::json!(["cargo test b", "cargo test b"]);
+            raw
+        },
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["pending_selective_redos"]["missing"] = serde_json::json!(["cargo test b"]);
+            raw
+        },
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["pending_selective_redos"]["n1"] = serde_json::json!(["outside"]);
+            raw
+        },
+        {
+            let mut raw = serde_json::to_value(store.state()).unwrap();
+            raw["nodes"]["n1"]["state"] = serde_json::json!("cancelled");
+            raw
+        },
+    ] {
+        std::fs::write(dir.join(CORE_STATE_FILE), serde_json::to_vec(&mutated).unwrap()).unwrap();
+        assert_eq!(CoreStore::load(&dir).unwrap_err().kind, KIND_RECOVERY_REQUIRED);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn full_invalidation_creates_replacement_node_and_preserves_cancelled_evidence() {
+    let dir = scratch("human-attention-replacement-node");
+    let mut store = CoreStore::empty();
+    let authority = authority_with_grant("agent-1");
+    let run = run_for_node("n1", &["cargo test a", "cargo test b"]);
+    crate::orchestration::run::test_add_run(&mut store, run.clone(), NodeState::Active);
+    store.apply_requirements_change("n1", &WaitOwner::Human("alice".into()), "scope replaced", 1_000).unwrap();
+    let before = store.state().nodes["n1"].clone();
+    store
+        .record_scope_confirmation_with_invalidations(
+            confirmation("c-full-replace", "n1", "v2", 9_000),
+            vec!["cargo test a".into(), "cargo test b".into()],
+        )
+        .unwrap();
+    let cancelled = store.resume_paused_node("n1", Some("c-full-replace"), &authority, 2_000).unwrap();
+    assert_eq!(cancelled.state, NodeState::Cancelled);
+    assert!(store.selective_redo_for("n1").is_none());
+
+    let replacement = store
+        .replace_cancelled_node(ReplacementNodeSpec {
+            cancelled_node_uuid: "n1".into(),
+            new_node_uuid: "n2".into(),
+            new_title: "replacement task".into(),
+            new_summary: "task for new scope v2".into(),
+            origin: "requirements_change:c-full-replace".into(),
+        })
+        .unwrap();
+    assert_eq!(replacement.node_uuid, "n2");
+    assert_eq!(replacement.state, NodeState::Pending);
+    assert_eq!(replacement.node_kind, before.node_kind);
+    assert_ne!(replacement.handle, before.handle);
+    assert_eq!(store.replacement_node_for("n1").map(|row| row.node_uuid.as_str()), Some("n2"));
+    assert_eq!(store.state().nodes["n1"].state, NodeState::Cancelled);
+    assert_eq!(store.state().nodes["n1"].title, before.title);
+    assert_eq!(store.state().runs.get(&run.run_id), Some(&run));
+    assert_eq!(store.pause_records_for("n1").len(), 1);
+    assert!(store.release_records_for("n1").iter().any(|record| record.event == ReleaseKind::ScopeConfirmed));
+
+    store.save(&dir).unwrap();
+    let loaded = CoreStore::load(&dir).unwrap();
+    assert_eq!(loaded.replacement_node_for("n1").map(|row| row.node_uuid.as_str()), Some("n2"));
+    assert_eq!(loaded.state().runs.get(&run.run_id), Some(&run));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn replace_cancelled_node_rejects_non_cancelled_duplicate_and_invalid_specs() {
+    let mut store = CoreStore::empty();
+    store.insert_node(node("active", NodeState::Active)).unwrap();
+    store.insert_node(node("cancelled", NodeState::Cancelled)).unwrap();
+    let err = store
+        .replace_cancelled_node(ReplacementNodeSpec {
+            cancelled_node_uuid: "active".into(),
+            new_node_uuid: "n-new".into(),
+            new_title: "replacement".into(),
+            new_summary: "summary".into(),
+            origin: "test".into(),
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, KIND_INVALID_TRANSITION);
+
+    let err = store
+        .replace_cancelled_node(ReplacementNodeSpec {
+            cancelled_node_uuid: "cancelled".into(),
+            new_node_uuid: " ".into(),
+            new_title: "replacement".into(),
+            new_summary: "summary".into(),
+            origin: "test".into(),
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, "invalid_params");
+    assert_eq!(store.state().handle_seq.get("node").copied().unwrap_or(0), 0);
+
+    let err = store
+        .replace_cancelled_node(ReplacementNodeSpec {
+            cancelled_node_uuid: "cancelled".into(),
+            new_node_uuid: "n-new".into(),
+            new_title: "replacement".into(),
+            new_summary: "summary".into(),
+            origin: " ".into(),
+        })
+        .unwrap_err();
+    assert_eq!(err.kind, "invalid_params");
+    assert_eq!(store.state().handle_seq.get("node").copied().unwrap_or(0), 0);
+
+    store
+        .replace_cancelled_node(ReplacementNodeSpec {
+            cancelled_node_uuid: "cancelled".into(),
+            new_node_uuid: "n-new".into(),
+            new_title: "replacement".into(),
+            new_summary: "summary".into(),
+            origin: "test".into(),
+        })
+        .unwrap();
+    let dup = store
+        .replace_cancelled_node(ReplacementNodeSpec {
+            cancelled_node_uuid: "cancelled".into(),
+            new_node_uuid: "n-new-2".into(),
+            new_title: "replacement 2".into(),
+            new_summary: "summary 2".into(),
+            origin: "test".into(),
+        })
+        .unwrap_err();
+    assert_eq!(dup.kind, KIND_INVALID_TRANSITION);
+    assert!(!store.state().nodes.contains_key("n-new-2"));
+}

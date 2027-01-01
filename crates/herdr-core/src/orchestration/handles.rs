@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub const NODE_CATEGORY: &str = "node";
 pub const NEEDS_YOU_CATEGORY: &str = "needs_you";
 pub const NEEDS_YOU_PREFIX: &str = "needs-you-";
+pub const DECISION_CATEGORY_PREFIX: &str = "decision:";
+pub const DECISION_PREFIX: &str = "dec-";
 
 const ADJECTIVES: [&str; 64] = [
     "amber", "artic", "austen", "autumn", "birch", "bitter", "black", "blank", "blond", "blue", "bold", "brass",
@@ -26,6 +28,10 @@ const NOUNS: [&str; 64] = [
 
 pub fn agent_category(role_token: &str) -> String {
     format!("agent:{role_token}")
+}
+
+pub fn decision_category(owner_key: &str) -> String {
+    format!("{DECISION_CATEGORY_PREFIX}{owner_key}")
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
@@ -114,26 +120,39 @@ pub fn node_handle(seq: u64) -> String {
     format!("node-{seq}")
 }
 
-pub fn needs_you_id(seq: u64) -> String {
-    assert!(seq >= 1, "needs_you_id sequence must be >= 1");
-    format!("{NEEDS_YOU_PREFIX}{seq}")
-}
-
-pub fn parse_needs_you_id(raw: &str) -> Result<u64, RpcError> {
+fn parse_prefixed_seq(raw: &str, prefix: &str, label: &str) -> Result<u64, RpcError> {
     let invalid = || {
         RpcError::invalid_params(format!(
-            "needs_you_id {raw:?} must match {NEEDS_YOU_PREFIX}<seq> with positive integer seq and no leading zeros"
+            "{label} {raw:?} must match {prefix}<seq> with positive integer seq and no leading zeros"
         ))
     };
-    let rest = raw.strip_prefix(NEEDS_YOU_PREFIX).ok_or_else(invalid)?;
+    let rest = raw.strip_prefix(prefix).ok_or_else(invalid)?;
     if rest.is_empty() || rest.starts_with('0') || !rest.bytes().all(|b| b.is_ascii_digit()) {
         return Err(invalid());
     }
     rest.parse::<u64>().map_err(|_| invalid())
 }
 
+pub fn needs_you_id(seq: u64) -> String {
+    assert!(seq >= 1, "needs_you_id sequence must be >= 1");
+    format!("{NEEDS_YOU_PREFIX}{seq}")
+}
+
+pub fn parse_needs_you_id(raw: &str) -> Result<u64, RpcError> {
+    parse_prefixed_seq(raw, NEEDS_YOU_PREFIX, "needs_you_id")
+}
+
 pub fn is_needs_you_id(raw: &str) -> bool {
     parse_needs_you_id(raw).is_ok()
+}
+
+pub fn decision_handle(seq: u64) -> String {
+    assert!(seq >= 1, "decision handle sequence must be >= 1");
+    format!("{DECISION_PREFIX}{seq}")
+}
+
+pub fn parse_decision_handle(raw: &str) -> Result<u64, RpcError> {
+    parse_prefixed_seq(raw, DECISION_PREFIX, "decision_handle")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -258,6 +258,8 @@ pub struct CoreStateFile {
     pub scope_confirmations: BTreeMap<String, ScopeConfirmation>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scope_invalidations: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_selective_redos: BTreeMap<String, Vec<String>>,
 
     #[serde(default)]
     pub handle_seq: BTreeMap<String, u64>,
@@ -322,6 +324,7 @@ impl Default for CoreStateFile {
             pause_records: Vec::new(),
             scope_confirmations: BTreeMap::new(),
             scope_invalidations: BTreeMap::new(),
+            pending_selective_redos: BTreeMap::new(),
             handle_seq: BTreeMap::new(),
             run_handles: BTreeMap::new(),
             retired_run_handles: BTreeSet::new(),
@@ -1349,6 +1352,9 @@ impl CoreStore {
         apply_wait_bookkeeping(&mut node, event, effective.wait_info.as_ref(), transition.clear_wait);
         node.revision = node.revision.saturating_add(1);
         self.record_node_event(&node, event, &effective, old_wait.as_ref(), now_ms)?;
+        if node.state.is_terminal() {
+            self.state.pending_selective_redos.remove(node_uuid);
+        }
         self.state.nodes.insert(node.node_uuid.clone(), node.clone());
         Ok(node)
     }
@@ -1702,6 +1708,7 @@ impl CoreStore {
             .map_err(|err| recovery_required(format!("node {node_uuid} has invalid wait record: {}", err.message)))?;
         let mut consumed_token = None;
         let mut full_invalidation = false;
+        let mut partial_invalidations = Vec::new();
         if wait.wait_cause == WaitReason::PausedByHuman {
             let token = confirmation_token.ok_or_else(|| {
                 RpcError::new(
@@ -1741,6 +1748,9 @@ impl CoreStore {
             let invalidated: BTreeSet<&str> = invalidated_items.iter().map(String::as_str).collect();
             full_invalidation =
                 !acceptance.is_empty() && acceptance.iter().all(|item| invalidated.contains(item.as_str()));
+            if !full_invalidation {
+                partial_invalidations = invalidated_items;
+            }
             if confirmation.status == ConfirmationStatus::Expired || confirmation.expires_at_ms <= now_ms {
                 if let Some(entry) = self.state.scope_confirmations.get_mut(token) {
                     entry.status = ConfirmationStatus::Expired;
@@ -1767,6 +1777,7 @@ impl CoreStore {
         if full_invalidation {
             let cancelled =
                 self.tx_node_event_at(node_uuid, NodeEvent::Cancel, &NodeTransitionContext::default(), now_ms)?;
+            self.state.pending_selective_redos.remove(node_uuid);
             if let Some(token) = consumed_token.as_deref()
                 && let Some(entry) = self.state.scope_confirmations.get_mut(token)
             {
@@ -1777,13 +1788,19 @@ impl CoreStore {
         }
         let ctx = NodeTransitionContext { release_condition_revalidated: true, ..Default::default() };
         let resumed = self.tx_node_event_at(node_uuid, NodeEvent::SignalReady, &ctx, now_ms)?;
-        if let Some(token) = consumed_token
-            && let Some(entry) = self.state.scope_confirmations.get_mut(&token)
-        {
-            entry.status = ConfirmationStatus::Consumed;
-            entry.consumed_ms = Some(now_ms);
+        let final_node = self.consume_deferred_deterministic_exit(node_uuid, now_ms)?.unwrap_or(resumed);
+        if let Some(token) = consumed_token {
+            if let Some(entry) = self.state.scope_confirmations.get_mut(&token) {
+                entry.status = ConfirmationStatus::Consumed;
+                entry.consumed_ms = Some(now_ms);
+            }
+            if partial_invalidations.is_empty() || final_node.state.is_terminal() {
+                self.state.pending_selective_redos.remove(node_uuid);
+            } else {
+                self.state.pending_selective_redos.insert(node_uuid.to_string(), partial_invalidations);
+            }
         }
-        Ok(self.consume_deferred_deterministic_exit(node_uuid, now_ms)?.unwrap_or(resumed))
+        Ok(final_node)
     }
 
     pub fn consume_deferred_deterministic_exit(
@@ -2372,6 +2389,7 @@ impl CoreStore {
                 previous = Some(item.as_str());
             }
         }
+        self.validate_pending_selective_redos()?;
         Ok(())
     }
 
@@ -2846,11 +2864,13 @@ fn wake_id_for(node_uuid: &str, wait: &crate::orchestration::core_sm::NodeWaitIn
     }
 }
 
+mod human_attention;
 mod node_graph;
 mod outbox;
 pub mod settle;
 mod transactions;
 
+pub use human_attention::{ReplacementNodeSpec, SelectiveRedoPlan};
 pub use node_graph::{NodeGraphSlice, build_node_graph_slice};
 
 #[cfg(test)]
