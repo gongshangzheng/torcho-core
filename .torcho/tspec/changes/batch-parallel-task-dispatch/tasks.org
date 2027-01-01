@@ -183,14 +183,14 @@ Independent verification on torcho-core origin/master 420cc312d48b13626b3850a85c
 :END:
 Accepted by verifier-420cc312 after independent verification.
 
-* TODO Wave 1：核心底座并行实施（3 路文件互斥）
+* DONE Wave 1：核心底座并行实施（3 路文件互斥）
 :PROPERTIES:
 :ID: b1260100-0000-4000-8000-000000000100
 :HANDLE: wave-1-3
 :END:
 在 ~core-engine~ 与 ~core-wiring~ 合入后，并行完成图快照适配、单快照批次审计幂等记录及全有或全无准入规划。
 
-** TODO 升级 graph.rs 显式传递 --full 与解析 sourceSha256
+** DONE 升级 graph.rs 显式传递 --full 与解析 sourceSha256
 :PROPERTIES:
 :ID: b1260101-0000-4000-8000-000000000101
 :HANDLE: graph-rs-full-source-sha256
@@ -203,8 +203,43 @@ Accepted by verifier-420cc312 after independent verification.
 将图读取调用参数改为显式包含 ~--full~ 与 ~--json~，解析并暴露 ~sourceSha256~；缺失 ~files~、~resources~ 或 ~entry~ 等关键准入字段时显式报错（禁止 ~#[serde(default)]~ 静默置空）；支持同仓多 ~change~ 快照读取且不写仓内 ~task-graph.json~。
 *** Criteria
 隔离单元测试验证 ~--full~ 参数、缺失声明字段报错、~sourceSha256~ 解析与同仓多 ~change~ 读取。
+*** Evidences
+**** [PASS] 2027-01-01T07:19:00.000Z 6367c831: 5b34ac9a removed silent [] defaults in tspec_bridge.mjs; orchestration::graph/batch/admission 170/0/0 green
+:PROPERTIES:
+:ID: e9d688e3-4620-4dd0-bac8-063734b30272
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 3f24382d740af0e65f656572256203002d8e049ed902a7c5067792c6dc7296e5
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6367c831
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6367c831b42b4276c398e292fcfa556233d87bf0 (incorporating 5b34ac9a; docs/tspec-only, no Cargo). DEPENDS_ON b1260002 is DONE. Verified 5b34ac9a updated crates/herdr-core/src/orchestration/graph/tspec_bridge.mjs to omit files and resources when undefined instead of defaulting to [] and forward properties.{FILES,RESOURCES} so missing admission fields fail explicitly; sourceSha256 and multi-change reads remain intact. Matches brill 6367c831 green pass (0 warnings): lib filters (orchestration::graph, orchestration::batch, orchestration::admission) 170/0/0 (1.65s), batch_dispatch 7/0/0 (21.35s).
+**** [PASS] 2027-01-01T07:19:00.000Z 6367c831: 5b34ac9a removed silent [] defaults in tspec_bridge.mjs; orchestration::graph/batch/admission 170/0/0 green
+:PROPERTIES:
+:ID: c9e156de-bd49-49bc-805c-b3018132835b
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 3f24382d740af0e65f656572256203002d8e049ed902a7c5067792c6dc7296e5
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6367c831
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6367c831b42b4276c398e292fcfa556233d87bf0 (incorporating 5b34ac9a; docs/tspec-only, no Cargo). DEPENDS_ON b1260002 is DONE. Verified 5b34ac9a updated crates/herdr-core/src/orchestration/graph/tspec_bridge.mjs to omit files and resources when undefined instead of defaulting to [] and forward properties.{FILES,RESOURCES} so missing admission fields fail explicitly; sourceSha256 and multi-change reads remain intact. Matches brill 6367c831 green pass (0 warnings): lib filters (orchestration::graph, orchestration::batch, orchestration::admission) 170/0/0 (1.65s), batch_dispatch 7/0/0 (21.35s).
+**** [PASS] 2027-01-01T07:19:00.000Z Accepted by verifier-6367c831
+:PROPERTIES:
+:ID: aeddf7d6-fdd8-417e-ad17-6a3020b8f505
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 3f24382d740af0e65f656572256203002d8e049ed902a7c5067792c6dc7296e5
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:RECORDER: verifier-6367c831
+:END:
+Accepted by verifier-6367c831 after independent verification.
 
-** TODO 实现单快照原子提交的批次审计与 SHA-256 幂等记录
+** DONE 实现单快照原子提交的批次审计与 SHA-256 幂等记录
 :PROPERTIES:
 :ID: b1260102-0000-4000-8000-000000000102
 :HANDLE: sha-256
@@ -217,8 +252,43 @@ Accepted by verifier-420cc312 after independent verification.
 实现 ~BatchRecord~、~BatchItem~ 与服务端 SHA-256 ~content_fingerprint~（覆盖 ~core_id~、~store_id~、稳定 ~orgId~/direct 键、批级默认与项级覆盖配置、~worktreeUUID~、~sourceSha256~ 与 ~scope~ 摘要）；提供 ~(core_id, store_id, request_id)~ 判定（未命中、同内容命中、异内容冲突、~in_progress~）及受非终态 ~Node~/活跃 ~Agent~ 绑定保护的同事务清理函数；严禁保存凭证或持有者令牌。
 *** Criteria
 隔离单元测试验证指纹稳定性与不可覆盖、提交前无拒绝记录、跨 Core 不命中、非终态禁清理与清理无半态。
+*** Evidences
+**** [PASS] 2027-01-01T07:19:00.000Z 6367c831: 5b34ac9a added worktree_uuid validation/trimming in batch.rs; lib filters 170/0/0 and batch_dispatch 7/0/0 green
+:PROPERTIES:
+:ID: c548aa4d-2c8d-4364-9a0d-0d315c6b14a5
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: 736f29523be47b30f43d70349dcdb512fd0350e0df68f98253473b530451a2a6
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6367c831
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6367c831b42b4276c398e292fcfa556233d87bf0 (incorporating 5b34ac9a; docs/tspec-only, no Cargo). DEPENDS_ON b1260002 is DONE. Verified 5b34ac9a updated crates/herdr-core/src/orchestration/batch.rs to validate and trim item.worktree_uuid via normalize_opt before commit, with blank and control-character refusal plus trimming coverage in batch/tests.rs::pre_commit_refusals_leave_no_record_and_allow_retry. Matches brill 6367c831 green pass (0 warnings): lib filters (orchestration::graph, orchestration::batch, orchestration::admission) 170/0/0 (1.65s), batch_dispatch 7/0/0 (21.35s).
+**** [PASS] 2027-01-01T07:19:00.000Z 6367c831: 5b34ac9a added worktree_uuid validation/trimming in batch.rs; lib filters 170/0/0 and batch_dispatch 7/0/0 green
+:PROPERTIES:
+:ID: f70b80d1-d671-45ef-9701-90ad066fd8fa
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: 736f29523be47b30f43d70349dcdb512fd0350e0df68f98253473b530451a2a6
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6367c831
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6367c831b42b4276c398e292fcfa556233d87bf0 (incorporating 5b34ac9a; docs/tspec-only, no Cargo). DEPENDS_ON b1260002 is DONE. Verified 5b34ac9a updated crates/herdr-core/src/orchestration/batch.rs to validate and trim item.worktree_uuid via normalize_opt before commit, with blank and control-character refusal plus trimming coverage in batch/tests.rs::pre_commit_refusals_leave_no_record_and_allow_retry. Matches brill 6367c831 green pass (0 warnings): lib filters (orchestration::graph, orchestration::batch, orchestration::admission) 170/0/0 (1.65s), batch_dispatch 7/0/0 (21.35s).
+**** [PASS] 2027-01-01T07:19:00.000Z Accepted by verifier-6367c831
+:PROPERTIES:
+:ID: 8fd03d89-31ba-4d2c-9204-be13810093d1
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: 736f29523be47b30f43d70349dcdb512fd0350e0df68f98253473b530451a2a6
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:RECORDER: verifier-6367c831
+:END:
+Accepted by verifier-6367c831 after independent verification.
 
-** TODO 实现选中集合全有或全无准入与双向 Worktree 独占校验
+** DONE 实现选中集合全有或全无准入与双向 Worktree 独占校验
 :PROPERTIES:
 :ID: b1260103-0000-4000-8000-000000000103
 :HANDLE: worktree
@@ -231,6 +301,41 @@ Accepted by verifier-420cc312 after independent verification.
 以显式选中集合为候选同时保留完整图依赖；沿用现有容量配置与窗口规则（整批同时容纳、无绕过开关、不排队、不启子集）；新增批内与跨活跃实体的写域及独占资源仲裁、双向一对一 ~Worktree~-~Agent~ 独占校验钩子（区分 ~BindAgent~ 与同 ~Agent~ ~Leased~ sole-holder 排队），以及 ~item 128~ 冻结 ~scope~ 逐项包含校验和 Planner 分层写域接口。
 *** Criteria
 隔离准入测试验证未选叶不占槽、任一项依赖/写域/容量/独占/越界失败导致整批零保留并给出逐项原因。
+*** Evidences
+**** [PASS] 2027-01-01T07:19:00.000Z 6367c831: 5b34ac9a enforced frozen DispatchScope member claims in admission/batch.rs; lib filters 170/0/0 and batch_dispatch 7/0/0 green
+:PROPERTIES:
+:ID: 3d7c64d6-c71f-440a-a1f3-4b9719132a49
+:SLUG: record-1
+:RESULT: pass
+:CRITERIA_SHA256: e826db09ccd282df923910951c60b60ab8d6d407c4f0b8c4da937fae9d20d284
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6367c831
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6367c831b42b4276c398e292fcfa556233d87bf0 (incorporating 5b34ac9a; docs/tspec-only, no Cargo). DEPENDS_ON b1260002 is DONE. Verified 5b34ac9a updated crates/herdr-core/src/orchestration/admission/batch.rs::batch_scope_violation to check actual claims against frozen DispatchScope member claims via write_scope_covers across WholeRepository, Proven, and Unscoped, with regression test admission/tests_batch.rs::a_frozen_member_claim_refuses_wider_batch_item_claims. Matches brill 6367c831 green pass (0 warnings): lib filters (orchestration::graph, orchestration::batch, orchestration::admission) 170/0/0 (1.65s), batch_dispatch 7/0/0 (21.35s).
+**** [PASS] 2027-01-01T07:19:00.000Z 6367c831: 5b34ac9a enforced frozen DispatchScope member claims in admission/batch.rs; lib filters 170/0/0 and batch_dispatch 7/0/0 green
+:PROPERTIES:
+:ID: 8d6d48c7-dfc1-4f64-86cb-c5419446f21e
+:SLUG: record-2
+:RESULT: pass
+:CRITERIA_SHA256: e826db09ccd282df923910951c60b60ab8d6d407c4f0b8c4da937fae9d20d284
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:STAGE: independent
+:RECORDER: verifier-6367c831
+:VERIFICATION_MODE: manual
+:END:
+Independent verification on torcho-core origin/master 6367c831b42b4276c398e292fcfa556233d87bf0 (incorporating 5b34ac9a; docs/tspec-only, no Cargo). DEPENDS_ON b1260002 is DONE. Verified 5b34ac9a updated crates/herdr-core/src/orchestration/admission/batch.rs::batch_scope_violation to check actual claims against frozen DispatchScope member claims via write_scope_covers across WholeRepository, Proven, and Unscoped, with regression test admission/tests_batch.rs::a_frozen_member_claim_refuses_wider_batch_item_claims. Matches brill 6367c831 green pass (0 warnings): lib filters (orchestration::graph, orchestration::batch, orchestration::admission) 170/0/0 (1.65s), batch_dispatch 7/0/0 (21.35s).
+**** [PASS] 2027-01-01T07:19:00.000Z Accepted by verifier-6367c831
+:PROPERTIES:
+:ID: 253c8291-4ea0-4efd-b833-73e89cad8e82
+:SLUG: record-3
+:RESULT: pass
+:CRITERIA_SHA256: e826db09ccd282df923910951c60b60ab8d6d407c4f0b8c4da937fae9d20d284
+:RECORDED_AT: 2027-01-01T07:19:00.000Z
+:RECORDER: verifier-6367c831
+:END:
+Accepted by verifier-6367c831 after independent verification.
 
 * TODO Wave 2：批量读写与派发处理器并行实施（2 路文件互斥）
 :PROPERTIES:
