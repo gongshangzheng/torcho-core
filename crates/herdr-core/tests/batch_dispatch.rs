@@ -323,6 +323,20 @@ fn batch_replay_is_idempotent_and_restart_does_not_redispatch() {
     assert!(batch["fingerprint"].as_str().is_some_and(|value| value.len() == 64), "{batch}");
     assert!(batch["source_sha256"]["demo"].as_str().is_some_and(|value| !value.is_empty()), "{batch}");
 
+    let conflict = dispatch_raw(&s, &repo, "req-replay", &items, "sleep 120");
+    assert_eq!(
+        conflict.status.code(),
+        Some(12),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&conflict.stdout),
+        String::from_utf8_lossy(&conflict.stderr)
+    );
+    let conflict_json = parse_output(&conflict);
+    assert_eq!(conflict_json["status"], "refused", "{conflict_json}");
+    assert_eq!(conflict_json["error"]["kind"], "idempotency_conflict", "{conflict_json}");
+    assert_eq!(live_terminals(&s), live_first, "conflict starts no new terminal");
+    assert_eq!(core_state(&s), core_before_replay, "conflict mutates no core state");
+
     let stop = s.hc(&["server", "stop"]);
     assert!(stop.status.success(), "server stop failed: {}", String::from_utf8_lossy(&stop.stderr));
     start(&s);
@@ -776,4 +790,81 @@ fn batch_nodes_record_code_writers_only_for_writing_roles() {
             if leaf == "leaf-b" { vec![item["agent_uuid"].as_str().expect("agent uuid")] } else { Vec::new() };
         assert_eq!(writers, expected, "leaf {leaf} code writers: {node}");
     }
+}
+
+#[test]
+fn pre_commit_refusals_cover_duplicate_shared_worktree_scope_cross_repo_and_allow_retry() {
+    let _serial = serial();
+    let (s, repo, workspaces) = setup(2);
+    let w1 = workspace_id(&workspaces[0]);
+    let w2 = workspace_id(&workspaces[1]);
+    let other_repo = batch_repo(&s.root.join("other"));
+    let other_ws = workspace_create(&s, &other_repo.display().to_string(), "otherw1", "batch/otherw1", "HEAD");
+    let w_other = workspace_id(&other_ws);
+    let repo_s = repo.display().to_string();
+
+    let dup_items = items_file(&s, "dup-items", &["leaf-a", "leaf-a"], &[w1.clone(), w2.clone()]);
+    let shared_wt_items = items_file(&s, "shared-wt-items", &["leaf-a", "leaf-b"], &[w1.clone(), w1.clone()]);
+    let valid_items = items_file(&s, "valid-retry-items", &["leaf-a", "leaf-b"], &[w1.clone(), w2.clone()]);
+    let cross_repo_items = items_file(&s, "cross-repo-items", &["leaf-a", "leaf-b"], &[w1, w_other]);
+    let narrow_scope = json!({"change": "demo", "leaf_id": "leaf-a"}).to_string();
+
+    let state_before = (core_state(&s), terminals_value(&s), live_terminals(&s));
+    let refusals = [
+        ("duplicate", dispatch_raw(&s, &repo, "req-retryable", &dup_items, "sleep 60")),
+        ("shared_worktree", dispatch_raw(&s, &repo, "req-retryable", &shared_wt_items, "sleep 60")),
+        (
+            "out_of_scope",
+            torcho_run(
+                &s,
+                &[
+                    "--json",
+                    "dispatch",
+                    &repo_s,
+                    "req-retryable",
+                    "--input-file",
+                    &valid_items.display().to_string(),
+                    "--scope",
+                    &narrow_scope,
+                    "--default-program",
+                    "sleep 60",
+                ],
+            ),
+        ),
+        ("cross_repo", dispatch_raw(&s, &repo, "req-retryable", &cross_repo_items, "sleep 60")),
+    ];
+    for (label, out) in refusals {
+        assert_eq!(
+            out.status.code(),
+            Some(12),
+            "{label}: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.is_empty(), "{label} refusal writes JSON to stderr");
+        let error = parse_output(&out);
+        assert_eq!(error["status"], "refused", "{label}: {error}");
+        assert_eq!(error["request_id"], "req-retryable", "{label}: {error}");
+    }
+    assert_eq!(
+        (core_state(&s), terminals_value(&s), live_terminals(&s)),
+        state_before,
+        "all pre-commit refusals must leave zero entities, records, or terminals"
+    );
+    let not_found = torcho_run(&s, &["--json", "get", "--batch", "req-retryable"]);
+    assert_eq!(not_found.status.code(), Some(3), "refusals leave no batch record");
+
+    let retried = dispatch_raw(&s, &repo, "req-retryable", &valid_items, "sleep 60");
+    assert_eq!(
+        retried.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&retried.stdout),
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    let retried_json = parse_output(&retried);
+    assert_eq!(retried_json["outcome"], "committed", "{retried_json}");
+    assert_eq!(retried_json["status"], "started", "{retried_json}");
+    assert_eq!(retried_json["items"].as_array().unwrap().len(), 2, "{retried_json}");
+    assert_eq!(live_terminals(&s), state_before.2 + 2, "retry starts both items");
 }
