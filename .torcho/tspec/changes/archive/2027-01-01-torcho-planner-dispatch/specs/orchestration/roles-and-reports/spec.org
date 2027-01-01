@@ -1,0 +1,30 @@
+#+TITLE: orchestration/roles-and-reports Specification
+
+* ADDED Requirements
+
+** Requirement: Planners delegate only subordinate work roles
+A planner or architect caller SHALL delegate only the subordinate work roles
+~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, and ~worker~.
+Requests for ~planner~, ~architect~, or ~coordinator~ SHALL return typed
+~role_denied~ before admission or any workspace, terminal, or lease write, naming
+the caller role, target role, request source, and allowed subordinate roles.
+
+*** Scenario: Subordinate roles are accepted
+- *WHEN* a planner or architect run delegates ~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, or ~worker~ directly or through a leaf hint
+- *THEN* the target work role and its profile are resolved and admitted with the caller's run and parent terminal recorded, and no extra privilege is granted
+
+*** Scenario: Recursive planner and coordinator delegation is refused
+- *WHEN* a planner or architect run requests ~--role planner~, ~--role architect~, or ~--role coordinator~, or a leaf declares ~:ROLE: coordinator~
+- *THEN* the call returns typed ~role_denied~ naming the caller role, requested role, source, and allowed roles, and creates no run, workspace, terminal, or lease
+
+*** Scenario: A lowered profile cannot bypass the ceiling
+- *WHEN* a planner or architect run has a lowered profile permission and requests a role whose effective permission would exceed its own
+- *THEN* the request is refused with ~role_denied~ before admission and no side effects occur
+
+*** Scenario: Coordinator delegation retains all roles
+- *WHEN* a coordinator delegates any of the ten legal work roles, including ~architect~, ~planner~, and ~coordinator~
+- *THEN* the request follows the existing admission and profile validation path
+
+*** Scenario: Rejected delegation leaves no side effects
+- *WHEN* a planner or architect request violates the subordinate-role or ~--workspace~ boundary
+- *THEN* the returned error is typed ~role_denied~ and the run, workspace, lease, terminal, and worktree tables are unchanged

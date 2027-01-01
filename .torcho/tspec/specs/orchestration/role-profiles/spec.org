@@ -218,3 +218,14 @@ explicit ~role~ SHALL be refused; an explicit role SHALL unify the chain.
 *** Scenario: One role file covers multiple steps
 - *WHEN* a chain runs two or more steps with a resolved role
 - *THEN* the same role file and environment remain mounted for the whole run and no per-step role change occurs
+
+** Requirement: Planner role profile mounts verification-rules from the default config root
+默认物化的 ~$HOME/.config/torcho-core/roles/planner.md~ SHALL 声明 ~permission: planner~ 与 ~skills: verification-rules~，并将 ~verification-rules~ 作为 ~planner~ 的独立技能装配；该技能内容与边界由 ~orchestration/planner-verification-rules~ 定义。默认物化与解析 SHALL 不因委派层级衰减或丢失该技能。
+
+*** Scenario: Materialized planner profile loads verification-rules
+- *WHEN* 在物化后的用户配置根解析 ~planner~ 角色配置
+- *THEN* 解析结果包含 ~verification-rules~ 技能且权限档位为 ~planner~
+
+*** Scenario: Planner skill survives delegation levels
+- *WHEN* ~planner~ 委派下级角色或经多层委派运行
+- *THEN* 每个角色的技能集合只由自身契约与 profile 解析，~planner~ 的 ~verification-rules~ 保持完整

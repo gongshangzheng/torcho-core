@@ -23,6 +23,17 @@ Evidence (backfilled from master): implemented in commit ~2827e5f~ (merge ~5ca53
 *** Criteria
 单元测试覆盖操作表、planner/architect 允许与拒绝集合、降权 profile、role 拒绝提示；候选与准入前无状态副作用，coordinator 仍可派发十个角色及使用 --workspace；允许的从属角色按既有路径准入。
 
+*** Evidences
+**** [PASS] 2027-01-01T12:43:53.637Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 65268fdf-3cc4-4c46-93ae-e36414c338f4
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: 85dc7ec3b3cac6407f746204839162f9e8462651bd29afdfeb71f62f7ab8acaa
+:RECORDED_AT: 2027-01-01T12:43:53.637Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 2827e5f (merged via 5ca53fa) is an ancestor of 6bb9f191. Stale MODIFIED blocks and duplicate role-profiles delta removed to preserve evolved 3-tier baseline; live ADDED requirements retained. Docs/tspec-only; Cargo not re-run.
 ** DONE 更新 CLI 运行上下文注入与 torcho role 输出契约
 :PROPERTIES:
 :ID: 043247df-bb35-4fc2-b9a6-05fbdb2b9ea4
@@ -36,6 +47,17 @@ Evidence (backfilled from master): implemented in commit ~2827e5f~ (merge ~5ca53
 *** Criteria
 role_cli 与 cli/role 单元测试覆盖默认 planner/architect 与 lowering；离线 role 命令不连接 core 或读取令牌；运行内注入行为有直接测试且运行外既有测试不回归。
 
+*** Evidences
+**** [PASS] 2027-01-01T12:43:53.637Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 741a6b13-9cbd-4b79-a078-ad8c38e8b312
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: bcefb1dc07adeeb05bd8242458f742ce4970afdca8d736ce1394009752b4fbd0
+:RECORDED_AT: 2027-01-01T12:43:53.637Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 2827e5f (merged via 5ca53fa) is an ancestor of 6bb9f191. Docs/tspec-only; Cargo not re-run.
 ** DONE 更新 OpenRPC Schema、监督手册与 skill 契约
 :PROPERTIES:
 :ID: 706370cc-df37-4c31-8f01-8d9aa3e80707
@@ -49,6 +71,17 @@ Evidence (backfilled from master): synced in ~2827e5f~ and ~4e21ce7~ (merge ~5ca
 *** Criteria
 文本契约断言覆盖新增行为与字段名；帮助示例均能通过现有 CLI 文档检查；schema 变更可在共享窗口用 HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0 核实与生成器一致。
 
+*** Evidences
+**** [PASS] 2027-01-01T12:43:53.638Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: ce8236f9-d9f8-49a6-97d1-65382dadb009
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: bc89e6dc2d7969f9cef9d0528d017d90b0836ff2397208485f68912bdd2314a5
+:RECORDED_AT: 2027-01-01T12:43:53.638Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commits 2827e5f and 4e21ce7 (merged via 5ca53fa) are ancestors of 6bb9f191. Docs/tspec-only; Cargo not re-run.
 ** DONE 运行静态检查并准备共享 Cargo 验证汇报
 :PROPERTIES:
 :ID: abddf407-e4e6-42d7-9a5b-07d56a33cd7c
@@ -61,3 +94,14 @@ Evidence (backfilled from master): synced in ~2827e5f~ and ~4e21ce7~ (merge ~5ca
 Evidence (backfilled from master): verified and merged in ~4e21ce7~ / ~5ca53fa~.
 *** Criteria
 ~openspec validate torcho-planner-dispatch --strict~、rustfmt --check、git diff --check 与文本检查通过；汇报提交、修改文件、未执行 Cargo 门禁与重跑命令；后续共享窗口验证全部定向与集成测试通过。
+*** Evidences
+**** [PASS] 2027-01-01T12:43:53.638Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 63c0232c-d7ee-403c-9c1c-ff40ac44849e
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: d1a7a56f677b55c76fd931a95b53cdda2485bf8c727b314d28ffac6017cb3de0
+:RECORDED_AT: 2027-01-01T12:43:53.638Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commits 4e21ce7 and 5ca53fa are ancestors of 6bb9f191. Docs/tspec-only; Cargo not re-run.

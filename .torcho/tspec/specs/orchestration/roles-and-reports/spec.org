@@ -435,3 +435,83 @@ Core SHALL admit only ~architect~、~planner~、~executor~、~explorer~、~verif
 *** Scenario: Mid-scope worker context omits engineering fields and pre-join chat
 - *WHEN* 新 worker 在 ~change~ 或 ~task_set~ 执行途中加入既有 ~Group~ 并接收任务上下文
 - *THEN* 渲染内容仅含当前任务目标、可读验收引用、可用动作、有效范围与真实停止信号，不包含 ~worktreeUUID~、~attempt~、~joined_seq~、~needs_authority~ 信封或入群前群历史消息
+
+** Requirement: Architects delegate any work role within their effective permission tier
+An ~architect~ run SHALL delegate any legal work role whose resolved effective permission does not exceed the architect's effective permission, including ~planner~, ~architect~, ~executor~, and ~researcher~. Its default guidance SHALL prefer delegating a planner over directly dispatching workers, without making that preference a hard refusal. A ~planner~ SHALL remain limited to subordinate work roles, and read-only and worker-tier roles SHALL NOT delegate.
+
+*** Scenario: Architect delegates a planner
+- *WHEN* an active architect run presents its bound run capability to ~run.delegate~ with role ~planner~
+- *THEN* the planner child is admitted with work role ~planner~, permission ~planner~, its own workspace, branch, lease, terminal, the architect terminal as ~parent_terminal~, and long-lived ~never~/~independent~ lifecycle defaults
+
+*** Scenario: Architect delegates a worker directly
+- *WHEN* an active architect run requests ~executor~ or ~worker~ directly
+- *THEN* the child is admitted; the default preference for a planner is guidance only and creates no refusal
+
+*** Scenario: Architect delegates a researcher read-only subagent
+- *WHEN* an active architect run requests ~researcher~
+- *THEN* the child is admitted with work role ~researcher~, permission ~reviewer~, one-shot ~when_done~/~ephemeral_parent~ defaults, and the architect terminal as ~parent_terminal~
+
+*** Scenario: Target permission cap still applies
+- *WHEN* an architect run whose effective permission is ~planner~ requests a target whose resolved profile permission is ~coordinator~
+- *THEN* ~run.delegate~ refuses with ~role_denied~ naming the caller, target, effective permissions, and request source, creating no run, workspace, terminal, or lease
+
+*** Scenario: Planner remains subordinate-only
+- *WHEN* an active planner run requests ~planner~, ~architect~, or ~coordinator~
+- *THEN* ~run.delegate~ refuses with ~role_denied~ naming the allowed subordinate roles and creates no state
+
+*** Scenario: Read-only roles cannot delegate
+- *WHEN* an active researcher run presents its bound run capability to ~run.delegate~
+- *THEN* ~run.delegate~ refuses with ~role_denied~ naming the reviewer caller, delegate operation, and planner holder, with no state change
+
+** Requirement: Researchers are dispatchable read-only subagents
+A ~researcher~ run SHALL be a dispatchable read-only subagent with the ~reviewer~ permission ceiling and effective permission. It SHALL NOT delegate, create, merge, or remove a workspace, acquire a write lease, decide a run, or write files. Its built-in contract SHALL require read-only investigation, zero file writes, cited findings, and reporting through the shared three-line report contract from trailing output. It SHALL default to one-shot ~when_done~/~ephemeral_parent~.
+
+*** Scenario: Researcher operation matrix is read-only
+- *WHEN* ~torcho role researcher~ is inspected offline
+- *THEN* ~delegate~, ~workspace.create~, ~workspace.merge~, ~workspace.remove~, and ~lease.acquire~ are denied, ~workspace.preflight~ remains permitted, and ~delegation.may_delegate~ is false with no targets
+
+*** Scenario: Researcher contract forbids file writes
+- *WHEN* a researcher run's role description is prepared or ~torcho role researcher~ is read
+- *THEN* the researcher contract contains no ~docs/research/**~ write scope and states that the researcher writes no files and does not request write-lease authority
+
+*** Scenario: Researcher reports without writing files
+- *WHEN* a researcher child settles after read-only investigation
+- *THEN* its final trailing output is captured as the run report under the shared three-line report contract, and the parent reads it through ~torcho get~ or ~torcho wait~
+
+*** Scenario: Researcher lifecycle and parent record
+- *WHEN* a researcher run is admitted by a coordinator, architect, or planner
+- *THEN* the record carries ~parent_terminal~ of the caller terminal, ~reclaim_policy~ ~when_done~, and ~survival~ ~ephemeral_parent~
+
+** Requirement: Delegated children record parent, lifecycle, and report boundaries
+Every delegated child SHALL record the calling terminal as ~parent_terminal~ and use lifecycle defaults by its stated work role unless explicitly overridden. ~architect~, ~planner~, and ~coordinator~ children SHALL default to ~never~/~independent~; ~researcher~ and every other role SHALL default to ~when_done~/~ephemeral_parent~. A one-shot child's captured report SHALL be readable through ~torcho get~ or ~torcho wait~ without typing into the parent terminal.
+
+*** Scenario: Planner and researcher children differ in lifecycle
+- *WHEN* an architect delegates a planner child and a researcher child with no lifecycle overrides
+- *THEN* the planner child is ~never~/~independent~ and the researcher child is ~when_done~/~ephemeral_parent~, both with ~parent_terminal~ set to the architect terminal
+
+** Requirement: Planners delegate only subordinate work roles
+A planner or architect caller SHALL delegate only the subordinate work roles
+~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, and ~worker~.
+Requests for ~planner~, ~architect~, or ~coordinator~ SHALL return typed
+~role_denied~ before admission or any workspace, terminal, or lease write, naming
+the caller role, target role, request source, and allowed subordinate roles.
+
+*** Scenario: Subordinate roles are accepted
+- *WHEN* a planner or architect run delegates ~executor~, ~reviewer~, ~explorer~, ~tester~, ~writer~, ~researcher~, or ~worker~ directly or through a leaf hint
+- *THEN* the target work role and its profile are resolved and admitted with the caller's run and parent terminal recorded, and no extra privilege is granted
+
+*** Scenario: Recursive planner and coordinator delegation is refused
+- *WHEN* a planner or architect run requests ~--role planner~, ~--role architect~, or ~--role coordinator~, or a leaf declares ~:ROLE: coordinator~
+- *THEN* the call returns typed ~role_denied~ naming the caller role, requested role, source, and allowed roles, and creates no run, workspace, terminal, or lease
+
+*** Scenario: A lowered profile cannot bypass the ceiling
+- *WHEN* a planner or architect run has a lowered profile permission and requests a role whose effective permission would exceed its own
+- *THEN* the request is refused with ~role_denied~ before admission and no side effects occur
+
+*** Scenario: Coordinator delegation retains all roles
+- *WHEN* a coordinator delegates any of the ten legal work roles, including ~architect~, ~planner~, and ~coordinator~
+- *THEN* the request follows the existing admission and profile validation path
+
+*** Scenario: Rejected delegation leaves no side effects
+- *WHEN* a planner or architect request violates the subordinate-role or ~--workspace~ boundary
+- *THEN* the returned error is typed ~role_denied~ and the run, workspace, lease, terminal, and worktree tables are unchanged

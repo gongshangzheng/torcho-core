@@ -16,6 +16,17 @@ Evidence (backfilled from master): baseline integrated in commit ~246231b~.
 *** Criteria
 整合合并提交包含 #104 与 #105 的历史且无未解决冲突；本变更设计文档记录合并顺序与 Cargo 待验证命令；未运行 Cargo/rustc，未修改用户配置、已安装技能或生产 core。
 
+** Evidences
+*** [PASS] 2027-01-01T12:43:50.760Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 8e58eb8f-943b-451a-8ac7-5bc235983fe1
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: c3e1efb931aefe5b4b82aa31aaa783e7b3e369804703ca0f403e9624502bebad
+:RECORDED_AT: 2027-01-01T12:43:50.760Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commits 246231b, 2827e5f, and 0b57a79 are ancestors of 6bb9f191. Duplicate role-profiles delta removed (already in baseline); live host-bridge and roles-and-reports additions retained. Docs/tspec-only; Cargo not re-run.
 * DONE 实现 architect 派发与 researcher 只读权限矩阵
 :PROPERTIES:
 :ID: 9c5a1e70-3a2d-4b6f-8e91-5d2f7c1a9b02
@@ -29,6 +40,17 @@ Evidence (backfilled from master): implemented in commit ~246231b~.
 *** Criteria
 ~orchestration::roles~ 单元测试断言 architect 可派发 planner/researcher/executor/architect、planner 仍不可派发 architect/planner/coordinator、researcher 权限拒绝 delegate/workspace.create/merge/remove/lease.acquire/decide、architect guidance 含「prefer delegating a planner」且不含硬性拒绝、权限越顶拒绝命名 effective permission；~role_defaults~ 测试断言 researcher 契约只读且无 ~docs/research/**~、architect 契约含 guidance 与「guidance, not a permission restriction」；~schema/hc.openrpc.json~ 为合法 JSON 且描述与帮助一致。
 
+** Evidences
+*** [PASS] 2027-01-01T12:43:50.762Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 35129f71-d971-4b2e-b513-1db881d01520
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: a5b220fd3720c9e04fdd4de15b848c58f1c505181234d8dd325329ce8563c418
+:RECORDED_AT: 2027-01-01T12:43:50.762Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 246231b is an ancestor of 6bb9f191; crates/herdr-core/src/orchestration/role_defaults.rs is present. Docs/tspec-only; Cargo not re-run.
 * DONE 同步 CLI role 输出、帮助、文档与技能说明
 :PROPERTIES:
 :ID: b2e4f6a1-7c8d-4e3f-9a10-6b7c8d9e0f03
@@ -42,6 +64,17 @@ Evidence (backfilled from master): CLI/docs/skills synced in commit ~246231b~.
 *** Criteria
 ~role_cli~ 与 ~cli/role.rs~ 测试覆盖 architect/planner 的 targets 与 guidance、researcher 的只读 permitted/denied/delegation/契约正文、降低权限后 targets 为空；~orchestration_planner_dispatch~ 新测试覆盖 architect 派发 planner/researcher/executor、目标越顶拒绝、researcher 不能 delegate/workspace.create 且无副作用、researcher 角色文件只读无写域；~skill~ 与 ~cli_docs~ 断言请求的帮助与文档文本；~git diff --check~ 退出 0。
 
+** Evidences
+*** [PASS] 2027-01-01T12:43:50.763Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: a88dc023-a1ea-4c15-8067-678977b41ecd
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: 5e414ef4148cfbac12d7c2f7b77524520b6740c87444e40c45172a5f033b35b0
+:RECORDED_AT: 2027-01-01T12:43:50.763Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 246231b is an ancestor of 6bb9f191; role_cli and orchestration_planner_dispatch tests are present. Docs/tspec-only; Cargo not re-run.
 * DONE 校验 OpenSpec 与共享 Cargo 窗口待验证命令
 :PROPERTIES:
 :ID: d6f8a2b3-1e2f-4a5b-8c6d-7e8f9a0b1c04
@@ -54,3 +87,14 @@ Evidence (backfilled from master): verified on master (~246231b~).
 
 *** Criteria
 ~openspec validate torcho-architect-researcher-delegation --strict~ 与 ~git diff --check~ 退出 0；~openspec validate torcho-role-calibration --strict~ 仍通过；依赖 ~orchestration::roles~、~orchestration::role_defaults~、~orchestration::role_config~、~cli::role~ 单元测试，集成测试 ~role_cli~、~orchestration_planner_dispatch~、~orchestration_role_profiles~、~orchestration_role_admission~、~orchestration_identity~、~skill~、~cli_docs~，~HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0~、~cargo test --locked -p herdr-core --test m0 --test compat~、~cargo fmt --all -- --check~、~cargo clippy --locked --workspace --all-targets -- -D warnings~ 与 ~just check~ 待共享窗口执行；当前阶段不运行 Cargo/rustc。
+** Evidences
+*** [PASS] 2027-01-01T12:43:50.765Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 40acdf44-1820-4d30-a16c-1df6bceac9b6
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: ecf28f78df1358832750ec5e8f837caafea73ca6d741f2118a5e65c9573b269f
+:RECORDED_AT: 2027-01-01T12:43:50.765Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 246231b is an ancestor of 6bb9f191; tspec change validate --strict --no-cache passes. Docs/tspec-only; Cargo not re-run.

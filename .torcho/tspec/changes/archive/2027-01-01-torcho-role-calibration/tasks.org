@@ -24,6 +24,17 @@ Evidence (backfilled from master): implemented in commit ~0b57a79~ (merge ~d0994
 *** Criteria
 ~crates/herdr-core/src/orchestration/role_defaults.rs~、~role_defaults/tests.rs~、~role_config.rs~ 与 ~role_config/tests.rs~ 均严格低于 48,000 字节；~cargo test --locked -p herdr-core --lib orchestration::role_defaults --lib orchestration::role_config~ 通过且无 mock，覆盖十个合法角色的职责、读写边界、禁止事项与恰好一个共享 ~Conclusion:/Evidence:/Uncovered:~ 报告契约、~architect~ 与 ~planner~ 的边界差异、~writer~ 的一次性定位、无 profile 返回内置契约、profile 正文以 ~## Profile supplement~ 追加且无法删除基线、未知 frontmatter 键返回命名未知键与允许键的 ~invalid_role_profile~、权限降低与越顶抬升拒绝；~cargo fmt --all -- --check~ 退出 0；~roles.rs~ 操作授权表、令牌门禁与 delegate 权限断言保持未改动。
 
+*** Evidences
+**** [PASS] 2027-01-01T12:43:58.555Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: a9608901-e61c-43ad-ad72-6ab8426a69fb
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: 82258a021cceb72b3f35481ecc2a39c579fd256f847627dc48cc2a462db01770
+:RECORDED_AT: 2027-01-01T12:43:58.555Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 0b57a79 (merged via d099446) is an ancestor of 6bb9f191; crates/herdr-core/src/orchestration/role_defaults.rs is present. Archived with --skip-specs because all 5 role-profiles requirements are already present or evolved to 3-tier in baseline orchestration/role-profiles/spec.org. Docs/tspec-only; Cargo not re-run.
 ** DONE 为每个派发运行生成有效角色说明文件
 :PROPERTIES:
 :ID: 6a6233f8-c2ea-4394-af37-029f7806d283
@@ -38,6 +49,17 @@ Evidence (backfilled from master): implemented in commit ~0b57a79~ (merge ~d0994
 *** Criteria
 ~crates/herdr-core/src/api/orchestration/role_mount.rs~、~tests/orchestration_role_profiles.rs~ 与 ~tests/orchestration_long_lived.rs~ 均严格低于 48,000 字节；~cargo test --locked -p herdr-core --test orchestration_role_profiles --test orchestration_long_lived~ 通过且无 mock，覆盖无 profile 时 ~TORCHO_ROLE_FILE~ 非空并包含内置契约、角色文件权限与位置、工作区 ~git status --short~ 无污染、启动失败清理与 ~run.close~ 删除、模板首条消息顺序及无额外终端输入；~cargo fmt --all -- --check~ 与 ~cargo clippy --locked --workspace --all-targets -- -D warnings~ 退出 0；未改动 #103 面板窗口实现。
 
+*** Evidences
+**** [PASS] 2027-01-01T12:43:58.556Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 4afc6d77-58d9-4b30-b6d8-f2f3e3507a58
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: a12c2715970bc3ee48f8ae2442c48ef3b4d0647dfa836175a97a357dd0718108
+:RECORDED_AT: 2027-01-01T12:43:58.556Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 0b57a79 (merged via d099446) is an ancestor of 6bb9f191; crates/herdr-core/tests/orchestration_role_profiles.rs is present. Docs/tspec-only; Cargo not re-run.
 ** DONE 展示无 profile 时的内置角色契约与 profile 补充
 :PROPERTIES:
 :ID: 160bbaf0-c2c9-400a-b447-4e46d8539930
@@ -52,6 +74,17 @@ Evidence (backfilled from master): implemented in commit ~0b57a79~ (merge ~d0994
 *** Criteria
 ~cargo test --locked -p herdr-core --lib cli::role~ 与 ~cargo test --locked -p herdr-core --test role_cli~ 通过且无 mock，覆盖 ~torcho role~ 无 profile 时输出内置契约与唯一报告契约、有 profile 时输出内置契约与补充且正文顺序正确、~--checkout~ 读取另一检出、列表十行与非法 profile 行诊断、未知 frontmatter 键错误；~crates/herdr-core/src/cli/role.rs~ 与 ~tests/role_cli.rs~ 低于 48,000 字节；~cargo fmt --all -- --check~ 退出 0。
 
+*** Evidences
+**** [PASS] 2027-01-01T12:43:58.557Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 361f95d2-1de7-4be9-ae33-5080c95aee9f
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: b2cd8309d7b83f34e9a0ccf0ba88b049de11773c1d711f2bff16460ec9b150e8
+:RECORDED_AT: 2027-01-01T12:43:58.557Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 0b57a79 (merged via d099446) is an ancestor of 6bb9f191. Docs/tspec-only; Cargo not re-run.
 ** DONE 对齐技能搜索顺序并更新角色文档与一致性测试
 :PROPERTIES:
 :ID: 7a5ffc3e-1d5a-4b88-991f-eac66bc793c6
@@ -66,6 +99,17 @@ Evidence (backfilled from master): synced in commit ~0b57a79~ (merge ~d099446~).
 *** Criteria
 ~cargo test --locked -p herdr-core --test skill~ 与 ~cargo test --locked -p herdr-core --test cli_docs~ 通过；~roles-and-profiles.md~ 的四个技能搜索路径顺序与 ~role_config.rs~ 代码顺序一致；文档明确核心内置契约、profile 只可追加、无 profile 仍生成角色说明文件、未知 frontmatter 键显式诊断及报告契约不改变验收或验证；~supervision.md~ 正文低于 500 行且文件低于 48,000 字节；~cargo fmt --all -- --check~ 退出 0。
 
+*** Evidences
+**** [PASS] 2027-01-01T12:43:58.558Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 145e2192-b759-4a56-b492-9dd51810d5e2
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: dc1d56a046008c7d70ef067951bb916857312aa97262c16bf0d8d4ccbae6f6ac
+:RECORDED_AT: 2027-01-01T12:43:58.558Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commit 0b57a79 (merged via d099446) is an ancestor of 6bb9f191. Docs/tspec-only; Cargo not re-run.
 ** DONE 校验合并顺序、静态检查与完整 Cargo 门禁
 :PROPERTIES:
 :ID: ce707285-bb0c-4900-87fd-076f8bd8b8ab
@@ -79,3 +123,14 @@ Evidence (backfilled from master): verified and merged in ~0b57a79~ / ~d099446~.
 
 *** Criteria
 ~openspec validate torcho-role-calibration --strict~ 退出 0；~git diff --check~ 退出 0；获批窗口执行 ~cargo test --locked -p herdr-core --lib~、~cargo test --locked -p herdr-core --test orchestration_role_profiles --test orchestration_role_admission --test role_cli --test skill --test cli_docs --test orchestration_long_lived~、~cargo test --locked -p herdr-core --test m0~、~cargo test --locked -p herdr-core --test compat~ 全部通过；~cargo fmt --all -- --check~、~cargo clippy --locked --workspace --all-targets -- -D warnings~ 与 ~just check~ 退出 0；无 MyConf、用户配置、已安装技能或生产核心改动，相关证据记录在获批窗口的验证结果中。
+*** Evidences
+**** [PASS] 2027-01-01T12:43:58.558Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 07df7449-37f3-4664-b776-b5bf808c2ee9
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: ad8d1c544368944afc624d1efbe45639933763de04be2d4eb40a80a31d653145
+:RECORDED_AT: 2027-01-01T12:43:58.558Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Commits 0b57a79 and d099446 are ancestors of 6bb9f191; all role-profiles requirements already present or evolved in baseline. Note: Windows cross clippy in just check requires zig (not installed locally); Cargo not re-run.

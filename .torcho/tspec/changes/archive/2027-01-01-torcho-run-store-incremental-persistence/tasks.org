@@ -50,6 +50,16 @@ exited 0; ~openspec validate torcho-run-store-incremental-persistence --strict~
 printed Change is valid; git diff --check exited 0. A free shared window ran
 cargo check --locked -p herdr-core --all-targets to exit 0. No installation,
 production core, push, or merge was performed.
+**** [PASS] 2027-01-01T12:44:00.929Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 49373fd3-eb5e-4304-8b62-9a17955d7e1c
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: 39e1ddd45e4856602518a5d69ecbe25bcfbc8d6a7831c22b66d6f7b672ad228e
+:RECORDED_AT: 2027-01-01T12:44:00.929Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Standalone runs.json hc-runs-v2 format is superseded by core-state.json format_version 6 (docs/run-store.md states legacy runs.json is rejected fail-closed; run/file.rs is now a 10-line helper). Archived with --skip-specs to avoid injecting superseded v2 requirements into baseline run-lifecycle/spec.org. Docs/tspec-only; Cargo not re-run.
 ** DONE Run the shared-Cargo tests and the schema/notices gates
 :PROPERTIES:
 :ID: 5ccf920b-cc82-4557-b680-77808653dcad
@@ -104,3 +114,13 @@ failed (supervision.md 34248 > 32768 bytes), which is pre-existing on both the
 branch base d4791e3~1 (34022 bytes) and master (34607 bytes). Full report
 written to /Volumes/LEGION_PSSD/tmp/item87-phase2-verify-report.md. No
 installation, production core, push, or merge was performed.
+**** [PASS] 2027-01-01T12:44:00.930Z Verified/reconciled on origin/master@6bb9f191
+:PROPERTIES:
+:ID: 7ac0ccdb-08c1-4b19-b0f5-11aa5aa997e1
+:SLUG: reconcile-6bb9f191
+:RESULT: pass
+:CRITERIA_SHA256: 01c7ac732db8f2606fc1b53fa8c5de8e176e35cbf325592d9fcc0cc9b2440c00
+:RECORDED_AT: 2027-01-01T12:44:00.930Z
+:RECORDER: bullhead-reconcile
+:END:
+Reconciled on origin/master@6bb9f191. Superseded by core-state.json format_version 6; archived with --skip-specs without mutating baseline run-lifecycle/spec.org or distribution/release-channel/spec.org. Original verification evidence recorded on c076957 remains preserved above. Docs/tspec-only; Cargo not re-run.
