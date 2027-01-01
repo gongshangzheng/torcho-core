@@ -2730,3 +2730,535 @@ fn new_item_stages_empty_agent_handle_without_touching_agent_handle_seq() {
     assert_eq!(snapshot.core.state().agents[agent_uuid].handle, "");
     assert!(snapshot.core.state().handle_seq.keys().all(|key| !key.starts_with("agent:")));
 }
+
+#[test]
+fn validate_target_write_domains_allows_same_to_agent_with_active_run_in_own_worktree() {
+    use crate::orchestration::run::{TaskRef, sample_record, test_add_run};
+
+    let mut st = crate::runtime::State::default();
+    st.orchestration.core = CoreStore::empty();
+    let shared_claim = ClaimSnapshot {
+        scope: crate::orchestration::run::ClaimScope::Proven,
+        files: vec!["src/a.rs".into()],
+        resources: Vec::new(),
+        position: None,
+    };
+    let mut active = sample_record(NodeState::Active);
+    active.run_id = "active-v1".into();
+    active.node_uuid = "node-active-v1".into();
+    active.agent_uuid = "v1".into();
+    active.workspace_id = Some("w1".into());
+    active.claim = shared_claim.clone();
+    active.task = TaskRef::openspec("chg", "1.0");
+    active.terminal = None;
+    test_add_run(&mut st.orchestration.core, active, NodeState::Active);
+    {
+        let agent = st.orchestration.core.state_mut().agents.get_mut("v1").unwrap();
+        agent.state = AgentState::Active;
+        agent.worktree_uuid = Some("w1".into());
+    }
+    st.orchestration
+        .core
+        .insert_agent(AgentRow {
+            agent_uuid: "v2".into(),
+            handle: "v2".into(),
+            display_name: "v2".into(),
+            revision: 0,
+            state: AgentState::Idle,
+            parent_agent_uuid: None,
+            worktree_uuid: Some("w1".into()),
+            node_queue: Vec::new(),
+            inbox: Vec::new(),
+            worktree_retention_intent_key: None,
+            revocation_epoch: 0,
+            sandbox_state: EnforcementState::Disabled,
+            window_mode: AgentWindowMode::Visible,
+            terminal_address: None,
+            session: None,
+        })
+        .unwrap();
+
+    let same_agent = BatchCommitInput {
+        batch_id: "batch-to-same-active".into(),
+        scope: BatchScopeKey::new("core", "store", "req-to-same-active"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some("verifier".into()), program: Some("true".into()), ..Default::default() },
+        items: vec![BatchCommitItem {
+            task: Some(BatchTaskIdentity::OpenSpec { change: "chg".into(), org_id: "1.1".into() }),
+            overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+            claim: Some(shared_claim),
+            target: batch::BatchExecutionTarget::To { handle: "v1".into() },
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: 1000,
+    };
+    let norm_same = batch::compute_content_fingerprint(&same_agent.fingerprint_input()).unwrap();
+    validate_target_write_domains(&st, &norm_same, &same_agent).unwrap();
+
+    let mut other_agent = same_agent;
+    other_agent.items[0].target = batch::BatchExecutionTarget::To { handle: "v2".into() };
+    let norm_other = batch::compute_content_fingerprint(&other_agent.fingerprint_input()).unwrap();
+    assert_eq!(
+        validate_target_write_domains(&st, &norm_other, &other_agent).unwrap_err().kind,
+        "precondition_unmet"
+    );
+}
+
+#[tokio::test]
+async fn busy_agent_verifier_queues_once_across_replay_and_restart() {
+    use crate::orchestration::core_sm::{QueueEntry, QueueReservation};
+    use crate::orchestration::run::{TaskRef, sample_record, test_add_run};
+    use crate::orchestration::verifier_assignment::VerifierDispatchBinding;
+
+    let (core, root) = test_core();
+    let now = crate::runtime::now_ms();
+    {
+        let mut st = core.lock();
+        st.orchestration.workspaces.workspaces.insert("w1".into(), workspace("w1"));
+
+        let mut exec_run = sample_record(NodeState::Completed);
+        exec_run.run_id = "exec-run".into();
+        exec_run.node_uuid = "exec-node".into();
+        exec_run.agent_uuid = "driver-1".into();
+        exec_run.attempt = 1;
+        exec_run.terminal = None;
+        exec_run.workspace_id = None;
+        exec_run.work_role = Some("executor".into());
+        exec_run.task = TaskRef::openspec("chg", "1.1");
+        test_add_run(&mut st.orchestration.core, exec_run, NodeState::Completed);
+
+        let mut active_run = sample_record(NodeState::Active);
+        active_run.run_id = "active-run".into();
+        active_run.node_uuid = "active-node".into();
+        active_run.agent_uuid = "v1".into();
+        active_run.attempt = 1;
+        active_run.terminal = None;
+        active_run.workspace_id = Some("w1".into());
+        active_run.work_role = Some("executor".into());
+        active_run.task = TaskRef::openspec("chg", "1.0");
+        test_add_run(&mut st.orchestration.core, active_run, NodeState::Active);
+        st.orchestration.core.state_mut().nodes.get_mut("active-node").unwrap().queue_reservation =
+            Some(QueueReservation { agent_uuid: "v1".into(), admission_id: "adm-active".into() });
+        {
+            let agent = st.orchestration.core.state_mut().agents.get_mut("v1").unwrap();
+            agent.state = AgentState::Active;
+            agent.worktree_uuid = Some("w1".into());
+            agent.node_queue = vec![QueueEntry {
+                node_uuid: "active-node".into(),
+                admission_id: "adm-active".into(),
+                expected_attempt: 1,
+            }];
+        }
+        st.orchestration.core.state_mut().worktree_bindings.insert("w1".into(), "v1".into());
+        let mut core_copy = st.orchestration.core.clone();
+        bind_test_label(&mut core_copy, &mut st.reg, "v1", "verifier-1");
+        st.orchestration.core = core_copy;
+        st.orchestration.save_core_state().unwrap();
+    }
+
+    let initial_input = BatchCommitInput {
+        batch_id: "batch-busy-verifier".into(),
+        scope: BatchScopeKey::new("core", "store", "req-busy-verifier"),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults {
+            role: Some("verifier".into()),
+            program: Some("true".into()),
+            ..Default::default()
+        },
+        items: vec![BatchCommitItem {
+            task: Some(BatchTaskIdentity::OpenSpec { change: "chg".into(), org_id: "1.1".into() }),
+            overrides: BatchItemOverride { worktree_uuid: Some("w1".into()), ..Default::default() },
+            claim: None,
+            target: batch::BatchExecutionTarget::To { handle: "verifier-1".into() },
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: now,
+    };
+    let binding = VerifierDispatchBinding {
+        assignment_key: "snap:chg:1.1".into(),
+        snapshot_sha256: "a".repeat(64),
+        task_key: "openspec:chg:id:1.1".into(),
+        execution_run_id: "exec-run".into(),
+        criterion_ids: vec!["crit-b".into(), "crit-a".into(), "crit-a".into()],
+        replace_verify_run_id: None,
+    };
+    let request = BatchDispatchRequest {
+        input: initial_input.clone(),
+        checkout: PathBuf::from("/var/tmp"),
+        auto_register: false,
+        caller: Role::Planner,
+        caller_work_role: Some(WorkRole::Planner),
+        caller_terminal: None,
+        claims: BTreeMap::new(),
+        forks: BTreeMap::new(),
+        verifier_bindings: BTreeMap::from([("openspec:chg:id:1.1".into(), binding.clone())]),
+        window: None,
+    };
+    let sample = Ok(Sample {
+        host: None,
+        load1: 0.1,
+        load5: 0.1,
+        cpus: 8,
+        available_bytes: 16 << 30,
+        cpu_free_percent: 100,
+        live_run_terminals: Some(1),
+        sampled_ms: now,
+    });
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+
+    let mut prepared = PreparedBatch { input: initial_input.clone(), graphs: BTreeMap::new() };
+    if !crate::platform::sandbox::is_supported() {
+        let err = dispatch_prepared_with_sample(&call, &mut prepared, &request, None, now, sample).await.unwrap_err();
+        assert_eq!(err.kind, "sandbox_unsupported_platform");
+        let st = core.lock();
+        assert_eq!(st.orchestration.core.state().agents["v1"].node_queue.len(), 1);
+        assert!(st.orchestration.core.verifier_assignments().is_empty());
+        drop(st);
+        drop(call);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+
+    let CommitOutcome::Committed(record) =
+        dispatch_prepared_with_sample(&call, &mut prepared, &request, None, now, sample.clone()).await.unwrap()
+    else {
+        panic!("expected committed outcome");
+    };
+    let verify_node_uuid = record.items[0].node_uuid.clone().expect("verify node uuid");
+    assert_eq!(record.items[0].state, BatchItemState::Pending);
+    let runs_after_commit = {
+        let st = core.lock();
+        let agent = &st.orchestration.core.state().agents["v1"];
+        assert_eq!(agent.state, AgentState::Active);
+        assert_eq!(agent.node_queue.len(), 2);
+        assert_eq!(agent.node_queue[0].node_uuid, "active-node");
+        assert_eq!(agent.node_queue[1].node_uuid, verify_node_uuid);
+        let assignment = st.orchestration.core.verifier_assignment("snap:chg:1.1").unwrap();
+        assert!(assignment.is_active());
+        assert_eq!(assignment.criterion_ids, vec!["crit-a", "crit-b"]);
+        assert_eq!(assignment.execution_run_id, "exec-run");
+        assert_eq!(st.orchestration.core.verifier_assignments().len(), 1);
+        st.orchestration.core.runs().len()
+    };
+
+    let mut reordered_request = BatchDispatchRequest {
+        input: initial_input.clone(),
+        checkout: PathBuf::from("/var/tmp"),
+        auto_register: false,
+        caller: Role::Planner,
+        caller_work_role: Some(WorkRole::Planner),
+        caller_terminal: None,
+        claims: BTreeMap::new(),
+        forks: BTreeMap::new(),
+        verifier_bindings: BTreeMap::from([(
+            "openspec:chg:id:1.1".into(),
+            VerifierDispatchBinding {
+                criterion_ids: vec!["crit-b".into(), "crit-a".into()],
+                ..binding.clone()
+            },
+        )]),
+        window: None,
+    };
+    let mut replay_prepared = PreparedBatch { input: initial_input.clone(), graphs: BTreeMap::new() };
+    let CommitOutcome::Replayed(replayed) =
+        dispatch_prepared_with_sample(&call, &mut replay_prepared, &reordered_request, None, now, sample.clone())
+            .await
+            .unwrap()
+    else {
+        panic!("expected replayed outcome");
+    };
+    assert_eq!(replayed.items[0].node_uuid.as_deref(), Some(verify_node_uuid.as_str()));
+
+    for bad_binding in [
+        VerifierDispatchBinding { snapshot_sha256: "b".repeat(64), ..binding.clone() },
+        VerifierDispatchBinding { criterion_ids: vec!["crit-c".into()], ..binding.clone() },
+        VerifierDispatchBinding { replace_verify_run_id: Some("prior-run".into()), ..binding.clone() },
+    ] {
+        reordered_request.verifier_bindings = BTreeMap::from([("openspec:chg:id:1.1".into(), bad_binding)]);
+        let mut bad_prepared = PreparedBatch { input: initial_input.clone(), graphs: BTreeMap::new() };
+        let err = dispatch_prepared_with_sample(&call, &mut bad_prepared, &reordered_request, None, now, sample.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, batch::KIND_IDEMPOTENCY_CONFLICT);
+    }
+
+    let reloaded = CoreStore::load(&root.join("state").join(crate::orchestration::DIR)).unwrap();
+    assert_eq!(reloaded.state().agents["v1"].node_queue.len(), 2);
+    assert_eq!(reloaded.state().agents["v1"].node_queue[1].node_uuid, verify_node_uuid);
+    assert_eq!(reloaded.verifier_assignments().len(), 1);
+    assert_eq!(reloaded.runs().len(), runs_after_commit);
+    {
+        let mut st = core.lock();
+        st.orchestration.core = reloaded;
+    }
+
+    let mut post_restart_prepared = PreparedBatch { input: initial_input, graphs: BTreeMap::new() };
+    let CommitOutcome::Replayed(after_restart) =
+        dispatch_prepared_with_sample(&call, &mut post_restart_prepared, &request, None, now, sample).await.unwrap()
+    else {
+        panic!("expected replayed outcome after restart");
+    };
+    assert_eq!(after_restart.items[0].node_uuid.as_deref(), Some(verify_node_uuid.as_str()));
+    {
+        let st = core.lock();
+        assert_eq!(st.orchestration.core.state().agents["v1"].node_queue.len(), 2);
+        assert_eq!(st.orchestration.core.verifier_assignments().len(), 1);
+        assert_eq!(st.orchestration.core.runs().len(), runs_after_commit);
+    }
+    drop(call);
+    drop(core);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn declined_verifier_dispatch_creates_no_resources_and_never_reroutes() {
+    use crate::orchestration::run::{TaskRef, sample_record, test_add_run};
+    use crate::orchestration::verifier_assignment::VerifierDispatchBinding;
+
+    let (core, root) = test_core();
+    let now = crate::runtime::now_ms();
+    {
+        let mut st = core.lock();
+        let mut missing_ws = workspace("w-missing");
+        missing_ws.path = root.join("missing-worktree").display().to_string();
+        st.orchestration.workspaces.workspaces.insert("w-missing".into(), missing_ws);
+        st.orchestration.workspaces.workspaces.insert("w-driver".into(), workspace("w-driver"));
+        st.orchestration.workspaces.workspaces.insert("w2".into(), workspace("w2"));
+
+        let mut exec_run = sample_record(NodeState::Completed);
+        exec_run.run_id = "exec-run".into();
+        exec_run.node_uuid = "exec-node".into();
+        exec_run.agent_uuid = "driver-1".into();
+        exec_run.attempt = 1;
+        exec_run.terminal = None;
+        exec_run.workspace_id = None;
+        exec_run.work_role = Some("executor".into());
+        exec_run.task = TaskRef::openspec("chg", "1.1");
+        test_add_run(&mut st.orchestration.core, exec_run, NodeState::Completed);
+        st.orchestration.core.state_mut().agents.get_mut("driver-1").unwrap().worktree_uuid = Some("w-driver".into());
+
+        for (agent_uuid, wt) in [("v1", "w-missing"), ("v2", "w2")] {
+            st.orchestration
+                .core
+                .insert_agent(AgentRow {
+                    agent_uuid: agent_uuid.into(),
+                    handle: agent_uuid.into(),
+                    display_name: agent_uuid.into(),
+                    revision: 0,
+                    state: AgentState::Idle,
+                    parent_agent_uuid: None,
+                    worktree_uuid: Some(wt.into()),
+                    node_queue: Vec::new(),
+                    inbox: Vec::new(),
+                    worktree_retention_intent_key: None,
+                    revocation_epoch: 0,
+                    sandbox_state: EnforcementState::Disabled,
+                    window_mode: AgentWindowMode::Visible,
+                    terminal_address: None,
+                    session: None,
+                })
+                .unwrap();
+        }
+        st.orchestration.save_core_state().unwrap();
+    }
+
+    let sample = Ok(Sample {
+        host: None,
+        load1: 0.1,
+        load5: 0.1,
+        cpus: 8,
+        available_bytes: 16 << 30,
+        cpu_free_percent: 100,
+        live_run_terminals: Some(0),
+        sampled_ms: now,
+    });
+    let call = crate::api::Call { core: &core, conn: None, peer: None, plain: None, can_wait: true };
+    let make_input = |req_id: &str, role: &str, target: batch::BatchExecutionTarget, wt: &str| BatchCommitInput {
+        batch_id: format!("batch-{req_id}"),
+        scope: BatchScopeKey::new("core", "store", req_id),
+        repo_id: "repo".into(),
+        changes: Vec::new(),
+        defaults: BatchDefaults { role: Some(role.into()), program: Some("true".into()), ..Default::default() },
+        items: vec![BatchCommitItem {
+            task: Some(BatchTaskIdentity::OpenSpec { change: "chg".into(), org_id: "1.1".into() }),
+            overrides: BatchItemOverride { worktree_uuid: Some(wt.into()), ..Default::default() },
+            claim: None,
+            target,
+            node_uuid: None,
+            agent_uuid: None,
+            worktree_uuid: None,
+            attempt: None,
+        }],
+        source_sha256: BTreeMap::new(),
+        scope_digest: None,
+        now_ms: now,
+    };
+    let valid_binding = VerifierDispatchBinding {
+        assignment_key: "snap:chg:1.1".into(),
+        snapshot_sha256: "a".repeat(64),
+        task_key: "openspec:chg:id:1.1".into(),
+        execution_run_id: "exec-run".into(),
+        criterion_ids: vec!["crit-1".into()],
+        replace_verify_run_id: None,
+    };
+    let assert_clean = |core: &Arc<Core>| {
+        let st = core.lock();
+        assert_eq!(st.orchestration.core.state().nodes.len(), 1);
+        assert_eq!(st.orchestration.core.runs().len(), 1);
+        assert!(st.orchestration.core.verifier_assignments().is_empty());
+        assert!(st.orchestration.core.state().batches.is_empty());
+        assert!(st.orchestration.core.state().agents["v1"].node_queue.is_empty());
+        assert!(st.orchestration.core.state().agents["v2"].node_queue.is_empty());
+    };
+
+    let fork_input = make_input(
+        "req-decline-fork",
+        "verifier",
+        batch::BatchExecutionTarget::Fork { handle: "v1".into() },
+        "w-missing",
+    );
+    let fork_req = BatchDispatchRequest {
+        input: fork_input.clone(),
+        checkout: PathBuf::from("/var/tmp"),
+        auto_register: false,
+        caller: Role::Planner,
+        caller_work_role: Some(WorkRole::Planner),
+        caller_terminal: None,
+        claims: BTreeMap::new(),
+        forks: BTreeMap::new(),
+        verifier_bindings: BTreeMap::from([("openspec:chg:id:1.1".into(), valid_binding.clone())]),
+        window: None,
+    };
+    let mut fork_prepared = PreparedBatch { input: fork_input, graphs: BTreeMap::new() };
+    assert_eq!(
+        dispatch_prepared_with_sample(&call, &mut fork_prepared, &fork_req, None, now, sample.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        "invalid_params"
+    );
+    assert_clean(&core);
+
+    if !crate::platform::sandbox::is_supported() {
+        drop(call);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+
+    for (req_id, role, target, wt, binding, expected_kind) in [
+        (
+            "req-decline-missing-exec",
+            "verifier",
+            batch::BatchExecutionTarget::To { handle: "v1".into() },
+            "w-missing",
+            VerifierDispatchBinding { execution_run_id: "missing-exec-run".into(), ..valid_binding.clone() },
+            "not_found",
+        ),
+        (
+            "req-decline-driver",
+            "verifier",
+            batch::BatchExecutionTarget::To { handle: "driver-1".into() },
+            "w-driver",
+            valid_binding.clone(),
+            "snapshot_mismatch",
+        ),
+        (
+            "req-decline-task",
+            "verifier",
+            batch::BatchExecutionTarget::To { handle: "v1".into() },
+            "w-missing",
+            VerifierDispatchBinding { task_key: "openspec:chg:id:9.9".into(), ..valid_binding.clone() },
+            "snapshot_mismatch",
+        ),
+        (
+            "req-decline-role",
+            "executor",
+            batch::BatchExecutionTarget::To { handle: "v1".into() },
+            "w-missing",
+            valid_binding.clone(),
+            "invalid_params",
+        ),
+    ] {
+        let input = make_input(req_id, role, target, wt);
+        let req = BatchDispatchRequest {
+            input: input.clone(),
+            checkout: PathBuf::from("/var/tmp"),
+            auto_register: false,
+            caller: Role::Planner,
+            caller_work_role: Some(WorkRole::Planner),
+            caller_terminal: None,
+            claims: BTreeMap::new(),
+            forks: BTreeMap::new(),
+            verifier_bindings: BTreeMap::from([("openspec:chg:id:1.1".into(), binding)]),
+            window: None,
+        };
+        let mut prepared = PreparedBatch { input, graphs: BTreeMap::new() };
+        let err = dispatch_prepared_with_sample(&call, &mut prepared, &req, None, now, sample.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, expected_kind, "{req_id}: {}", err.message);
+        assert_clean(&core);
+    }
+
+    let launch_fail_input = make_input(
+        "req-launch-fail-verifier",
+        "verifier",
+        batch::BatchExecutionTarget::To { handle: "v1".into() },
+        "w-missing",
+    );
+    let launch_fail_req = BatchDispatchRequest {
+        input: launch_fail_input.clone(),
+        checkout: PathBuf::from("/var/tmp"),
+        auto_register: false,
+        caller: Role::Planner,
+        caller_work_role: Some(WorkRole::Planner),
+        caller_terminal: None,
+        claims: BTreeMap::new(),
+        forks: BTreeMap::new(),
+        verifier_bindings: BTreeMap::from([("openspec:chg:id:1.1".into(), valid_binding)]),
+        window: None,
+    };
+    let mut launch_prepared = PreparedBatch { input: launch_fail_input.clone(), graphs: BTreeMap::new() };
+    let CommitOutcome::Committed(failed) =
+        dispatch_prepared_with_sample(&call, &mut launch_prepared, &launch_fail_req, None, now, sample.clone())
+            .await
+            .unwrap()
+    else {
+        panic!("expected committed failed launch");
+    };
+    assert_eq!(failed.items[0].state, BatchItemState::Failed);
+    assert_eq!(failed.items[0].stage.as_deref(), Some("launch_prepare"));
+    {
+        let st = core.lock();
+        let assignment = st.orchestration.core.verifier_assignment("snap:chg:1.1").unwrap();
+        assert!(!assignment.is_active());
+        assert_eq!(assignment.close_reason.as_deref(), Some("verifier_launch_failed"));
+        assert!(st.orchestration.core.state().agents["v2"].node_queue.is_empty());
+        assert_eq!(st.orchestration.core.runs().values().filter(|run| run.agent_uuid == "v2").count(), 0);
+    }
+    let mut replay_prepared = PreparedBatch { input: launch_fail_input, graphs: BTreeMap::new() };
+    let CommitOutcome::Replayed(replayed) =
+        dispatch_prepared_with_sample(&call, &mut replay_prepared, &launch_fail_req, None, now, sample).await.unwrap()
+    else {
+        panic!("expected replayed failed launch");
+    };
+    assert_eq!(replayed.items[0].state, BatchItemState::Failed);
+    assert_eq!(replayed.items[0].node_uuid, failed.items[0].node_uuid);
+    drop(call);
+    drop(core);
+    let _ = std::fs::remove_dir_all(&root);
+}

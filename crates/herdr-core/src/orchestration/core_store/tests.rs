@@ -156,6 +156,22 @@ fn verifier_assignments_require_both_runs_and_detect_execution_and_verify_runs()
     let error = conflicting.bind_verifier_assignment(other).unwrap_err();
     assert_eq!(error.kind, crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT);
 
+    let mut wrong_task = store.clone();
+    let other_task = crate::orchestration::verifier_assignment::VerifierAssignment::new(
+        "snap:chg:1.1",
+        &"a".repeat(64),
+        "openspec:chg:id:9.9",
+        "exec-run",
+        "verify-run",
+        "verify-agent",
+        "verify-node",
+        vec!["crit-1".into()],
+        10,
+    )
+    .unwrap();
+    let error = wrong_task.bind_verifier_assignment(other_task).unwrap_err();
+    assert_eq!(error.kind, crate::orchestration::core_sm::KIND_RESERVATION_CONFLICT);
+
     let mut replaced = store.clone();
     let replacement = crate::orchestration::verifier_assignment::VerifierAssignment::new(
         "snap:chg:1.1:reassigned",

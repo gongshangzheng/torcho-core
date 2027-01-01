@@ -1014,7 +1014,8 @@ impl CoreStore {
     ) -> Result<crate::orchestration::verifier_assignment::VerifierAssignment, RpcError> {
         assignment.validate()?;
         if let Some(existing) = self.state.verifier_assignments.get(&assignment.assignment_key) {
-            if existing.execution_run_id == assignment.execution_run_id
+            if existing.task_key == assignment.task_key
+                && existing.execution_run_id == assignment.execution_run_id
                 && existing.verify_run_id == assignment.verify_run_id
                 && existing.verifier_agent_uuid == assignment.verifier_agent_uuid
                 && existing.verifier_node_uuid == assignment.verifier_node_uuid
